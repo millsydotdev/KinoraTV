@@ -1,8 +1,8 @@
 # Kinora Contributor Agents (`.agents/`)
 
-Portable, tool-agnostic agent instructions for developing, auditing, and shipping Kinora.
-Every agent in this directory works with any AI coding assistant that reads `AGENTS.md`
-(Codex, Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf, GitHub Copilot, OpenCode, Aider).
+Portable, self-contained agent playbooks for developing, auditing, and shipping Kinora.
+
+**Zero external skills, plugins, or vendor-specific extensions are required.** Every rule, checklist, and verification command lives inside this repository and runs with standard Git, Node.js, npm, and Rust/Cargo. Any AI coding setup that reads `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `.github/copilot-instructions.md` (Codex, Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf, GitHub Copilot, OpenCode, Aider, or a custom agent) gets the exact same guardrails out of the box.
 
 ## Available Agents
 
@@ -15,7 +15,7 @@ Every agent in this directory works with any AI coding assistant that reads `AGE
 
 ## How to Run an Agent in Any AI Tool
 
-Ask your AI coding tool directly:
+Ask your AI coding tool directly (no special slash command or plugin syntax needed):
 
 - `"Follow .agents/agents/contributor.md to implement <task>."`
 - `"Run .agents/agents/security-auditor.md against my current git diff."`
