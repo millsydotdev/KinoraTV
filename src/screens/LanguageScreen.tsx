@@ -6,7 +6,7 @@ export function LanguageScreen() {
     <div className="media-hero-banner language-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">MULTILINGUAL BROADCASTING & EDUCATION</span>
-        <h1 className="media-hero-title">Language & International Media</h1>
+        <h2 className="media-hero-title">Language & International Media</h2>
         <p className="media-hero-subtitle">
           Immersive language learning series, native pronunciation dictionaries, multilingual radio dispatches,
           and public service language courses from Deutsche Welle, BBC, and TV5Monde.

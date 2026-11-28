@@ -6,7 +6,7 @@ export function NewsScreen() {
     <div className="media-hero-banner news-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">GLOBAL JOURNALISM & WIRE FEEDS</span>
-        <h1 className="media-hero-title">News & Current Affairs</h1>
+        <h2 className="media-hero-title">News & Current Affairs</h2>
         <p className="media-hero-subtitle">
           Direct dispatches from international news wire services, public broadcaster bulletins, and independent
           journalistic reporting across the globe without clickbait or tracking.

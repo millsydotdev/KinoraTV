@@ -17,10 +17,12 @@ import {
   type MediaType,
 } from '../data/genreTaxonomy'
 import { useGenreCustomizations } from '../state/genreCustomizations'
-import { useGenreCatalogue } from '../lib/useGenreCatalogue'
+import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
+import { useStore } from '../state/store'
 import { PageHeader } from '../components/PageHeader'
 import { GenreCard } from '../components/GenreCard'
 import { PosterCard } from '../components/Tiles'
+import { ChannelMark } from '../components/ui'
 import { Icon } from '../components/Icon'
 import './Browse.css'
 import './MediaStreaming.css'
@@ -28,6 +30,7 @@ import './MediaStreaming.css'
 export function GenreBrowseScreen() {
   const { genreId, subgenreId } = useParams<{ genreId: string; subgenreId?: string }>()
   const navigate = useNavigate()
+  const store = useStore()
   const { getEffectiveGenreName, resolveArtwork } = useGenreCustomizations()
   const { getEntriesForGenre, countsByGenre, countsBySubgenre } = useGenreCatalogue()
 
@@ -178,9 +181,9 @@ export function GenreBrowseScreen() {
               )}
             </div>
 
-            <h1 id="genre-page-title" className="genre-hero-title" style={{ marginTop: 8 }}>
+            <h2 id="genre-page-title" className="genre-hero-title" style={{ marginTop: 8 }}>
               {effectiveName}
-            </h1>
+            </h2>
 
             <p className="genre-hero-desc">
               {activeGenre?.description || genre.description}
@@ -301,15 +304,16 @@ export function GenreBrowseScreen() {
           >
             {items.map((it) => {
               if (it.mediaType === 'live') {
+                const ch = it.channelId ? store.findChannel(it.channelId) : undefined
                 return (
                   <Link
-                    key={it.id}
-                    to={`/live?channel=${it.channelId}`}
+                    key={it.ref}
+                    to={genreEntryHref(it)}
                     className="card channel-card"
                     style={{ textDecoration: 'none' }}
                   >
-                    <div className="card-media card-shade" style={{ aspectRatio: '16/9' }}>
-                      {it.posterUrl && <img src={it.posterUrl} alt={it.title} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 12 }} />}
+                    <div className="card-media card-shade" style={{ aspectRatio: '16/9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {ch && <ChannelMark channel={ch} size={48} />}
                       <span className="card-overlay">
                         <strong>{it.title}</strong>
                         <span className="faint">{effectiveName} Broadcast</span>
@@ -321,10 +325,11 @@ export function GenreBrowseScreen() {
 
               return (
                 <PosterCard
-                  key={it.id}
-                  to={it.mediaType === 'movies' ? `/movies/${it.id}` : `/series/${it.id}`}
+                  key={it.ref}
+                  to={genreEntryHref(it)}
                   title={it.title}
                   art={it.posterUrl || it.backdropUrl || undefined}
+                  artworkKey={it.artworkKey ?? undefined}
                   line={`${it.year || 'Title'} · ${it.genres[0] || effectiveName}`}
                 />
               )

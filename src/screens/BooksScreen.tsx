@@ -102,7 +102,7 @@ export function BooksScreen() {
       />
       <div className="media-hero-content">
         <span className="media-hero-kicker">DIGITAL LIBRARIES &amp; LITERATURE</span>
-        <h1 className="media-hero-title">Books, Ebooks &amp; Reading</h1>
+        <h2 className="media-hero-title">Books, Ebooks &amp; Reading</h2>
         <p className="media-hero-subtitle">
           Read local EPUB, PDF, text, and HTML books with saved progress and bookmarks, or browse open OPDS catalogues through Kinora's guarded feed fetcher.
         </p>
@@ -133,7 +133,7 @@ export function BooksScreen() {
           <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>
             <span>Reading progress:</span>
             {recentProgress.map((item) => (
-              <span key={item.bookKey} style={{ padding: '2px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)' }}>
+              <span key={item.bookKey} style={{ padding: '2px 8px', borderRadius: '6px', background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
                 {item.title} ({item.percent}%)
               </span>
             ))}
@@ -141,7 +141,7 @@ export function BooksScreen() {
         )}
 
         {opdsOpen && (
-          <div style={{ marginTop: '16px', padding: '14px', borderRadius: '10px', background: 'rgba(0,0,0,0.45)', border: '1px solid var(--line)' }}>
+          <div style={{ marginTop: '16px', padding: '14px', borderRadius: '10px', background: 'var(--surface)', border: '1px solid var(--line)' }}>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' }}>
               {catalogs.map((cat) => (
                 <div key={cat.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -192,7 +192,7 @@ export function BooksScreen() {
             </form>
 
             {opdsLoading && <p className="muted" style={{ margin: '8px 0' }}>Loading OPDS catalogue...</p>}
-            {opdsError && <p style={{ margin: '8px 0', color: 'var(--red, #e55)', fontSize: '0.875rem' }}>{opdsError}</p>}
+            {opdsError && <p style={{ margin: '8px 0', color: 'var(--bad)', fontSize: '0.875rem' }}>{opdsError}</p>}
 
             {!opdsLoading && opdsBooks.length > 0 && (
               <div>
@@ -204,7 +204,7 @@ export function BooksScreen() {
                     const epubOrPdf = book.acquisitionLinks.find((l) => (l.type ?? '').includes('epub') || (l.type ?? '').includes('pdf')) ?? book.acquisitionLinks[0]
                     const formatLabel = book.supportedFormats[0]?.toUpperCase() || epubOrPdf?.title || 'Download'
                     return (
-                      <div key={book.id} style={{ padding: '10px', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <div key={book.id} style={{ padding: '10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <strong style={{ fontSize: '0.875rem' }}>{book.title}</strong>
                         <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>{book.authors.join(', ') || 'Unknown Author'}</span>
                         {epubOrPdf && (

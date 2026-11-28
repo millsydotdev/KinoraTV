@@ -6,7 +6,7 @@ export function GamingScreen() {
     <div className="media-hero-banner gaming-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">PRESERVATION, SPEEDRUNS & GAME CULTURE</span>
-        <h1 className="media-hero-title">Gaming & Interactive Media</h1>
+        <h2 className="media-hero-title">Gaming & Interactive Media</h2>
         <p className="media-hero-subtitle">
           Historical MS-DOS games preservation, world record speedrun databases, developer lectures from the GDC Vault,
           and interactive media history archives.

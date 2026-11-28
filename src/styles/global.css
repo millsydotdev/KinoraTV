@@ -486,6 +486,14 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
 
 [data-motion='reduce'] *, [data-motion='reduce'] *::before, [data-motion='reduce'] *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
+[data-artwork-bg='hide'] .hero-bg,
+[data-artwork-bg='hide'] .detail-bg,
+[data-artwork-bg='hide'] .genre-hero-banner-bg,
+[data-artwork-bg='hide'] .home-hero-backdrop { opacity: 0 !important; }
+[data-ratings='hide'] .rating-badge,
+[data-ratings='hide'] .tmdb-rating,
+[data-ratings='hide'] .media-rating-pill,
+[data-ratings='hide'] .rating-controls { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
 }

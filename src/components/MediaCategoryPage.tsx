@@ -135,7 +135,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           <div className="media-hero-banner">
             <div className="media-hero-content">
               <span className="media-hero-kicker">KINORA MEDIA LIBRARY</span>
-              <h1 className="media-hero-title">{categoryDef?.name}</h1>
+              <h2 className="media-hero-title">{categoryDef?.name}</h2>
               <p className="media-hero-subtitle">{categoryDef?.description}</p>
 
               <div className="media-hero-stats">

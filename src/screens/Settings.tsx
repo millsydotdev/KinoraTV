@@ -63,6 +63,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'epg', label: 'TV Guide & EPG', icon: 'calendar', blurb: 'Guide settings, time format, timezone' },
   { id: 'dvr', label: 'DVR & Recording', icon: 'record', blurb: 'Recording storage, retention, padding and live timeshift' },
   { id: 'sources', label: 'Sources & Providers', icon: 'sources', blurb: 'How playlists are imported and refreshed' },
+  { id: 'library', label: 'Library & History', icon: 'bookmark', blurb: 'Film layout, watched filter and viewing history' },
   { id: 'storage', label: 'Local Media Library', icon: 'library', blurb: 'Physical storage volumes, connected local folders, media indexing' },
   { id: 'metadata', label: 'Metadata & Art', icon: 'sparkles', blurb: 'TMDb and TVMaze enrichment providers, artwork and posters' },
   { id: 'genres', label: 'Genres & Discovery Art', icon: 'tag', blurb: 'Canonical genre taxonomy, artwork library, provenance, and provider category mappings' },
@@ -210,13 +211,13 @@ function CastingSettings() {
 
       <Group title="Discovery Protocols">
         <Row title="Google Cast (Chromecast)" hint="Discover Chromecast built-in TVs, Nest Hubs, and Android TV receivers via mDNS / SSDP.">
-          <Switch label="Google Cast" checked={true} onChange={() => {}} />
+          <span className="muted">Supported (mDNS / SSDP)</span>
         </Row>
         <Row title="Apple AirPlay" hint="Discover Apple TV, HomePod, and AirPlay 2-compatible smart TVs via Bonjour.">
-          <Switch label="Apple AirPlay" checked={true} onChange={() => {}} />
+          <span className="muted">Supported (Bonjour)</span>
         </Row>
         <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers.">
-          <Switch label="DLNA / UPnP" checked={true} onChange={() => {}} />
+          <span className="muted">Supported (UPnP AV)</span>
         </Row>
       </Group>
     </div>
@@ -235,6 +236,7 @@ const SETTING_DIRECT_LINKS = [
   { label: 'Audio Language Preference', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech' },
   { label: 'Video Quality & Buffering', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream' },
   { label: 'DVR & Timeshift Buffer', section: 'dvr', rowId: 'set-recording-storage-directory', keywords: 'dvr record schedule recording storage' },
+  { label: 'Library Layout & Viewing History', section: 'library', rowId: 'set-keep-viewing-history', keywords: 'library history watched films layout' },
   { label: 'Metadata & Enrichment Providers', section: 'metadata', rowId: 'set-metadata-enrichment', keywords: 'tmdb tvmaze metadata artwork posters' },
 ]
 
@@ -268,7 +270,7 @@ export function Settings() {
             <Icon name="cog" size={24} />
           </div>
           <div>
-            <h1 className="settings-header-title">Settings</h1>
+            <h2 className="settings-header-title">Settings</h2>
             <p className="settings-header-desc">Customise Kinora, manage your media, sources and playback preferences.</p>
           </div>
         </div>
@@ -447,7 +449,7 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
       {/* Interface Density Card */}
       <div className="settings-aside-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Icon name="layers" size={18} style={{ color: '#ffffff' }} />
+          <Icon name="layers" size={18} style={{ color: 'var(--text)' }} />
           <h4 className="settings-aside-card-title">Interface Density</h4>
         </div>
         <div className="settings-density-segmented" role="radiogroup" aria-label="Interface Density">
@@ -1523,15 +1525,20 @@ function formatBytesHelper(bytes: number | null | undefined): string {
 function StorageSettingsSection() {
   const { storageSummary, libraries, scanAllLibraries, scanning } = useLocalMedia()
   const isScanningAny = Object.values(scanning).some(Boolean)
-  const totalFree = storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : '4.2 TB'
-  const totalDisk = storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : '8 TB'
-  const pctUsed = storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : '47.5'
+  const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
+  const totalFree = hasSummary && storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : null
+  const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
+  const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
 
   return (
     <>
       <Group title="Storage Capacity & Hardware Volumes">
         <Row title="Total Capacity" hint="Aggregate of all physical filesystems hosting Kinora libraries.">
-          <span className="muted">{totalFree} free of {totalDisk} ({pctUsed}% used)</span>
+          <span className="muted">
+            {hasSummary && totalFree && totalDisk && pctUsed
+              ? `${totalFree} free of ${totalDisk} (${pctUsed}% used)`
+              : 'Unavailable outside desktop shell'}
+          </span>
         </Row>
         <Row title="Media Indexed by Kinora" hint="Total bytes of personal movies and episodes currently indexed.">
           <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>

@@ -6,14 +6,15 @@
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   CANONICAL_GENRES,
   PARENT_GENRES,
   type MediaType,
 } from '../data/genreTaxonomy'
 import { useGenreCustomizations } from '../state/genreCustomizations'
-import { useGenreCatalogue } from '../lib/useGenreCatalogue'
+import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
 import { PageHeader } from '../components/PageHeader'
 import { GenreCard, GenreHeroBanner } from '../components/GenreCard'
 import { ContentRail } from '../components/ContentRail'
@@ -22,12 +23,38 @@ import { Icon } from '../components/Icon'
 import './Browse.css'
 import './MediaStreaming.css'
 
+const MEDIA_TYPES = ['all', 'movies', 'series', 'live', 'audio', 'books'] as const
+type DiscoverMediaFilter = (typeof MEDIA_TYPES)[number]
+
+function parseMediaTypeParam(raw: string | null): DiscoverMediaFilter {
+  if (raw && (MEDIA_TYPES as readonly string[]).includes(raw)) {
+    return raw as DiscoverMediaFilter
+  }
+  return 'all'
+}
+
 export function DiscoverScreen() {
+  const [params, setParams] = useSearchParams()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
   const { countsByGenre, allEntries } = useGenreCatalogue()
 
-  const [activeMediaType, setActiveMediaType] = useState<MediaType | 'all'>('all')
+  const [activeMediaType, setActiveMediaType] = useState<MediaType | 'all'>(() =>
+    parseMediaTypeParam(params.get('type')),
+  )
   const [searchQuery, setSearchQuery] = useState('')
+
+  useEffect(() => {
+    const fromUrl = parseMediaTypeParam(params.get('type'))
+    setActiveMediaType((prev) => (prev === fromUrl ? prev : fromUrl))
+  }, [params])
+
+  const selectMediaType = (next: DiscoverMediaFilter) => {
+    setActiveMediaType(next)
+    const updated = new URLSearchParams(params)
+    if (next === 'all') updated.delete('type')
+    else updated.set('type', next)
+    setParams(updated, { replace: true })
+  }
 
   // Visible canonical parent genres filtered by selected media type
   const visibleParents = useMemo(() => {
@@ -51,10 +78,13 @@ export function DiscoverScreen() {
     return featured[0] || visibleParents[0] || CANONICAL_GENRES[0]!
   }, [visibleParents])
 
-  // Handpicked cross-genre highlights from library
+  // Handpicked cross-genre highlights from library matching active type
   const curatedRecommendations = useMemo(() => {
-    return allEntries.slice(0, 10)
-  }, [allEntries])
+    const pool = activeMediaType === 'all'
+      ? allEntries.filter((e) => e.mediaType === 'movies' || e.mediaType === 'series')
+      : allEntries.filter((e) => e.mediaType === activeMediaType)
+    return pool.slice(0, 10)
+  }, [allEntries, activeMediaType])
 
   return (
     <div className="streaming-page discover-screen">
@@ -76,7 +106,7 @@ export function DiscoverScreen() {
                   role="tab"
                   aria-selected={isActive}
                   className={`streaming-nav-pill ${isActive ? 'is-active' : ''}`}
-                  onClick={() => setActiveMediaType(t)}
+                  onClick={() => selectMediaType(t)}
                 >
                   <Icon
                     name={
@@ -175,10 +205,11 @@ export function DiscoverScreen() {
             >
               {curatedRecommendations.map((item) => (
                 <PosterCard
-                  key={item.id}
-                  to={item.mediaType === 'movies' ? `/movies/${item.id}` : `/series/${item.id}`}
+                  key={item.ref}
+                  to={genreEntryHref(item)}
                   title={item.title}
                   art={item.posterUrl || item.backdropUrl || undefined}
+                  artworkKey={item.artworkKey ?? undefined}
                   line={`${item.year || 'Title'} · ${item.genres[0] || 'Media'}`}
                 />
               ))}

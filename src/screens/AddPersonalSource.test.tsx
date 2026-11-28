@@ -92,7 +92,7 @@ describe('Add Personal Media Sources Flow', () => {
     await clickButton('Validate & Review')
 
     // Step 2: Validate
-    expect(document.body.textContent).toContain('Resource verified & configured')
+    expect(document.body.textContent).toContain('Resource configured (not yet connectivity-tested)')
     expect(document.body.textContent).toContain('Type: STREAM')
 
     await clickButton('Continue')
@@ -119,11 +119,23 @@ describe('Add Personal Media Sources Flow', () => {
     await setInputValue('input[inputmode="url"]', 'https://www.esa.int/ESA_Multimedia/Videos')
 
     await clickButton('Validate & Review')
-    expect(document.body.textContent).toContain('Resource verified & configured')
+    expect(document.body.textContent).toContain('Resource configured (not yet connectivity-tested)')
 
     await clickButton('Continue')
     await clickButton('Add Source')
 
     expect(document.body.textContent).toContain('European Space Agency Video Portal')
+  })
+
+  it('pre-selects custom resource from ?kind=custom and keeps type switcher visible on xtream', async () => {
+    await mount('/sources/add?kind=custom')
+    expect(document.body.textContent).toContain('Resource Name')
+    expect(document.body.textContent).toContain('Category')
+
+    // Switch to Xtream and confirm user can still switch back to M3U Playlist
+    await clickButton('Movies & Series')
+    expect(document.body.textContent).toContain('Provider server address')
+    await clickButton('M3U Playlist')
+    expect(document.body.textContent).toContain('Paste a playlist URL')
   })
 })

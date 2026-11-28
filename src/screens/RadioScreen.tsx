@@ -12,7 +12,7 @@ export function RadioScreen() {
     <div className="media-hero-banner radio-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">LIVE AUDIO & BROADCAST</span>
-        <h1 className="media-hero-title">Internet Radio & Broadcasters</h1>
+        <h2 className="media-hero-title">Internet Radio & Broadcasters</h2>
         <p className="media-hero-subtitle">
           Tune in to live internet radio, public service broadcasters, community stations, and commercial audio streams worldwide.
           Featuring verified direct streams and the open Radio Browser global directory.
@@ -38,9 +38,9 @@ export function RadioScreen() {
             style={{
               marginTop: '1.25rem',
               padding: '1rem 1.25rem',
-              background: 'rgba(255, 255, 255, 0.04)',
+              background: 'var(--surface)',
               borderRadius: '12px',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              border: '1px solid var(--line)',
             }}
           >
             <div
@@ -57,11 +57,11 @@ export function RadioScreen() {
                     width: '8px',
                     height: '8px',
                     borderRadius: '50%',
-                    backgroundColor: '#22c55e',
+                    backgroundColor: 'var(--ok)',
                     display: 'inline-block',
                   }}
                 />
-                <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text, #fff)' }}>
+                <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text)' }}>
                   Now Broadcasting: {currentAudio.name}
                 </span>
               </div>

@@ -94,7 +94,7 @@ export function Sources() {
     setRemoveId(null)
   }
 
-  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + (store.demoTitles ? store.sources.length : 0)
+  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length
   const tabs = (
     <div className="tabs" role="tablist" aria-label="Sources">
       <button type="button" role="tab" className="tab" aria-selected={tab === 'active'} onClick={() => setParams({}, { replace: true })}>
@@ -921,7 +921,13 @@ export function AddSource() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<ExtendedSourceKind>(sourceParam || searchParams.get('kind') === 'xtream' ? 'xtream' : 'm3u')
+  const kindParam = searchParams.get('kind')
+  const initialKind: ExtendedSourceKind = sourceParam
+    ? 'xtream'
+    : typeOptions.some((o) => o.value === kindParam)
+      ? (kindParam as ExtendedSourceKind)
+      : 'm3u'
+  const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
   const [category, setCategory] = useState('radio')
   const [subcategory, setSubcategory] = useState('')
   const [provider, setProvider] = useState('')
@@ -1097,8 +1103,8 @@ export function AddSource() {
         provider: provider.trim() || 'Personal Source',
         discoveryUrl: trimmedUrl,
         dateDiscovered: new Date().toISOString().slice(0, 10),
-        lastVerified: new Date().toISOString().slice(0, 10),
-        verificationStatus: 'verified',
+        lastVerified: '',
+        verificationStatus: 'discovered',
         provides: kind === 'radio' ? 'Live audio stream' : kind === 'podcast' ? 'Podcast audio feed' : kind === 'api' ? 'Metadata endpoint' : 'Web media resource',
         supportedByKinora: true,
         playbackUrl: isAudio ? trimmedUrl : undefined,
@@ -1272,6 +1278,12 @@ export function AddSource() {
 
         {step === 1 && isXtream && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
+            {!sourceToReconnect && (
+              <div className="field">
+                <span>Source Type</span>
+                <Segmented label="Source type" value={kind} onChange={(next) => { setKind(next); setErrors({}) }} options={typeOptions} className="type-picker" />
+              </div>
+            )}
             <label className="field">
               <span>Provider server address</span>
               <input className="input input-lg" type="url" inputMode="url" autoComplete="url" value={url} onChange={(e) => { setUrl(e.target.value); setXtreamTestResult(null) }} placeholder="https://provider.example:8080" aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
@@ -1573,7 +1585,7 @@ export function AddSource() {
         {step === 2 && customPreview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />Resource verified & configured</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />Resource configured (not yet connectivity-tested)</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>

@@ -6,7 +6,7 @@ export function AudiobooksScreen() {
     <div className="media-hero-banner audiobooks-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">SPOKEN LITERATURE & NARRATION</span>
-        <h1 className="media-hero-title">Audiobooks & Spoken Word</h1>
+        <h2 className="media-hero-title">Audiobooks & Spoken Word</h2>
         <p className="media-hero-subtitle">
           Listen to unabridged classic literature, historic poetry recitations, and educational audiobooks.
           Powered by volunteer-recorded public domain collections and academic repositories.
@@ -14,7 +14,7 @@ export function AudiobooksScreen() {
 
         <div className="media-hero-stats">
           <span className="media-stat-item">
-            <Icon name="library" size={14} /> <strong>18,000+</strong> LibriVox Audiobooks
+            <Icon name="library" size={14} /> <strong>LibriVox</strong> Public Domain Audiobooks
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
