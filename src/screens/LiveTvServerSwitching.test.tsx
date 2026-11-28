@@ -257,9 +257,16 @@ describe('Full-screen Player multi-server switching, preferred server persistenc
 
     expect(native.openStream).toHaveBeenLastCalledWith('https://uk2.example/bbc1_backup_secret.m3u8')
 
-    // Open Stream Information & Diagnostics drawer ('I')
+    // Open Now & Next guide bar ('I') without colliding with Diagnostics drawer
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+    })
+    expect(document.querySelector('[aria-label="Now and Next Programme Mini Guide"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Playback Diagnostics and Technical Info"]')).toBeNull()
+
+    // Open Stream Information & Diagnostics drawer ('D')
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true }))
     })
     const diagDrawer = document.querySelector('[aria-label="Playback Diagnostics and Technical Info"]')
     expect(diagDrawer).not.toBeNull()

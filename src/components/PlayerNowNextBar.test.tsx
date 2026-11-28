@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { PlayerNowNextBar } from './PlayerNowNextBar'
 import type { Channel, Programme } from '../data/types'
 
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
 function makeChannel(id: string, name: string, number: number): Channel {
   return {
     id,
@@ -150,5 +152,55 @@ describe('PlayerNowNextBar', () => {
     })
 
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('computes remaining minutes from millisecond timestamps and looks up peeked channel programmes', () => {
+    const base = 1_700_000_000_000
+    const ch1Prog: Programme = {
+      id: 'p-ms-1',
+      channelId: 'ch-1',
+      start: base,
+      stop: base + 60 * 60_000,
+      title: 'Hour Show',
+      desc: '',
+      category: 'General',
+      episode: null,
+    }
+    const ch2Prog: Programme = {
+      id: 'p-ms-2',
+      channelId: 'ch-2',
+      start: base,
+      stop: base + 45 * 60_000,
+      title: 'Channel Two Live',
+      desc: '',
+      category: 'News',
+      episode: null,
+    }
+
+    act(() => {
+      root.render(
+        <PlayerNowNextBar
+          currentChannel={ch1}
+          allChannels={[ch1, ch2]}
+          currentProgramme={ch1Prog}
+          getProgramme={(ch) => (ch.id === 'ch-2' ? ch2Prog : ch1Prog)}
+          now={base + 30 * 60_000}
+          onTuneChannel={vi.fn()}
+          onClose={vi.fn()}
+        />
+      )
+    })
+
+    // 30 minutes remaining, NOT 1800m
+    expect(container.textContent).toContain('(30m left)')
+    expect(container.textContent).not.toContain('1800m')
+
+    // Peek at ch2 -> shows ch2's real programme (15m left)
+    const nextBtn = container.querySelector('[aria-label="Next channel preview"]') as HTMLButtonElement
+    act(() => {
+      nextBtn.click()
+    })
+    expect(container.textContent).toContain('Channel Two Live')
+    expect(container.textContent).toContain('(15m left)')
   })
 })

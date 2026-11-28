@@ -15,6 +15,8 @@ export interface PlayerNowNextBarProps {
   allChannels: Channel[]
   currentProgramme?: Programme
   nextProgramme?: Programme
+  getProgramme?: (channel: Channel) => Programme | undefined
+  getNextProgramme?: (channel: Channel) => Programme | undefined
   now: number
   timeFormat?: '12h' | '24h'
   onTuneChannel: (channel: Channel) => void
@@ -27,6 +29,8 @@ export function PlayerNowNextBar({
   allChannels,
   currentProgramme,
   nextProgramme,
+  getProgramme,
+  getNextProgramme,
   now,
   timeFormat = '24h',
   onTuneChannel,
@@ -37,6 +41,11 @@ export function PlayerNowNextBar({
     const idx = allChannels.findIndex((c) => c.id === currentChannel.id)
     return idx >= 0 ? idx : 0
   })
+
+  useEffect(() => {
+    const idx = allChannels.findIndex((c) => c.id === currentChannel.id)
+    if (idx >= 0) setPeekIndex(idx)
+  }, [currentChannel.id, allChannels])
 
   const timerRef = useRef<number | null>(null)
 
@@ -93,9 +102,9 @@ export function PlayerNowNextBar({
     return () => window.removeEventListener('keydown', onKey)
   }, [allChannels, inspectedChannel, isInspectingCurrent, onClose, onOpenGuide, onTuneChannel])
 
-  // Compute timing and progress for current programme
-  const prog = isInspectingCurrent ? currentProgramme : undefined
-  const next = isInspectingCurrent ? nextProgramme : undefined
+  // Compute timing and progress for the currently inspected channel (supports peeking other channels)
+  const prog = isInspectingCurrent ? currentProgramme : getProgramme?.(inspectedChannel)
+  const next = isInspectingCurrent ? nextProgramme : getNextProgramme?.(inspectedChannel)
 
   let progressPct = 0
   let remainingMins = 0
@@ -104,7 +113,7 @@ export function PlayerNowNextBar({
     const elapsed = Math.max(0, now - prog.start)
     const total = prog.stop - prog.start
     progressPct = Math.min(100, Math.max(0, (elapsed / total) * 100))
-    remainingMins = Math.max(0, Math.ceil((prog.stop - now) / 60))
+    remainingMins = Math.max(0, Math.ceil((prog.stop - now) / 60_000))
   }
 
   const channelTitle = inspectedChannel.cleanName || cleanChannelTitle(inspectedChannel.name)

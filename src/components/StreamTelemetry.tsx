@@ -9,7 +9,7 @@ export interface StreamTelemetryProps {
   playbackSpeed: number
   audioDelayMs: number
   subDelaySecs: number
-  watchdogState?: 'healthy' | 'buffering' | 'reconnecting'
+  watchdogState?: 'healthy' | 'buffering' | 'stalled' | 'reconnecting'
   onClose: () => void
 }
 
@@ -160,7 +160,13 @@ export function StreamTelemetry({
         <div className="telemetry-item">
           <span className="telemetry-label">Watchdog Monitor</span>
           <strong className={`telemetry-value watchdog-${watchdogState}`}>
-            {watchdogState === 'healthy' ? 'Active (Healthy)' : watchdogState === 'buffering' ? 'Buffering Watchdog' : 'Auto-reconnecting...'}
+            {watchdogState === 'healthy'
+              ? 'Active (Healthy)'
+              : watchdogState === 'buffering'
+                ? 'Buffering Watchdog'
+                : watchdogState === 'stalled'
+                  ? 'Stalled (Recovering...)'
+                  : 'Auto-reconnecting...'}
           </strong>
         </div>
 

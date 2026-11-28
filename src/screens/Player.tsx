@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { nextEpisode } from '../data/catalog'
 import { channelRef, episodeCode, episodeRef, resolve } from '../data/refs'
@@ -186,6 +187,7 @@ export function Player() {
   const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(DEFAULT_SUBTITLE_STYLES)
   const [externalSubTitle, setExternalSubTitle] = useState<string | null>(null)
   const externalSubTrackRef = useRef<HTMLTrackElement | null>(null)
+  const externalSubBlobUrlRef = useRef<string | null>(null)
   const subFileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
@@ -229,41 +231,19 @@ export function Player() {
 
   const leave = () => (window.history.length > 1 ? navigate(-1) : navigate(item?.href ?? '/'))
 
-  const isRestricted = store.isKidsMode && item && (
-    item.kind === 'channel'
-      ? !isChannelKidSafe(item.item)
-      : item.kind === 'movie' && 'certificate' in item.item
-        ? !isTitleKidSafe(item.item)
-        : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series
-          ? !isTitleKidSafe(item.series)
-          : false
+  const isRestricted = Boolean(
+    store.isKidsMode && item && (
+      item.kind === 'channel'
+        ? !isChannelKidSafe(item.item)
+        : item.kind === 'movie' && 'certificate' in item.item
+          ? !isTitleKidSafe(item.item)
+          : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series
+            ? !isTitleKidSafe(item.series)
+            : false
+    )
   )
 
-  if (isRestricted) {
-    return (
-      <div className="player-restricted-barrier" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg, #0b0d10)', color: '#fff', padding: '24px' }}>
-        <div style={{ maxWidth: '440px', textAlign: 'center', background: 'var(--card-bg, #1a1e24)', border: '1px solid var(--line)', borderRadius: '16px', padding: '32px' }}>
-          <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent, #e50914)' }}>
-            <Icon name="lock" size={48} />
-          </div>
-          <h2 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Restricted in Kids Mode</h2>
-          <p style={{ color: 'var(--text-2)', fontSize: '0.95rem', marginBottom: '24px' }}>
-            <strong>{item?.title ?? 'This content'}</strong> is rated 12A/15/18 or contains mature themes that are blocked under this profile.
-          </p>
-          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-            <button type="button" className="btn btn-secondary" onClick={leave}>
-              Back to Safety
-            </button>
-            <Link to="/settings/profiles" className="btn btn-primary">
-              Switch Profile
-            </Link>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const viewed = item?.ref
+  const viewed = isRestricted ? undefined : item?.ref
   const record = store.recordView
   useEffect(() => {
     if (viewed) record(viewed)
@@ -318,6 +298,7 @@ export function Player() {
     aspectRatio,
     pictureSettings,
     abLoop,
+    watchdogState,
     selectedServerId: contextSelectedServerId,
     attemptedServers,
     fallbackNotice,
@@ -463,6 +444,10 @@ export function Player() {
   }, [pos, skipIntervals])
 
   useEffect(() => {
+    if (isRestricted) {
+      playbackCtx.stopPlayback()
+      return
+    }
     if (!item || !hasRealStream) return
     setPipMode('fullscreen')
 
@@ -493,7 +478,7 @@ export function Player() {
     return () => {
       setPipMode('docked')
     }
-  }, [item?.ref, realStreamUrl, hasRealStream])
+  }, [isRestricted, item?.ref, realStreamUrl, hasRealStream])
 
   // Persistent audio delay and subtitle offset (Audit #47)
   const offsetTargetId = channelItem?.id ?? streamOption?.id ?? ref
@@ -543,7 +528,12 @@ export function Player() {
     saveOffsets(audioDelayMs, clamped, true)
 
     if (externalSubTrackRef.current && parsedCuesRef.current.length > 0) {
-      externalSubTrackRef.current.src = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
+      const nextBlobUrl = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
+      if (externalSubBlobUrlRef.current) {
+        URL.revokeObjectURL(externalSubBlobUrlRef.current)
+      }
+      externalSubBlobUrlRef.current = nextBlobUrl
+      externalSubTrackRef.current.src = nextBlobUrl
     }
 
     const ms = Math.round(clamped * 1000)
@@ -775,6 +765,26 @@ export function Player() {
     }
   }
 
+  const clearExternalSubtitleTrack = useCallback(() => {
+    if (externalSubTrackRef.current) {
+      externalSubTrackRef.current.remove()
+      externalSubTrackRef.current = null
+    }
+    if (externalSubBlobUrlRef.current) {
+      URL.revokeObjectURL(externalSubBlobUrlRef.current)
+      externalSubBlobUrlRef.current = null
+    }
+    parsedCuesRef.current = []
+    setExternalSubTitle(null)
+  }, [])
+
+  // Clean up external <track> DOM node and blob URL on stream switch or unmount
+  useEffect(() => {
+    return () => {
+      clearExternalSubtitleTrack()
+    }
+  }, [item?.ref, clearExternalSubtitleTrack])
+
   const handleLoadSubtitleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !videoRef.current) return
@@ -787,12 +797,10 @@ export function Player() {
         toast('No subtitle cues found in file')
         return
       }
+      clearExternalSubtitleTrack()
       parsedCuesRef.current = cues
-      if (externalSubTrackRef.current) {
-        externalSubTrackRef.current.remove()
-        externalSubTrackRef.current = null
-      }
       const blobUrl = cuesToVttBlobUrl(cues, subDelaySecs)
+      externalSubBlobUrlRef.current = blobUrl
       const track = document.createElement('track')
       track.kind = 'subtitles'
       track.label = file.name.replace(/\.[^/.]+$/, '')
@@ -809,9 +817,9 @@ export function Player() {
   }
 
   const handleApplyExternalSubtitle = (blobUrl: string, trackLabel: string) => {
-    if (externalSubTrackRef.current) {
-      externalSubTrackRef.current.remove()
-      externalSubTrackRef.current = null
+    clearExternalSubtitleTrack()
+    if (blobUrl.startsWith('blob:')) {
+      externalSubBlobUrlRef.current = blobUrl
     }
     const track = document.createElement('track')
     track.kind = 'subtitles'
@@ -908,20 +916,23 @@ export function Player() {
 
   // Keyboard navigation
   useEffect(() => {
+    if (isRestricted || !item) return
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      // Never intercept browser/system modifier shortcuts (Ctrl/Cmd + key)
+      if (e.ctrlKey || e.metaKey) return
+      // Yield keyboard control while full modal overlays are active
+      if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
+
       showControls()
-      const t = e.target as HTMLElement
-      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable) {
-        if (e.key === 'Escape') {
-          // Allow Escape to close drawers/overlays
-        } else {
-          return
-        }
+      const t = e.target as HTMLElement | null
+      if (t && (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable)) {
+        if (e.key !== 'Escape') return
       }
 
       if (e.key === 'Escape') {
+        e.preventDefault()
         if (nowNextBarOpen) {
-          e.preventDefault()
           setNowNextBarOpen(false)
           return
         }
@@ -955,7 +966,11 @@ export function Player() {
       }
       if (e.key === '.' || e.key === '>') {
         e.preventDefault()
-        const step = computeFrameStep(pos, durationSec, 1)
+        const exactTime = videoRef.current?.currentTime ?? pos
+        if (videoRef.current && !videoRef.current.paused) {
+          videoRef.current.pause()
+        }
+        const step = computeFrameStep(exactTime, durationSec, 1)
         seek(step.newTime)
         if (videoRef.current) {
           try { videoRef.current.currentTime = step.newTime } catch {}
@@ -965,7 +980,11 @@ export function Player() {
       }
       if (e.key === ',' || e.key === '<') {
         e.preventDefault()
-        const step = computeFrameStep(pos, durationSec, -1)
+        const exactTime = videoRef.current?.currentTime ?? pos
+        if (videoRef.current && !videoRef.current.paused) {
+          videoRef.current.pause()
+        }
+        const step = computeFrameStep(exactTime, durationSec, -1)
         seek(step.newTime)
         if (videoRef.current) {
           try { videoRef.current.currentTime = step.newTime } catch {}
@@ -980,11 +999,12 @@ export function Player() {
           setStatsHudOpen((prev) => !prev)
           return
         }
+        e.preventDefault()
         if (channelItem) {
-          e.preventDefault()
           setNowNextBarOpen((prev) => !prev)
+        } else {
+          setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
         }
-        setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
         return
       }
       if (e.key === 'd' || e.key === 'D') {
@@ -1006,6 +1026,11 @@ export function Player() {
       }
 
       if (channelItem) {
+        if (e.key === 'q' || e.key === 'Q') {
+          e.preventDefault()
+          recallPreviousChannel()
+          return
+        }
         if (e.shiftKey && (e.key === ']' || e.key === '}')) {
           e.preventDefault()
           nudgeSubtitleSync(0.25)
@@ -1042,8 +1067,18 @@ export function Player() {
 
       if (hasRealStream) {
         if ((e.key === 'm' || e.key === 'M') && playback.ready) playback.toggleMute()
-        if (e.key === ' ' && playback.ready && t.tagName !== 'BUTTON') { e.preventDefault(); playback.togglePlay() }
+        if (e.key === ' ' && playback.ready && t?.tagName !== 'BUTTON') { e.preventDefault(); playback.togglePlay() }
         if ((e.key === 'c' || e.key === 'C') && playback.tracks.subtitles.length > 0) playback.setSubtitleTrack(playback.tracks.subtitleId >= 0 ? -1 : playback.tracks.subtitles[0]?.id ?? -1)
+        if (e.key === 'ArrowLeft' && !nowNextBarOpen) {
+          e.preventDefault()
+          if (channelItem) seekTimeshift(-10)
+          else if (durationSec) seek(pos - 10)
+        }
+        if (e.key === 'ArrowRight' && !nowNextBarOpen) {
+          e.preventDefault()
+          if (channelItem) seekTimeshift(10)
+          else if (durationSec) seek(pos + 10)
+        }
         if (e.key === 'ArrowUp' && playback.ready) { e.preventDefault(); playback.setVolume(Math.min(1, playback.volume + 0.05)) }
         if (e.key === 'ArrowDown' && playback.ready) { e.preventDefault(); playback.setVolume(Math.max(0, playback.volume - 0.05)) }
         return
@@ -1051,18 +1086,44 @@ export function Player() {
 
       if (e.key === 'm' || e.key === 'M') setMuted((m) => !m)
       if (e.key === 'c' || e.key === 'C') store.setPref('subtitles', !prefs.subtitles)
-      if (e.key === 'q' || e.key === 'Q') {
-        e.preventDefault()
-        recallPreviousChannel()
-      }
-      if (e.key === 'ArrowLeft' && durationSec) { e.preventDefault(); seek(pos - 10) }
-      if (e.key === 'ArrowRight' && durationSec) { e.preventDefault(); seek(pos + 10) }
+      if (e.key === 'ArrowLeft' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos - 10) }
+      if (e.key === 'ArrowRight' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos + 10) }
       if (e.key === 'ArrowUp') { e.preventDefault(); setVolume((v) => Math.min(100, v + 5)) }
       if (e.key === 'ArrowDown') { e.preventDefault(); setVolume((v) => Math.max(0, v - 5)) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
+
+  // Active schedule for quick EPG (placed before conditional returns to satisfy Rules of Hooks)
+  const todaySchedule = useMemo(() => {
+    if (!channelItem) return []
+    return store.schedule(channelItem, startOfDay(now))
+  }, [channelItem, store, now])
+
+  if (isRestricted) {
+    return (
+      <div className="player-restricted-barrier" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg, #0b0d10)', color: '#fff', padding: '24px' }}>
+        <div style={{ maxWidth: '440px', textAlign: 'center', background: 'var(--card-bg, #1a1e24)', border: '1px solid var(--line)', borderRadius: '16px', padding: '32px' }}>
+          <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent, #e50914)' }}>
+            <Icon name="lock" size={48} />
+          </div>
+          <h2 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Restricted in Kids Mode</h2>
+          <p style={{ color: 'var(--text-2)', fontSize: '0.95rem', marginBottom: '24px' }}>
+            <strong>{item?.title ?? 'This content'}</strong> is rated 12A/15/18 or contains mature themes that are blocked under this profile.
+          </p>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+            <button type="button" className="btn btn-secondary" onClick={leave}>
+              Back to Safety
+            </button>
+            <Link to="/settings/profiles" className="btn btn-primary">
+              Switch Profile
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   if (!item) {
     return (
@@ -1104,12 +1165,6 @@ export function Player() {
       setTestingVariantId(null)
     }
   }
-
-  // Active schedule for quick EPG
-  const todaySchedule = useMemo(() => {
-    if (!channelItem) return []
-    return store.schedule(channelItem, startOfDay(now))
-  }, [channelItem, store, now])
 
   const handleVideoCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     showControls()
@@ -1246,21 +1301,16 @@ export function Player() {
         </div>
       )}
 
-      {/* Subtitle Nudge Sync HUD */}
-      {subNudgeNotice && (
-        <div className="player-nudge-hud" role="status" aria-live="polite">
-          <span>{subNudgeNotice}</span>
-        </div>
+      {/* Direct Numeric Keypad Tuning HUD (Live TV channels only) */}
+      {channelItem && (
+        <NumericZapHUD
+          channels={store.channels}
+          onTune={(ch) => {
+            setZappingVisible(true)
+            navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
+          }}
+        />
       )}
-
-      {/* Direct Numeric Keypad Tuning HUD */}
-      <NumericZapHUD
-        channels={store.channels}
-        onTune={(ch) => {
-          setZappingVisible(true)
-          navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
-        }}
-      />
 
       {/* Fallback Notice Banner */}
       {fallbackNotice && (
@@ -1462,26 +1512,46 @@ export function Player() {
           playbackSpeed={playbackSpeed}
           audioDelayMs={audioDelayMs}
           subDelaySecs={subDelaySecs}
-          watchdogState={hasRealStream && playback.state.status === 'buffering' ? 'buffering' : 'healthy'}
+          watchdogState={hasRealStream ? watchdogState : 'healthy'}
           onClose={() => setStatsHudOpen(false)}
         />
       )}
 
       {/* Inactivity Prompt Overlay: Are you still watching? */}
-      <InactivityPromptOverlay
-        open={inactivityPromptOpen}
-        countdownSecs={inactivityCountdown}
-        onConfirmStillWatching={() => {
-          inactivityGuardRef.current?.confirmStillWatching()
-        }}
-        onStopPlayback={() => {
-          inactivityGuardRef.current?.stop()
-          setInactivityPromptOpen(false)
-          if (playback.ready && playback.state.status === 'playing') {
-            playback.togglePlay()
-          }
-        }}
-      />
+      {inactivityPromptOpen && (typeof document !== 'undefined'
+        ? createPortal(
+          <InactivityPromptOverlay
+            open={inactivityPromptOpen}
+            countdownSecs={inactivityCountdown}
+            onConfirmStillWatching={() => {
+              inactivityGuardRef.current?.confirmStillWatching()
+            }}
+            onStopPlayback={() => {
+              inactivityGuardRef.current?.stop()
+              setInactivityPromptOpen(false)
+              if (playback.ready && playback.state.status === 'playing') {
+                playback.togglePlay()
+              }
+            }}
+          />,
+          document.body,
+        )
+        : (
+          <InactivityPromptOverlay
+            open={inactivityPromptOpen}
+            countdownSecs={inactivityCountdown}
+            onConfirmStillWatching={() => {
+              inactivityGuardRef.current?.confirmStillWatching()
+            }}
+            onStopPlayback={() => {
+              inactivityGuardRef.current?.stop()
+              setInactivityPromptOpen(false)
+              if (playback.ready && playback.state.status === 'playing') {
+                playback.togglePlay()
+              }
+            }}
+          />
+        ))}
 
       {/* Subtitle Sync Nudge HUD Banner */}
       {subNudgeNotice && (
@@ -2130,18 +2200,6 @@ export function Player() {
                   )}
 
                   <div className="menu-divider" />
-                  <p className="menu-label">External Subtitles</p>
-                  <MenuOption
-                    selected={false}
-                    onSelect={() => {
-                      subFileInputRef.current?.click()
-                      close()
-                    }}
-                  >
-                    Load Subtitles (.srt, .vtt)...
-                  </MenuOption>
-
-                  <div className="menu-divider" />
                   <p className="menu-label">Sleep Timer</p>
                   <MenuOption
                     selected={!sleepTimerMinutes}
@@ -2714,6 +2772,8 @@ export function Player() {
           allChannels={channelList}
           currentProgramme={programme}
           nextProgramme={nextProg}
+          getProgramme={(ch) => store.programmeAt(ch, now)}
+          getNextProgramme={(ch) => store.nextProgramme(ch, now)}
           now={now}
           timeFormat={prefs.timeFormat}
           onTuneChannel={(targetChan) => {
@@ -2744,30 +2804,36 @@ export function Player() {
         />
       )}
 
-      {/* OpenSubtitles Search and Downloader Modal */}
-      {subtitleSearchOpen && (
-        <SubtitleSearchModal
-          open={subtitleSearchOpen}
-          onClose={() => setSubtitleSearchOpen(false)}
-          mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
-          season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
-          episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}
-          onApplySubtitle={handleApplyExternalSubtitle}
-        />
-      )}
+      {/* OpenSubtitles Search and Downloader Modal (portaled to body) */}
+      {subtitleSearchOpen && (() => {
+        const modal = (
+          <SubtitleSearchModal
+            open={subtitleSearchOpen}
+            onClose={() => setSubtitleSearchOpen(false)}
+            mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
+            season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
+            episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}
+            onApplySubtitle={handleApplyExternalSubtitle}
+          />
+        )
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
+      })()}
 
-      {/* SyncPlay Co-Watching Group Modal */}
-      {syncPlayOpen && (
-        <SyncPlayModal
-          open={syncPlayOpen}
-          onClose={() => setSyncPlayOpen(false)}
-          mediaRef={item?.ref || activeStream?.ref || ''}
-          mediaTitle={item?.title || activeStream?.title || ''}
-          currentPositionSec={pos}
-          isPlaying={playback.state.status === 'playing'}
-          onSeek={(targetSec) => seek(targetSec)}
-        />
-      )}
+      {/* SyncPlay Co-Watching Group Modal (portaled to body) */}
+      {syncPlayOpen && (() => {
+        const modal = (
+          <SyncPlayModal
+            open={syncPlayOpen}
+            onClose={() => setSyncPlayOpen(false)}
+            mediaRef={item?.ref || activeStream?.ref || ''}
+            mediaTitle={item?.title || activeStream?.title || ''}
+            currentPositionSec={pos}
+            isPlaying={playback.state.status === 'playing'}
+            onSeek={(targetSec) => seek(targetSec)}
+          />
+        )
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
+      })()}
     </div>
   )
 }
