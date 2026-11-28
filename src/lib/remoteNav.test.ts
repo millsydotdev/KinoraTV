@@ -252,4 +252,39 @@ describe('Kinora Universal Spatial Navigation', () => {
     window.removeEventListener('kinora:remote-color', onColor)
     cleanup()
   })
+
+  it('does not navigate back on Escape when defaultPrevented or when a modal/drawer is open', () => {
+    const navSpy = vi.fn()
+    ;(window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate = navSpy
+    window.history.pushState({}, '', '/movies')
+
+    const cleanup = initGlobalRemoteNav()
+
+    // 1. defaultPrevented Escape must not trigger nav(-1)
+    const prevented = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    prevented.preventDefault()
+    window.dispatchEvent(prevented)
+    expect(navSpy).not.toHaveBeenCalled()
+
+    // 2. Open [role="dialog"] overlay without a close button must NOT fall through to nav(-1)
+    const drawer = document.createElement('div')
+    drawer.setAttribute('role', 'dialog')
+    document.body.appendChild(drawer)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(navSpy).not.toHaveBeenCalled()
+    drawer.remove()
+
+    // 3. On /watch/:ref, Escape yields to Player's own layered handler
+    window.history.pushState({}, '', '/watch/channel%3Aone')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(navSpy).not.toHaveBeenCalled()
+
+    // 4. On a normal non-watch screen with no overlay, Escape navigates back once
+    window.history.pushState({}, '', '/movies')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(navSpy).toHaveBeenCalledWith(-1)
+
+    delete (window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate
+    cleanup()
+  })
 })

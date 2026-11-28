@@ -337,21 +337,22 @@ function pollGamepad() {
 }
 
 function handleRemoteBack() {
-  // If an overlay, modal, or search popover is open, dismiss it
-  const openSearch = document.querySelector('#header-search-dropdown')
-  if (openSearch) {
-    return
-  }
-
-  const openDialog = document.querySelector('dialog[open], .ds-command-backdrop, .modal-backdrop') as HTMLElement | null
-  if (openDialog) {
-    const closeBtn = openDialog.querySelector<HTMLElement>(
+  // If an overlay, modal, drawer, screensaver, or search popover is open, dismiss it
+  // and never fall through to router back navigation.
+  const openOverlay = document.querySelector(
+    '#header-search-dropdown, dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .audio-now-playing-overlay, .ambient-screensaver'
+  ) as HTMLElement | null
+  if (openOverlay) {
+    if (openOverlay.id === 'header-search-dropdown') {
+      return
+    }
+    const closeBtn = openOverlay.querySelector<HTMLElement>(
       'button[aria-label="Close"], button.close-btn, .dialog-close'
     )
     if (closeBtn) {
       closeBtn.click()
-      return
     }
+    return
   }
 
   // Otherwise perform navigation back (if not already at home)
@@ -380,23 +381,31 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
   if (typeof window === 'undefined') return () => {}
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (isTypingActive()) return
+    if (e.defaultPrevented || isTypingActive()) return
 
-    // Directional keys
+    const onWatchRoute = window.location.pathname.startsWith('/watch/')
+
+    // Directional keys (Player owns arrow keys for seeking, volume, and zapping)
     if (e.key === 'ArrowUp') {
+      if (onWatchRoute) return
       if (navigateSpatial('up')) e.preventDefault()
     } else if (e.key === 'ArrowDown') {
+      if (onWatchRoute) return
       if (navigateSpatial('down')) e.preventDefault()
     } else if (e.key === 'ArrowLeft') {
+      if (onWatchRoute) return
       // In Live TV guide grid, horizontal keys may be handled by the grid itself
       const active = document.activeElement
       if (active?.closest('.guide-grid')) return
       if (navigateSpatial('left')) e.preventDefault()
     } else if (e.key === 'ArrowRight') {
+      if (onWatchRoute) return
       const active = document.activeElement
       if (active?.closest('.guide-grid')) return
       if (navigateSpatial('right')) e.preventDefault()
     } else if (e.key === 'Escape' || e.key === 'BrowserBack') {
+      // Player screen owns its own layered Escape stack (drawer -> popover -> fullscreen -> exit)
+      if (onWatchRoute && e.key === 'Escape') return
       handleRemoteBack()
     } else if (e.key === 'Home' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault()

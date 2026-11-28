@@ -62,18 +62,23 @@ import { applyThemeTokensToElement } from './lib/theme'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
 import { StoreProvider, useStore } from './state/store'
+import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
 import { UpdaterProvider, useUpdater } from './state/updater'
 
 function Shell() {
   const store = useStore()
+  const playbackCtx = useUniversalPlayback()
   const updater = useUpdater()
   const { prefs, setPref, setupDone, mediaLibrary } = store
   const navigate = useNavigate()
   useEffect(() => {
-    ;(window as unknown as { __kinora_navigate?: (to: string) => void }).__kinora_navigate = (to: string) => navigate(to)
+    ;(window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate = (to: string | number) => {
+      if (typeof to === 'number') navigate(to)
+      else navigate(to)
+    }
     return () => {
-      delete (window as unknown as { __kinora_navigate?: (to: string) => void }).__kinora_navigate
+      delete (window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate
     }
   }, [navigate])
 
@@ -216,17 +221,45 @@ function Shell() {
   const [screensaverActive, setScreensaverActive] = useState(false)
   const screensaverTimerRef = useRef<number | null>(null)
 
+  const mediaActivelyPlaying =
+    inPlayer ||
+    playbackCtx.playbackState.status === 'playing' ||
+    playbackCtx.playbackState.status === 'buffering' ||
+    playbackCtx.playbackState.status === 'loading' ||
+    mediaLibrary.isAudioPlaying
+
+  const hasLiveDomMediaPlaying = useCallback(() => {
+    if (typeof document === 'undefined') return false
+    const mediaEls = document.querySelectorAll<HTMLMediaElement>('video, audio')
+    for (const el of mediaEls) {
+      if (!el.paused && !el.ended && el.readyState >= 2) return true
+    }
+    return false
+  }, [])
+
   const resetScreensaverTimer = useCallback(() => {
     if (screensaverTimerRef.current !== null) {
       window.clearTimeout(screensaverTimerRef.current)
+      screensaverTimerRef.current = null
     }
-    // 3 minutes (180,000 ms) idle on desktop/TV
+    if (mediaActivelyPlaying) return
+    // 3 minutes (180,000 ms) idle on desktop/TV when no media is playing
     screensaverTimerRef.current = window.setTimeout(() => {
-      setScreensaverActive(true)
+      if (!hasLiveDomMediaPlaying()) {
+        setScreensaverActive(true)
+      }
     }, 180000)
-  }, [])
+  }, [mediaActivelyPlaying, hasLiveDomMediaPlaying])
 
   useEffect(() => {
+    if (mediaActivelyPlaying) {
+      setScreensaverActive(false)
+      if (screensaverTimerRef.current !== null) {
+        window.clearTimeout(screensaverTimerRef.current)
+        screensaverTimerRef.current = null
+      }
+      return
+    }
     resetScreensaverTimer()
     const onActivity = () => {
       setScreensaverActive(false)
@@ -234,12 +267,16 @@ function Shell() {
     }
     window.addEventListener('mousemove', onActivity)
     window.addEventListener('keydown', onActivity)
+    window.addEventListener('pointerdown', onActivity)
+    window.addEventListener('wheel', onActivity, { passive: true })
     return () => {
       if (screensaverTimerRef.current !== null) window.clearTimeout(screensaverTimerRef.current)
       window.removeEventListener('mousemove', onActivity)
       window.removeEventListener('keydown', onActivity)
+      window.removeEventListener('pointerdown', onActivity)
+      window.removeEventListener('wheel', onActivity)
     }
-  }, [resetScreensaverTimer])
+  }, [mediaActivelyPlaying, resetScreensaverTimer])
   const closeNav = useCallback(() => setNavOpen(false), [])
   const openNav = useCallback(() => setNavOpen(true), [])
 
@@ -451,6 +488,27 @@ function Shell() {
     }
   }, [pathname])
 
+  const shortcutStateRef = useRef({
+    pathname,
+    paletteOpen,
+    shortcutsOpen,
+    whatsNewOpen,
+    remoteModalOpen,
+    traktModalOpen,
+    downloadsModalOpen,
+    screensaverActive,
+  })
+  shortcutStateRef.current = {
+    pathname,
+    paletteOpen,
+    shortcutsOpen,
+    whatsNewOpen,
+    remoteModalOpen,
+    traktModalOpen,
+    downloadsModalOpen,
+    screensaverActive,
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -478,10 +536,15 @@ function Shell() {
         return
       }
 
+      const cur = shortcutStateRef.current
       const hasOpenOverlay = Boolean(
-        paletteOpen ||
-        shortcutsOpen ||
-        whatsNewOpen ||
+        cur.paletteOpen ||
+        cur.shortcutsOpen ||
+        cur.whatsNewOpen ||
+        cur.remoteModalOpen ||
+        cur.traktModalOpen ||
+        cur.downloadsModalOpen ||
+        cur.screensaverActive ||
         document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop')
       )
 
@@ -494,8 +557,13 @@ function Shell() {
         return
       }
 
-      // Quick numbers navigation 1-8
-      if (!e.ctrlKey && !e.metaKey) {
+      const isZapOrFullRoute =
+        cur.pathname.startsWith('/live') ||
+        cur.pathname.startsWith('/watch/') ||
+        cur.pathname === '/setup'
+
+      // Quick numbers navigation 1-8 (disabled on Live TV, Player, and Setup so numeric channel zapping works)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !isZapOrFullRoute) {
         const numNav: Record<string, string> = {
           '1': '/',
           '2': '/live',
@@ -513,7 +581,7 @@ function Shell() {
         }
       }
 
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !cur.pathname.startsWith('/watch/') && cur.pathname !== '/setup') {
         e.preventDefault()
         window.dispatchEvent(new CustomEvent('kinora:quick-search'))
       }
@@ -632,10 +700,10 @@ function Shell() {
         </ErrorBoundary>
         {showRemoteHint && (
           <RemoteHintBar
-            red="Live Guide"
-            green="Channels"
-            yellow="Audio"
-            blue="Settings"
+            red="Library"
+            green="Live TV"
+            yellow="Search"
+            blue="Sources"
             ok="Select"
             back="Back"
             className={mediaLibrary.currentAudio ? 'remote-hint-with-audio' : ''}
