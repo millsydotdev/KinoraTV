@@ -1,4 +1,4 @@
-// Persistent universal playback context for Kinora 0.6.0.
+// Persistent universal playback context for Kinora.
 // Sole authority for stream playback, video element, and presentation modes.
 // Strictly follows project typography standards: zero em-dashes across all code and comments.
 
@@ -31,13 +31,18 @@ import {
   DEFAULT_AB_LOOP,
   evaluateAbLoop,
 } from '../lib/videoGeometry'
+import {
+  AudioEnhancer,
+  DEFAULT_AUDIO_SETTINGS,
+  isAudioEnhancerActive,
+  type AudioEnhancerSettings,
+} from '../lib/audioEnhancer'
 import { getNextFailoverUrl, replaceStreamUrlHost } from '../lib/xtreamFallback'
 import { useStore } from './store'
 import { artworkEngine } from '../data/artworkEngine'
 import { broadcastRemotePlaybackState } from '../lib/remoteServerSync'
 import { scrobbleMedia } from '../lib/trakt'
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
-import { LiveReconnectController } from '../lib/reconnectController'
 
 export interface ActiveStreamItem {
   ref?: string
@@ -61,6 +66,11 @@ export interface ActiveStreamItem {
 
 export type PipMode = 'hidden' | 'docked' | 'minimized' | 'fullscreen'
 
+export interface PlaybackTimeContextValue {
+  currentTime: number
+  duration: number
+}
+
 export interface UniversalPlaybackContextValue {
   activeStream: ActiveStreamItem | null
   playbackState: PlaybackState
@@ -69,8 +79,6 @@ export interface UniversalPlaybackContextValue {
   muted: boolean
   volume: number
   ready: boolean
-  currentTime: number
-  duration: number
   playbackSpeed: number
   audioDelayMs: number
   subDelaySecs: number
@@ -78,6 +86,7 @@ export interface UniversalPlaybackContextValue {
   isTimeshiftDelayed: boolean
   aspectRatio: AspectRatioMode
   pictureSettings: PictureCalibrationSettings
+  audioEnhancerSettings: AudioEnhancerSettings
   abLoop: AbLoopPoints
   watchdogState: 'healthy' | 'buffering' | 'stalled'
   streamOptions: StreamVariant[]
@@ -107,6 +116,9 @@ export interface UniversalPlaybackContextValue {
   setSubDelaySecs: (secs: number) => void
   setAspectRatio: (ar: AspectRatioMode) => void
   setPictureSettings: (settings: PictureCalibrationSettings) => void
+  setAudioEnhancerSettings: (
+    settings: AudioEnhancerSettings | ((prev: AudioEnhancerSettings) => AudioEnhancerSettings)
+  ) => void
   setAbLoop: (loop: AbLoopPoints) => void
   selectServer: (serverId: string) => void
   setPipMode: (mode: PipMode) => void
@@ -130,11 +142,24 @@ const defaultTracks: Tracks = {
   levelId: -1,
 }
 
+const DEFAULT_TIME_VALUE: PlaybackTimeContextValue = {
+  currentTime: 0,
+  duration: 0,
+}
+
+const EMPTY_STREAM_OPTIONS: StreamVariant[] = []
+const STALL_RECOVERY_MS = 10_000
+const MAX_RETRY_ATTEMPTS = 5
+const REMOTE_BROADCAST_THROTTLE_MS = 2_000
+
 const UniversalPlaybackContext = createContext<UniversalPlaybackContextValue | null>(null)
+const PlaybackTimeContext = createContext<PlaybackTimeContextValue>(DEFAULT_TIME_VALUE)
 
 export function PlaybackProvider({ children }: { children: ReactNode }) {
   const store = useStore()
   const { prefs } = store
+  const storeRef = useRef(store)
+  storeRef.current = store
 
   let pathname = ''
   try {
@@ -144,6 +169,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }
 
   const [activeStream, setActiveStream] = useState<ActiveStreamItem | null>(null)
+  const activeStreamRef = useRef<ActiveStreamItem | null>(null)
+  activeStreamRef.current = activeStream
+
   const [pipMode, setPipMode] = useState<PipMode>(() => {
     return pathname.startsWith('/watch/') ? 'fullscreen' : 'hidden'
   })
@@ -151,18 +179,23 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const currentTimeRef = useRef(0)
+  const durationRef = useRef(0)
+  currentTimeRef.current = currentTime
+  durationRef.current = duration
+
   const [playbackSpeed, setPlaybackSpeedState] = useState(1.0)
   const [audioDelayMs, setAudioDelayMs] = useState(0)
   const [subDelaySecs, setSubDelaySecs] = useState(0)
   const [timeshiftOffsetSecs, setTimeshiftOffsetSecs] = useState(0)
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('auto')
   const [pictureSettings, setPictureSettings] = useState<PictureCalibrationSettings>(DEFAULT_PICTURE_SETTINGS)
+  const [audioEnhancerSettings, setAudioEnhancerSettingsState] = useState<AudioEnhancerSettings>(DEFAULT_AUDIO_SETTINGS)
   const [abLoop, setAbLoop] = useState<AbLoopPoints>(DEFAULT_AB_LOOP)
   const abLoopRef = useRef<AbLoopPoints>(DEFAULT_AB_LOOP)
+  abLoopRef.current = abLoop
 
-  useEffect(() => {
-    abLoopRef.current = abLoop
-  }, [abLoop])
+  const audioEnhancerRef = useRef<AudioEnhancer | null>(null)
 
   const edlEntries = useMemo(() => {
     if (!activeStream?.edl) return []
@@ -170,11 +203,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     return parseEdl(activeStream.edl)
   }, [activeStream?.edl])
   const edlEntriesRef = useRef<EdlEntry[]>([])
+  edlEntriesRef.current = edlEntries
 
-  useEffect(() => {
-    edlEntriesRef.current = edlEntries
-  }, [edlEntries])
-  const [attemptedServers, setAttemptedServers] = useState<Set<string>>(new Set())
+  const [attemptedServers, setAttemptedServers] = useState<Set<string>>(() => new Set())
+  const attemptedServersRef = useRef<Set<string>>(new Set())
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
   const [retryTimerRemaining, setRetryTimerRemaining] = useState<number | null>(null)
@@ -182,32 +214,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const [watchdogState, setWatchdogState] = useState<'healthy' | 'buffering' | 'stalled'>('healthy')
   const stallTimerRef = useRef<number | null>(null)
-  const lastProgressTimeRef = useRef<number>(Date.now())
   const lastCurrentTimeRef = useRef<number>(0)
-
-  const reconnectControllerRef = useRef<LiveReconnectController | null>(null)
-  if (!reconnectControllerRef.current) {
-    reconnectControllerRef.current = new LiveReconnectController({
-      maxAttempts: 5,
-      baseDelayMs: 1000,
-      maxDelayMs: 16000,
-      backoffFactor: 2,
-      stallTimeoutMs: 10000,
-    })
-  }
-
-  useEffect(() => {
-    const ctrl = reconnectControllerRef.current
-    if (!ctrl) return
-    return ctrl.subscribe((s) => {
-      setRetryAttempt(s.attempt)
-      if (s.nextRetryInMs) {
-        setRetryTimerRemaining(Math.ceil(s.nextRetryInMs / 1000))
-      } else if (s.status === 'connected' || s.status === 'idle') {
-        setRetryTimerRemaining(null)
-      }
-    })
-  }, [])
+  const lastSavedProgressSecRef = useRef<number>(-1)
+  const lastScrobbleRef = useRef<{ action: string; progress: number; at: number } | null>(null)
 
   const streamOptions = useMemo(() => {
     const userAgent = activeStream?.httpUserAgent || prefs.customUserAgent || undefined
@@ -231,86 +240,171 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     videoRef,
     combinedPrefs
   )
+  const playbackRef = useRef(playback)
+  playbackRef.current = playback
+
+  const setAudioEnhancerSettings = useCallback(
+    (next: AudioEnhancerSettings | ((prev: AudioEnhancerSettings) => AudioEnhancerSettings)) => {
+      setAudioEnhancerSettingsState((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next
+        if (
+          resolved.dialogueBoost === prev.dialogueBoost &&
+          resolved.nightMode === prev.nightMode &&
+          resolved.volumeBoost === prev.volumeBoost &&
+          resolved.audioDelayMs === prev.audioDelayMs &&
+          resolved.autoLoudness === prev.autoLoudness &&
+          resolved.eqPreset === prev.eqPreset &&
+          resolved.eqBass === prev.eqBass &&
+          resolved.eqLowMid === prev.eqLowMid &&
+          resolved.eqMid === prev.eqMid &&
+          resolved.eqPresence === prev.eqPresence &&
+          resolved.eqTreble === prev.eqTreble
+        ) {
+          return prev
+        }
+        return resolved
+      })
+    },
+    []
+  )
+
+  // Lazily attach Web Audio enhancer to the persistent <video> element ONLY when non-default
+  // processing is requested, and keep it alive across Player <-> PiP transitions until provider unmount.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const effectiveSettings: AudioEnhancerSettings = {
+      ...audioEnhancerSettings,
+      audioDelayMs: audioEnhancerSettings.audioDelayMs ?? audioDelayMs,
+    }
+    const active = isAudioEnhancerActive(effectiveSettings)
+    if (!active && !audioEnhancerRef.current?.isAttached()) {
+      return
+    }
+    if (!audioEnhancerRef.current) {
+      audioEnhancerRef.current = new AudioEnhancer()
+    }
+    const enhancer = audioEnhancerRef.current
+    if (!enhancer.isAttached()) {
+      if (!enhancer.attach(video)) return
+    }
+    enhancer.apply(effectiveSettings)
+  }, [audioEnhancerSettings, audioDelayMs, activeStream])
 
   useEffect(() => {
-    const handleOnline = () => {
-      if (playback.state.status === 'error' && playback.state.canRetry) {
-        reconnectControllerRef.current?.cancel()
-        playback.retry()
-      }
+    return () => {
+      audioEnhancerRef.current?.detach()
+      audioEnhancerRef.current = null
     }
-    window.addEventListener('online', handleOnline)
-    return () => window.removeEventListener('online', handleOnline)
-  }, [playback.state.status, playback.state.canRetry, playback.retry])
+  }, [])
+
+  const clearTimers = useCallback(() => {
+    if (retryIntervalRef.current) {
+      window.clearInterval(retryIntervalRef.current)
+      retryIntervalRef.current = 0
+    }
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current)
+      stallTimerRef.current = null
+    }
+  }, [])
 
   const isTimeshiftDelayed = timeshiftOffsetSecs > 0
 
   const playStream = useCallback((item: ActiveStreamItem) => {
-    setActiveStream((prev) => {
-      // Do not restart identical streams during navigation or metadata updates
-      if (prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref) {
-        return { ...prev, ...item }
+    // Enforce single active native stream session across audio and video players
+    storeRef.current.mediaLibrary?.stopAudio?.()
+
+    const prev = activeStreamRef.current
+    const isSameStream = Boolean(prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref)
+
+    setActiveStream((curr) => {
+      if (curr && curr.streamUrl === item.streamUrl && curr.ref === item.ref) {
+        return { ...curr, ...item }
       }
       return item
     })
+    activeStreamRef.current = isSameStream && prev ? { ...prev, ...item } : item
+
     artworkEngine.setPlaybackActive(true)
-    reconnectControllerRef.current?.cancel()
-    setAttemptedServers(new Set())
-    setFallbackNotice(null)
-    setRetryAttempt(0)
-    setRetryTimerRemaining(null)
-    if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
-    if (stallTimerRef.current !== null) {
-      window.clearTimeout(stallTimerRef.current)
-      stallTimerRef.current = null
-    }
+    clearTimers()
     setWatchdogState('healthy')
-    lastProgressTimeRef.current = Date.now()
-    lastCurrentTimeRef.current = 0
-    setTimeshiftOffsetSecs(0)
-    setPipMode((prev) => (prev === 'hidden' ? 'docked' : prev))
-  }, [])
+    setPipMode((mode) => (mode === 'hidden' ? 'docked' : mode))
+
+    if (!isSameStream) {
+      const empty = new Set<string>()
+      attemptedServersRef.current = empty
+      setAttemptedServers(empty)
+      setFallbackNotice(null)
+      setRetryAttempt(0)
+      setRetryTimerRemaining(null)
+      lastCurrentTimeRef.current = 0
+      lastSavedProgressSecRef.current = -1
+      lastScrobbleRef.current = null
+      currentTimeRef.current = 0
+      durationRef.current = 0
+      setCurrentTime(0)
+      setDuration(0)
+      setTimeshiftOffsetSecs(0)
+      setAbLoop(DEFAULT_AB_LOOP)
+      setPlaybackSpeedState(1.0)
+      setAspectRatio('auto')
+      setPictureSettings(DEFAULT_PICTURE_SETTINGS)
+      setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
+    }
+  }, [clearTimers])
 
   const stopPlayback = useCallback(() => {
-    if (activeStream && !activeStream.isLive && duration > 0) {
-      const progress = Math.max(0, Math.min(100, (currentTime / duration) * 100))
+    const stream = activeStreamRef.current
+    const dur = durationRef.current
+    const cur = currentTimeRef.current
+    if (stream && !stream.isLive && dur > 0) {
+      const progress = Math.max(0, Math.min(100, (cur / dur) * 100))
       void scrobbleMedia('stop', {
-        movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
-        show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
+        movie: stream.ref?.includes('movie') ? { title: stream.title } : undefined,
+        show: !stream.ref?.includes('movie') ? { title: stream.title } : undefined,
         progress,
       })
     }
     artworkEngine.setPlaybackActive(false)
-    reconnectControllerRef.current?.cancel()
+    clearTimers()
+    const empty = new Set<string>()
+    attemptedServersRef.current = empty
+    activeStreamRef.current = null
+    lastScrobbleRef.current = null
+    lastCurrentTimeRef.current = 0
+    lastSavedProgressSecRef.current = -1
+    currentTimeRef.current = 0
+    durationRef.current = 0
     setActiveStream(null)
     setPipMode('hidden')
     setFallbackNotice(null)
-    setAttemptedServers(new Set())
+    setAttemptedServers(empty)
     setRetryAttempt(0)
     setRetryTimerRemaining(null)
-    if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
-    if (stallTimerRef.current !== null) {
-      window.clearTimeout(stallTimerRef.current)
-      stallTimerRef.current = null
-    }
     setWatchdogState('healthy')
-    lastProgressTimeRef.current = Date.now()
-    lastCurrentTimeRef.current = 0
     setTimeshiftOffsetSecs(0)
     setCurrentTime(0)
     setDuration(0)
-  }, [])
+    setAbLoop(DEFAULT_AB_LOOP)
+    setPlaybackSpeedState(1.0)
+    setAspectRatio('auto')
+    setPictureSettings(DEFAULT_PICTURE_SETTINGS)
+    setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
+  }, [clearTimers])
 
   const selectServer = useCallback((serverId: string) => {
     setActiveStream((prev) => {
       if (!prev) return null
       const variant = prev.streamOptions?.find((o) => o.id === serverId)
       if (!variant || !variant.streamUrl) return prev
-      return {
+      const next = {
         ...prev,
         selectedServerId: serverId,
         streamUrl: variant.streamUrl,
       }
+      activeStreamRef.current = next
+      return next
     })
   }, [])
 
@@ -318,40 +412,40 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setFallbackNotice(null)
   }, [])
 
-  // Automatic server fallback on stream playback failure or buffer stall
-  const attemptServerFallback = useCallback(() => {
-    if (!activeStream) return false
+  // Deterministic automatic server fallback on stream playback failure or buffer stall
+  const attemptServerFallback = useCallback((): boolean => {
+    const stream = activeStreamRef.current
+    if (!stream) return false
 
     // Check multi-server options first
-    if (activeStream.streamOptions && activeStream.streamOptions.length > 1) {
-      const currentOptionId = activeStream.selectedServerId ?? activeStream.streamOptions[0]?.id
-      const currentOption = activeStream.streamOptions.find((o) => o.id === currentOptionId)
-      let candidateFound = false
-      setAttemptedServers((prev) => {
-        const nextSet = new Set(prev)
-        if (currentOption) nextSet.add(currentOption.id)
-        const nextCandidate = activeStream.streamOptions?.find((opt) => !nextSet.has(opt.id) && opt.streamUrl)
-        if (nextCandidate) {
-          setFallbackNotice(`Server "${currentOption?.name ?? 'current'}" failed or stalled. Trying "${nextCandidate.name}"...`)
-          selectServer(nextCandidate.id)
-          candidateFound = true
-        } else if (nextSet.size >= (activeStream.streamOptions?.length ?? 0)) {
-          setFallbackNotice('All available servers for this channel have been attempted.')
-        }
-        return nextSet
-      })
-      if (candidateFound) return true
+    if (stream.streamOptions && stream.streamOptions.length > 1) {
+      const currentOptionId = stream.selectedServerId ?? stream.streamOptions[0]?.id
+      const currentOption = stream.streamOptions.find((o) => o.id === currentOptionId)
+      const nextSet = new Set(attemptedServersRef.current)
+      if (currentOption) nextSet.add(currentOption.id)
+      attemptedServersRef.current = nextSet
+      setAttemptedServers(nextSet)
+
+      const nextCandidate = stream.streamOptions.find((opt) => !nextSet.has(opt.id) && opt.streamUrl)
+      if (nextCandidate) {
+        setFallbackNotice(`Server "${currentOption?.name ?? 'current'}" failed or stalled. Trying "${nextCandidate.name}"...`)
+        selectServer(nextCandidate.id)
+        return true
+      }
+      if (nextSet.size >= stream.streamOptions.length) {
+        setFallbackNotice('All available servers for this channel have been attempted.')
+      }
     }
 
     // Check Xtream DNS / mirror failover
-    if (activeStream.sourceId && activeStream.streamUrl) {
-      const nextMirror = getNextFailoverUrl(activeStream.sourceId, activeStream.streamUrl)
+    if (stream.sourceId && stream.streamUrl) {
+      const nextMirror = getNextFailoverUrl(stream.sourceId, stream.streamUrl)
       if (nextMirror) {
-        const newStreamUrl = replaceStreamUrlHost(activeStream.streamUrl, nextMirror)
-        if (newStreamUrl !== activeStream.streamUrl) {
+        const newStreamUrl = replaceStreamUrlHost(stream.streamUrl, nextMirror)
+        if (newStreamUrl !== stream.streamUrl) {
           setFallbackNotice(`Primary endpoint unreachable. Auto-failing over to mirror: ${nextMirror}`)
           playStream({
-            ...activeStream,
+            ...stream,
             streamUrl: newStreamUrl,
           })
           return true
@@ -360,16 +454,18 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     return false
-  }, [activeStream, selectServer, playStream])
+  }, [selectServer, playStream])
 
   const triggerAutoRecovery = useCallback(() => {
     setWatchdogState('stalled')
-    const fellBack = store.autoFallbackEnabled && attemptServerFallback()
+    const fellBack = storeRef.current.autoFallbackEnabled && attemptServerFallback()
     if (!fellBack) {
       setFallbackNotice('Stream stall detected (>10s). Re-establishing stream buffer...')
-      playback.retry()
+      playbackRef.current.retry()
     }
-  }, [attemptServerFallback, playback, store.autoFallbackEnabled])
+  }, [attemptServerFallback])
+  const triggerAutoRecoveryRef = useRef(triggerAutoRecovery)
+  triggerAutoRecoveryRef.current = triggerAutoRecovery
 
   // Automatic server fallback on stream playback failure
   useEffect(() => {
@@ -378,34 +474,37 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const hasSource = Boolean(activeStream.sourceId)
     if (!hasOptions && !hasSource) return
 
-    if (playback.state.status === 'error') {
-      if (store.autoFallbackEnabled) {
-        attemptServerFallback()
-      }
+    if (playback.state.status === 'error' && store.autoFallbackEnabled) {
+      attemptServerFallback()
     }
   }, [playback.state.status, activeStream, store.autoFallbackEnabled, attemptServerFallback])
 
-  // Automated exponential backoff retry for stream errors
+  // Single automated exponential backoff retry for retryable stream errors
   useEffect(() => {
     if (playback.state.status === 'playing') {
-      reconnectControllerRef.current?.onPlaybackSuccess()
       setRetryAttempt(0)
       setRetryTimerRemaining(null)
-      if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
+      if (retryIntervalRef.current) {
+        window.clearInterval(retryIntervalRef.current)
+        retryIntervalRef.current = 0
+      }
       return
     }
 
-    if (playback.state.status === 'error' && playback.state.canRetry && retryAttempt < 5) {
+    if (playback.state.status === 'error' && playback.state.canRetry && retryAttempt < MAX_RETRY_ATTEMPTS) {
       const backoffSecs = Math.min(16, Math.pow(2, retryAttempt))
       setRetryTimerRemaining(backoffSecs)
-      if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
+      if (retryIntervalRef.current) {
+        window.clearInterval(retryIntervalRef.current)
+      }
 
       retryIntervalRef.current = window.setInterval(() => {
         setRetryTimerRemaining((prev) => {
           if (prev === null || prev <= 1) {
             window.clearInterval(retryIntervalRef.current)
+            retryIntervalRef.current = 0
             setRetryAttempt((a) => a + 1)
-            playback.retry()
+            playbackRef.current.retry()
             return null
           }
           return prev - 1
@@ -414,24 +513,27 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     return () => {
-      if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
+      if (retryIntervalRef.current) {
+        window.clearInterval(retryIntervalRef.current)
+        retryIntervalRef.current = 0
+      }
     }
-  }, [playback.state.status, playback.state.canRetry, retryAttempt, playback.retry])
+  }, [playback.state.status, playback.state.canRetry, retryAttempt])
 
   const { recordStreamFailure, clearStreamFailure } = store
 
   const retry = useCallback(() => {
-    if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
-    reconnectControllerRef.current?.cancel()
+    clearTimers()
     setRetryTimerRemaining(null)
-    const channelId = activeStream?.channel?.id || (activeStream?.ref?.startsWith('channel:') ? activeStream.ref.slice('channel:'.length) : null)
+    const stream = activeStreamRef.current
+    const channelId = stream?.channel?.id || (stream?.ref?.startsWith('channel:') ? stream.ref.slice('channel:'.length) : null)
     if (channelId) {
       clearStreamFailure(channelId)
     }
-    playback.retry()
-  }, [playback, activeStream, clearStreamFailure])
+    playbackRef.current.retry()
+  }, [clearTimers, clearStreamFailure])
 
-  // Synchronise real-play stream failures with session state in store (Finding 6, 18).
+  // Synchronise real-play stream failures with session state in store
   useEffect(() => {
     if (!activeStream) return
     const channelId = activeStream.channel?.id || (activeStream.ref?.startsWith('channel:') ? activeStream.ref.slice('channel:'.length) : null)
@@ -450,20 +552,23 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }, [playback.state.status, playback.state.message, playback.state.canRetry, activeStream?.channel?.id, activeStream?.ref, recordStreamFailure, clearStreamFailure])
 
   const cancelRetry = useCallback(() => {
-    if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
-    reconnectControllerRef.current?.cancel()
+    clearTimers()
     setRetryTimerRemaining(null)
-    setRetryAttempt(5)
-  }, [])
+    setRetryAttempt(MAX_RETRY_ATTEMPTS)
+  }, [clearTimers])
 
-  // Instant auto-reconnect upon network restoration
+  // Single instant auto-reconnect listener upon network restoration
   useEffect(() => {
     const handleOnline = () => {
-      if (playback.state.status === 'error' && playback.state.canRetry) {
-        if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
+      const currentPlayback = playbackRef.current
+      if (currentPlayback.state.status === 'error' && currentPlayback.state.canRetry) {
+        if (retryIntervalRef.current) {
+          window.clearInterval(retryIntervalRef.current)
+          retryIntervalRef.current = 0
+        }
         setRetryTimerRemaining(null)
         setRetryAttempt(0)
-        playback.retry()
+        currentPlayback.retry()
       }
     }
     window.addEventListener('online', handleOnline)
@@ -472,7 +577,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('kinora:network-online', handleOnline)
     }
-  }, [playback])
+  }, [])
 
   // Sync playbackRate to the single video element
   useEffect(() => {
@@ -485,7 +590,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
   }, [playbackSpeed, playback.state.status])
 
-  // Video element event listeners: track time, duration, progress, and buffer stalls
+  // Video element event listeners: attached once per element lifecycle via refs (zero thrashing)
   useEffect(() => {
     const el = videoRef.current
     if (!el) return
@@ -498,9 +603,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     const onTimeUpdate = () => {
-      setCurrentTime(el.currentTime)
+      const nextTime = el.currentTime
+      currentTimeRef.current = nextTime
+      setCurrentTime(nextTime)
+
       if (abLoopRef.current.a !== null && abLoopRef.current.b !== null) {
-        const loopCheck = evaluateAbLoop(el.currentTime, abLoopRef.current)
+        const loopCheck = evaluateAbLoop(nextTime, abLoopRef.current)
         if (loopCheck.shouldSeek) {
           try {
             el.currentTime = loopCheck.seekTarget
@@ -510,7 +618,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         }
       }
       if (edlEntriesRef.current.length > 0) {
-        const activeCut = findActiveEdlCut(el.currentTime, edlEntriesRef.current)
+        const activeCut = findActiveEdlCut(nextTime, edlEntriesRef.current)
         if (activeCut) {
           try {
             el.currentTime = activeCut.endSec + 0.05
@@ -519,27 +627,30 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      if (Math.abs(el.currentTime - lastCurrentTimeRef.current) > 0.05) {
-        lastCurrentTimeRef.current = el.currentTime
-        lastProgressTimeRef.current = Date.now()
+      if (Math.abs(nextTime - lastCurrentTimeRef.current) > 0.05) {
+        lastCurrentTimeRef.current = nextTime
         clearStallTimer()
-        reconnectControllerRef.current?.clearStall()
-        setWatchdogState('healthy')
+        setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
       }
-      if (activeStream?.ref && !activeStream.isLive && el.duration > 0) {
-        const pos = Math.floor(el.currentTime)
+      const stream = activeStreamRef.current
+      if (stream?.ref && !stream.isLive && el.duration > 0) {
+        const pos = Math.floor(nextTime)
         const dur = Math.floor(el.duration)
-        if (pos > 0 && pos % 5 === 0) {
-          store.setProgress(activeStream.ref, pos, dur)
+        if (pos > 0 && pos % 5 === 0 && pos !== lastSavedProgressSecRef.current) {
+          lastSavedProgressSecRef.current = pos
+          storeRef.current.setProgress(stream.ref, pos, dur)
         }
       }
     }
 
     const onLoadedMetadata = () => {
-      setDuration(el.duration || 0)
-      if (activeStream?.position && activeStream.position > 0) {
+      const dur = el.duration || 0
+      durationRef.current = dur
+      setDuration(dur)
+      const stream = activeStreamRef.current
+      if (stream?.position && stream.position > 0) {
         try {
-          el.currentTime = activeStream.position
+          el.currentTime = stream.position
         } catch {
           // Ignore if seeking is not immediately available
         }
@@ -547,25 +658,25 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     const onDurationChange = () => {
-      setDuration(el.duration || 0)
+      const dur = el.duration || 0
+      durationRef.current = dur
+      setDuration(dur)
     }
 
     const onPlaying = () => {
       clearStallTimer()
-      reconnectControllerRef.current?.clearStall()
-      setWatchdogState('healthy')
-      lastProgressTimeRef.current = Date.now()
+      setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
       lastCurrentTimeRef.current = el.currentTime
     }
 
     const onWaitingOrStalled = () => {
       if (el.paused) return
       setWatchdogState('buffering')
-      reconnectControllerRef.current?.onStall(() => triggerAutoRecovery())
       if (stallTimerRef.current === null) {
         stallTimerRef.current = window.setTimeout(() => {
-          triggerAutoRecovery()
-        }, 10000)
+          stallTimerRef.current = null
+          triggerAutoRecoveryRef.current()
+        }, STALL_RECOVERY_MS)
       }
     }
 
@@ -585,20 +696,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       el.removeEventListener('waiting', onWaitingOrStalled)
       el.removeEventListener('stalled', onWaitingOrStalled)
     }
-  }, [activeStream, store, triggerAutoRecovery])
-
-  // Periodic watchdog heartbeat check
-  useEffect(() => {
-    if (playback.state.status !== 'playing' || !activeStream) return
-    const interval = window.setInterval(() => {
-      const el = videoRef.current
-      if (!el || el.paused) return
-      if (Date.now() - lastProgressTimeRef.current > 10000 && watchdogState !== 'stalled') {
-        triggerAutoRecovery()
-      }
-    }, 2000)
-    return () => window.clearInterval(interval)
-  }, [playback.state.status, activeStream, watchdogState, triggerAutoRecovery])
+  }, [activeStream !== null])
 
   const play = useCallback(() => {
     const v = videoRef.current
@@ -620,14 +718,18 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const target = Math.max(0, toSecs)
     try {
       v.currentTime = target
+      currentTimeRef.current = target
       setCurrentTime(target)
-      if (activeStream?.ref && !activeStream.isLive) {
-        store.setProgress(activeStream.ref, Math.floor(target), Math.floor(v.duration || duration || 0))
+      const stream = activeStreamRef.current
+      if (stream?.ref && !stream.isLive) {
+        const pos = Math.floor(target)
+        lastSavedProgressSecRef.current = pos
+        storeRef.current.setProgress(stream.ref, pos, Math.floor(v.duration || durationRef.current || 0))
       }
     } catch {
       // Ignore if seeking fails
     }
-  }, [activeStream, duration, store])
+  }, [])
 
   const seekDelta = useCallback((deltaSecs: number) => {
     const v = videoRef.current
@@ -692,7 +794,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     })
 
     const unregToggle = registerCommandHandler('togglePlayback', () => {
-      playback.togglePlay()
+      playbackRef.current.togglePlay()
     })
 
     const unregPause = registerCommandHandler('pausePlayback', () => {
@@ -705,12 +807,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const unregVol = registerCommandHandler('setVolume', (cmd) => {
       if (cmd.payload && typeof cmd.payload.level === 'number') {
-        playback.setVolume(cmd.payload.level)
+        playbackRef.current.setVolume(cmd.payload.level)
       }
     })
 
     const unregMute = registerCommandHandler('toggleMute', () => {
-      playback.toggleMute()
+      playbackRef.current.toggleMute()
     })
 
     const unregPip = registerCommandHandler('togglePiP', (cmd) => {
@@ -736,7 +838,8 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const onRemoteVolDelta = (e: Event) => {
       const delta = Number((e as CustomEvent<{ delta?: number }>).detail?.delta)
       if (Number.isFinite(delta) && delta !== 0) {
-        playback.setVolume(Math.max(0, Math.min(1, playback.volume + delta)))
+        const cur = playbackRef.current
+        cur.setVolume(Math.max(0, Math.min(1, cur.volume + delta)))
       }
     }
     window.addEventListener('kinora:remote_seek', onRemoteSeek)
@@ -755,63 +858,18 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('kinora:remote_seek_delta', onRemoteSeekDelta)
       window.removeEventListener('kinora:remote_volume_delta', onRemoteVolDelta)
     }
-  }, [playStream, playback, play, pause, seek, seekDelta])
+  }, [playStream, play, pause, seek, seekDelta])
 
-  const value: UniversalPlaybackContextValue = {
-    activeStream,
-    playbackState: playback.state,
-    pipMode,
-    tracks: playback.tracks,
-    muted: playback.muted,
-    volume: playback.volume,
-    ready: playback.ready,
-    currentTime,
-    duration,
-    playbackSpeed,
-    audioDelayMs,
-    subDelaySecs,
-    timeshiftOffsetSecs,
-    isTimeshiftDelayed,
-    aspectRatio,
-    pictureSettings,
-    abLoop,
-    watchdogState,
-    streamOptions: activeStream?.streamOptions ?? [],
-    selectedServerId: activeStream?.selectedServerId ?? null,
-    attemptedServers,
-    fallbackNotice,
-    retryAttempt,
-    retryTimerRemaining,
-    videoRef,
-    playStream,
-    stopPlayback,
-    play,
-    pause,
-    triggerAutoRecovery,
-    togglePlay: playback.togglePlay,
-    toggleMute: playback.toggleMute,
-    setVolume: playback.setVolume,
-    setAudioTrack: playback.setAudioTrack,
-    setSubtitleTrack: playback.setSubtitleTrack,
-    setLevel: playback.setLevel,
-    seek,
-    seekDelta,
-    seekTimeshift,
-    jumpToLiveEdge,
-    setPlaybackSpeed,
-    setAudioDelayMs,
-    setSubDelaySecs,
-    setAspectRatio,
-    setPictureSettings,
-    setAbLoop,
-    selectServer,
-    setPipMode,
-    retry,
-    cancelRetry,
-    dismissFallbackNotice,
-  }
-
+  // Broadcast playback state to companion remote servers (immediate on state change, throttled on time ticks)
+  const lastRemoteBroadcastRef = useRef<{ at: number; sig: string }>({ at: 0, sig: '' })
   useEffect(() => {
+    const sig = `${activeStream?.ref ?? ''}|${activeStream?.streamUrl ?? ''}|${playback.state.status}|${playback.volume}|${playback.muted}|${Math.floor(duration)}`
+    const now = Date.now()
+    const stateChanged = sig !== lastRemoteBroadcastRef.current.sig
+    if (!stateChanged && now - lastRemoteBroadcastRef.current.at < REMOTE_BROADCAST_THROTTLE_MS) {
+      return
+    }
+    lastRemoteBroadcastRef.current = { at: now, sig }
     broadcastRemotePlaybackState({
       title: activeStream?.title || 'Kinora TV',
       subtitle: activeStream?.subtitle || activeStream?.channel?.name || null,
@@ -826,7 +884,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     })
   }, [activeStream, playback.state.status, playback.volume, playback.muted, duration, currentTime])
 
-  const lastScrobbleRef = useRef<{ action: string; progress: number; at: number } | null>(null)
+  // Trakt scrobbling on start/pause transitions
   useEffect(() => {
     if (!activeStream || activeStream.isLive || duration <= 0) return
 
@@ -857,75 +915,187 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
   }, [activeStream, playback.state.status, currentTime, duration])
 
-  if (typeof window !== 'undefined') {
-    (window as unknown as { __kinoraPlayback?: UniversalPlaybackContextValue }).__kinoraPlayback = value
-  }
+  const streamOptionsList = activeStream?.streamOptions ?? EMPTY_STREAM_OPTIONS
+  const selectedServerId = activeStream?.selectedServerId ?? null
+
+  const value = useMemo<UniversalPlaybackContextValue>(() => ({
+    activeStream,
+    playbackState: playback.state,
+    pipMode,
+    tracks: playback.tracks,
+    muted: playback.muted,
+    volume: playback.volume,
+    ready: playback.ready,
+    playbackSpeed,
+    audioDelayMs,
+    subDelaySecs,
+    timeshiftOffsetSecs,
+    isTimeshiftDelayed,
+    aspectRatio,
+    pictureSettings,
+    audioEnhancerSettings,
+    abLoop,
+    watchdogState,
+    streamOptions: streamOptionsList,
+    selectedServerId,
+    attemptedServers,
+    fallbackNotice,
+    retryAttempt,
+    retryTimerRemaining,
+    videoRef,
+    playStream,
+    stopPlayback,
+    play,
+    pause,
+    triggerAutoRecovery,
+    togglePlay: playback.togglePlay,
+    toggleMute: playback.toggleMute,
+    setVolume: playback.setVolume,
+    setAudioTrack: playback.setAudioTrack,
+    setSubtitleTrack: playback.setSubtitleTrack,
+    setLevel: playback.setLevel,
+    seek,
+    seekDelta,
+    seekTimeshift,
+    jumpToLiveEdge,
+    setPlaybackSpeed,
+    setAudioDelayMs,
+    setSubDelaySecs,
+    setAspectRatio,
+    setPictureSettings,
+    setAudioEnhancerSettings,
+    setAbLoop,
+    selectServer,
+    setPipMode,
+    retry,
+    cancelRetry,
+    dismissFallbackNotice,
+  }), [
+    activeStream,
+    playback.state,
+    pipMode,
+    playback.tracks,
+    playback.muted,
+    playback.volume,
+    playback.ready,
+    playbackSpeed,
+    audioDelayMs,
+    subDelaySecs,
+    timeshiftOffsetSecs,
+    isTimeshiftDelayed,
+    aspectRatio,
+    pictureSettings,
+    audioEnhancerSettings,
+    abLoop,
+    watchdogState,
+    streamOptionsList,
+    selectedServerId,
+    attemptedServers,
+    fallbackNotice,
+    retryAttempt,
+    retryTimerRemaining,
+    playStream,
+    stopPlayback,
+    play,
+    pause,
+    triggerAutoRecovery,
+    playback.togglePlay,
+    playback.toggleMute,
+    playback.setVolume,
+    playback.setAudioTrack,
+    playback.setSubtitleTrack,
+    playback.setLevel,
+    seek,
+    seekDelta,
+    seekTimeshift,
+    jumpToLiveEdge,
+    setPlaybackSpeed,
+    setAudioEnhancerSettings,
+    selectServer,
+    retry,
+    cancelRetry,
+    dismissFallbackNotice,
+  ])
+
+  const timeValue = useMemo<PlaybackTimeContextValue>(() => ({
+    currentTime,
+    duration,
+  }), [currentTime, duration])
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __kinoraPlayback?: UniversalPlaybackContextValue }).__kinoraPlayback = value
+    }
+  }, [value])
 
   return (
     <UniversalPlaybackContext.Provider value={value}>
-      {children}
-      <PersistentPlayerDock />
+      <PlaybackTimeContext.Provider value={timeValue}>
+        {children}
+        <PersistentPlayerDock />
+      </PlaybackTimeContext.Provider>
     </UniversalPlaybackContext.Provider>
   )
 }
 
+export function usePlaybackTime(): PlaybackTimeContextValue {
+  return useContext(PlaybackTimeContext)
+}
+
+const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
+  activeStream: null,
+  playbackState: defaultPlaybackState,
+  pipMode: 'hidden',
+  tracks: defaultTracks,
+  muted: false,
+  volume: 1,
+  ready: false,
+  playbackSpeed: 1.0,
+  audioDelayMs: 0,
+  subDelaySecs: 0,
+  timeshiftOffsetSecs: 0,
+  isTimeshiftDelayed: false,
+  aspectRatio: 'auto',
+  pictureSettings: DEFAULT_PICTURE_SETTINGS,
+  audioEnhancerSettings: DEFAULT_AUDIO_SETTINGS,
+  abLoop: DEFAULT_AB_LOOP,
+  watchdogState: 'healthy',
+  streamOptions: EMPTY_STREAM_OPTIONS,
+  selectedServerId: null,
+  attemptedServers: new Set(),
+  fallbackNotice: null,
+  retryAttempt: 0,
+  retryTimerRemaining: null,
+  videoRef: { current: null },
+  playStream: () => {},
+  stopPlayback: () => {},
+  play: () => {},
+  pause: () => {},
+  triggerAutoRecovery: () => {},
+  togglePlay: () => {},
+  toggleMute: () => {},
+  setVolume: () => {},
+  setAudioTrack: () => {},
+  setSubtitleTrack: () => {},
+  setLevel: () => {},
+  seek: () => {},
+  seekDelta: () => {},
+  seekTimeshift: () => {},
+  jumpToLiveEdge: () => {},
+  setPlaybackSpeed: () => {},
+  setAudioDelayMs: () => {},
+  setSubDelaySecs: () => {},
+  setAspectRatio: () => {},
+  setPictureSettings: () => {},
+  setAudioEnhancerSettings: () => {},
+  setAbLoop: () => {},
+  selectServer: () => {},
+  setPipMode: () => {},
+  retry: () => {},
+  cancelRetry: () => {},
+  dismissFallbackNotice: () => {},
+}
+
 export function useUniversalPlayback(): UniversalPlaybackContextValue {
-  const ctx = useContext(UniversalPlaybackContext)
-  if (!ctx) {
-    // Return fallback for tests or components rendered outside provider
-    return {
-      activeStream: null,
-      playbackState: defaultPlaybackState,
-      pipMode: 'hidden',
-      tracks: defaultTracks,
-      muted: false,
-      volume: 1,
-      ready: false,
-      currentTime: 0,
-      duration: 0,
-      playbackSpeed: 1.0,
-      audioDelayMs: 0,
-      subDelaySecs: 0,
-      timeshiftOffsetSecs: 0,
-      isTimeshiftDelayed: false,
-      aspectRatio: 'auto',
-      pictureSettings: DEFAULT_PICTURE_SETTINGS,
-      abLoop: DEFAULT_AB_LOOP,
-      watchdogState: 'healthy',
-      streamOptions: [],
-      selectedServerId: null,
-      attemptedServers: new Set(),
-      fallbackNotice: null,
-      retryAttempt: 0,
-      retryTimerRemaining: null,
-      videoRef: { current: null },
-      playStream: () => {},
-      stopPlayback: () => {},
-      play: () => {},
-      pause: () => {},
-      triggerAutoRecovery: () => {},
-      togglePlay: () => {},
-      toggleMute: () => {},
-      setVolume: () => {},
-      setAudioTrack: () => {},
-      setSubtitleTrack: () => {},
-      setLevel: () => {},
-      seek: () => {},
-      seekDelta: () => {},
-      seekTimeshift: () => {},
-      jumpToLiveEdge: () => {},
-      setPlaybackSpeed: () => {},
-      setAudioDelayMs: () => {},
-      setSubDelaySecs: () => {},
-      setAspectRatio: () => {},
-      setPictureSettings: () => {},
-      setAbLoop: () => {},
-      selectServer: () => {},
-      setPipMode: () => {},
-      retry: () => {},
-      cancelRetry: () => {},
-      dismissFallbackNotice: () => {},
-    }
-  }
-  return ctx
+  return useContext(UniversalPlaybackContext) ?? FALLBACK_CONTEXT
 }

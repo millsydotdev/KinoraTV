@@ -9,7 +9,7 @@ import { XtreamArt } from '../components/Tiles'
 import { startOfDay } from '../data/channels'
 import { clock, timecode, useNow } from '../lib/time'
 import { playbackText } from '../lib/playback'
-import { useUniversalPlayback } from '../state/playbackContext'
+import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
@@ -26,7 +26,7 @@ import { BingeCountdownOverlay } from '../components/BingeCountdownOverlay'
 import { loadBingeSettings } from '../lib/bingeMode'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { getPreviousChannelId, recordChannelTune } from '../lib/channelRecall'
-import { AudioEnhancer, type EqPreset } from '../lib/audioEnhancer'
+import { type EqPreset } from '../lib/audioEnhancer'
 import {
   parseSubtitleText,
   cuesToVttBlobUrl,
@@ -181,7 +181,6 @@ export function Player() {
   const [volumeBoost, setVolumeBoost] = useState(1.0)
   const [autoLoudness, setAutoLoudness] = useState(false)
   const [eqPreset, setEqPreset] = useState<EqPreset>('flat')
-  const audioEnhancerRef = useRef<AudioEnhancer | null>(null)
 
   // Subtitle synchronization, styling and external loader
   const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(DEFAULT_SUBTITLE_STYLES)
@@ -302,6 +301,7 @@ export function Player() {
   const itemStreamUrl = item && 'streamUrl' in item ? item.streamUrl : null
   const hasRealStream = fromPlaylist || Boolean(itemStreamUrl)
 
+  const { currentTime: contextCurrentTime, duration: contextDuration } = usePlaybackTime()
   const playbackCtx = useUniversalPlayback()
   const {
     activeStream,
@@ -310,8 +310,6 @@ export function Player() {
     muted: contextMuted,
     volume: contextVolume,
     ready: playbackReady,
-    currentTime: contextCurrentTime,
-    duration: contextDuration,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -671,9 +669,9 @@ export function Player() {
           toast('Sleep timer: Playback stopped')
           return null
         }
-        if (prev <= 30 && audioEnhancerRef.current) {
+        if (prev <= 30) {
           const fadeMultiplier = Math.max(0.05, prev / 30)
-          audioEnhancerRef.current.apply({
+          playbackCtx.setAudioEnhancerSettings({
             dialogueBoost,
             nightMode,
             volumeBoost: volumeBoost * fadeMultiplier,
@@ -686,7 +684,7 @@ export function Player() {
       })
     }, 1000)
     return () => clearInterval(interval)
-  }, [sleepTimerRemaining, playback, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
+  }, [sleepTimerRemaining, playback, playbackCtx.setAudioEnhancerSettings, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
 
   // Inactivity guard for TV and leanback sessions: 3 hours threshold, 60s countdown prompt
   useEffect(() => {
@@ -731,16 +729,9 @@ export function Player() {
     }
   }, [hasRealStream, playback, toast])
 
-  // Web Audio pipeline for dialogue clarity boost, night mode compression and volume amplification
+  // Delegate Web Audio processing to PlaybackProvider (lazily attached and kept alive across PiP)
   useEffect(() => {
-    const video = videoRef.current
-    if (!video) return
-    if (!audioEnhancerRef.current) {
-      audioEnhancerRef.current = new AudioEnhancer()
-    }
-    const enhancer = audioEnhancerRef.current
-    enhancer.attach(video)
-    enhancer.apply({
+    playbackCtx.setAudioEnhancerSettings({
       dialogueBoost,
       nightMode,
       volumeBoost,
@@ -748,14 +739,7 @@ export function Player() {
       autoLoudness,
       eqPreset,
     })
-  }, [videoRef, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
-
-  useEffect(() => {
-    return () => {
-      audioEnhancerRef.current?.detach()
-      audioEnhancerRef.current = null
-    }
-  }, [])
+  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen()

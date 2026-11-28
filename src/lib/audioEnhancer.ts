@@ -34,6 +34,22 @@ export const DEFAULT_AUDIO_SETTINGS: AudioEnhancerSettings = {
   eqTreble: 0,
 }
 
+export function isAudioEnhancerActive(settings: AudioEnhancerSettings): boolean {
+  return (
+    settings.dialogueBoost ||
+    settings.nightMode ||
+    Boolean(settings.autoLoudness) ||
+    Math.abs(settings.volumeBoost - 1.0) > 0.001 ||
+    (settings.audioDelayMs ?? 0) > 0 ||
+    (settings.eqPreset !== undefined && settings.eqPreset !== 'flat') ||
+    (settings.eqBass ?? 0) !== 0 ||
+    (settings.eqLowMid ?? 0) !== 0 ||
+    (settings.eqMid ?? 0) !== 0 ||
+    (settings.eqPresence ?? 0) !== 0 ||
+    (settings.eqTreble ?? 0) !== 0
+  )
+}
+
 export class AudioEnhancer {
   private ctx: AudioContext | null = null
   private source: MediaElementAudioSourceNode | null = null
@@ -208,9 +224,9 @@ export class AudioEnhancer {
       }
     }
 
-    // Volume amplification
+    // Volume amplification (also allows smooth fade-out below 1.0 for sleep timer)
     if (this.gainNode) {
-      const boost = Math.max(1.0, Math.min(2.5, settings.volumeBoost))
+      const boost = Math.max(0.0, Math.min(2.5, settings.volumeBoost))
       this.gainNode.gain.value = boost
     }
   }

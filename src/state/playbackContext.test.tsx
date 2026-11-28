@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   PlaybackProvider,
+  usePlaybackTime,
   useUniversalPlayback,
   type ActiveStreamItem,
   type StreamVariant,
@@ -605,5 +606,150 @@ describe('Universal PlaybackContext', () => {
       currentContext?.setPipMode('docked')
     })
     expect(currentContext?.videoRef.current).toBe(initialVideoEl)
+  })
+
+  it('resets per-stream speed, aspect ratio and A-B loop when switching to a different stream', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>
+      )
+    })
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'movie:one',
+        streamUrl: 'https://example.com/movie-1.m3u8',
+        title: 'Movie One',
+      })
+      currentContext?.setPlaybackSpeed(1.5)
+      currentContext?.setAspectRatio('fill')
+      currentContext?.setAbLoop({ a: 10, b: 30 })
+    })
+
+    expect(currentContext?.playbackSpeed).toBe(1.5)
+    expect(currentContext?.aspectRatio).toBe('fill')
+    expect(currentContext?.abLoop).toEqual({ a: 10, b: 30 })
+
+    // Switching to a different stream resets per-stream controls
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'movie:two',
+        streamUrl: 'https://example.com/movie-2.m3u8',
+        title: 'Movie Two',
+      })
+    })
+
+    expect(currentContext?.playbackSpeed).toBe(1.0)
+    expect(currentContext?.aspectRatio).toBe('auto')
+    expect(currentContext?.abLoop).toEqual({ a: null, b: null })
+  })
+
+  it('deterministically falls back to the next server on triggerAutoRecovery', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>
+      )
+    })
+
+    const servers: StreamVariant[] = [
+      {
+        id: 'srv-1',
+        name: 'Primary',
+        streamUrl: 'https://srv1.example.com/live.m3u8',
+        channelId: 'ch-multi',
+        sourceId: 'src-1',
+        sourceName: 'Source 1',
+      },
+      {
+        id: 'srv-2',
+        name: 'Backup',
+        streamUrl: 'https://srv2.example.com/live.m3u8',
+        channelId: 'ch-multi',
+        sourceId: 'src-1',
+        sourceName: 'Source 1',
+      },
+    ]
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'channel:ch-multi',
+        streamUrl: servers[0]?.streamUrl ?? 'https://srv1.example.com/live.m3u8',
+        title: 'Multi Server Channel',
+        isLive: true,
+        streamOptions: servers,
+        selectedServerId: 'srv-1',
+      })
+    })
+
+    await act(async () => {
+      currentContext?.triggerAutoRecovery()
+    })
+
+    expect(currentContext?.selectedServerId).toBe('srv-2')
+    expect(currentContext?.activeStream?.streamUrl).toBe('https://srv2.example.com/live.m3u8')
+    expect(currentContext?.fallbackNotice).toContain('Backup')
+  })
+
+  it('isolates high-frequency time updates from UniversalPlaybackContext consumers', async () => {
+    let controlRenderCount = 0
+    let latestTime = 0
+
+    function ControlOnlyConsumer() {
+      const ctx = useUniversalPlayback()
+      controlRenderCount += 1
+      useEffect(() => {
+        currentContext = ctx
+      })
+      return null
+    }
+
+    function TimeOnlyConsumer() {
+      const { currentTime } = usePlaybackTime()
+      latestTime = currentTime
+      return null
+    }
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <ControlOnlyConsumer />
+            <TimeOnlyConsumer />
+          </PlaybackProvider>
+        </StoreProvider>
+      )
+    })
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'movie:time-test',
+        streamUrl: 'https://example.com/time-test.m3u8',
+        title: 'Time Isolation Test',
+      })
+    })
+
+    const rendersBeforeTicks = controlRenderCount
+    const videoEl = currentContext?.videoRef.current
+    expect(videoEl).not.toBeNull()
+
+    await act(async () => {
+      if (videoEl) {
+        Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 12.5 })
+        videoEl.dispatchEvent(new Event('timeupdate'))
+        Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 13.0 })
+        videoEl.dispatchEvent(new Event('timeupdate'))
+      }
+    })
+
+    expect(latestTime).toBe(13.0)
+    expect(controlRenderCount).toBe(rendersBeforeTicks)
   })
 })

@@ -3,7 +3,7 @@
 // through Media Source Extensions. Status comes only from media and hls.js events: selecting a channel
 // or starting a request never counts as playing. Nothing waits forever: starting and buffering are
 // both bounded, and a timeout tears the attempt down and says so.
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { closeClientServerStream, closeStream, inNativeShell, IngestError, openClientServerStream, openM3uCatchup, openStream, openXtreamCatchup, type StreamOptions } from './native'
 import { clientSyncManager } from './clientSync'
 
@@ -179,6 +179,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let isClientServerSession = false
     let remoteProxySessionKey: string | null = null
     let hls: { destroy: () => void } | null = null
+    let directCleanup: (() => void) | null = null
     const set = (s: PlaybackState) => { if (live) setCurrent(s) }
     set(LOADING)
     setTracks(NO_TRACKS)
@@ -188,10 +189,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const disarm = () => window.clearTimeout(timer)
     const stopAttempt = () => {
       disarm()
+      directCleanup?.()
+      directCleanup = null
       hls?.destroy()
       hls = null
       hlsRef.current = null
-      if (session !== null) {
+      if (session !== null && session > 0) {
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
       }
@@ -303,17 +306,17 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       if (!opened) { disarm(); return set(state('unsupported', 'Playback needs the Kinora desktop app.')) }
       if (!live) {
-        if (isClientServerSession) void closeClientServerStream(opened.session)
+        if (isClientServerSession && opened.session > 0) void closeClientServerStream(opened.session)
         else if (remoteProxySessionKey) void clientSyncManager.closeServerStream(remoteProxySessionKey)
-        else void closeStream(opened.session)
+        else if (opened.session > 0) void closeStream(opened.session)
         return
       }
-      session = remoteProxySessionKey ? null : opened.session
+      session = remoteProxySessionKey || opened.session <= 0 ? null : opened.session
       if (opened.format === 'direct') {
         el.src = opened.url
         const tryPlay = () => el.play().catch((e: unknown) => {
           if (!live) return
-          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', () => void tryPlay(), { once: true })
+          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', onCanPlay, { once: true })
           else { disarm(); set(state('paused', 'Press Play to start.')) }
         })
         const onCanPlay = () => {
@@ -324,6 +327,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           if (!live) return
           disarm()
           set(state('error', 'Direct stream playback could not be decoded or was interrupted.', true))
+        }
+        directCleanup = () => {
+          el.removeEventListener('canplay', onCanPlay)
+          el.removeEventListener('error', onError)
         }
         el.addEventListener('canplay', onCanPlay, { once: true })
         el.addEventListener('error', onError, { once: true })
@@ -421,13 +428,15 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
 
     return () => {
       live = false
+      directCleanup?.()
+      directCleanup = null
       for (const [name, fn] of events) el.removeEventListener(name, fn)
       disarm()
       hls?.destroy() // stops its loaders and detaches the media source
       hlsRef.current = null
       el.removeAttribute('src')
       el.load()
-      if (session !== null) {
+      if (session !== null && session > 0) {
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
       }
@@ -437,29 +446,58 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
   }, [streamUrl, attempt, video])
 
-  const el = () => video.current
-  return {
+  const setAudioTrack = useCallback((id: number) => {
+    const h = hlsRef.current
+    if (h) h.audioTrack = id
+  }, [])
+
+  const setSubtitleTrack = useCallback((id: number) => {
+    const h = hlsRef.current
+    if (h) h.subtitleTrack = id
+    setTracks((t) => ({ ...t, subtitleId: id }))
+  }, [])
+
+  const setLevel = useCallback((id: number) => {
+    const h = hlsRef.current
+    if (h) h.nextLevel = id
+    setTracks((t) => ({ ...t, levelId: id }))
+  }, [])
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), [])
+
+  const togglePlay = useCallback(() => {
+    const v = video.current
+    if (!v) return
+    if (v.paused) v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
+    else v.pause()
+  }, [video])
+
+  const toggleMute = useCallback(() => {
+    const v = video.current
+    if (v) v.muted = !v.muted
+  }, [video])
+
+  const setVolume = useCallback((level: number) => {
+    const v = video.current
+    if (!v) return
+    v.volume = level
+    v.muted = level === 0
+  }, [video])
+
+  const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'buffering'
+
+  return useMemo(() => ({
     state: current,
     tracks,
-    setAudioTrack: (id) => { const h = hlsRef.current; if (h) h.audioTrack = id },
-    setSubtitleTrack: (id) => { const h = hlsRef.current; if (h) h.subtitleTrack = id; setTracks((t) => ({ ...t, subtitleId: id })) },
-    setLevel: (id) => { const h = hlsRef.current; if (h) h.nextLevel = id; setTracks((t) => ({ ...t, levelId: id })) },
+    setAudioTrack,
+    setSubtitleTrack,
+    setLevel,
     muted,
     volume,
-    ready: ['playing', 'paused', 'buffering'].includes(current.status),
-    retry: useCallback(() => setAttempt((n) => n + 1), []),
-    togglePlay: () => {
-      const v = el()
-      if (!v) return
-      if (v.paused) v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
-      else v.pause()
-    },
-    toggleMute: () => { const v = el(); if (v) v.muted = !v.muted },
-    setVolume: (level: number) => {
-      const v = el()
-      if (!v) return
-      v.volume = level
-      v.muted = level === 0
-    },
-  }
+    ready,
+    retry,
+    togglePlay,
+    toggleMute,
+    setVolume,
+  }), [current, tracks, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
 }
