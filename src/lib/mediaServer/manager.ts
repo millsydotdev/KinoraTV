@@ -10,14 +10,18 @@
 import { JellyfinAdapter } from './jellyfin'
 import { EmbyAdapter } from './emby'
 import { PlexAdapter } from './plex'
-import type {
-  MediaServerConfig,
-  MediaServerConnectionTest,
-  MediaServerItem,
-  MediaServerLibrary,
-  MediaServerSeason,
-  MediaServerEpisode,
-  PlaybackProgressUpdate,
+import {
+  transcodePresetToBitrate,
+  type MediaServerConfig,
+  type MediaServerConnectionTest,
+  type MediaServerItem,
+  type MediaServerLibrary,
+  type MediaServerSeason,
+  type MediaServerEpisode,
+  type MediaServerPlaybackSession,
+  type PlaybackProgressUpdate,
+  type PlaybackSessionOptions,
+  type TranscodeQualityPreset,
 } from './types'
 
 export const MEDIA_SERVERS_STORAGE_KEY = 'kinora.media_servers.v1'
@@ -235,6 +239,76 @@ export class MediaServerManager {
     if (!server) throw new Error(`Server ${serverId} not found.`)
     const adapter = this.getAdapter(server)
     return adapter.getEpisodes(seriesId, seasonId)
+  }
+
+  /**
+   * Updates transcoding quality preference or library toggle flags for a saved server.
+   */
+  updateServerSettings(
+    serverId: string,
+    patch: { transcodeQuality?: TranscodeQualityPreset; libraries?: MediaServerLibrary[] },
+  ): MediaServerConfig | null {
+    const server = this.loadServers().find((s) => s.id === serverId)
+    if (!server) return null
+    const updated: MediaServerConfig = {
+      ...server,
+      ...patch,
+    }
+    this.saveServer(updated)
+    return updated
+  }
+
+  /**
+   * Negotiates and starts a Direct Play or server-side HLS Transcoding session.
+   */
+  async startPlaybackSession(
+    serverId: string,
+    itemId: string,
+    opts: PlaybackSessionOptions = {},
+  ): Promise<MediaServerPlaybackSession> {
+    const server = this.loadServers().find((s) => s.id === serverId)
+    if (!server) throw new Error(`Server ${serverId} not found.`)
+
+    const effectiveOpts: PlaybackSessionOptions = {
+      ...opts,
+      maxBitrate: opts.maxBitrate ?? transcodePresetToBitrate(server.transcodeQuality),
+      preferHlsTranscode:
+        opts.preferHlsTranscode ??
+        (server.transcodeQuality !== undefined && server.transcodeQuality !== 'original'),
+    }
+
+    const adapter = this.getAdapter(server)
+    if (server.serverType === 'plex') {
+      const cached = this.getCachedItems(serverId).find((it) => it.id === itemId)
+      return (adapter as PlexAdapter).startPlaybackSession(
+        serverId,
+        itemId,
+        effectiveOpts,
+        cached?.streamUrl,
+      )
+    }
+    return (adapter as JellyfinAdapter | EmbyAdapter).startPlaybackSession(
+      serverId,
+      itemId,
+      effectiveOpts,
+    )
+  }
+
+  /**
+   * Reports playback stop and terminates active server-side transcoding jobs.
+   */
+  async stopPlaybackSession(
+    session: MediaServerPlaybackSession,
+    positionMs = 0,
+  ): Promise<void> {
+    const server = this.loadServers().find((s) => s.id === session.serverId)
+    if (!server) return
+    try {
+      const adapter = this.getAdapter(server)
+      await adapter.stopPlaybackSession(session, positionMs)
+    } catch {
+      // Non-fatal
+    }
   }
 
   /**

@@ -178,8 +178,8 @@ Select any image to inspect it at full resolution.
 | **Xtream Codes API Providers** | `Complete` | Live TV, VOD movies, series, and EPG via guarded native Rust commands; credentials never exposed in URLs or logs. |
 | **Local Media Folders** | `Complete` | Scans local video, audio, and book directories with change detection and bounded Range streaming via `kinora-server`. |
 | **Podcast RSS / Atom &amp; OPDS** | `Complete` | Fetched through Rust's guarded native fetcher with episode progress and book catalogue browsing. |
-| **Jellyfin / Emby / Plex** | `Partial` | Guarded native transport and library browsing implemented; server-side transcoding session control is not included. |
-| **Stalker / MAG Portals** | `Experimental` | Basic portal connection and catalogue support exist; provider compatibility varies widely. |
+| **Jellyfin / Emby / Plex** | `Complete` | Guarded native transport (GET/POST/DELETE), authentication, library discovery, real stream specs, Direct Play and server-side HLS transcoding session control with clean transcode stop, and watch progress sync. |
+| **Stalker / MAG Portals** | `Complete` | Multi-variant portal endpoint auto-discovery (`/portal.php`, `/server/load.php`, `/stalker_portal/server/load.php`), automatic token refresh on expiry, live TV, paginated VOD, short EPG, catch-up link generation, and auto-reconnect. |
 
 ---
 

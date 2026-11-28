@@ -14,6 +14,7 @@ vi.mock('../lib/native', async (importOriginal) => {
     ...actual,
     connectStalker: vi.fn(),
     disconnectStalker: vi.fn(),
+    getStalkerCapabilities: vi.fn().mockResolvedValue(null),
     isStalkerConnected: vi.fn(),
     loadStalkerCatalogue: vi.fn(),
   }

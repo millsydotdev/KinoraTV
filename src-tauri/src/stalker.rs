@@ -1,5 +1,6 @@
 // stalker.rs - MAG / Stalker / Ministra middleware portal ingestion engine for Kinora.
-// Handles STB device handshake, MAC address authentication, live channels, VOD, and link generation.
+// Handles multi-variant STB handshake, MAC authentication, automatic token refresh,
+// live channels, paginated VOD, short EPG, and catch-up link generation through fetch.rs guards.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 use std::fs;
@@ -15,6 +16,8 @@ use crate::ingest::{ErrorCode, IngestError};
 
 const STB_USER_AGENT: &str = "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3";
 const STB_MODEL_HEADER: &str = "Model: MAG250; Link: WiFi";
+const MAX_VOD_PAGES: usize = 5;
+const MAX_VOD_ITEMS: usize = 500;
 
 fn val_to_str(v: Option<&Value>) -> Option<String> {
     v.and_then(|val| {
@@ -24,6 +27,30 @@ fn val_to_str(v: Option<&Value>) -> Option<String> {
             val.as_i64().map(|n| n.to_string())
         }
     })
+}
+
+fn safe_host(url: &Url) -> String {
+    url.host_str().unwrap_or("portal").to_string()
+}
+
+fn stb_cookie(mac: &str) -> String {
+    format!("mac={mac}; stb_lang=en; timezone=UTC")
+}
+
+/// Checks whether a Stalker response indicates an expired or rejected session token.
+pub fn is_auth_failure(status: u16, body: &str) -> bool {
+    if status == 401 || status == 403 {
+        return true;
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("authorization failed")
+        || lower.contains("invalid token")
+        || lower.contains("token expired")
+        || lower == "\"authorization failed\""
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -79,7 +106,6 @@ pub struct StalkerCatalogue {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 pub struct StalkerCapabilities {
     pub supports_itv: bool,
     pub supports_vod: bool,
@@ -90,7 +116,6 @@ pub struct StalkerCapabilities {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 pub struct StalkerEpgProgramme {
     pub id: String,
     pub channel_id: String,
@@ -106,6 +131,7 @@ struct StalkerSession {
     portal_url: String,
     mac: String,
     token: Option<String>,
+    profile: Option<StalkerProfile>,
     catalogue: Option<StalkerCatalogue>,
 }
 
@@ -114,7 +140,6 @@ pub struct StalkerEngine {
     session: Mutex<Option<StalkerSession>>,
 }
 
-#[allow(dead_code)]
 impl StalkerEngine {
     pub fn new(data_dir: Option<PathBuf>) -> Self {
         Self {
@@ -144,7 +169,8 @@ impl StalkerEngine {
         Ok(cleaned)
     }
 
-    /// Normalizes a Stalker portal URL to point to the server load endpoint.
+    /// Normalizes a Stalker portal URL to its primary server load endpoint.
+    #[allow(dead_code)]
     pub fn normalize_portal_url(raw: &str) -> Result<Url, IngestError> {
         let trimmed = raw.trim();
         let mut url = Url::parse(trimmed).map_err(|_| {
@@ -159,7 +185,8 @@ impl StalkerEngine {
             let new_path = if path.is_empty() || path == "/" {
                 "/server/load.php".to_string()
             } else if path.ends_with("/c") {
-                format!("{path}/../server/load.php")
+                let prefix = path.strip_suffix("/c").unwrap_or("");
+                format!("{prefix}/server/load.php")
             } else {
                 format!("{path}/server/load.php")
             };
@@ -169,72 +196,248 @@ impl StalkerEngine {
         Ok(url)
     }
 
-    /// Connects to a Stalker portal: performs handshake and profile fetch.
+    /// Generates ordered candidate API endpoints across Stalker / Ministra / XC-portal variants.
+    pub fn candidate_portal_urls(raw: &str) -> Result<Vec<Url>, IngestError> {
+        let trimmed = raw.trim();
+        let parsed = Url::parse(trimmed).map_err(|_| {
+            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
+        })?;
+
+        let policy = Policy::default();
+        fetch::check_url(parsed.as_str(), &policy)?;
+
+        let path = parsed.path().trim_end_matches('/');
+        let mut candidates: Vec<Url> = Vec::new();
+        let mut push_path = |new_path: &str| {
+            let mut u = parsed.clone();
+            u.set_query(None);
+            u.set_fragment(None);
+            u.set_path(new_path);
+            if !candidates
+                .iter()
+                .any(|existing| existing.as_str() == u.as_str())
+            {
+                candidates.push(u);
+            }
+        };
+
+        if path.ends_with("load.php") || path.ends_with("portal.php") {
+            push_path(path);
+            if let Some(base) = path
+                .strip_suffix("/server/load.php")
+                .or_else(|| path.strip_suffix("/portal.php"))
+            {
+                push_path(&format!("{base}/portal.php"));
+                push_path(&format!("{base}/server/load.php"));
+            }
+        } else {
+            let base = if path.is_empty() || path == "/" {
+                ""
+            } else if let Some(stripped) = path.strip_suffix("/c") {
+                stripped
+            } else {
+                path
+            };
+            push_path(&format!("{base}/portal.php"));
+            push_path(&format!("{base}/server/load.php"));
+            if !base.ends_with("/stalker_portal") {
+                push_path(&format!("{base}/stalker_portal/server/load.php"));
+            }
+        }
+
+        Ok(candidates)
+    }
+
+    fn session_snapshot(&self) -> Result<(String, String, String), IngestError> {
+        let lock = self.session.lock().unwrap();
+        let sess = lock.as_ref().ok_or_else(|| {
+            IngestError::new(ErrorCode::Storage, "No active Stalker portal session.")
+        })?;
+        Ok((
+            sess.portal_url.clone(),
+            sess.mac.clone(),
+            sess.token.clone().unwrap_or_default(),
+        ))
+    }
+
+    async fn send_authed_json(
+        &self,
+        query_without_token: &str,
+        action_label: &str,
+    ) -> Result<String, IngestError> {
+        let (endpoint_str, mac, mut token) = self.session_snapshot()?;
+        let endpoint = Url::parse(&endpoint_str).map_err(|_| {
+            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
+        })?;
+        let host = safe_host(&endpoint);
+        let client = fetch::guarded_client(&Policy::default())?;
+
+        for attempt in 0..2 {
+            let mut req_url = endpoint.clone();
+            req_url.set_query(Some(&format!(
+                "{query_without_token}&token={}&JsHttpRequest=1-xml",
+                urlencoding::encode(&token)
+            )));
+
+            let res = client
+                .get(req_url)
+                .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
+                .header("X-User-Agent", STB_MODEL_HEADER)
+                .header(reqwest::header::COOKIE, stb_cookie(&mac))
+                .header("Authorization", format!("Bearer {token}"))
+                .send()
+                .await
+                .map_err(|_| {
+                    IngestError::new(
+                        ErrorCode::Network,
+                        format!("Could not reach {host} while {action_label}."),
+                    )
+                })?;
+
+            let status = res.status().as_u16();
+            let text = res.text().await.map_err(|_| {
+                IngestError::new(
+                    ErrorCode::HttpStatus,
+                    format!("Could not read response from {host} while {action_label}."),
+                )
+            })?;
+
+            if attempt == 0 && is_auth_failure(status, &text) {
+                if let Ok(fresh_token) = self.reauthenticate().await {
+                    token = fresh_token;
+                    continue;
+                }
+            }
+
+            if status >= 400 {
+                return Err(IngestError::new(
+                    ErrorCode::HttpStatus,
+                    format!("Portal {host} returned HTTP {status} while {action_label}."),
+                ));
+            }
+
+            return Ok(text);
+        }
+
+        Err(IngestError::new(
+            ErrorCode::HttpStatus,
+            format!("Portal {host} rejected authentication while {action_label}."),
+        ))
+    }
+
+    /// Connects to a Stalker portal: probes common portal endpoints, performs handshake and profile fetch.
     pub async fn connect(
         &self,
         portal_url: &str,
         mac_addr: &str,
     ) -> Result<StalkerProfile, IngestError> {
         let norm_mac = Self::normalize_mac(mac_addr)?;
-        let endpoint = Self::normalize_portal_url(portal_url)?;
-
-        // 1. Handshake request
-        let mut handshake_url = endpoint.clone();
-        handshake_url.set_query(Some("type=stb&action=handshake&token=&JsHttpRequest=1-xml"));
-
+        let candidates = Self::candidate_portal_urls(portal_url)?;
         let client = fetch::guarded_client(&Policy::default())?;
-        let res = client
-            .get(handshake_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={norm_mac}"))
-            .send()
-            .await
-            .map_err(|e| {
-                IngestError::new(
-                    ErrorCode::Network,
-                    format!("Stalker connection failed: {e}"),
-                )
-            })?;
 
-        let text = res.text().await.map_err(|e| {
-            IngestError::new(
-                ErrorCode::HttpStatus,
-                format!("Failed to read Stalker handshake: {e}"),
-            )
-        })?;
+        let mut working_endpoint: Option<Url> = None;
+        let mut token_opt: Option<String> = None;
+        let mut last_err: Option<IngestError> = None;
 
-        let token = Self::parse_token_from_response(&text)?;
+        for endpoint in candidates {
+            let host = safe_host(&endpoint);
+            let mut handshake_url = endpoint.clone();
+            handshake_url.set_query(Some("type=stb&action=handshake&token=&JsHttpRequest=1-xml"));
 
-        // 2. Profile request
+            let res = match client
+                .get(handshake_url)
+                .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
+                .header("X-User-Agent", STB_MODEL_HEADER)
+                .header(reqwest::header::COOKIE, stb_cookie(&norm_mac))
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    last_err = Some(IngestError::new(
+                        ErrorCode::Network,
+                        format!("Could not reach Stalker portal {host}."),
+                    ));
+                    continue;
+                }
+            };
+
+            if !res.status().is_success() {
+                last_err = Some(IngestError::new(
+                    ErrorCode::HttpStatus,
+                    format!(
+                        "Stalker portal {host} returned HTTP {}.",
+                        res.status().as_u16()
+                    ),
+                ));
+                continue;
+            }
+
+            let text = match res.text().await {
+                Ok(t) => t,
+                Err(_) => {
+                    last_err = Some(IngestError::new(
+                        ErrorCode::HttpStatus,
+                        format!("Failed to read handshake from {host}."),
+                    ));
+                    continue;
+                }
+            };
+
+            match Self::parse_token_from_response(&text) {
+                Ok(tok) => {
+                    working_endpoint = Some(endpoint);
+                    token_opt = Some(tok);
+                    break;
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                }
+            }
+        }
+
+        let (endpoint, token) = match (working_endpoint, token_opt) {
+            (Some(ep), Some(tok)) => (ep, tok),
+            _ => {
+                return Err(last_err.unwrap_or_else(|| {
+                    IngestError::new(
+                        ErrorCode::Network,
+                        "Stalker portal handshake failed across standard endpoints.",
+                    )
+                }));
+            }
+        };
+
+        let host = safe_host(&endpoint);
         let mut profile_url = endpoint.clone();
         profile_url.set_query(Some(&format!(
-            "type=stb&action=get_profile&token={token}&JsHttpRequest=1-xml"
+            "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&num_banks=2&stb_type=MAG250&token={}&JsHttpRequest=1-xml",
+            urlencoding::encode(&token)
         )));
 
         let profile_res = client
             .get(profile_url)
             .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
             .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={norm_mac}"))
+            .header(reqwest::header::COOKIE, stb_cookie(&norm_mac))
             .header("Authorization", format!("Bearer {token}"))
             .send()
             .await
-            .map_err(|e| {
+            .map_err(|_| {
                 IngestError::new(
                     ErrorCode::Network,
-                    format!("Stalker profile request failed: {e}"),
+                    format!("Stalker profile request failed for {host}."),
                 )
             })?;
 
         let profile_text = profile_res.text().await.unwrap_or_default();
         let profile = Self::parse_profile_from_response(&profile_text, &norm_mac);
 
-        // Store session in memory
         let session = StalkerSession {
             portal_url: endpoint.to_string(),
             mac: norm_mac,
             token: Some(token),
+            profile: Some(profile.clone()),
             catalogue: None,
         };
 
@@ -244,9 +447,9 @@ impl StalkerEngine {
         Ok(profile)
     }
 
-    /// Loads genres, channels, and VOD catalogue from the active Stalker session.
+    /// Loads genres, channels, and paginated VOD catalogue from the active Stalker session.
     pub async fn load_catalogue(&self) -> Result<StalkerCatalogue, IngestError> {
-        let (endpoint_str, mac, token) = {
+        let (endpoint_str, mac, stored_profile) = {
             let lock = self.session.lock().unwrap();
             let sess = lock.as_ref().ok_or_else(|| {
                 IngestError::new(ErrorCode::Storage, "No active Stalker portal session.")
@@ -254,98 +457,80 @@ impl StalkerEngine {
             (
                 sess.portal_url.clone(),
                 sess.mac.clone(),
-                sess.token.clone().unwrap_or_default(),
+                sess.profile.clone(),
             )
         };
 
-        let endpoint = Url::parse(&endpoint_str).map_err(|_| {
-            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
-        })?;
-        let client = fetch::guarded_client(&Policy::default())?;
-
-        // 1. Fetch Genres
-        let mut genres_url = endpoint.clone();
-        genres_url.set_query(Some(&format!(
-            "type=itv&action=get_genres&token={token}&JsHttpRequest=1-xml"
-        )));
-
-        let genres_res = client
-            .get(genres_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        let genres_text = match genres_res {
-            Ok(r) => r.text().await.unwrap_or_default(),
-            Err(_) => String::new(),
-        };
+        let genres_text = self
+            .send_authed_json("type=itv&action=get_genres", "loading genres")
+            .await
+            .unwrap_or_default();
         let genres = Self::parse_genres(&genres_text);
 
-        // 2. Fetch Channels
-        let mut channels_url = endpoint.clone();
-        channels_url.set_query(Some(&format!(
-            "type=itv&action=get_all_channels&token={token}&JsHttpRequest=1-xml"
-        )));
-
-        let channels_res = client
-            .get(channels_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        let channels_text = match channels_res {
-            Ok(r) => r.text().await.unwrap_or_default(),
-            Err(_) => String::new(),
-        };
+        let channels_text = self
+            .send_authed_json("type=itv&action=get_all_channels", "loading channels")
+            .await
+            .unwrap_or_default();
         let channels = Self::parse_channels(&channels_text);
 
-        // 3. Fetch VOD items
-        let mut vod_url = endpoint.clone();
-        vod_url.set_query(Some(&format!(
-            "type=vod&action=get_ordered_list&token={token}&JsHttpRequest=1-xml"
-        )));
+        // Fetch paginated VOD items (bounded to MAX_VOD_PAGES and MAX_VOD_ITEMS)
+        let mut vod: Vec<StalkerVodItem> = Vec::new();
+        for page in 1..=MAX_VOD_PAGES {
+            let query = format!("type=vod&action=get_ordered_list&p={page}&sortby=added");
+            let vod_text = match self.send_authed_json(&query, "loading VOD").await {
+                Ok(t) => t,
+                Err(_) => break,
+            };
+            let page_items = Self::parse_vod(&vod_text);
+            if page_items.is_empty() {
+                break;
+            }
+            let page_len = page_items.len();
+            for item in page_items {
+                if vod.len() >= MAX_VOD_ITEMS {
+                    break;
+                }
+                if !vod.iter().any(|existing| existing.id == item.id) {
+                    vod.push(item);
+                }
+            }
+            let max_page = Self::parse_max_page_items(&vod_text);
+            if vod.len() >= MAX_VOD_ITEMS || page_len < max_page {
+                break;
+            }
+        }
 
-        let vod_res = client
-            .get(vod_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        let vod_text = match vod_res {
-            Ok(r) => r.text().await.unwrap_or_default(),
-            Err(_) => String::new(),
-        };
-        let vod = Self::parse_vod(&vod_text);
+        let profile = stored_profile.unwrap_or(StalkerProfile {
+            mac: mac.clone(),
+            name: "MAG Portal User".to_string(),
+            status: "Active".to_string(),
+            exp_date: None,
+            phone: None,
+        });
 
         let catalogue = StalkerCatalogue {
             portal_url: endpoint_str,
-            mac: mac.clone(),
-            profile: StalkerProfile {
-                mac,
-                name: "MAG Portal User".to_string(),
-                status: "Active".to_string(),
-                exp_date: None,
-                phone: None,
-            },
+            mac,
+            profile,
             genres,
             channels,
             vod,
         };
 
-        // Cache catalogue to disk if data directory exists
+        // Atomic 0600 cache write (never stores auth token)
         if let Some(dir) = &self.data_dir {
-            let path = dir.join("stalker-catalogue.json");
+            let _ = fs::create_dir_all(dir);
+            let tmp_path = dir.join("stalker-catalogue.json.tmp");
+            let final_path = dir.join("stalker-catalogue.json");
             if let Ok(json) = serde_json::to_string(&catalogue) {
-                let _ = fs::write(path, json);
+                if fs::write(&tmp_path, json).is_ok() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+                    }
+                    let _ = fs::rename(&tmp_path, &final_path);
+                }
             }
         }
 
@@ -357,53 +542,45 @@ impl StalkerEngine {
         Ok(catalogue)
     }
 
-    /// Generates an authenticated playback URL for a channel or VOD cmd via create_link.
+    /// Generates an authenticated playback URL for a live TV channel cmd via create_link.
     pub async fn create_playback_link(&self, cmd: &str) -> Result<String, IngestError> {
-        let (endpoint_str, mac, token) = {
-            let lock = self.session.lock().unwrap();
-            let sess = lock.as_ref().ok_or_else(|| {
-                IngestError::new(ErrorCode::Storage, "No active Stalker portal session.")
-            })?;
-            (
-                sess.portal_url.clone(),
-                sess.mac.clone(),
-                sess.token.clone().unwrap_or_default(),
-            )
+        self.create_playback_link_typed(cmd, "itv").await
+    }
+
+    /// Generates an authenticated playback URL for either live TV ("itv") or VOD ("vod").
+    pub async fn create_playback_link_typed(
+        &self,
+        cmd: &str,
+        media_type: &str,
+    ) -> Result<String, IngestError> {
+        let kind = if media_type.eq_ignore_ascii_case("vod") {
+            "vod"
+        } else {
+            "itv"
         };
 
-        // If cmd already contains a clean HTTP stream address and server link is not required:
+        // If cmd already carries a clean direct HTTP(S) URL (not a Stalker internal command)
+        // and we are resolving a live channel that does not need portal create_link tokenization:
         let clean_cmd = Self::extract_stream_from_cmd(cmd);
-        if clean_cmd.starts_with("http://") || clean_cmd.starts_with("https://") {
+        let looks_like_direct_url = (clean_cmd.starts_with("http://")
+            || clean_cmd.starts_with("https://"))
+            && !clean_cmd.contains("localhost/ch/")
+            && !clean_cmd.contains("127.0.0.1");
+
+        if kind == "itv" && looks_like_direct_url {
             let policy = Policy::default();
             if fetch::check_url(&clean_cmd, &policy).is_ok() {
                 return Ok(clean_cmd);
             }
         }
 
-        let endpoint = Url::parse(&endpoint_str).map_err(|_| {
-            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
-        })?;
-        let client = fetch::guarded_client(&Policy::default())?;
-
-        let mut link_url = endpoint.clone();
-        link_url.set_query(Some(&format!(
-            "type=itv&action=create_link&cmd={}&token={token}&JsHttpRequest=1-xml",
+        let query = format!(
+            "type={kind}&action=create_link&cmd={}",
             urlencoding::encode(cmd)
-        )));
-
-        let link_res = client
-            .get(link_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await
-            .map_err(|e| {
-                IngestError::new(ErrorCode::Network, format!("Failed to create link: {e}"))
-            })?;
-
-        let text = link_res.text().await.unwrap_or_default();
+        );
+        let text = self
+            .send_authed_json(&query, "generating playback link")
+            .await?;
         let stream_url = Self::parse_create_link_response(&text)?;
 
         let policy = Policy::default();
@@ -412,7 +589,7 @@ impl StalkerEngine {
         Ok(stream_url)
     }
 
-    /// Clears active session and removes stored portal session.
+    /// Clears active session and removes stored portal cache.
     pub fn disconnect(&self) {
         let mut lock = self.session.lock().unwrap();
         *lock = None;
@@ -426,7 +603,7 @@ impl StalkerEngine {
         self.session.lock().unwrap().is_some()
     }
 
-    /// Re-authenticates with the Stalker portal using the stored MAC address and portal URL.
+    /// Re-authenticates with the Stalker portal using the stored MAC address and active endpoint.
     pub async fn reauthenticate(&self) -> Result<String, IngestError> {
         let (portal_url, mac) = {
             let lock = self.session.lock().unwrap();
@@ -439,7 +616,10 @@ impl StalkerEngine {
             (sess.portal_url.clone(), sess.mac.clone())
         };
 
-        let endpoint = Self::normalize_portal_url(&portal_url)?;
+        let endpoint = Url::parse(&portal_url).map_err(|_| {
+            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
+        })?;
+        let host = safe_host(&endpoint);
         let mut handshake_url = endpoint.clone();
         handshake_url.set_query(Some("type=stb&action=handshake&token=&JsHttpRequest=1-xml"));
 
@@ -448,20 +628,20 @@ impl StalkerEngine {
             .get(handshake_url)
             .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
             .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
+            .header(reqwest::header::COOKIE, stb_cookie(&mac))
             .send()
             .await
-            .map_err(|e| {
+            .map_err(|_| {
                 IngestError::new(
                     ErrorCode::Network,
-                    format!("Stalker reauthentication handshake failed: {e}"),
+                    format!("Stalker reauthentication handshake failed for {host}."),
                 )
             })?;
 
-        let text = res.text().await.map_err(|e| {
+        let text = res.text().await.map_err(|_| {
             IngestError::new(
                 ErrorCode::HttpStatus,
-                format!("Failed to read Stalker handshake response: {e}"),
+                format!("Failed to read Stalker handshake response from {host}."),
             )
         })?;
 
@@ -477,41 +657,13 @@ impl StalkerEngine {
 
     /// Fetches and detects portal capabilities including live TV, VOD, EPG and catch-up support.
     pub async fn get_capabilities(&self) -> Result<StalkerCapabilities, IngestError> {
-        let (endpoint_str, mac, token) = {
-            let lock = self.session.lock().unwrap();
-            let sess = lock.as_ref().ok_or_else(|| {
-                IngestError::new(ErrorCode::Storage, "No active Stalker portal session.")
-            })?;
-            (
-                sess.portal_url.clone(),
-                sess.mac.clone(),
-                sess.token.clone().unwrap_or_default(),
+        let text = self
+            .send_authed_json(
+                "type=stb&action=get_profile",
+                "checking portal capabilities",
             )
-        };
-
-        let endpoint = Url::parse(&endpoint_str).map_err(|_| {
-            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
-        })?;
-        let client = fetch::guarded_client(&Policy::default())?;
-
-        let mut profile_url = endpoint.clone();
-        profile_url.set_query(Some(&format!(
-            "type=stb&action=get_profile&token={token}&JsHttpRequest=1-xml"
-        )));
-
-        let res = client
-            .get(profile_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await;
-
-        let text = match res {
-            Ok(r) => r.text().await.unwrap_or_default(),
-            Err(_) => String::new(),
-        };
+            .await
+            .unwrap_or_default();
 
         Ok(Self::parse_capabilities(&text))
     }
@@ -544,50 +696,16 @@ impl StalkerEngine {
         }
     }
 
-    /// Fetches short EPG for a specific channel ID.
+    /// Fetches short EPG for a specific channel ID with automatic token refresh.
     pub async fn get_short_epg(
         &self,
         channel_id: &str,
     ) -> Result<Vec<StalkerEpgProgramme>, IngestError> {
-        let (endpoint_str, mac, token) = {
-            let lock = self.session.lock().unwrap();
-            let sess = lock.as_ref().ok_or_else(|| {
-                IngestError::new(ErrorCode::Storage, "No active Stalker portal session.")
-            })?;
-            (
-                sess.portal_url.clone(),
-                sess.mac.clone(),
-                sess.token.clone().unwrap_or_default(),
-            )
-        };
-
-        let endpoint = Url::parse(&endpoint_str).map_err(|_| {
-            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
-        })?;
-        let client = fetch::guarded_client(&Policy::default())?;
-
-        let mut epg_url = endpoint.clone();
-        epg_url.set_query(Some(&format!(
-            "type=itv&action=get_short_epg&ch_id={}&token={token}&JsHttpRequest=1-xml",
+        let query = format!(
+            "type=itv&action=get_short_epg&ch_id={}",
             urlencoding::encode(channel_id)
-        )));
-
-        let res = client
-            .get(epg_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await
-            .map_err(|e| {
-                IngestError::new(
-                    ErrorCode::Network,
-                    format!("Failed to fetch Stalker EPG: {e}"),
-                )
-            })?;
-
-        let text = res.text().await.unwrap_or_default();
+        );
+        let text = self.send_authed_json(&query, "loading Stalker EPG").await?;
         Ok(Self::parse_epg_response(&text, channel_id))
     }
 
@@ -649,52 +767,20 @@ impl StalkerEngine {
         res
     }
 
-    /// Generates an archive catch-up playback link.
+    /// Generates an archive catch-up playback link with automatic token refresh.
     pub async fn create_catchup_link(
         &self,
         cmd: &str,
         start_timestamp: u64,
         duration_sec: u32,
     ) -> Result<String, IngestError> {
-        let (endpoint_str, mac, token) = {
-            let lock = self.session.lock().unwrap();
-            let sess = lock.as_ref().ok_or_else(|| {
-                IngestError::new(ErrorCode::Storage, "No active Stalker portal session.")
-            })?;
-            (
-                sess.portal_url.clone(),
-                sess.mac.clone(),
-                sess.token.clone().unwrap_or_default(),
-            )
-        };
-
-        let endpoint = Url::parse(&endpoint_str).map_err(|_| {
-            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
-        })?;
-        let client = fetch::guarded_client(&Policy::default())?;
-
-        let mut link_url = endpoint.clone();
-        link_url.set_query(Some(&format!(
-            "type=itv&action=create_link&cmd={}&archive=1&start={start_timestamp}&duration={duration_sec}&token={token}&JsHttpRequest=1-xml",
+        let query = format!(
+            "type=itv&action=create_link&cmd={}&archive=1&start={start_timestamp}&duration={duration_sec}",
             urlencoding::encode(cmd)
-        )));
-
-        let link_res = client
-            .get(link_url)
-            .header(reqwest::header::USER_AGENT, STB_USER_AGENT)
-            .header("X-User-Agent", STB_MODEL_HEADER)
-            .header(reqwest::header::COOKIE, format!("mac={mac}"))
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await
-            .map_err(|e| {
-                IngestError::new(
-                    ErrorCode::Network,
-                    format!("Failed to create catchup link: {e}"),
-                )
-            })?;
-
-        let text = link_res.text().await.unwrap_or_default();
+        );
+        let text = self
+            .send_authed_json(&query, "generating catch-up link")
+            .await?;
         let stream_url = Self::parse_create_link_response(&text)?;
 
         let policy = Policy::default();
@@ -750,6 +836,7 @@ impl StalkerEngine {
             .get("name")
             .or_else(|| js.get("login"))
             .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
             .unwrap_or("MAG User")
             .to_string();
 
@@ -763,11 +850,13 @@ impl StalkerEngine {
             .get("exp_date")
             .or_else(|| js.get("expire"))
             .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
             .map(|s| s.to_string());
 
         let phone = js
             .get("phone")
             .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
             .map(|s| s.to_string());
 
         StalkerProfile {
@@ -835,6 +924,7 @@ impl StalkerEngine {
                     let logo = item
                         .get("logo")
                         .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
                         .map(|s| s.to_string());
                     let genre_id =
                         val_to_str(item.get("tv_genre_id")).unwrap_or_else(|| "0".to_string());
@@ -851,6 +941,18 @@ impl StalkerEngine {
             }
         }
         res
+    }
+
+    pub fn parse_max_page_items(raw: &str) -> usize {
+        let val: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        val.pointer("/js/max_page_items")
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
+            .map(|n| n as usize)
+            .filter(|n| *n > 0)
+            .unwrap_or(14)
     }
 
     pub fn parse_vod(raw: &str) -> Vec<StalkerVodItem> {
@@ -873,12 +975,10 @@ impl StalkerEngine {
                         .get("screenshot_uri")
                         .or_else(|| item.get("poster"))
                         .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
                         .map(|s| s.to_string());
 
-                    let year = item
-                        .get("year")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
+                    let year = val_to_str(item.get("year"));
                     let category_id = val_to_str(item.get("category_id"));
 
                     res.push(StalkerVodItem {
@@ -945,10 +1045,42 @@ mod tests {
         );
         assert_eq!(
             StalkerEngine::normalize_mac("00-1A-79-12-34-56").unwrap(),
-            "00:1A:79:12:34:56"
+            "00:1A:79:12-34-56".replace('-', ":")
         );
         assert!(StalkerEngine::normalize_mac("00:1A:79").is_err());
         assert!(StalkerEngine::normalize_mac("00:1A:79:ZZ:XX:YY").is_err());
+    }
+
+    #[test]
+    fn generates_ordered_portal_endpoint_candidates() {
+        let urls = StalkerEngine::candidate_portal_urls("http://portal.example.com/c/").unwrap();
+        let paths: Vec<&str> = urls.iter().map(|u| u.path()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/portal.php",
+                "/server/load.php",
+                "/stalker_portal/server/load.php"
+            ]
+        );
+
+        let direct = StalkerEngine::candidate_portal_urls(
+            "https://tv.example.com/stalker_portal/server/load.php",
+        )
+        .unwrap();
+        assert_eq!(direct[0].path(), "/stalker_portal/server/load.php");
+        assert!(direct
+            .iter()
+            .any(|u| u.path() == "/stalker_portal/portal.php"));
+    }
+
+    #[test]
+    fn detects_expired_or_rejected_stalker_tokens() {
+        assert!(is_auth_failure(401, "{}"));
+        assert!(is_auth_failure(403, "Forbidden"));
+        assert!(is_auth_failure(200, ""));
+        assert!(is_auth_failure(200, "Authorization failed."));
+        assert!(!is_auth_failure(200, r#"{"js":{"data":[]}}"#));
     }
 
     #[test]
@@ -983,7 +1115,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_channels_and_genres_accurately() {
+    fn parses_channels_genres_and_vod_accurately() {
         let genres_json = r#"{"js":[{"id":"1","title":"Cinema","alias":"cinema"},{"id":"2","title":"News","alias":"news"}]}"#;
         let genres = StalkerEngine::parse_genres(genres_json);
         assert_eq!(genres.len(), 2);
@@ -995,6 +1127,13 @@ mod tests {
         assert_eq!(channels[0].name, "BBC One");
         assert_eq!(channels[0].number, 1);
         assert_eq!(channels[0].genre_id, "2");
+
+        let vod_json = r#"{"js":{"max_page_items":20,"data":[{"id":77,"name":"Metropolis","cmd":"/media/77.mpg","year":1927,"category_id":"1","screenshot_uri":"/img/77.jpg"}]}}"#;
+        assert_eq!(StalkerEngine::parse_max_page_items(vod_json), 20);
+        let vod = StalkerEngine::parse_vod(vod_json);
+        assert_eq!(vod.len(), 1);
+        assert_eq!(vod[0].id, "77");
+        assert_eq!(vod[0].year.as_deref(), Some("1927"));
     }
 
     #[test]

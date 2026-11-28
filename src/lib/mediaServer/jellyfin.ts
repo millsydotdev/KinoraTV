@@ -19,8 +19,59 @@ import type {
   MediaServerItem,
   MediaServerSeason,
   MediaServerEpisode,
+  MediaServerPlaybackSession,
   PlaybackProgressUpdate,
+  PlaybackSessionOptions,
 } from './types'
+
+function extractJellyfinStreamSpecs(it: Record<string, unknown>) {
+  const sources = Array.isArray(it.MediaSources) ? (it.MediaSources as Array<Record<string, unknown>>) : []
+  const firstSource = sources[0]
+  const streams = Array.isArray(firstSource?.MediaStreams)
+    ? (firstSource.MediaStreams as Array<Record<string, unknown>>)
+    : []
+  const video = streams.find((s) => s.Type === 'Video')
+  const audio = streams.find((s) => s.Type === 'Audio' && s.IsDefault) ?? streams.find((s) => s.Type === 'Audio')
+  return {
+    width: typeof video?.Width === 'number' ? video.Width : null,
+    height: typeof video?.Height === 'number' ? video.Height : null,
+    videoCodec: typeof video?.Codec === 'string' ? video.Codec : null,
+    audioCodec: typeof audio?.Codec === 'string' ? audio.Codec : null,
+    videoRange: typeof video?.VideoRangeType === 'string'
+      ? video.VideoRangeType
+      : typeof video?.VideoRange === 'string'
+        ? video.VideoRange
+        : null,
+    container: typeof firstSource?.Container === 'string' ? firstSource.Container : null,
+  }
+}
+
+function buildKinoraDeviceProfile(maxBitrate?: number) {
+  return {
+    Name: 'Kinora Desktop',
+    MaxStreamingBitrate: maxBitrate ?? 40_000_000,
+    DirectPlayProfiles: [
+      { Container: 'mp4,m4v', Type: 'Video', VideoCodec: 'h264,hevc,av1', AudioCodec: 'aac,mp3,opus' },
+      { Container: 'webm', Type: 'Video', VideoCodec: 'vp9,av1', AudioCodec: 'opus' },
+    ],
+    TranscodingProfiles: [
+      {
+        Container: 'ts',
+        Type: 'Video',
+        VideoCodec: 'h264',
+        AudioCodec: 'aac',
+        Protocol: 'hls',
+        Context: 'Streaming',
+        EstimateContentLength: false,
+        EnableMpegtsM2TsMode: false,
+        TranscodeSeekInfo: 'Auto',
+        CopyTimestamps: false,
+        BreakOnNonKeyFrames: true,
+        MaxAudioChannels: '2',
+      },
+    ],
+  }
+}
 
 export class JellyfinAdapter {
   private baseUrl: string
@@ -93,12 +144,14 @@ export class JellyfinAdapter {
         }
 
         const authData = await authRes.json()
+        const accessToken = typeof authData.AccessToken === 'string' ? authData.AccessToken : undefined
         return {
           success: true,
           serverName,
           version,
           userId: authData.User?.Id,
           userName: authData.User?.Name || username,
+          accessToken,
           message: `Connected successfully to ${serverName} (${version}).`,
         }
       }
@@ -182,6 +235,7 @@ export class JellyfinAdapter {
 
       const durationMs = typeof it.RunTimeTicks === 'number' ? Math.round(it.RunTimeTicks / 10000) : null
       const playbackTicks = typeof userData.PlaybackPositionTicks === 'number' ? userData.PlaybackPositionTicks : 0
+      const specs = extractJellyfinStreamSpecs(it)
 
       return {
         id,
@@ -199,6 +253,7 @@ export class JellyfinAdapter {
         streamUrl,
         playbackPositionTicks: playbackTicks,
         isPlayed: Boolean(userData.Played),
+        ...specs,
       }
     })
   }
@@ -269,6 +324,146 @@ export class JellyfinAdapter {
   }
 
   /**
+   * Negotiates PlaybackInfo and starts a tracked Direct Play or HLS Transcoding session.
+   */
+  async startPlaybackSession(
+    serverId: string,
+    itemId: string,
+    opts: PlaybackSessionOptions = {},
+  ): Promise<MediaServerPlaybackSession> {
+    const query = new URLSearchParams({ UserId: this.userId })
+    if (opts.maxBitrate) query.set('MaxStreamingBitrate', String(opts.maxBitrate))
+    if (opts.audioStreamIndex !== undefined) query.set('AudioStreamIndex', String(opts.audioStreamIndex))
+    if (opts.subtitleStreamIndex !== undefined) query.set('SubtitleStreamIndex', String(opts.subtitleStreamIndex))
+
+    let playSessionId = `kinora-jf-${Date.now()}`
+    let mediaSourceId = itemId
+    let streamUrl = `${this.baseUrl}/Videos/${itemId}/stream?static=true&api_key=${encodeURIComponent(this.token)}`
+    let playMethod: 'direct' | 'transcode' = 'direct'
+
+    const res = await mediaServerFetch(`${this.baseUrl}/Items/${itemId}/PlaybackInfo?${query.toString()}`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        UserId: this.userId,
+        MaxStreamingBitrate: opts.maxBitrate ?? 40_000_000,
+        StartTimeTicks: opts.startPositionMs ? Math.round(opts.startPositionMs * 10_000) : 0,
+        AudioStreamIndex: opts.audioStreamIndex,
+        SubtitleStreamIndex: opts.subtitleStreamIndex,
+        EnableDirectPlay: !opts.preferHlsTranscode && !opts.maxBitrate,
+        EnableDirectStream: true,
+        EnableTranscoding: true,
+        DeviceProfile: buildKinoraDeviceProfile(opts.maxBitrate),
+      }),
+    })
+
+    if (res.ok) {
+      const data = await res.json()
+      if (typeof data.PlaySessionId === 'string' && data.PlaySessionId) {
+        playSessionId = data.PlaySessionId
+      }
+      const source = Array.isArray(data.MediaSources) ? data.MediaSources[0] : null
+      if (source) {
+        if (typeof source.Id === 'string' && source.Id) {
+          mediaSourceId = source.Id
+        }
+        const useTranscode =
+          Boolean(opts.preferHlsTranscode || opts.maxBitrate) ||
+          (!source.SupportsDirectPlay && Boolean(source.TranscodingUrl))
+
+        if (useTranscode && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl) {
+          streamUrl = source.TranscodingUrl.startsWith('http')
+            ? source.TranscodingUrl
+            : `${this.baseUrl}${source.TranscodingUrl}`
+          playMethod = 'transcode'
+        } else if (useTranscode) {
+          const hlsParams = new URLSearchParams({
+            MediaSourceId: mediaSourceId,
+            PlaySessionId: playSessionId,
+            DeviceId: this.deviceId,
+            VideoCodec: 'h264',
+            AudioCodec: 'aac',
+            api_key: this.token,
+          })
+          if (opts.maxBitrate) hlsParams.set('VideoBitrate', String(opts.maxBitrate))
+          if (opts.audioStreamIndex !== undefined) hlsParams.set('AudioStreamIndex', String(opts.audioStreamIndex))
+          if (opts.subtitleStreamIndex !== undefined) hlsParams.set('SubtitleStreamIndex', String(opts.subtitleStreamIndex))
+          streamUrl = `${this.baseUrl}/videos/${itemId}/master.m3u8?${hlsParams.toString()}`
+          playMethod = 'transcode'
+        } else {
+          streamUrl = `${this.baseUrl}/Videos/${itemId}/stream?static=true&MediaSourceId=${encodeURIComponent(mediaSourceId)}&api_key=${encodeURIComponent(this.token)}`
+          playMethod = 'direct'
+        }
+      }
+    }
+
+    // Notify server that playback started so session dashboard and transcode tracking stay accurate
+    try {
+      await mediaServerFetch(`${this.baseUrl}/Sessions/Playing`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          ItemId: itemId,
+          MediaSourceId: mediaSourceId,
+          PlaySessionId: playSessionId,
+          PlayMethod: playMethod === 'transcode' ? 'Transcode' : 'DirectPlay',
+          PositionTicks: opts.startPositionMs ? Math.round(opts.startPositionMs * 10_000) : 0,
+        }),
+      })
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      serverId,
+      serverType: 'jellyfin',
+      itemId,
+      playSessionId,
+      mediaSourceId,
+      streamUrl,
+      playMethod,
+      audioStreamIndex: opts.audioStreamIndex,
+      subtitleStreamIndex: opts.subtitleStreamIndex,
+      maxBitrate: opts.maxBitrate,
+    }
+  }
+
+  /**
+   * Cleanly reports playback stop and terminates any active server-side transcoding job.
+   */
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0): Promise<void> {
+    try {
+      await mediaServerFetch(`${this.baseUrl}/Sessions/Playing/Stopped`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          ItemId: session.itemId,
+          MediaSourceId: session.mediaSourceId ?? session.itemId,
+          PlaySessionId: session.playSessionId,
+          PositionTicks: Math.round(positionMs * 10_000),
+        }),
+      })
+    } catch {
+      // Non-fatal
+    }
+
+    if (session.playMethod === 'transcode') {
+      try {
+        const params = new URLSearchParams({
+          deviceId: this.deviceId,
+          playSessionId: session.playSessionId,
+        })
+        await mediaServerFetch(`${this.baseUrl}/Videos/ActiveEncodings?${params.toString()}`, {
+          method: 'DELETE',
+          headers: this.headers(),
+        })
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
+  /**
    * Reports playback progress back to the Jellyfin server.
    */
   async reportProgress(update: PlaybackProgressUpdate): Promise<void> {
@@ -287,6 +482,8 @@ export class JellyfinAdapter {
         headers: this.headers(),
         body: JSON.stringify({
           ItemId: update.itemId,
+          MediaSourceId: update.mediaSourceId ?? update.itemId,
+          PlaySessionId: update.playSessionId,
           PositionTicks: ticks,
           IsPaused: update.isPaused,
         }),

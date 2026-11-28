@@ -19,7 +19,9 @@ import type {
   MediaServerItem,
   MediaServerSeason,
   MediaServerEpisode,
+  MediaServerPlaybackSession,
   PlaybackProgressUpdate,
+  PlaybackSessionOptions,
 } from './types'
 
 export class PlexAdapter {
@@ -185,6 +187,11 @@ export class PlexAdapter {
         streamUrl,
         playbackPositionTicks: viewOffset * 10000,
         isPlayed,
+        width: typeof firstMedia?.width === 'number' ? firstMedia.width : null,
+        height: typeof firstMedia?.height === 'number' ? firstMedia.height : null,
+        videoCodec: typeof firstMedia?.videoCodec === 'string' ? firstMedia.videoCodec : null,
+        audioCodec: typeof firstMedia?.audioCodec === 'string' ? firstMedia.audioCodec : null,
+        container: typeof firstMedia?.container === 'string' ? firstMedia.container : null,
       }
     })
   }
@@ -264,6 +271,101 @@ export class PlexAdapter {
         playbackPositionTicks: viewOffset * 10000,
       }
     })
+  }
+
+  /**
+   * Starts a tracked Plex Universal HLS Transcoder session (or direct playback session).
+   */
+  async startPlaybackSession(
+    serverId: string,
+    itemId: string,
+    opts: PlaybackSessionOptions = {},
+    directPartUrl?: string,
+  ): Promise<MediaServerPlaybackSession> {
+    const playSessionId = `kinora-plex-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const useTranscode = Boolean(opts.preferHlsTranscode || opts.maxBitrate || !directPartUrl)
+
+    let streamUrl = directPartUrl || ''
+    let playMethod: 'direct' | 'transcode' = 'direct'
+
+    if (useTranscode) {
+      const maxKbps = opts.maxBitrate ? Math.round(opts.maxBitrate / 1000) : 12000
+      const videoRes = maxKbps <= 2000 ? '854x480' : maxKbps <= 5000 ? '1280x720' : '1920x1080'
+      const params = new URLSearchParams({
+        path: `/library/metadata/${itemId}`,
+        mediaIndex: '0',
+        partIndex: '0',
+        protocol: 'hls',
+        fastSeek: '1',
+        directPlay: '0',
+        directStream: '1',
+        maxVideoBitrate: String(maxKbps),
+        videoResolution: videoRes,
+        session: playSessionId,
+        'X-Plex-Client-Identifier': this.clientIdentifier,
+        'X-Plex-Product': this.productName,
+        'X-Plex-Version': this.version,
+        'X-Plex-Token': this.token,
+      })
+      if (opts.startPositionMs && opts.startPositionMs > 0) {
+        params.set('offset', String(Math.floor(opts.startPositionMs / 1000)))
+      }
+      streamUrl = `${this.baseUrl}/video/:/transcode/universal/start.m3u8?${params.toString()}`
+      playMethod = 'transcode'
+    }
+
+    try {
+      const timeMs = Math.round(opts.startPositionMs ?? 0)
+      await mediaServerFetch(
+        `${this.baseUrl}/:/timeline?ratingKey=${encodeURIComponent(itemId)}&key=%2Flibrary%2Fmetadata%2F${encodeURIComponent(itemId)}&state=playing&time=${timeMs}&X-Plex-Token=${encodeURIComponent(this.token)}`,
+        { headers: this.headers() },
+      )
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      serverId,
+      serverType: 'plex',
+      itemId,
+      playSessionId,
+      streamUrl,
+      playMethod,
+      audioStreamIndex: opts.audioStreamIndex,
+      subtitleStreamIndex: opts.subtitleStreamIndex,
+      maxBitrate: opts.maxBitrate,
+    }
+  }
+
+  /**
+   * Stops a Plex timeline session and terminates any active Universal Transcoder session.
+   */
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0): Promise<void> {
+    try {
+      const timeMs = Math.round(positionMs)
+      await mediaServerFetch(
+        `${this.baseUrl}/:/timeline?ratingKey=${encodeURIComponent(session.itemId)}&key=%2Flibrary%2Fmetadata%2F${encodeURIComponent(session.itemId)}&state=stopped&time=${timeMs}&X-Plex-Token=${encodeURIComponent(this.token)}`,
+        { headers: this.headers() },
+      )
+    } catch {
+      // Non-fatal
+    }
+
+    if (session.playMethod === 'transcode') {
+      try {
+        const params = new URLSearchParams({
+          session: session.playSessionId,
+          'X-Plex-Client-Identifier': this.clientIdentifier,
+          'X-Plex-Token': this.token,
+        })
+        await mediaServerFetch(`${this.baseUrl}/video/:/transcode/universal/stop?${params.toString()}`, {
+          method: 'DELETE',
+          headers: this.headers(),
+        })
+      } catch {
+        // Non-fatal
+      }
+    }
   }
 
   /**

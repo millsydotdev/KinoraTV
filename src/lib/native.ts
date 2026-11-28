@@ -645,6 +645,24 @@ export async function loadStalkerCatalogue(): Promise<StalkerCatalogue | null> {
   }
 }
 
+export interface StalkerCapabilities {
+  supportsItv: boolean
+  supportsVod: boolean
+  supportsEpg: boolean
+  supportsCatchup: boolean
+  serverVersion: string | null
+}
+
+export interface StalkerEpgProgramme {
+  id: string
+  channelId: string
+  name: string
+  time: string
+  timeTo: string
+  duration: number
+  desc: string | null
+}
+
 export async function openStalkerStream(cmd: string): Promise<OpenedStream | null> {
   if (!isTauri()) return null
   return queued(async () => {
@@ -656,6 +674,72 @@ export async function openStalkerStream(cmd: string): Promise<OpenedStream | nul
     }
     return parseOpenedStream(raw)
   })
+}
+
+export async function openStalkerVodStream(cmd: string): Promise<OpenedStream | null> {
+  if (!isTauri()) return null
+  return queued(async () => {
+    let raw: unknown
+    try {
+      raw = await invoke('open_stalker_vod_stream', { cmd })
+    } catch (e) {
+      throw toIngestError(e)
+    }
+    return parseOpenedStream(raw)
+  })
+}
+
+export async function openStalkerCatchup(
+  cmd: string,
+  startTimestamp: number,
+  durationSec: number,
+): Promise<OpenedStream | null> {
+  if (!isTauri()) return null
+  return queued(async () => {
+    let raw: unknown
+    try {
+      raw = await invoke('open_stalker_catchup', { cmd, startTimestamp, durationSec })
+    } catch (e) {
+      throw toIngestError(e)
+    }
+    return parseOpenedStream(raw)
+  })
+}
+
+export async function getStalkerCapabilities(): Promise<StalkerCapabilities | null> {
+  if (!isTauri()) return null
+  try {
+    const raw = (await invoke('get_stalker_capabilities')) as Record<string, unknown> | null
+    if (!raw || typeof raw !== 'object') return null
+    return {
+      supportsItv: Boolean(raw.supportsItv),
+      supportsVod: Boolean(raw.supportsVod),
+      supportsEpg: Boolean(raw.supportsEpg),
+      supportsCatchup: Boolean(raw.supportsCatchup),
+      serverVersion: typeof raw.serverVersion === 'string' ? raw.serverVersion : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function getStalkerEpg(channelId: string): Promise<StalkerEpgProgramme[]> {
+  if (!isTauri()) return []
+  try {
+    const raw = await invoke('get_stalker_epg', { channelId })
+    if (!Array.isArray(raw)) return []
+    return raw.map((item: Record<string, unknown>) => ({
+      id: String(item.id ?? ''),
+      channelId: String(item.channelId ?? channelId),
+      name: String(item.name ?? 'Untitled Programme'),
+      time: String(item.time ?? ''),
+      timeTo: String(item.timeTo ?? ''),
+      duration: typeof item.duration === 'number' ? item.duration : 3600,
+      desc: typeof item.desc === 'string' ? item.desc : null,
+    }))
+  } catch {
+    return []
+  }
 }
 
 export async function disconnectStalker(): Promise<void> {
@@ -1591,10 +1675,52 @@ export async function openStream(streamUrl: string, options?: StreamOptions): Pr
         const params = new URLSearchParams(search ?? '')
         const extension = params.get('ext') ?? undefined
         raw = await invoke('open_xtream_stream', { sourceId, streamType, itemId, extension })
-      } else if (streamUrl.startsWith('stalker://')) {
-        const withoutPrefix = streamUrl.slice('stalker://'.length)
-        const cmd = decodeURIComponent(withoutPrefix)
-        raw = await invoke('open_stalker_stream', { cmd })
+      } else if (
+        streamUrl.startsWith('stalker://') ||
+        streamUrl.startsWith('stalker-vod://') ||
+        streamUrl.startsWith('stalker-catchup://')
+      ) {
+        const invokeStalker = async () => {
+          if (streamUrl.startsWith('stalker-vod://')) {
+            const cmd = decodeURIComponent(streamUrl.slice('stalker-vod://'.length))
+            return invoke('open_stalker_vod_stream', { cmd })
+          }
+          if (streamUrl.startsWith('stalker-catchup://')) {
+            const parsed = new URL(streamUrl)
+            const cmd = parsed.searchParams.get('cmd') ?? ''
+            const startTimestamp = Number.parseInt(parsed.searchParams.get('start') ?? '0', 10) || 0
+            const durationSec = Number.parseInt(parsed.searchParams.get('dur') ?? '3600', 10) || 3600
+            return invoke('open_stalker_catchup', { cmd, startTimestamp, durationSec })
+          }
+          const cmd = decodeURIComponent(streamUrl.slice('stalker://'.length))
+          return invoke('open_stalker_stream', { cmd })
+        }
+
+        try {
+          raw = await invokeStalker()
+        } catch (err) {
+          // If the app restarted and Rust session was cleared, auto-reconnect saved portal once
+          const errMsg = String(err ?? '')
+          if (errMsg.toLowerCase().includes('no active stalker')) {
+            try {
+              const savedRaw = typeof localStorage !== 'undefined'
+                ? localStorage.getItem('kinora.stalker.portals.v1')
+                : null
+              const portals = savedRaw ? (JSON.parse(savedRaw) as Array<{ portalUrl?: string; mac?: string }>) : []
+              const first = portals.find((p) => p?.portalUrl && p?.mac)
+              if (first?.portalUrl && first?.mac) {
+                await invoke('connect_stalker', { portalUrl: first.portalUrl, mac: first.mac })
+                raw = await invokeStalker()
+              } else {
+                throw err
+              }
+            } catch {
+              throw err
+            }
+          } else {
+            throw err
+          }
+        }
       } else {
         const payload: { url: string; options?: StreamOptions | null } = { url: streamUrl }
         if (options !== undefined) payload.options = options
@@ -3199,7 +3325,7 @@ export interface MediaServerNativeResponse {
  */
 export async function mediaServerRequest(
   url: string,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   headers: Record<string, string>,
   body?: string | null,
 ): Promise<MediaServerNativeResponse> {

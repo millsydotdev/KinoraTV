@@ -546,6 +546,45 @@ mod desktop {
     }
 
     #[tauri::command]
+    async fn open_stalker_vod_stream(
+        cmd: String,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+        streams: tauri::State<'_, stream::Streams>,
+    ) -> Result<stream::Opened, ingest::IngestError> {
+        let url = stalker.create_playback_link_typed(&cmd, "vod").await?;
+        streams.open(url.as_str())
+    }
+
+    #[tauri::command]
+    async fn open_stalker_catchup(
+        cmd: String,
+        start_timestamp: u64,
+        duration_sec: u32,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+        streams: tauri::State<'_, stream::Streams>,
+    ) -> Result<stream::Opened, ingest::IngestError> {
+        let url = stalker
+            .create_catchup_link(&cmd, start_timestamp, duration_sec)
+            .await?;
+        streams.open(url.as_str())
+    }
+
+    #[tauri::command]
+    async fn get_stalker_capabilities(
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+    ) -> Result<stalker::StalkerCapabilities, ingest::IngestError> {
+        stalker.get_capabilities().await
+    }
+
+    #[tauri::command]
+    async fn get_stalker_epg(
+        channel_id: String,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+    ) -> Result<Vec<stalker::StalkerEpgProgramme>, ingest::IngestError> {
+        stalker.get_short_epg(&channel_id).await
+    }
+
+    #[tauri::command]
     fn disconnect_stalker(stalker: tauri::State<'_, stalker::StalkerEngine>) {
         stalker.disconnect();
     }
@@ -1832,6 +1871,10 @@ mod desktop {
                 connect_stalker,
                 load_stalker_catalogue,
                 open_stalker_stream,
+                open_stalker_vod_stream,
+                open_stalker_catchup,
+                get_stalker_capabilities,
+                get_stalker_epg,
                 disconnect_stalker,
                 is_stalker_connected,
                 start_download,

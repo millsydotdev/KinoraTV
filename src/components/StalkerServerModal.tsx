@@ -6,8 +6,10 @@ import { Icon } from './Icon'
 import {
   connectStalker,
   disconnectStalker,
+  getStalkerCapabilities,
   isStalkerConnected,
   loadStalkerCatalogue,
+  type StalkerCapabilities,
   type StalkerCatalogue,
   type StalkerProfile,
 } from '../lib/native'
@@ -39,6 +41,7 @@ export function StalkerServerModal({
   const [error, setError] = useState<string | null>(null)
   const [profile, setProfile] = useState<StalkerProfile | null>(null)
   const [catalogue, setCatalogue] = useState<StalkerCatalogue | null>(null)
+  const [capabilities, setCapabilities] = useState<StalkerCapabilities | null>(null)
   const [savedPortals, setSavedPortals] = useState<SavedStalkerPortal[]>([])
   const [isConnected, setIsConnected] = useState(false)
 
@@ -89,8 +92,12 @@ export function StalkerServerModal({
       setProfile(prof)
       setIsConnected(true)
 
-      // Automatically load catalogue on successful handshake
-      const cat = await loadStalkerCatalogue()
+      // Detect portal capabilities and load catalogue on successful handshake
+      const [caps, cat] = await Promise.all([
+        getStalkerCapabilities(),
+        loadStalkerCatalogue(),
+      ])
+      if (caps) setCapabilities(caps)
       if (cat) {
         setCatalogue(cat)
         const portalId = `stalker-${Date.now().toString(36)}`
@@ -286,6 +293,20 @@ export function StalkerServerModal({
                         <span className="stalker-meta-val">{catalogue.vod.length}</span>
                       </div>
                     </>
+                  )}
+                  {capabilities && (
+                    <div>
+                      <span className="stalker-meta-label">Features:</span>
+                      <span className="stalker-meta-val">
+                        {[
+                          capabilities.supportsItv && 'Live TV',
+                          capabilities.supportsVod && 'VOD',
+                          capabilities.supportsEpg && 'EPG',
+                          capabilities.supportsCatchup && 'Catch-up',
+                        ].filter(Boolean).join(', ')}
+                        {capabilities.serverVersion ? ` (v${capabilities.serverVersion})` : ''}
+                      </span>
+                    </div>
                   )}
                 </div>
               </div>

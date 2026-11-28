@@ -856,7 +856,8 @@ mod tests {
     }
 
     #[test]
-    fn uncached_logo_with_no_valid_primary_url_returns_none_without_hardcoded_broadcaster_fallback() {
+    fn uncached_logo_with_no_valid_primary_url_returns_none_without_hardcoded_broadcaster_fallback()
+    {
         let tmp = TempDir::new("no-hardcoded-fallback");
         let store = ArtworkStore::new(Some(tmp.0.clone()));
         let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(

@@ -403,6 +403,7 @@ function runFrontendChecks(files) {
       }
       if (
         file !== 'src/lib/playback.ts' &&
+        !file.endsWith('.d.ts') &&
         /import\(\s*['"]hls\.js(?:\/light)?['"]\s*\)|from\s+['"]hls\.js(?:\/light)?['"]/.test(line)
       ) {
         fail(
