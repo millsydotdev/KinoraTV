@@ -156,6 +156,34 @@ export interface Playback {
   setVolume: (v: number) => void
 }
 
+/**
+ * Lazily attaches hls.js (with workers disabled for CSP parity) to any media element
+ * (used by AudioPlayerBar for HLS audio/radio streams while keeping hls.js centralized here).
+ */
+export async function attachHlsMedia(
+  el: HTMLMediaElement,
+  url: string,
+  onFatalError?: (message: string) => void,
+): Promise<(() => void) | null> {
+  const { default: Hls } = await import('hls.js')
+  if (!Hls.isSupported()) return null
+  const hls = new Hls({ enableWorker: false, lowLatencyMode: false })
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    if (!data.fatal) return
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+      hls.recoverMediaError()
+      return
+    }
+    onFatalError?.(fromHlsError(data).message ?? 'Unable to play HLS audio stream.')
+    hls.destroy()
+  })
+  hls.attachMedia(el)
+  hls.loadSource(url)
+  return () => {
+    hls.destroy()
+  }
+}
+
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
 export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS): Playback {
   const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)

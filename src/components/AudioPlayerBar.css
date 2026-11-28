@@ -172,8 +172,8 @@
 }
 
 .audio-player-btn-secondary {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   background: var(--surface);
   color: var(--text-2);
   border: 1px solid var(--line);
@@ -195,7 +195,7 @@
   top: -4px;
   right: -4px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-size: 0.65rem;
   font-weight: 700;
   border-radius: 8px;
@@ -213,14 +213,15 @@
 /* Queue Drawer */
 .audio-queue-drawer {
   position: absolute;
-  bottom: 100%;
-  right: 24px;
+  bottom: calc(100% + 10px);
+  right: 0;
   width: 340px;
   max-height: 380px;
-  background: var(--surface-2, #18181b);
-  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.15));
-  border-radius: 12px 12px 0 0;
-  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.5);
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-l);
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -282,18 +283,19 @@
 /* Sleep timer popover */
 .audio-timer-popover {
   position: absolute;
-  bottom: 100%;
-  right: 70px;
-  background: var(--surface-2, #18181b);
-  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.15));
-  border-radius: 10px;
-  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+  bottom: calc(100% + 10px);
+  right: 0;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 4px;
   z-index: 100;
-  min-width: 140px;
+  min-width: 150px;
 }
 
 .audio-timer-option {
@@ -331,8 +333,8 @@
 }
 
 .audio-player-btn-close {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   background: var(--surface);
   color: var(--text-2);
   border: 1px solid var(--line);

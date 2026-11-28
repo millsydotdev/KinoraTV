@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { isTauri, openStream, closeStream } from '../lib/native'
+import { attachHlsMedia } from '../lib/playback'
+import { useUniversalPlayback } from '../state/playbackContext'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
@@ -63,8 +66,15 @@ export function AudioPlayerBar({
   onSetSleepTimer,
   onUpdateLyrics,
 }: AudioPlayerBarProps) {
+  const { activeStream, stopPlayback } = useUniversalPlayback()
+  const activeVideoRef = useRef(activeStream)
+  activeVideoRef.current = activeStream
+  const stopVideoRef = useRef(stopPlayback)
+  stopVideoRef.current = stopPlayback
+
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const sessionRef = useRef<number | null>(null)
+  const hlsCleanupRef = useRef<(() => void) | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
@@ -80,7 +90,7 @@ export function AudioPlayerBar({
     }
   }
 
-  // Web Audio Equalizer & Analyser DSP Nodes (Audit #84 & #85)
+  // Web Audio Equalizer & Analyser DSP Nodes
   const [eqPreset, setEqPreset] = useState<EqualizerPreset>(() => {
     try {
       const saved = localStorage.getItem('kinora.audio_eq_preset.v1')
@@ -93,59 +103,96 @@ export function AudioPlayerBar({
 
   const audioCtxRef = useRef<AudioContext | null>(null)
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null)
+  const sourceElementRef = useRef<HTMLAudioElement | null>(null)
   const bassFilterRef = useRef<BiquadFilterNode | null>(null)
   const midFilterRef = useRef<BiquadFilterNode | null>(null)
   const trebleFilterRef = useRef<BiquadFilterNode | null>(null)
-  const analyserRef = useRef<AnalyserNode | null>(null)
+  const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null)
+  const [sampleRate, setSampleRate] = useState<number | null>(null)
 
-  // Initialize Web Audio graph
-  useEffect(() => {
-    if (!audioRef.current || typeof window === 'undefined') return
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioContextClass) return
-
-    try {
-      if (!audioCtxRef.current) {
-        const ctx = new AudioContextClass()
-        audioCtxRef.current = ctx
-
-        const bass = ctx.createBiquadFilter()
-        bass.type = 'lowshelf'
-        bass.frequency.value = 150
-
-        const mid = ctx.createBiquadFilter()
-        mid.type = 'peaking'
-        mid.frequency.value = 1000
-        mid.Q.value = 1
-
-        const treble = ctx.createBiquadFilter()
-        treble.type = 'highshelf'
-        treble.frequency.value = 4000
-
-        const analyser = ctx.createAnalyser()
-        analyser.fftSize = 64
-
-        bassFilterRef.current = bass
-        midFilterRef.current = mid
-        trebleFilterRef.current = treble
-        analyserRef.current = analyser
-
-        if (!sourceNodeRef.current && audioRef.current) {
-          const src = ctx.createMediaElementSource(audioRef.current)
-          sourceNodeRef.current = src
-          src.connect(bass)
-          bass.connect(mid)
-          mid.connect(treble)
-          treble.connect(analyser)
-          analyser.connect(ctx.destination)
-        }
-      }
-    } catch {
-      // Gracefully fall back if Web Audio cannot capture media element (e.g. cross-origin restrictions)
+  const releaseActiveSession = useCallback(() => {
+    if (hlsCleanupRef.current) {
+      hlsCleanupRef.current()
+      hlsCleanupRef.current = null
+    }
+    if (sessionRef.current !== null && sessionRef.current > 0) {
+      const sid = sessionRef.current
+      sessionRef.current = null
+      closeStream(sid).catch(() => {})
+    } else {
+      sessionRef.current = null
     }
   }, [])
 
-  // Apply EQ gains in decibels whenever preset changes
+  // Initialize Web Audio graph once the <audio> element actually mounts (when track is non-null).
+  // Previous mount-only effect ran while track was null and left EQ/Analyser permanently dead.
+  const hasTrack = Boolean(track)
+  useEffect(() => {
+    const el = audioRef.current
+    if (!hasTrack || !el || typeof window === 'undefined') return
+    if (sourceElementRef.current === el && audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+      return
+    }
+    const AudioContextClass =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioContextClass) return
+
+    try {
+      // If a previous AudioContext existed for an unmounted <audio>, close it cleanly
+      if (audioCtxRef.current && sourceElementRef.current !== el) {
+        if (audioCtxRef.current.state !== 'closed') {
+          void audioCtxRef.current.close().catch(() => {})
+        }
+        audioCtxRef.current = null
+        sourceNodeRef.current = null
+        sourceElementRef.current = null
+      }
+
+      const ctx = audioCtxRef.current ?? new AudioContextClass()
+      audioCtxRef.current = ctx
+
+      const bass = ctx.createBiquadFilter()
+      bass.type = 'lowshelf'
+      bass.frequency.value = 150
+
+      const mid = ctx.createBiquadFilter()
+      mid.type = 'peaking'
+      mid.frequency.value = 1000
+      mid.Q.value = 1
+
+      const treble = ctx.createBiquadFilter()
+      treble.type = 'highshelf'
+      treble.frequency.value = 4000
+
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 64
+
+      const gains = getEqPresetGains(eqPreset)
+      bass.gain.value = gains.bass
+      mid.gain.value = gains.mid
+      treble.gain.value = gains.treble
+
+      const src = ctx.createMediaElementSource(el)
+      sourceNodeRef.current = src
+      sourceElementRef.current = el
+      bassFilterRef.current = bass
+      midFilterRef.current = mid
+      trebleFilterRef.current = treble
+
+      src.connect(bass)
+      bass.connect(mid)
+      mid.connect(treble)
+      treble.connect(analyser)
+      analyser.connect(ctx.destination)
+
+      setAnalyserNode(analyser)
+      setSampleRate(ctx.sampleRate ?? null)
+    } catch {
+      // Gracefully fall back if Web Audio cannot capture media element
+    }
+  }, [hasTrack, eqPreset])
+
+  // Apply EQ gains in decibels whenever preset or play state changes
   useEffect(() => {
     try {
       localStorage.setItem('kinora.audio_eq_preset.v1', eqPreset)
@@ -167,65 +214,119 @@ export function AudioPlayerBar({
     treble.gain.value = gains.treble
   }, [eqPreset, isPlaying])
 
+  // Close Web Audio context and Rust session on full component unmount
   useEffect(() => {
     return () => {
-      if (sessionRef.current !== null) {
-        closeStream(sessionRef.current).catch(() => {})
-        sessionRef.current = null
-      }
+      releaseActiveSession()
       if (audioRef.current) {
         audioRef.current.pause()
         audioRef.current.removeAttribute('src')
         audioRef.current.load()
       }
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!audioRef.current) return
-    if (!track) {
-      if (sessionRef.current !== null) {
-        closeStream(sessionRef.current).catch(() => {})
-        sessionRef.current = null
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {})
       }
+      audioCtxRef.current = null
+      sourceNodeRef.current = null
+      sourceElementRef.current = null
+    }
+  }, [releaseActiveSession])
+
+  // Close open popovers on Escape
+  useEffect(() => {
+    if (!queueOpen && !timerOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQueueOpen(false)
+        setTimerOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [queueOpen, timerOpen])
+
+  // Load audio track and enforce audio/video mutual exclusion
+  useEffect(() => {
+    if (!track) {
+      releaseActiveSession()
       setError(null)
       setLoading(false)
-      audioRef.current.pause()
-      audioRef.current.removeAttribute('src')
-      audioRef.current.load()
+      setNowPlayingExpanded(false)
+      setQueueOpen(false)
+      setTimerOpen(false)
+      setCurrentTime(0)
+      setDuration(0)
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.removeAttribute('src')
+        audioRef.current.load()
+      }
       return
     }
+
+    // Stop any active video stream so audio and video never contend for Rust's single stream session
+    if (activeVideoRef.current) {
+      stopVideoRef.current()
+    }
+
+    if (!audioRef.current) return
 
     let active = true
     const currentTrack = track
     setError(null)
     setLoading(true)
+    releaseActiveSession()
 
     async function loadAudio() {
       try {
         let src = currentTrack.streamUrl
+        let isHls = /\.m3u8(\?|$)/i.test(src)
+
         if (isTauri() && !src.startsWith('kstream://') && !src.startsWith('blob:')) {
           const opened = await openStream(src)
           if (!active) {
-            if (opened) closeStream(opened.session).catch(() => {})
+            if (opened && opened.session > 0) closeStream(opened.session).catch(() => {})
             return
           }
           if (opened) {
-            if (sessionRef.current !== null) {
-              closeStream(sessionRef.current).catch(() => {})
+            if (opened.session > 0) {
+              sessionRef.current = opened.session
             }
-            sessionRef.current = opened.session
             src = opened.url
+            isHls = opened.format === 'hls'
           }
         }
 
         if (!active || !audioRef.current) return
-        audioRef.current.src = src
-        audioRef.current.volume = volume
+        const el = audioRef.current
+        el.volume = volume
+
+        if (isHls) {
+          const destroyHls = await attachHlsMedia(el, src, (msg) => {
+            if (active) {
+              setLoading(false)
+              setError(msg)
+            }
+          })
+          if (!active) {
+            destroyHls?.()
+            return
+          }
+          if (destroyHls) {
+            hlsCleanupRef.current = destroyHls
+          } else {
+            el.src = src
+          }
+        } else {
+          el.src = src
+        }
 
         if (isPlaying) {
           try {
-            await audioRef.current.play()
+            if (audioCtxRef.current?.state === 'suspended') {
+              await audioCtxRef.current.resume().catch(() => {})
+            }
+            await el.play()
             if (active) setLoading(false)
           } catch {
             if (active) {
@@ -234,7 +335,7 @@ export function AudioPlayerBar({
             }
           }
         } else {
-          audioRef.current.pause()
+          el.pause()
           if (active) setLoading(false)
         }
       } catch {
@@ -245,18 +346,22 @@ export function AudioPlayerBar({
       }
     }
 
-    loadAudio()
+    void loadAudio()
 
     return () => {
       active = false
+      releaseActiveSession()
     }
-  }, [track?.id, track?.streamUrl])
+  }, [track?.id, track?.streamUrl, releaseActiveSession])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
     const el = audioRef.current
     if (!el || !track || loading) return
     if (isPlaying) {
+      if (audioCtxRef.current?.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {})
+      }
       if (el.paused) {
         el.play().catch(() => {})
       }
@@ -267,22 +372,15 @@ export function AudioPlayerBar({
     }
   }, [isPlaying, track, loading])
 
-  // Synchronise volume level without reloading stream session
+  // Synchronise volume level and smooth sleep-timer ramp-down
   useEffect(() => {
     const el = audioRef.current
     if (!el) return
-    el.volume = volume
-  }, [volume])
-
-  useEffect(() => {
-    if (audioRef.current) {
-      if (sleepTimerRemaining && sleepTimerRemaining <= 60 && sleepTimerRemaining > 0) {
-        // Smoothly ramp volume down over the last 60 seconds of sleep timer
-        const rampFactor = Math.max(0, sleepTimerRemaining / 60)
-        audioRef.current.volume = volume * rampFactor
-      } else {
-        audioRef.current.volume = volume
-      }
+    if (sleepTimerRemaining && sleepTimerRemaining <= 60 && sleepTimerRemaining > 0) {
+      const rampFactor = Math.max(0, sleepTimerRemaining / 60)
+      el.volume = volume * rampFactor
+    } else {
+      el.volume = volume
     }
   }, [volume, sleepTimerRemaining])
 
@@ -297,252 +395,269 @@ export function AudioPlayerBar({
     }
   }, [track])
 
+  const handleStop = () => {
+    releaseActiveSession()
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.removeAttribute('src')
+      audioRef.current.load()
+    }
+    setNowPlayingExpanded(false)
+    setQueueOpen(false)
+    setTimerOpen(false)
+    onStop()
+  }
+
   if (!track) return null
 
-  return (
-    <aside className="audio-player-bar" aria-label="Audio Playback Bar">
-      <audio
-        ref={audioRef}
-        onWaiting={() => setLoading(true)}
-        onPlaying={() => { setLoading(false); setError(null) }}
-        onError={() => { setLoading(false); setError('Unable to connect to audio stream.') }}
-        onTimeUpdate={() => {
-          if (audioRef.current) {
-            setCurrentTime(audioRef.current.currentTime)
-          }
-        }}
-        onDurationChange={() => {
-          if (audioRef.current) {
-            setDuration(audioRef.current.duration || 0)
-          }
-        }}
-        onLoadedMetadata={() => {
-          if (audioRef.current) {
-            setDuration(audioRef.current.duration || 0)
-          }
-        }}
-      />
-      <div className="audio-player-container">
-        {/* Track identity */}
-        <button
-          type="button"
-          className="audio-player-info"
-          onClick={() => setNowPlayingExpanded(true)}
-          style={{ cursor: 'pointer' }}
-          title="Click to expand Now Playing Visualizer"
-          aria-label="Expand Now Playing Visualizer"
-        >
-          <div className="audio-player-avatar" style={{ '--track-hue': track.accentHue ?? 210 } as React.CSSProperties}>
-            {track.artworkUrl ? (
-              <Art src={track.artworkUrl} alt={track.name} contentId={`audio:${track.id}`} className="audio-player-avatar-img" fallbackIcon={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} />
-            ) : (
-              <Icon name={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} size={18} />
-            )}
-          </div>
-          <div className="audio-player-text">
-            <div className="audio-player-title-row">
-              <span className="audio-player-name">{track.name}</span>
-              <span className="audio-player-live-badge">
-                {track.mediaType === 'podcast' ? 'PODCAST' : track.mediaType === 'audiobook' ? 'AUDIOBOOK' : track.mediaType === 'music' ? 'MUSIC' : 'LIVE RADIO'}
-              </span>
-            </div>
-            <span className="audio-player-provider">{track.provider}</span>
-          </div>
-        </button>
+  const modalNode = nowPlayingExpanded ? (
+    <AudioNowPlayingModal
+      isOpen={nowPlayingExpanded}
+      onClose={() => setNowPlayingExpanded(false)}
+      track={track}
+      isPlaying={isPlaying}
+      volume={volume}
+      onTogglePlay={onTogglePlay}
+      onVolumeChange={onVolumeChange}
+      onPlayNext={onPlayNext}
+      hasQueue={queue.length > 0}
+      eqPreset={eqPreset}
+      onSelectEqPreset={setEqPreset}
+      analyserNode={analyserNode}
+      sampleRate={sampleRate}
+      currentTime={currentTime}
+      duration={duration}
+      onSeek={handleSeek}
+      onUpdateLyrics={onUpdateLyrics}
+    />
+  ) : null
 
-        {/* Playback Controls */}
-        <div className="audio-player-controls">
+  return (
+    <>
+      <aside className="audio-player-bar" aria-label="Audio Playback Bar">
+        <audio
+          ref={audioRef}
+          onWaiting={() => setLoading(true)}
+          onPlaying={() => { setLoading(false); setError(null) }}
+          onError={() => { setLoading(false); setError('Unable to connect to audio stream.') }}
+          onTimeUpdate={() => {
+            if (audioRef.current) {
+              setCurrentTime(audioRef.current.currentTime)
+            }
+          }}
+          onDurationChange={() => {
+            if (audioRef.current) {
+              setDuration(audioRef.current.duration || 0)
+            }
+          }}
+          onLoadedMetadata={() => {
+            if (audioRef.current) {
+              setDuration(audioRef.current.duration || 0)
+            }
+          }}
+        />
+        <div className="audio-player-container">
+          {/* Track identity */}
           <button
             type="button"
-            className="audio-player-btn audio-player-btn-main"
-            onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-            title={isPlaying ? 'Pause' : 'Play'}
+            className="audio-player-info"
+            onClick={() => setNowPlayingExpanded(true)}
+            style={{ cursor: 'pointer' }}
+            title="Click to expand Now Playing Visualizer"
+            aria-label="Expand Now Playing Visualizer"
           >
-            {loading ? (
-              <span className="audio-player-spinner" aria-hidden="true" />
-            ) : (
-              <Icon name={isPlaying ? 'pause' : 'play'} size={20} />
-            )}
-          </button>
-          {queue.length > 0 && onPlayNext && (
-            <button
-              type="button"
-              className="audio-player-btn audio-player-btn-secondary"
-              onClick={onPlayNext}
-              aria-label="Play next track in queue"
-              title="Next track"
-            >
-              <Icon name="skip" size={16} />
-            </button>
-          )}
-          {error && <span className="audio-player-error" role="alert">{error}</span>}
-        </div>
-
-        {/* Volume, Sleep Timer, Queue & Close */}
-        <div className="audio-player-side">
-          {/* Sleep Timer */}
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className={`audio-player-btn audio-player-btn-secondary ${sleepTimerRemaining ? 'is-active' : ''}`}
-              onClick={() => {
-                setTimerOpen(!timerOpen)
-                setQueueOpen(false)
-              }}
-              aria-label="Sleep timer"
-              title="Sleep timer"
-            >
-              <Icon name="timer" size={16} />
-              {sleepTimerRemaining !== null && (
-                <span className="audio-timer-countdown">
-                  {Math.floor(sleepTimerRemaining / 60)}m
+            <div className="audio-player-avatar" style={{ '--track-hue': track.accentHue ?? 210 } as React.CSSProperties}>
+              {track.artworkUrl ? (
+                <Art src={track.artworkUrl} alt={track.name} contentId={`audio:${track.id}`} className="audio-player-avatar-img" fallbackIcon={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} />
+              ) : (
+                <Icon name={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} size={18} />
+              )}
+            </div>
+            <div className="audio-player-text">
+              <div className="audio-player-title-row">
+                <span className="audio-player-name">{track.name}</span>
+                <span className="audio-player-live-badge">
+                  {track.mediaType === 'podcast' ? 'PODCAST' : track.mediaType === 'audiobook' ? 'AUDIOBOOK' : track.mediaType === 'music' ? 'MUSIC' : 'LIVE RADIO'}
                 </span>
+              </div>
+              <span className="audio-player-provider">{track.provider}</span>
+            </div>
+          </button>
+
+          {/* Playback Controls */}
+          <div className="audio-player-controls">
+            <button
+              type="button"
+              className="audio-player-btn audio-player-btn-main"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+              title={isPlaying ? 'Pause' : 'Play'}
+            >
+              {loading ? (
+                <span className="audio-player-spinner" aria-hidden="true" />
+              ) : (
+                <Icon name={isPlaying ? 'pause' : 'play'} size={20} />
               )}
             </button>
-            {timerOpen && (
-              <div className="audio-timer-popover" role="menu">
-                <p style={{ margin: '4px 8px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-3)' }}>Sleep Timer</p>
-                {[15, 30, 45, 60].map((mins) => (
+            {queue.length > 0 && onPlayNext && (
+              <button
+                type="button"
+                className="audio-player-btn audio-player-btn-secondary"
+                onClick={onPlayNext}
+                aria-label="Play next track in queue"
+                title="Next track"
+              >
+                <Icon name="skip" size={16} />
+              </button>
+            )}
+            {error && <span className="audio-player-error" role="alert">{error}</span>}
+          </div>
+
+          {/* Volume, Sleep Timer, Queue & Close */}
+          <div className="audio-player-side">
+            {/* Sleep Timer */}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`audio-player-btn audio-player-btn-secondary ${sleepTimerRemaining ? 'is-active' : ''}`}
+                onClick={() => {
+                  setTimerOpen(!timerOpen)
+                  setQueueOpen(false)
+                }}
+                aria-label="Sleep timer"
+                title="Sleep timer"
+              >
+                <Icon name="timer" size={16} />
+                {sleepTimerRemaining !== null && (
+                  <span className="audio-timer-countdown">
+                    {Math.floor(sleepTimerRemaining / 60)}m
+                  </span>
+                )}
+              </button>
+              {timerOpen && (
+                <div className="audio-timer-popover" role="menu">
+                  <p style={{ margin: '4px 8px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-3)' }}>Sleep Timer</p>
+                  {[15, 30, 45, 60].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      className={`audio-timer-option ${sleepTimerRemaining && Math.round(sleepTimerRemaining / 60) === mins ? 'is-active' : ''}`}
+                      onClick={() => {
+                        onSetSleepTimer?.(mins)
+                        setTimerOpen(false)
+                      }}
+                    >
+                      {mins} minutes
+                    </button>
+                  ))}
                   <button
-                    key={mins}
                     type="button"
-                    className={`audio-timer-option ${sleepTimerRemaining && Math.round(sleepTimerRemaining / 60) === mins ? 'is-active' : ''}`}
+                    className="audio-timer-option"
                     onClick={() => {
-                      onSetSleepTimer?.(mins)
+                      onSetSleepTimer?.(null)
                       setTimerOpen(false)
                     }}
                   >
-                    {mins} minutes
+                    Turn off timer
                   </button>
-                ))}
-                <button
-                  type="button"
-                  className="audio-timer-option"
-                  onClick={() => {
-                    onSetSleepTimer?.(null)
-                    setTimerOpen(false)
-                  }}
-                >
-                  Turn off timer
-                </button>
-              </div>
-            )}
-          </div>
+                </div>
+              )}
+            </div>
 
-          {/* Queue Drawer Button */}
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className={`audio-player-btn audio-player-btn-secondary ${queueOpen ? 'is-active' : ''}`}
-              onClick={() => {
-                setQueueOpen(!queueOpen)
-                setTimerOpen(false)
-              }}
-              aria-label="Audio queue"
-              title="Playback queue"
-            >
-              <Icon name="queue" size={16} />
-              {queue.length > 0 && <span className="audio-badge-counter">{queue.length}</span>}
-            </button>
-            {queueOpen && (
-              <div className="audio-queue-drawer" role="dialog" aria-label="Audio Queue">
-                <div className="audio-queue-header">
-                  <span className="audio-queue-title">Up Next ({queue.length})</span>
-                  {queue.length > 0 && onClearQueue && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      onClick={onClearQueue}
-                    >
-                      Clear
-                    </button>
+            {/* Queue Drawer Button */}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`audio-player-btn audio-player-btn-secondary ${queueOpen ? 'is-active' : ''}`}
+                onClick={() => {
+                  setQueueOpen(!queueOpen)
+                  setTimerOpen(false)
+                }}
+                aria-label="Audio queue"
+                title="Playback queue"
+              >
+                <Icon name="queue" size={16} />
+                {queue.length > 0 && <span className="audio-badge-counter">{queue.length}</span>}
+              </button>
+              {queueOpen && (
+                <div className="audio-queue-drawer" role="dialog" aria-label="Audio Queue">
+                  <div className="audio-queue-header">
+                    <span className="audio-queue-title">Up Next ({queue.length})</span>
+                    {queue.length > 0 && onClearQueue && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={onClearQueue}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {queue.length === 0 ? (
+                    <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
+                      Queue is empty. Add stations or podcasts from the catalogue.
+                    </p>
+                  ) : (
+                    <ul className="audio-queue-list">
+                      {queue.map((item, idx) => (
+                        <li key={`${item.id}-${idx}`} className="audio-queue-item">
+                          <div className="audio-queue-item-info">
+                            <span className="audio-queue-item-title">{item.name}</span>
+                            <span className="audio-queue-item-provider">{item.provider}</span>
+                          </div>
+                          {onRemoveFromQueue && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => onRemoveFromQueue(idx)}
+                              aria-label={`Remove ${item.name} from queue`}
+                            >
+                              <Icon name="close" size={14} />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
-                {queue.length === 0 ? (
-                  <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
-                    Queue is empty. Add stations or podcasts from the catalogue.
-                  </p>
-                ) : (
-                  <ul className="audio-queue-list">
-                    {queue.map((item, idx) => (
-                      <li key={`${item.id}-${idx}`} className="audio-queue-item">
-                        <div className="audio-queue-item-info">
-                          <span className="audio-queue-item-title">{item.name}</span>
-                          <span className="audio-queue-item-provider">{item.provider}</span>
-                        </div>
-                        {onRemoveFromQueue && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            onClick={() => onRemoveFromQueue(idx)}
-                            aria-label={`Remove ${item.name} from queue`}
-                          >
-                            <Icon name="close" size={14} />
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
+              )}
+            </div>
 
-          <div className="audio-player-volume-group">
-            <Icon name={volume === 0 ? 'mute' : 'volume'} size={18} />
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={volume}
-              onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-              aria-label="Audio volume"
-              className="audio-player-volume-slider"
-            />
+            <div className="audio-player-volume-group">
+              <Icon name={volume === 0 ? 'mute' : 'volume'} size={18} />
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={volume}
+                onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
+                aria-label="Audio volume"
+                className="audio-player-volume-slider"
+              />
+            </div>
+            <button
+              type="button"
+              className="audio-player-btn audio-player-btn-secondary"
+              onClick={() => setNowPlayingExpanded(true)}
+              aria-label="Expand Now Playing visualizer"
+              title="Expand visualizer"
+            >
+              <Icon name="fullscreen" size={16} />
+            </button>
+            <button
+              type="button"
+              className="audio-player-btn audio-player-btn-close"
+              onClick={handleStop}
+              aria-label="Stop playback"
+              title="Close player"
+            >
+              <Icon name="close" size={16} />
+            </button>
           </div>
-          <button
-            type="button"
-            className="audio-player-btn audio-player-btn-secondary"
-            onClick={() => setNowPlayingExpanded(true)}
-            aria-label="Expand Now Playing visualizer"
-            title="Expand visualizer"
-          >
-            <Icon name="fullscreen" size={16} />
-          </button>
-          <button
-            type="button"
-            className="audio-player-btn audio-player-btn-close"
-            onClick={onStop}
-            aria-label="Stop playback"
-            title="Close player"
-          >
-            <Icon name="close" size={16} />
-          </button>
         </div>
-      </div>
-      {nowPlayingExpanded && (
-        <AudioNowPlayingModal
-          isOpen={nowPlayingExpanded}
-          onClose={() => setNowPlayingExpanded(false)}
-          track={track}
-          isPlaying={isPlaying}
-          volume={volume}
-          onTogglePlay={onTogglePlay}
-          onVolumeChange={onVolumeChange}
-          onPlayNext={onPlayNext}
-          hasQueue={queue.length > 0}
-          eqPreset={eqPreset}
-          onSelectEqPreset={setEqPreset}
-          analyserNode={analyserRef.current}
-          sampleRate={audioCtxRef.current?.sampleRate ?? null}
-          currentTime={currentTime}
-          duration={duration}
-          onSeek={handleSeek}
-          onUpdateLyrics={onUpdateLyrics}
-        />
-      )}
-    </aside>
+      </aside>
+      {modalNode && typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode}
+    </>
   )
 }
