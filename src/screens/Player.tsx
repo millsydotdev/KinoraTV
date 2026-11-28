@@ -194,6 +194,7 @@ export function Player() {
     if (typeof document === 'undefined') return
     const root = document.documentElement.style
     root.setProperty('--cue-font-size', `${subStyles.fontSizePercent}%`)
+    root.setProperty('--cue-font-scale', `${(subStyles.fontSizePercent / 100).toFixed(2)}`)
     root.setProperty('--cue-color', subStyles.color)
     root.setProperty('--cue-bg', `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})`)
     root.setProperty(
@@ -1200,7 +1201,11 @@ export function Player() {
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     const target = e.target as HTMLElement
-    if (target.closest('button, input, select, textarea, .player-drawer, .player-now-next-bar, .player-header, .player-bottom-bar, .player-osd-transient-hud')) {
+    if (
+      target.closest(
+        'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud',
+      )
+    ) {
       return
     }
     const rect = e.currentTarget.getBoundingClientRect()
@@ -1325,6 +1330,15 @@ export function Player() {
       <div className="player-top">
         <div className="player-heading">
           <div className="player-heading-title">
+            <button
+              type="button"
+              className="icon-btn player-back-btn"
+              onClick={leave}
+              aria-label="Back"
+              data-tip="Back (Esc)"
+            >
+              <Icon name="left" />
+            </button>
             {item.kind === 'channel' && <ChannelMark channel={item.item} size={36} />}
             <h1>{channelItem ? `${channelItem.number} ${channelItem.cleanName || cleanChannelTitle(channelItem.name)}` : heading}</h1>
           </div>
@@ -1418,36 +1432,50 @@ export function Player() {
             </p>
           )}
         </div>
-        {sleepTimerRemaining !== null && sleepTimerRemaining > 0 && (
-          <button
-            type="button"
-            className="player-sleep-hud-badge"
-            onClick={() => {
-              setSleepTimerMinutes(null)
-              setSleepTimerRemaining(null)
-              setSleepTimerMode(null)
-              toast('Sleep timer turned off')
-            }}
-            title={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
-            aria-label={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
-            data-testid="player-sleep-timer-badge"
-          >
-            <Icon name="moon" size={13} />
-            <span className="tnum">{Math.ceil(sleepTimerRemaining / 60)}m</span>
-          </button>
-        )}
-        {channelItem && (
-          <button
-            type="button"
-            className={`icon-btn ${nowNextBarOpen ? 'is-active' : ''}`}
-            onClick={() => setNowNextBarOpen(!nowNextBarOpen)}
-            aria-label="Toggle Now and Next guide bar"
-            data-tip="Now & Next (I)"
-          >
-            <Icon name="info" />
-          </button>
-        )}
-        <button type="button" className="icon-btn" onClick={leave} aria-label="Close player"><Icon name="close" /></button>
+        <div className="player-top-actions">
+          {sleepTimerRemaining !== null && sleepTimerRemaining > 0 && (
+            <button
+              type="button"
+              className="player-sleep-hud-badge"
+              onClick={() => {
+                setSleepTimerMinutes(null)
+                setSleepTimerRemaining(null)
+                setSleepTimerMode(null)
+                toast('Sleep timer turned off')
+              }}
+              title={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
+              aria-label={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
+              data-testid="player-sleep-timer-badge"
+            >
+              <Icon name="moon" size={13} />
+              <span className="tnum">{Math.ceil(sleepTimerRemaining / 60)}m</span>
+            </button>
+          )}
+          {channelItem && (
+            <button
+              type="button"
+              className={`icon-btn ${nowNextBarOpen ? 'is-active' : ''}`}
+              onClick={() => setNowNextBarOpen(!nowNextBarOpen)}
+              aria-label="Toggle Now and Next guide bar"
+              data-tip="Now & Next (I)"
+            >
+              <Icon name="info" />
+            </button>
+          )}
+          {hasRealStream && (
+            <button
+              type="button"
+              className={`icon-btn ${pip ? 'is-active' : ''}`}
+              onClick={() => void togglePip()}
+              aria-pressed={pip}
+              aria-label={pip ? 'Exit picture-in-picture' : 'Picture-in-picture'}
+              data-tip="Picture-in-picture"
+            >
+              <Icon name="pip" />
+            </button>
+          )}
+          <button type="button" className="icon-btn" onClick={leave} aria-label="Close player" data-tip="Close (Esc)"><Icon name="close" /></button>
+        </div>
       </div>
 
       {prefs.subtitles && !hasRealStream && <p className={`player-sub sub-line sub-${prefs.subtitleSize} sub-${prefs.subtitleStyle}`}>[Subtitles: {prefs.subtitleLanguage}]</p>}
@@ -1553,11 +1581,11 @@ export function Player() {
           />
         ))}
 
-      {/* Subtitle Sync Nudge HUD Banner */}
-      {subNudgeNotice && (
-        <div className="player-nudge-hud" role="status" aria-live="polite">
-          <Icon name="subtitles" size={16} />
-          <span>{subNudgeNotice}</span>
+      {/* Unified Single OSD Notice Slot (prevents overlapping HUD banners) */}
+      {(subNudgeNotice || transientNotice) && (
+        <div className="player-osd-transient-hud" role="status" aria-live="polite">
+          {subNudgeNotice && <Icon name="subtitles" size={16} />}
+          <span>{subNudgeNotice ?? transientNotice}</span>
         </div>
       )}
 
@@ -1903,165 +1931,6 @@ export function Player() {
               </Menu>
             )}
 
-            {hasRealStream && playback.ready && (
-              <Menu icon="volume" label="Sound">
-                {(close) => (
-                  <>
-                    <p className="menu-label">Audio Enhancement</p>
-                    <MenuOption
-                      selected={dialogueBoost}
-                      onSelect={() => {
-                        const next = !dialogueBoost
-                        setDialogueBoost(next)
-                        toast(next ? 'Dialogue Clarity Boost enabled' : 'Dialogue Clarity Boost disabled')
-                        close()
-                      }}
-                    >
-                      Dialogue Boost {dialogueBoost ? '(Active)' : '(Off)'}
-                    </MenuOption>
-                    <MenuOption
-                      selected={nightMode}
-                      onSelect={() => {
-                        const next = !nightMode
-                        setNightMode(next)
-                        toast(next ? 'Night Mode compression enabled' : 'Night Mode compression disabled')
-                        close()
-                      }}
-                    >
-                      Night Mode {nightMode ? '(Active)' : '(Off)'}
-                    </MenuOption>
-                    <MenuOption
-                      selected={autoLoudness}
-                      onSelect={() => {
-                        const next = !autoLoudness
-                        setAutoLoudness(next)
-                        toast(next ? 'Auto-Loudness Normalization enabled' : 'Auto-Loudness disabled')
-                        close()
-                      }}
-                    >
-                      Auto-Loudness (EBU R128) {autoLoudness ? '(Active)' : '(Off)'}
-                    </MenuOption>
-
-                    <div className="menu-divider" />
-                    <p className="menu-label">Audio Lip-Sync Delay</p>
-                    {[0, 50, 100, 150, 250, 400].map((ms) => (
-                      <MenuOption
-                        key={ms}
-                        selected={audioDelayMs === ms}
-                        onSelect={() => {
-                          setAudioDelayMs(ms)
-                          toast(ms === 0 ? 'Audio delay off' : `Audio delay set to ${ms} ms`)
-                          close()
-                        }}
-                      >
-                        {ms === 0 ? '0 ms (In Sync)' : `${ms} ms delay`}
-                      </MenuOption>
-                    ))}
-
-                    <div className="menu-divider" />
-                    <p className="menu-label">Sound Equalizer</p>
-                    <MenuOption
-                      selected={eqPreset === 'flat'}
-                      onSelect={() => {
-                        setEqPreset('flat')
-                        toast('Equalizer: Flat')
-                        close()
-                      }}
-                    >
-                      Flat (Default)
-                    </MenuOption>
-                    <MenuOption
-                      selected={eqPreset === 'vocal'}
-                      onSelect={() => {
-                        setEqPreset('vocal')
-                        toast('Equalizer: Vocal Clarity')
-                        close()
-                      }}
-                    >
-                      Vocal Clarity
-                    </MenuOption>
-                    <MenuOption
-                      selected={eqPreset === 'bass_boost'}
-                      onSelect={() => {
-                        setEqPreset('bass_boost')
-                        toast('Equalizer: Bass Boost')
-                        close()
-                      }}
-                    >
-                      Bass Boost
-                    </MenuOption>
-                    <MenuOption
-                      selected={eqPreset === 'treble'}
-                      onSelect={() => {
-                        setEqPreset('treble')
-                        toast('Equalizer: Treble Boost')
-                        close()
-                      }}
-                    >
-                      Treble Boost
-                    </MenuOption>
-
-                    <div className="menu-divider" />
-                    <p className="menu-label">Volume Boost</p>
-                    <MenuOption
-                      selected={volumeBoost === 1.0}
-                      onSelect={() => {
-                        setVolumeBoost(1.0)
-                        toast('Volume Boost: 100% (Normal)')
-                        close()
-                      }}
-                    >
-                      100% (Normal)
-                    </MenuOption>
-                    <MenuOption
-                      selected={volumeBoost === 1.5}
-                      onSelect={() => {
-                        setVolumeBoost(1.5)
-                        toast('Volume Boost: 150%')
-                        close()
-                      }}
-                    >
-                      150% (+3.5 dB)
-                    </MenuOption>
-                    <MenuOption
-                      selected={volumeBoost === 2.0}
-                      onSelect={() => {
-                        setVolumeBoost(2.0)
-                        toast('Volume Boost: 200%')
-                        close()
-                      }}
-                    >
-                      200% (+6 dB)
-                    </MenuOption>
-                  </>
-                )}
-              </Menu>
-            )}
-
-            {hasRealStream && playback.tracks.levels.length > 1 && (
-              <Menu icon="cog" label="Quality">
-                {(close) => (
-                  <>
-                    <p className="menu-label">Quality</p>
-                    <MenuOption selected={playback.tracks.levelId < 0} onSelect={() => { playback.setLevel(-1); close() }}>Auto</MenuOption>
-                    {playback.tracks.levels.map((l) => (
-                      <MenuOption key={l.id} selected={playback.tracks.levelId === l.id} onSelect={() => { playback.setLevel(l.id); close() }}>{l.height ? `${l.height}p` : `Level ${l.id + 1}`}</MenuOption>
-                    ))}
-                  </>
-                )}
-              </Menu>
-            )}
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setSyncPlayOpen(true)}
-              aria-label="SyncPlay Co-Watching"
-              data-tip="SyncPlay Co-Watching"
-            >
-              <Icon name="cast" />
-            </button>
-
             {!hasRealStream && (
               <>
                 <Menu icon="subtitles" label="Subtitles">
@@ -2088,7 +1957,7 @@ export function Player() {
               </>
             )}
 
-            {/* Playback Options: Speed, Aspect, Sleep Timer, Stats & Diagnostics */}
+            {/* Playback & Tools Menu: Speed, Sound, Aspect, Picture, A-B Loop, Sleep, Tools & Diagnostics */}
             <Menu icon="settings" label="Playback options">
               {(close) => (
                 <>
@@ -2109,6 +1978,81 @@ export function Player() {
                       {s === 1.0 ? '1.0x (Normal)' : `${s}x`}
                     </MenuOption>
                   ))}
+
+                  {hasRealStream && playback.ready && (
+                    <>
+                      <div className="menu-divider" />
+                      <p className="menu-label">Audio Enhancement</p>
+                      <MenuOption
+                        selected={dialogueBoost}
+                        onSelect={() => {
+                          const next = !dialogueBoost
+                          setDialogueBoost(next)
+                          toast(next ? 'Dialogue Clarity Boost enabled' : 'Dialogue Clarity Boost disabled')
+                          close()
+                        }}
+                      >
+                        Dialogue Boost {dialogueBoost ? '(Active)' : '(Off)'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={nightMode}
+                        onSelect={() => {
+                          const next = !nightMode
+                          setNightMode(next)
+                          toast(next ? 'Night Mode compression enabled' : 'Night Mode compression disabled')
+                          close()
+                        }}
+                      >
+                        Night Mode {nightMode ? '(Active)' : '(Off)'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={autoLoudness}
+                        onSelect={() => {
+                          const next = !autoLoudness
+                          setAutoLoudness(next)
+                          toast(next ? 'Auto-Loudness Normalization enabled' : 'Auto-Loudness disabled')
+                          close()
+                        }}
+                      >
+                        Auto-Loudness (EBU R128) {autoLoudness ? '(Active)' : '(Off)'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={eqPreset !== 'flat'}
+                        onSelect={() => {
+                          const order: EqPreset[] = ['flat', 'vocal', 'bass_boost', 'treble']
+                          const nextEq = order[(order.indexOf(eqPreset) + 1) % order.length]!
+                          setEqPreset(nextEq)
+                          toast(`Equalizer: ${nextEq === 'flat' ? 'Flat' : nextEq === 'vocal' ? 'Vocal Clarity' : nextEq === 'bass_boost' ? 'Bass Boost' : 'Treble Boost'}`)
+                          close()
+                        }}
+                      >
+                        Equalizer: {eqPreset === 'flat' ? 'Flat' : eqPreset === 'vocal' ? 'Vocal' : eqPreset === 'bass_boost' ? 'Bass Boost' : 'Treble'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={volumeBoost > 1.0}
+                        onSelect={() => {
+                          const nextBoost = volumeBoost === 1.0 ? 1.5 : volumeBoost === 1.5 ? 2.0 : 1.0
+                          setVolumeBoost(nextBoost)
+                          toast(`Volume Boost: ${Math.round(nextBoost * 100)}%`)
+                          close()
+                        }}
+                      >
+                        Volume Boost: {Math.round(volumeBoost * 100)}%
+                      </MenuOption>
+                      <MenuOption
+                        selected={audioDelayMs !== 0}
+                        onSelect={() => {
+                          const delays = [0, 50, 100, 150, 250, 400]
+                          const nextDelay = delays[(delays.indexOf(audioDelayMs) + 1) % delays.length]!
+                          setAudioDelayMs(nextDelay)
+                          toast(nextDelay === 0 ? 'Audio delay off' : `Audio delay set to ${nextDelay} ms`)
+                          close()
+                        }}
+                      >
+                        Audio Lip-Sync: {audioDelayMs === 0 ? '0 ms' : `+${audioDelayMs} ms`}
+                      </MenuOption>
+                    </>
+                  )}
 
                   <div className="menu-divider" />
                   <p className="menu-label">Aspect Ratio</p>
@@ -2245,7 +2189,38 @@ export function Player() {
                   ))}
 
                   <div className="menu-divider" />
-                  <p className="menu-label">Diagnostics & HUD</p>
+                  <p className="menu-label">Tools & Diagnostics</p>
+                  {channelItem && (
+                    <MenuOption
+                      selected={mosaicOpen}
+                      onSelect={() => {
+                        setMosaicOpen((o) => !o)
+                        close()
+                      }}
+                    >
+                      Multi-Screen Mosaic (V)
+                    </MenuOption>
+                  )}
+                  {hasRealStream && (
+                    <MenuOption
+                      selected={false}
+                      onSelect={() => {
+                        void takeScreenshot()
+                        close()
+                      }}
+                    >
+                      Capture Snapshot (Alt+S)
+                    </MenuOption>
+                  )}
+                  <MenuOption
+                    selected={syncPlayOpen}
+                    onSelect={() => {
+                      setSyncPlayOpen(true)
+                      close()
+                    }}
+                  >
+                    SyncPlay Co-Watching...
+                  </MenuOption>
                   <MenuOption
                     selected={statsHudOpen}
                     onSelect={() => {
@@ -2262,7 +2237,7 @@ export function Player() {
                       close()
                     }}
                   >
-                    Technical Diagnostics (I/D)
+                    Stream Info & Diagnostics (D)
                   </MenuOption>
 
                   <div className="menu-divider" />
@@ -2289,56 +2264,6 @@ export function Player() {
               )}
             </Menu>
 
-            {hasRealStream && (
-              <button
-                type="button"
-                className={`icon-btn ${pip ? 'is-active' : ''}`}
-                onClick={() => void togglePip()}
-                aria-pressed={pip}
-                aria-label={pip ? 'Exit picture-in-picture' : 'Picture-in-picture'}
-                data-tip="Picture-in-picture"
-              >
-                <Icon name="pip" />
-              </button>
-            )}
-
-            {hasRealStream && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={cycleAspectRatio}
-                aria-label="Cycle aspect ratio (A)"
-                data-tip="Aspect (A)"
-              >
-                <Icon name="aspect" />
-              </button>
-            )}
-
-            {hasRealStream && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => void takeScreenshot()}
-                aria-label="Capture video frame (Alt+S)"
-                data-tip="Snapshot (Alt+S)"
-              >
-                <Icon name="camera" />
-              </button>
-            )}
-
-            {channelItem && (
-              <button
-                type="button"
-                className={`icon-btn ${mosaicOpen ? 'is-active' : ''}`}
-                onClick={() => setMosaicOpen((o) => !o)}
-                aria-pressed={mosaicOpen}
-                aria-label={mosaicOpen ? 'Close multi-screen mosaic' : 'Open multi-screen mosaic (V)'}
-                data-tip="Multi-Screen (V)"
-              >
-                <Icon name="grid" />
-              </button>
-            )}
-
             <button type="button" className="icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip="Full screen (F)">
               <Icon name="fullscreen" />
             </button>
@@ -2346,15 +2271,88 @@ export function Player() {
         </div>
       </div>
 
-      {/* Drawer 1: Server Selector Drawer */}
-      {activeDrawer === 'servers' && (
-        <aside className="player-drawer" role="region" aria-label="Stream Server Selector">
+      {/* Unified Right-Side Tabbed Context Drawer: Servers, Info, Guide */}
+      {(activeDrawer === 'servers' || activeDrawer === 'diagnostics' || (activeDrawer === 'epg' && channelItem)) && (
+        <aside
+          className="player-drawer"
+          role="region"
+          aria-label={
+            activeDrawer === 'servers'
+              ? 'Stream Server Selector'
+              : activeDrawer === 'diagnostics'
+                ? 'Playback Diagnostics and Technical Info'
+                : 'Channel Broadcast Schedule'
+          }
+        >
           <div className="player-drawer-header">
-            <h3><Icon name="sources" size={20} />Stream Servers ({streamOptions.length})</h3>
-            <button type="button" className="icon-btn" onClick={() => setActiveDrawer('none')} aria-label="Close server selector">
+            <h3>
+              <Icon name={activeDrawer === 'servers' ? 'sources' : activeDrawer === 'diagnostics' ? 'activity' : 'guide'} size={20} />
+              {activeDrawer === 'servers'
+                ? `Stream Servers (${streamOptions.length})`
+                : activeDrawer === 'diagnostics'
+                  ? 'Stream Information'
+                  : `${channelItem?.cleanName || (channelItem ? cleanChannelTitle(channelItem.name) : '')} Schedule`}
+            </h3>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setActiveDrawer('none')}
+              aria-label={
+                activeDrawer === 'servers'
+                  ? 'Close server selector'
+                  : activeDrawer === 'diagnostics'
+                    ? 'Close diagnostics'
+                    : 'Close guide'
+              }
+            >
               <Icon name="close" size={16} />
             </button>
           </div>
+          <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
+            {channelItem && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeDrawer === 'epg'}
+                className={`player-drawer-tab ${activeDrawer === 'epg' ? 'is-active' : ''}`}
+                onClick={() => setActiveDrawer('epg')}
+              >
+                Guide
+              </button>
+            )}
+            {channelItem && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                className="player-drawer-tab"
+                onClick={() => setActiveDrawer('channels')}
+              >
+                Channels
+              </button>
+            )}
+            {fromPlaylist && streamOptions.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeDrawer === 'servers'}
+                className={`player-drawer-tab ${activeDrawer === 'servers' ? 'is-active' : ''}`}
+                onClick={() => setActiveDrawer('servers')}
+              >
+                Servers ({streamOptions.length})
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDrawer === 'diagnostics'}
+              className={`player-drawer-tab ${activeDrawer === 'diagnostics' ? 'is-active' : ''}`}
+              onClick={() => setActiveDrawer('diagnostics')}
+            >
+              Stream Info
+            </button>
+          </div>
+          {activeDrawer === 'servers' && (
           <div className="player-drawer-body">
             <p style={{ fontSize: '0.8125rem', color: 'var(--text-2)', margin: '0 0 6px 0' }}>
               Select an alternative stream provider or broadcast feed for <strong>{channelItem?.name}</strong>.
@@ -2436,18 +2434,9 @@ export function Player() {
               )
             })}
           </div>
-        </aside>
-      )}
+          )}
 
-      {/* Drawer 2: Technical Diagnostics and Stream Information */}
-      {activeDrawer === 'diagnostics' && (
-        <aside className="player-drawer" role="region" aria-label="Playback Diagnostics and Technical Info">
-          <div className="player-drawer-header">
-            <h3><Icon name="activity" size={20} />Stream Information</h3>
-            <button type="button" className="icon-btn" onClick={() => setActiveDrawer('none')} aria-label="Close diagnostics">
-              <Icon name="close" size={16} />
-            </button>
-          </div>
+          {activeDrawer === 'diagnostics' && (
           <div className="player-drawer-body">
             {(() => {
               const activeLevel = resolveActiveLevel(playback.tracks)
@@ -2659,18 +2648,9 @@ export function Player() {
               </CollapsibleSection>
             </div>
           </div>
-        </aside>
-      )}
+          )}
 
-      {/* Drawer 3: Quick EPG Guide Drawer */}
-      {activeDrawer === 'epg' && channelItem && (
-        <aside className="player-drawer" role="region" aria-label="Channel Broadcast Schedule">
-          <div className="player-drawer-header">
-            <h3><Icon name="guide" size={20} />{channelItem.cleanName || cleanChannelTitle(channelItem.name)} Schedule</h3>
-            <button type="button" className="icon-btn" onClick={() => setActiveDrawer('none')} aria-label="Close guide">
-              <Icon name="close" size={16} />
-            </button>
-          </div>
+          {activeDrawer === 'epg' && channelItem && (
           <div className="player-drawer-body">
             {todaySchedule.length === 0 ? (
               <p style={{ color: 'var(--text-3)', fontSize: '0.875rem' }}>No programme listings available for today on this channel.</p>
@@ -2690,6 +2670,7 @@ export function Player() {
               })
             )}
           </div>
+          )}
         </aside>
       )}
 
@@ -2731,13 +2712,6 @@ export function Player() {
           onNextChannel={() => stepChannel(1)}
           onPrevChannel={() => stepChannel(-1)}
         />
-      )}
-
-      {/* Transient HUD Notice Banner */}
-      {transientNotice && (
-        <div className="player-osd-transient-hud" role="status" aria-live="polite">
-          <span>{transientNotice}</span>
-        </div>
       )}
 
       {/* Edge & Drag Gesture OSD HUD */}

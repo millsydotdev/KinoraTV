@@ -18,12 +18,15 @@
 }
 .player-video-shade { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to bottom, rgb(var(--scrim) / 0.7), transparent 25%, transparent 60%, rgb(var(--scrim) / 0.85)); }
 .player-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 25%, transparent 60%, rgba(0, 0, 0, 0.85)); }
-.player-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 22px var(--gutter); }
+.player-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 20px var(--gutter); }
+.player-top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .player-top .icon-btn { color: var(--text); }
+.player-back-btn { flex-shrink: 0; }
 .player-sleep-hud-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 36px;
   padding: 6px 14px;
   border-radius: 999px;
   background: rgba(14, 14, 18, 0.88);
@@ -32,8 +35,7 @@
   font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 140ms var(--ease);
-  margin-left: auto;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
   align-self: center;
 }
 .player-sleep-hud-badge:hover {
@@ -108,12 +110,44 @@
 .control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .player-source-choice { display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--text-2); font-size: 0.75rem; }
 .player-source-choice select, .live-source-choice select { max-width: 220px; min-height: 36px; padding: 0 26px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background: var(--raised); color: var(--text); font: inherit; }
-.player .icon-btn { color: var(--text); position: relative; }
+.player .icon-btn {
+  color: var(--text);
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
+}
+.player .icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+.player .icon-btn.is-active {
+  background: color-mix(in oklab, var(--accent) 24%, transparent);
+  color: #ffffff;
+}
 .player .icon-btn[data-tip]:hover::after, .player .icon-btn[data-tip]:focus-visible::after {
   content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
-  background: var(--text); color: var(--bg); font-size: 0.75rem; font-weight: 700; padding: 4px 8px; border-radius: 3px; white-space: nowrap; pointer-events: none;
+  background: var(--text); color: var(--bg); font-size: 0.75rem; font-weight: 700; padding: 4px 8px; border-radius: 4px; white-space: nowrap; pointer-events: none;
 }
-.player .play-btn { opacity: 0.5; }
+.player-top .icon-btn[data-tip]:hover::after, .player-top .icon-btn[data-tip]:focus-visible::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.player .play-btn {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.player .play-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #fff);
+  transform: scale(1.04);
+}
+.player .play-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .player .icon-btn[aria-expanded='true']::after { display: none; }
 .player .volume { width: 110px; }
 .menu { position: relative; }
@@ -151,11 +185,11 @@
   .player-sub { bottom: 190px; }
 }
 
-/* Subtitle tracks from the stream, drawn by the webview; size and style follow Settings. */
-.player-video.cue-small::cue { font-size: 1.1rem; }
-.player-video.cue-medium::cue { font-size: 1.5rem; }
-.player-video.cue-large::cue { font-size: 2rem; }
-.player-video.cue-shadow::cue { background: transparent; color: #ffffff; text-shadow: 0 1px 3px #000000; }
+/* Subtitle tracks from the stream, drawn by the webview; size and style follow Settings + in-player controls. */
+.player-video.cue-small::cue { font-size: calc(1.1rem * var(--cue-font-scale, 1)); }
+.player-video.cue-medium::cue { font-size: calc(1.45rem * var(--cue-font-scale, 1)); }
+.player-video.cue-large::cue { font-size: calc(1.9rem * var(--cue-font-scale, 1)); }
+.player-video.cue-shadow::cue { background-color: transparent; color: var(--cue-color, #ffffff); text-shadow: 0 1px 4px #000000; }
 
 /* Diagnostics overlay */
 .player-diagnostics-overlay {
@@ -306,12 +340,47 @@
   border-bottom: 1px solid var(--line);
 }
 .player-drawer-header h3 {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   font-weight: 700;
   margin: 0;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.player-drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+  overflow-x: auto;
+}
+
+.player-drawer-tab {
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: var(--r-s);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.player-drawer-tab:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+
+.player-drawer-tab.is-active {
+  background: color-mix(in oklab, var(--accent) 20%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  color: #ffffff;
 }
 
 .player-drawer-body {
@@ -332,7 +401,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: all 0.15s ease;
+  transition: background-color 150ms ease, border-color 150ms ease;
   cursor: pointer;
   text-align: left;
 }
