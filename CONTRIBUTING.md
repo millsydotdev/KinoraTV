@@ -65,7 +65,7 @@ bash scripts/onboarding.sh
 
 ### Contributing with AI Coding Agents
 
-Kinora includes portable, tool-agnostic contributor agents in `.agents/` wired into `AGENTS.md`, `CLAUDE.md`, and `.github/copilot-instructions.md`. Any AI coding assistant that reads `AGENTS.md` can run them directly:
+Kinora includes portable, tool-agnostic contributor agents in `.agents/` wired into `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`. Any AI coding assistant that reads `AGENTS.md` can run them directly:
 
 - `.agents/agents/contributor.md` - feature and bug-fix workflow
 - `.agents/agents/security-auditor.md` - Rust/CSP/IPC/credential/dependency security audit
