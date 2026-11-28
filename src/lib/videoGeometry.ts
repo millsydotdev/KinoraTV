@@ -43,14 +43,29 @@ export function computeVideoStyle(
     case '16:9':
       styles.aspectRatio = '16 / 9'
       styles.objectFit = 'contain'
+      styles.width = 'auto'
+      styles.height = 'auto'
+      styles.maxWidth = '100%'
+      styles.maxHeight = '100%'
+      styles.margin = 'auto'
       break
     case '4:3':
       styles.aspectRatio = '4 / 3'
       styles.objectFit = 'contain'
+      styles.width = 'auto'
+      styles.height = 'auto'
+      styles.maxWidth = '100%'
+      styles.maxHeight = '100%'
+      styles.margin = 'auto'
       break
     case '21:9':
       styles.aspectRatio = '21 / 9'
       styles.objectFit = 'contain'
+      styles.width = 'auto'
+      styles.height = 'auto'
+      styles.maxWidth = '100%'
+      styles.maxHeight = '100%'
+      styles.margin = 'auto'
       break
     case 'fill':
       styles.objectFit = 'cover'

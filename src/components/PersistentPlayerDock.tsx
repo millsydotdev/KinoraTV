@@ -1,17 +1,30 @@
 // PersistentPlayerDock.tsx - Universal picture-in-picture player dock.
-// Preserves stream playback across navigation with docked, minimized, and expand controls.
+// Preserves stream playback across navigation with docked, minimized, and fullscreen modes.
 // Strictly adheres to zero em-dash typography standard.
 
+import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Art, ChannelMark } from './ui'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useStore } from '../state/store'
 import { channelRef, resolve } from '../data/refs'
+import { playbackText } from '../lib/playback'
+import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
 import { computeVideoStyle, DEFAULT_PICTURE_SETTINGS } from '../lib/videoGeometry'
 import './PersistentPlayerDock.css'
 
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
 export function PersistentPlayerDock() {
+  const [touchControlsOpen, setTouchControlsOpen] = useState(false)
+
   let navigate: (to: string) => void = () => {}
   let pathname = ''
   try {
@@ -32,10 +45,13 @@ export function PersistentPlayerDock() {
     activeStream,
     playbackState,
     pipMode,
+    muted,
     videoRef,
     aspectRatio,
     pictureSettings,
+    playStream,
     togglePlay,
+    toggleMute,
     stopPlayback,
     setPipMode,
     retry,
@@ -44,20 +60,55 @@ export function PersistentPlayerDock() {
   const store = useStore()
   const prefs = store?.prefs
 
+  const onWatchRoute = pathname.startsWith('/watch/')
   let hasStreamOnRoute = false
-  if (pathname.startsWith('/watch/')) {
+  let watchRouteInvalidOrRestricted = false
+
+  if (onWatchRoute) {
     const rawRef = pathname.slice('/watch/'.length)
-    const watchRef = decodeURIComponent(rawRef)
-    const chId = watchRef.startsWith('channel:') ? watchRef.slice('channel:'.length) : watchRef
-    const ch = store?.findChannel ? store.findChannel(chId) : undefined
-    if (ch?.streamUrl) {
-      hasStreamOnRoute = true
-    } else if (store?.channels) {
-      const resolved = resolve(watchRef, Date.now(), store.findChannel)
-      if (resolved && 'streamUrl' in resolved && resolved.streamUrl) {
+    const watchRef = safeDecode(rawRef)
+    const resolved = store
+      ? resolve(
+          watchRef,
+          Date.now(),
+          store.findChannel,
+          store.programmeAt,
+          store.demoTitles,
+          store.findXtreamMovie,
+          store.findXtreamSeries,
+          store.findXtreamEpisode,
+        )
+      : null
+
+    if (!resolved) {
+      watchRouteInvalidOrRestricted = true
+    } else {
+      const restricted = Boolean(
+        store?.isKidsMode &&
+          (resolved.kind === 'channel'
+            ? !isChannelKidSafe(resolved.item)
+            : resolved.kind === 'movie' && 'certificate' in resolved.item
+              ? !isTitleKidSafe(resolved.item)
+              : resolved.kind === 'episode' &&
+                  'series' in resolved &&
+                  resolved.series &&
+                  'certificate' in resolved.series
+                ? !isTitleKidSafe(resolved.series)
+                : false),
+      )
+      if (restricted) {
+        watchRouteInvalidOrRestricted = true
+      } else if (resolved.kind === 'channel' && resolved.item.streamUrl) {
+        hasStreamOnRoute = true
+      } else if ('streamUrl' in resolved && resolved.streamUrl) {
         hasStreamOnRoute = true
       }
     }
+  }
+
+  // Never cover invalid or Kids-Mode-restricted /watch/ screens with a black fullscreen video frame
+  if (watchRouteInvalidOrRestricted) {
+    return null
   }
 
   if (!activeStream && !hasStreamOnRoute) {
@@ -65,8 +116,11 @@ export function PersistentPlayerDock() {
   }
 
   const isPlaying = playbackState.status === 'playing'
+  const isError = playbackState.status === 'error' || playbackState.status === 'unsupported'
+  const isLoading = playbackState.status === 'loading' || playbackState.status === 'buffering'
 
   const handleExpand = () => {
+    setTouchControlsOpen(false)
     if (activeStream?.ref) {
       navigate(`/watch/${encodeURIComponent(activeStream.ref)}`)
       setPipMode('fullscreen')
@@ -78,10 +132,47 @@ export function PersistentPlayerDock() {
     }
   }
 
+  const channels = store?.channels ?? []
+  const liveChannels = channels.filter((c) => Boolean(c.streamUrl))
+  const currentChannelIdx = activeStream?.channel
+    ? liveChannels.findIndex(
+        (c) => c.id === activeStream.channel?.id || c.memberIds?.includes(activeStream.channel?.id ?? ''),
+      )
+    : -1
+  const canStepChannels = Boolean(activeStream?.isLive && activeStream?.channel && liveChannels.length > 1 && currentChannelIdx >= 0)
+
+  const stepDockedChannel = (delta: number) => {
+    if (!canStepChannels) return
+    const nextIdx = (currentChannelIdx + delta + liveChannels.length) % liveChannels.length
+    const nextCh = liveChannels[nextIdx]
+    if (!nextCh || !nextCh.streamUrl) return
+    const prog = store?.programmeAt?.(nextCh, Date.now())
+    playStream({
+      ref: channelRef(nextCh.id),
+      streamUrl: nextCh.streamUrl,
+      title: nextCh.cleanName || nextCh.name,
+      subtitle: prog?.title ?? nextCh.group,
+      channel: nextCh,
+      isLive: true,
+      sourceId: nextCh.sourceId ?? undefined,
+      streamOptions: nextCh.streamOptions,
+    })
+  }
+
   return (
     <aside
-      className={`pip-dock-container is-${pipMode}`}
+      className={`pip-dock-container is-${pipMode}${touchControlsOpen ? ' is-controls-open' : ''}`}
       aria-label="Picture-in-picture player"
+      onClick={(e) => {
+        if (pipMode !== 'docked') return
+        if ((e.target as HTMLElement).closest('button')) return
+        setTouchControlsOpen((v) => !v)
+      }}
+      onDoubleClick={(e) => {
+        if (pipMode !== 'docked') return
+        if ((e.target as HTMLElement).closest('button')) return
+        handleExpand()
+      }}
     >
       <video
         ref={videoRef}
@@ -92,6 +183,29 @@ export function PersistentPlayerDock() {
           ...computeVideoStyle(aspectRatio, pictureSettings || DEFAULT_PICTURE_SETTINGS),
         }}
       />
+
+      {/* Persistent status overlay in docked mode so loading/error states never look like a dead black box */}
+      {pipMode === 'docked' && (isLoading || isError) && (
+        <div className="pip-status-overlay" role="status" aria-live="polite">
+          {activeStream?.channel && <ChannelMark channel={activeStream.channel} size={32} />}
+          <span className={`pip-status-text${isError ? ' is-error' : ''}`}>
+            {playbackText(playbackState)}
+          </span>
+          {isError && playbackState.canRetry && (
+            <button
+              type="button"
+              className="pip-retry-pill"
+              onClick={(e) => {
+                e.stopPropagation()
+                retry()
+              }}
+            >
+              <Icon name="refresh" size={13} />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {pipMode === 'docked' && (
         <div className="pip-dock-overlay">
@@ -108,7 +222,11 @@ export function PersistentPlayerDock() {
                 className="pip-btn"
                 title="Minimize player"
                 aria-label="Minimize player"
-                onClick={() => setPipMode('minimized')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setTouchControlsOpen(false)
+                  setPipMode('minimized')
+                }}
               >
                 <Icon name="minus" size={14} />
               </button>
@@ -117,7 +235,10 @@ export function PersistentPlayerDock() {
                 className="pip-btn"
                 title="Expand to full player"
                 aria-label="Expand to full player"
-                onClick={handleExpand}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleExpand()
+                }}
               >
                 <Icon name="fullscreen" size={14} />
               </button>
@@ -126,33 +247,79 @@ export function PersistentPlayerDock() {
                 className="pip-btn"
                 title="Close player"
                 aria-label="Close player"
-                onClick={stopPlayback}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setTouchControlsOpen(false)
+                  stopPlayback()
+                }}
               >
                 <Icon name="x" size={14} />
               </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            className="pip-center-play-btn"
-            title={playbackState.status === 'error' ? 'Retry stream' : isPlaying ? 'Pause' : 'Play'}
-            aria-label={playbackState.status === 'error' ? 'Retry stream' : isPlaying ? 'Pause' : 'Play'}
-            onClick={playbackState.status === 'error' ? retry : togglePlay}
-          >
-            <Icon name={playbackState.status === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'} size={20} />
-          </button>
-
           <div className="pip-dock-bottom-bar">
-            {playbackState.status === 'error' ? (
-              <span className="pip-title-text" style={{ fontSize: '11px', color: 'var(--warn, #f59e0b)' }} title={playbackState.message ?? 'Stream offline'}>
-                Offline: {playbackState.message ?? 'Stream error'}
-              </span>
-            ) : activeStream?.subtitle ? (
-              <span className="pip-title-text" style={{ fontSize: '11px', opacity: 0.85 }}>
+            <div className="pip-dock-transport">
+              <button
+                type="button"
+                className="pip-btn pip-btn-primary"
+                title={isError ? 'Retry stream' : isPlaying ? 'Pause' : 'Play'}
+                aria-label={isError ? 'Retry stream' : isPlaying ? 'Pause' : 'Play'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (isError) retry()
+                  else togglePlay()
+                }}
+              >
+                <Icon name={isError ? 'refresh' : isPlaying ? 'pause' : 'play'} size={15} />
+              </button>
+              <button
+                type="button"
+                className="pip-btn"
+                title={muted ? 'Unmute' : 'Mute'}
+                aria-label={muted ? 'Unmute' : 'Mute'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleMute()
+                }}
+              >
+                <Icon name={muted ? 'mute' : 'volume'} size={14} />
+              </button>
+              {canStepChannels && (
+                <>
+                  <button
+                    type="button"
+                    className="pip-btn"
+                    title="Previous channel"
+                    aria-label="Previous channel"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      stepDockedChannel(-1)
+                    }}
+                  >
+                    <Icon name="left" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="pip-btn"
+                    title="Next channel"
+                    aria-label="Next channel"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      stepDockedChannel(1)
+                    }}
+                  >
+                    <Icon name="right" size={14} />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {activeStream?.subtitle && !isError && (
+              <span className="pip-subtitle-text" title={activeStream.subtitle}>
                 {activeStream.subtitle}
               </span>
-            ) : null}
+            )}
           </div>
         </div>
       )}
@@ -181,6 +348,15 @@ export function PersistentPlayerDock() {
               onClick={togglePlay}
             >
               <Icon name={isPlaying ? 'pause' : 'play'} size={14} />
+            </button>
+            <button
+              type="button"
+              className="pip-btn"
+              title={muted ? 'Unmute' : 'Mute'}
+              aria-label={muted ? 'Unmute' : 'Mute'}
+              onClick={toggleMute}
+            >
+              <Icon name={muted ? 'mute' : 'volume'} size={14} />
             </button>
             <button
               type="button"
