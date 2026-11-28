@@ -9,9 +9,8 @@ import { DemoNote, Segmented, StateBlock, Switch } from '../components/ui'
 import { clock, dayLabel, relative, useNow } from '../lib/time'
 import {
   connectXtream, disconnectXtream, fetchGuide, fetchPlaylist, guideChannels, guideProgrammes, readGuideFile, readPlaylistFile, removeGuide, testSourceConnection, testXtreamConnection,
-  type Catalogue, type CatalogueEntry, type ConnectionTestResult, type GuideChannel, type GuideSummary, type PlaylistReport, type StorageNotice, type XtreamConnectionReport,
+  type ConnectionTestResult, type GuideChannel, type GuideSummary, type PlaylistReport, type StorageNotice, type XtreamConnectionReport,
 } from '../lib/native'
-import { KIND_LABEL, PROVIDER, importedAs, placeOf, uniqueName } from '../state/catalogue'
 import { GUIDE_ACCEPT, checkGuideUrl, guideFileName, guideStatusText, guideStatusTone, readGuideForPreview, type GuideSource } from '../state/guides'
 import {
   NOT_TESTED, UNCATEGORISED, addressLabel, channelGroups, checkPlaylistUrl, defaultName, fileLabel, readForPreview, statusText, statusTone, toChannels, unavailableReason,
@@ -862,7 +861,6 @@ function SourceDetail({ source: s, onRefresh, onRemove }: { source: Source; onRe
   )
 }
 
-const channelCount = (n: number) => `${n} ${n === 1 ? 'channel' : 'channels'}`
 
 /** User-supplied Source Index Discovery: zero hardcoded third-party playlists. */
 function Discovery() {
@@ -891,104 +889,6 @@ function Discovery() {
         <SourcesMasterDiscovery />
       ) : (
         <SourceIndexDiscovery />
-      )}
-    </div>
-  )
-}
-
-/** One catalogue playlist: the provider's facts, then an explicit read and add through the guarded import. Exported for tests. */
-export function CatalogueDetail({ entry, catalogue }: { entry: CatalogueEntry; catalogue: Catalogue }) {
-  const store = useStore()
-  const toast = useToast()
-  const now = useNow()
-  const [state, setState] = useState<{ phase: 'idle' | 'reading' } | { phase: 'preview'; report: PlaylistReport } | { phase: 'error'; error: string }>({ phase: 'idle' })
-  const [name, setName] = useState('')
-  const [nameError, setNameError] = useState<string | null>(null)
-  const attempt = useRef(0)
-  const added = importedAs(entry, store.playlists)
-  const place = placeOf(entry, catalogue.entries)
-  const taken = () => [...store.playlists, ...store.sources, ...store.guides].map((x) => x.name)
-
-  const read = async () => {
-    const token = ++attempt.current
-    setState({ phase: 'reading' })
-    const result = await readForPreview(() => fetchPlaylist(entry.url))
-    if (token !== attempt.current) return // cancelled, or a newer read started
-    if ('error' in result) return setState({ phase: 'error', error: result.error })
-    setName(uniqueName(entry, taken()))
-    setState({ phase: 'preview', report: result.report })
-  }
-  const cancel = () => { attempt.current++; setState({ phase: 'idle' }); setNameError(null) }
-  const add = () => {
-    if (state.phase !== 'preview' || importedAs(entry, store.playlists)) return
-    const n = name.trim()
-    if (!n) return setNameError('Give the source a name you will recognise.')
-    if (taken().some((t) => t.toLowerCase() === n.toLowerCase())) return setNameError('You already have a source with this name.')
-    store.addPlaylist({ name: n, origin: 'url', url: entry.url, label: addressLabel(entry.url) }, state.report)
-    toast(`Added ${n}: ${channelCount(state.report.channels.length)}. Streams have not been playback-tested.`)
-    setState({ phase: 'idle' })
-  }
-  const groups = state.phase === 'preview' ? channelGroups(toChannels('preview', state.report.channels)).length : 0
-
-  return (
-    <div className="source-detail">
-      <dl className="detail-facts">
-        <div><dt>Type</dt><dd>{KIND_LABEL[entry.kind]}</dd></div>
-        {place && <div><dt>Part of</dt><dd>{place}</dd></div>}
-        <div><dt>Channels</dt><dd className="tnum">{entry.channels !== null ? `${entry.channels}, as listed by ${PROVIDER}` : `Not stated by ${PROVIDER}`}</dd></div>
-        <div><dt>Provider</dt><dd>{PROVIDER}, public domain (Unlicense). Not checked or endorsed by Kinora.</dd></div>
-        <div><dt>Address</dt><dd className="source-url-full">{entry.url}</dd></div>
-        <div><dt>Catalogue</dt><dd>Fetched {relative(catalogue.fetchedAt, now)}. The provider does not publish when it last changed.</dd></div>
-      </dl>
-
-      {added ? (
-        <div className="validate-box">
-          <p className="validate-status is-ok"><Icon name="check" size={18} />Added as {added.name}</p>
-          <p className="muted">It is one of your sources now. Open Live TV to see its channels, or Sources to refresh or remove it.</p>
-          <div className="title-actions">
-            <Link to={`/sources?highlight=${encodeURIComponent(added.id)}`} className="btn btn-secondary btn-small">
-              <Icon name="sources" size={16} />View in Active Sources
-            </Link>
-            <Link to="/live?view=channels" className="btn btn-ghost btn-small">
-              <Icon name="live" size={16} />Open Live TV
-            </Link>
-          </div>
-        </div>
-      ) : state.phase === 'preview' ? (
-        <form className="validate-box" onSubmit={(e) => { e.preventDefault(); add() }}>
-          <p className="validate-status is-ok"><Icon name="check" size={18} />Kinora read the playlist: {channelCount(state.report.channels.length)}</p>
-          <ul className="check-list">
-            <li><Icon name="check" size={16} />{groups} {groups === 1 ? 'group' : 'groups'}</li>
-            {state.report.skipped > 0 && <li><Icon name="warning" size={16} />{state.report.skipped} malformed {state.report.skipped === 1 ? 'entry was' : 'entries were'} skipped</li>}
-            <li><Icon name="info" size={16} />Streams have not been playback-tested.</li>
-          </ul>
-          <label className="field">
-            <span>Name</span>
-            <input className="input" value={name} maxLength={48} onChange={(e) => { setName(e.target.value); setNameError(null) }} aria-invalid={nameError ? true : undefined} />
-            {nameError && <span className="field-error">{nameError}</span>}
-          </label>
-          <div className="add-actions">
-            <button type="button" className="btn btn-secondary" onClick={cancel}>Cancel</button>
-            <button type="submit" className="btn btn-primary"><Icon name="plus" size={18} />Add to my sources</button>
-          </div>
-        </form>
-      ) : (
-        <div className="validate-box">
-          {state.phase === 'error' && <p className="field-error" role="alert">{state.error}</p>}
-          <p className="muted">Kinora downloads the playlist through its guarded fetcher and lists its channels, so you can check it before adding it. No stream is opened.</p>
-          <div className="title-actions">
-            {state.phase === 'reading' ? (
-              <>
-                <span className="faint" role="status">Reading playlist…</span>
-                <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel</button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-primary btn-small" onClick={() => void read()}>
-                <Icon name="download" size={16} />{state.phase === 'error' ? 'Try again' : 'Read this playlist'}
-              </button>
-            )}
-          </div>
-        </div>
       )}
     </div>
   )

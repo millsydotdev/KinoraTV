@@ -3,15 +3,14 @@
 //! playlist ingestion
 //! (`fetch_playlist`, `parse_playlist_text`), guarded HLS playback
 //! (`open_stream`, `close_stream` and the `kstream` protocol, see `stream.rs`), saved sources
-//! (`load_sources`, `save_sources`, see `sources.rs`) and XMLTV guides (`fetch_guide`,
+//! (`load_sources`, `save_sources`, see `sources.rs`), XMLTV guides (`fetch_guide`,
 //! `import_guide_file`, `load_guide`, `guide_channels`, `guide_programmes`, `remove_guide`, see
-//! `guides.rs` and `xmltv.rs`) and the public source catalogue (`load_catalogue`,
-//! `refresh_catalogue`, see `catalogue.rs`).
+//! `guides.rs` and `xmltv.rs`), and user-supplied source indexes (`fetch_source_index`, see
+//! `source_index.rs`).
 
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod artwork;
-mod catalogue;
 #[cfg(feature = "desktop")]
 mod dash;
 mod dlna;
@@ -1245,25 +1244,6 @@ mod desktop {
         source_index::fetch_source_index(&url, now_ms()).await
     }
 
-    /// The cached public source catalogue, if there is a usable one. Reads only Kinora's own cache.
-    #[tauri::command]
-    async fn load_catalogue(
-        catalogue: tauri::State<'_, catalogue::CatalogueStore>,
-    ) -> Result<Option<catalogue::Catalogue>, ingest::IngestError> {
-        Ok(catalogue.load())
-    }
-
-    /// Fetches the public source catalogue from its one fixed address (no input from the page) and
-    /// caches it. Importing an entry is a separate, ordinary `fetch_playlist`.
-    #[tauri::command]
-    async fn refresh_catalogue(
-        catalogue: tauri::State<'_, catalogue::CatalogueStore>,
-    ) -> Result<catalogue::Catalogue, ingest::IngestError> {
-        catalogue
-            .refresh(&fetch::Policy::catalogue(), now_ms())
-            .await
-    }
-
     /// Hashes a 4-digit parental PIN using PKCS#5 PBKDF2-HMAC-SHA256 (100,000 iterations).
     #[tauri::command]
     async fn hash_parental_pin(pin: String) -> Result<pin::StoredPin, String> {
@@ -1621,7 +1601,6 @@ mod desktop {
                 app.manage(dvr::DvrEngine::new(app_data.clone()));
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
                 app.manage(guides::GuideStore::new(dir.clone()));
-                app.manage(catalogue::CatalogueStore::new(dir.clone()));
                 app.manage(sources::Store::new(dir.clone()));
                 app.manage(artwork::ArtworkStore::new(dir.clone()));
                 app.manage(xtream::Providers::new(dir));
@@ -1851,8 +1830,6 @@ mod desktop {
                 guide_channels,
                 guide_programmes,
                 remove_guide,
-                load_catalogue,
-                refresh_catalogue,
                 fetch_source_index,
                 test_source_connection,
                 hash_parental_pin,

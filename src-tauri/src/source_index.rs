@@ -238,6 +238,24 @@ fn extract_table_row_name(line: &str) -> Option<String> {
             return Some(cleaned);
         }
     }
+    // Markdown bullet list items: "- Label <code>https://...</code>" or "- Label: https://..."
+    let trimmed = line.trim_start();
+    if let Some(after_bullet) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+    {
+        let before_url = after_bullet
+            .find("<code>")
+            .or_else(|| after_bullet.find("http://"))
+            .or_else(|| after_bullet.find("https://"));
+        if let Some(idx) = before_url {
+            let prefix = after_bullet[..idx].trim().trim_end_matches(':').trim();
+            let cleaned = clean_label(prefix);
+            if !cleaned.is_empty() && !cleaned.starts_with("http") {
+                return Some(cleaned);
+            }
+        }
+    }
     None
 }
 
@@ -612,5 +630,27 @@ mod tests {
         assert_eq!(report.skipped, 1);
         assert_eq!(report.entries[0].channels, Some(42));
         assert_eq!(report.entries[1].kind, SourceIndexEntryKind::Guide);
+    }
+
+    #[test]
+    fn parses_markdown_bullet_list_with_code_tags() {
+        let md = r#"
+# Community Lists
+## Countries
+- United Kingdom <code>https://lists.example.org/countries/uk.m3u</code>
+- Germany: https://lists.example.org/countries/de.m3u8
+"#;
+        let report = parse_source_index(
+            md,
+            "https://github.com/example-org/lists",
+            "https://raw.githubusercontent.com/example-org/lists/main/PLAYLISTS.md",
+            3000,
+        )
+        .unwrap();
+
+        assert_eq!(report.entries.len(), 2);
+        assert_eq!(report.entries[0].name, "United Kingdom");
+        assert_eq!(report.entries[0].category, "Countries");
+        assert_eq!(report.entries[1].name, "Germany");
     }
 }

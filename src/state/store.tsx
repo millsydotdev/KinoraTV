@@ -6,7 +6,7 @@ import { realLibrary } from '../lib/migrate'
 import { demoSources } from '../data/sources'
 import type { Channel, Collection, Library, Programme, Progress, Ref, Source, StreamVariant, XtreamTitle } from '../data/types'
 import {
-  disconnectXtream, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, isXtreamConnected, loadCatalogue, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshCatalogue, refreshXtream,
+  disconnectXtream, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   removeGuide as forgetGuide, saveSources, loadXtreamVodDetails, loadXtreamEpg, updateRemoteChannels, updateRemoteSources, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, dvrScheduleRecording, dvrCancelRecording, dvrDeleteRecording, dvrProtectRecording,
   dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo,
@@ -14,7 +14,6 @@ import {
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo,
 } from '../lib/native'
-import { idleCatalogue, isStale, runCatalogue, type CatalogueState } from './catalogue'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, THEME_BG, safeHex, type AccentName, type ThemeName } from '../lib/theme'
 import { activeChannels, createSource, fileLabel, removeSource, restoreSource, runImport, toSaved, type PlaylistSource } from './playlists'
@@ -1187,37 +1186,6 @@ function useStoreValue(
       },
     }
   }, [])
-  // The public source catalogue (Discovery). Only read when Discovery opens, never at startup, so a
-  // missing network never touches anything else.
-  const [catalogue, setCatalogue] = useState<CatalogueState>(idleCatalogue)
-  const catalogueOp = useRef(0)
-  const catalogueOpened = useRef(false)
-  const catalogueBusy = useRef(false)
-  const catalogueActions = useMemo(() => {
-    const refresh = async () => {
-      if (catalogueBusy.current) return // one refresh at a time
-      catalogueBusy.current = true
-      try {
-        await runCatalogue(setCatalogue, ++catalogueOp.current, refreshCatalogue)
-      } finally {
-        catalogueBusy.current = false
-      }
-    }
-    return {
-      /** The cached copy first, then a refresh when there is none or it is out of date. Once per session. */
-      openCatalogue: async () => {
-        if (catalogueOpened.current) return
-        catalogueOpened.current = true
-        const op = ++catalogueOp.current
-        setCatalogue((s) => ({ ...s, status: 'loading', op }))
-        const cached = await loadCatalogue().catch(() => null)
-        if (catalogueOp.current !== op) return
-        if (cached) setCatalogue({ status: 'ready', catalogue: cached, error: null, op })
-        if (!cached || isStale(cached, Date.now())) await refresh()
-      },
-      refreshCatalogue: refresh,
-    }
-  }, [])
 
   const guideActions = useMemo(() => {
     const run = (id: string, load: () => Promise<GuideSummary | null>) => runGuideImport(setGuides, id, ++lastOp.current, load)
@@ -1583,7 +1551,7 @@ function useStoreValue(
   )
 
   return {
-    library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions, catalogue, ...catalogueActions,
+    library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions,
     setupDone: setup.done || playlists.length > 0 || guides.length > 0 || xtreamSources.length > 0 || clientSync.status === 'connected',
     finishSetup: () => setSetup({ done: true }),
     restartSetup: () => setSetup({ done: false }),

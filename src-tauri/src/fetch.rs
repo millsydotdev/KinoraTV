@@ -37,7 +37,7 @@ pub struct Policy {
     /// Longest wait for the next bytes of a response. `None` for playlists (the total timeout
     /// covers them); set for media, where a stalled live stream must not hold a request open.
     pub read_timeout: Option<Duration>,
-    /// What is being fetched, for error messages: "playlist", "guide", "logo", "catalogue" or "provider catalogue".
+    /// What is being fetched, for error messages: "playlist", "guide", "logo", "source index" or "provider catalogue".
     pub noun: &'static str,
     /// When not empty, the only host names this policy fetches from, on every request and redirect
     /// hop. Narrows the destination checks; it never replaces them.
@@ -119,20 +119,6 @@ impl Policy {
             connect_timeout: Duration::from_secs(8),
             total_timeout: Duration::from_secs(20),
             noun: "source index",
-            ..Self::default()
-        }
-    }
-
-    /// The public source catalogue (catalogue.rs): one fixed https address on one host. Every
-    /// destination check still applies; this policy only narrows them.
-    pub fn catalogue() -> Self {
-        Self {
-            max_bytes: 2 * 1024 * 1024,
-            max_redirects: 3,
-            total_timeout: Duration::from_secs(20),
-            noun: "catalogue",
-            only_hosts: &[crate::catalogue::HOST],
-            https_only: true,
             ..Self::default()
         }
     }

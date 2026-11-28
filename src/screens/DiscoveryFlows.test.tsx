@@ -21,8 +21,6 @@ const native = vi.hoisted(() => ({
   loadGuide: vi.fn(),
   fetchGuide: vi.fn(),
   guideProgrammes: vi.fn(),
-  loadCatalogue: vi.fn(),
-  refreshCatalogue: vi.fn(),
   fetchSourceIndex: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({
@@ -144,10 +142,9 @@ afterEach(async () => {
 })
 
 describe('User-supplied Source Index Discovery', () => {
-  it('ships with zero hardcoded third-party playlists and never auto-fetches hardcoded catalogues', async () => {
+  it('ships with zero hardcoded third-party playlists and never auto-fetches remote indexes', async () => {
     await mount('/sources?tab=discovery')
-    expect(native.loadCatalogue).not.toHaveBeenCalled()
-    expect(native.refreshCatalogue).not.toHaveBeenCalled()
+    expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(text()).toContain('zero hardcoded third-party playlists')
     expect(text()).toContain('No source indexes added yet')
   })

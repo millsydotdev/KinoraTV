@@ -293,7 +293,9 @@ function runRustSecurityInvariants() {
   const rustFiles = getTrackedFiles().filter((f) => f.startsWith('src-tauri/src/') && f.endsWith('.rs'))
   for (const rf of rustFiles) {
     if (ALLOWED_HTTP_MODULES.has(rf)) continue
-    const raw = readFileSync(path.join(REPO_ROOT, rf), 'utf8')
+    const absRf = path.join(REPO_ROOT, rf)
+    if (!existsSync(absRf)) continue
+    const raw = readFileSync(absRf, 'utf8')
     const prodCode = raw.split('#[cfg(test)]')[0] ?? raw
     if (/\breqwest::Client(?:Builder)?::new\s*\(/.test(prodCode) || /\breqwest::Client::builder\s*\(/.test(prodCode)) {
       fail(
