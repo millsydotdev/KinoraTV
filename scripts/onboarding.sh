@@ -57,11 +57,12 @@ else
   echo "  PASS: Existing .env file detected (preserving user configuration)"
 fi
 
-# 4. Frontend dependencies
+# 4. Frontend dependencies & Git hooks
 echo ""
-echo "[4/6] Installing frontend dependencies via npm ci..."
+echo "[4/6] Installing frontend dependencies via npm ci and enabling Git hooks..."
 npm ci
-echo "  PASS: Node modules installed cleanly"
+bash scripts/install-hooks.sh
+echo "  PASS: Node modules and Git hooks installed cleanly"
 
 # 5. Native Linux desktop library checks (Linux only)
 echo ""

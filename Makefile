@@ -14,7 +14,8 @@ help:
 	@echo "Kinora v0.6.0 Development & DevOps Commands"
 	@echo "============================================"
 	@echo "Onboarding & Environment:"
-	@echo "  make setup            Validate prerequisites and setup environment"
+	@echo "  make setup            Validate prerequisites, install hooks, and setup environment"
+	@echo "  make hooks            Install local Git pre-commit, commit-msg, and pre-push hooks"
 	@echo "  make clean            Clean dist, build caches, and test artifacts"
 	@echo ""
 	@echo "Local Application Execution:"
@@ -32,6 +33,7 @@ help:
 	@echo "  make test             Run frontend Vitest test suite"
 	@echo "  make test-rust        Run native Rust unit and integration tests"
 	@echo "  make typecheck        Run TypeScript static compilation check"
+	@echo "  make guard            Run security, CSP, IPC parity, secret, and typography guard"
 	@echo "  make gate             Execute complete 5-gate application quality gate"
 	@echo "  make audit            Execute dependency security and vulnerability audits"
 	@echo ""
@@ -46,6 +48,14 @@ help:
 .PHONY: setup
 setup:
 	@bash scripts/onboarding.sh
+
+.PHONY: hooks
+hooks:
+	@bash scripts/install-hooks.sh
+
+.PHONY: guard
+guard:
+	node scripts/repo-guard.mjs --all --check-untracked
 
 .PHONY: clean
 clean:

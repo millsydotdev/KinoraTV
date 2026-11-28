@@ -28,16 +28,31 @@ milestone is complete. Keep backups and preserve existing work.
 ## Commands
 
 ```bash
-npm install
+npm install          # also installs .githooks/ via prepare
 npm run dev          # React UI in a browser: http://localhost:5199
 npm run tauri:dev    # native app (starts Vite itself)
+npm run guard        # security, CSP, IPC parity, secret, typography and untracked-file guard
 npm run typecheck    # tsc -b
 npm test             # vitest: guide schedule, next episode, theme contrast, IPC boundary
 npm run test:rust    # cargo test (src-tauri): M3U, XMLTV and catalogue parsers, fetch policies, local-server fetch, saved sources, guides
+npm run test:gate    # full local multi-gate quality pipeline
 npm run tauri:build  # release binary + .rpm (src-tauri/target/release/)
 ```
 
 Prerequisites and architecture diagram: `README.md`.
+
+## Contributor Agents (`.agents/`)
+
+Portable specialist protocols for any AI tool supporting `AGENTS.md`. Read and execute the matching file before finishing work in its scope (index: `.agents/README.md`):
+
+- **Feature, refactor, or bug fix**: `.agents/agents/contributor.md` (pre-flight, React/Rust boundaries, TDD, untracked-file safety).
+- **Security-sensitive change** (`src-tauri/`, `src/lib/native.ts`, CSP, capabilities, PINs, auth, external URLs, deps): `.agents/agents/security-auditor.md`.
+- **UI, CSS, Player, dock/overlay, theme, or keyboard/TV nav change**: `.agents/agents/ui-ux-reviewer.md`.
+- **Pre-push, PR readiness, or release cut**: `.agents/agents/release-qa.md`.
+
+## Pre-Commit & CI Guardrails
+
+Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are activated automatically by `npm install` or `npm run hooks:install` (`core.hooksPath=.githooks`). `scripts/repo-guard.mjs` runs both locally and in CI (`scripts/ci-local.sh`, `scripts/quality-gate.sh`, `.github/workflows/ci.yml`) to catch untracked source files, secrets, em-dashes, CSP regressions, Rust SSRF/proxy bypasses, and `lib.rs` / `build.rs` / `capabilities/default.json` IPC drift before code reaches a branch.
 
 ## Architecture rules
 

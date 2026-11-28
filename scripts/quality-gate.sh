@@ -16,12 +16,13 @@ echo "HEAD Hash:  $(git rev-parse HEAD)"
 echo "Timestamp:  $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 echo "=========================================================="
 
-# Gate 0: Version Consistency, Changelog Integrity and SemVer Check
+# Gate 0: Repo Guard, Version Consistency, Changelog Integrity and SemVer Check
 echo ""
-echo "=== GATE 0: VERSION CONSISTENCY, CHANGELOG & SEMVER INTEGRITY ==="
+echo "=== GATE 0: REPO GUARD, VERSION CONSISTENCY & CHANGELOG INTEGRITY ==="
+node scripts/repo-guard.mjs --all
 npm run version:check
 npm run changelog:validate
-echo "PASS: Authoritative version and changelog are synchronized across all components."
+echo "PASS: Security/IPC/CSP guard, authoritative version, and changelog are valid."
 
 # Gate 1: TypeScript Static Typecheck
 echo ""

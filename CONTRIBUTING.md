@@ -50,6 +50,8 @@ bash scripts/onboarding.sh
 
 | Task | Command | Description |
 |---|---|---|
+| **Install Git Hooks** | `make hooks` (`npm run hooks:install`) | Enables `.githooks/` pre-commit, commit-msg, and pre-push checks |
+| **Run Repo Security/Hygiene Guard** | `make guard` (`npm run guard`) | Checks untracked files, secrets, em-dashes, CSP, Rust SSRF & IPC parity |
 | **Full Native Desktop App** | `make dev` | Launches Tauri native desktop application with hot reloading |
 | **Browser Web Mode** | `make dev-web` | Launches React web UI at `http://localhost:5199` |
 | **Mock IPTV / EPG Fixtures** | `make docker-fixtures` | Starts local mock streaming fixture server on port 18765 |
@@ -60,6 +62,17 @@ bash scripts/onboarding.sh
 | **Run Security Audits** | `make audit` | Runs NPM audit, Cargo audit, and Cargo deny policies |
 | **Build Desktop Packages** | `make build` | Compiles production desktop packages (`.rpm`, `.deb`, `.AppImage`) |
 | **Build Staging Packages** | `make build-staging` | Compiles isolated staging packages (`Kinora Staging`) |
+
+### Contributing with AI Coding Agents
+
+Kinora includes portable, tool-agnostic contributor agents in `.agents/` wired into `AGENTS.md`, `CLAUDE.md`, and `.github/copilot-instructions.md`. Any AI coding assistant that reads `AGENTS.md` can run them directly:
+
+- `.agents/agents/contributor.md` - feature and bug-fix workflow
+- `.agents/agents/security-auditor.md` - Rust/CSP/IPC/credential/dependency security audit
+- `.agents/agents/ui-ux-reviewer.md` - UI, Player, dock/z-index, theme, and accessibility review
+- `.agents/agents/release-qa.md` - pre-push and release readiness verification
+
+See `.agents/README.md` for usage instructions.
 
 ---
 

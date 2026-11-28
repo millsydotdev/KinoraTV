@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Kinora pre-push hook
+# Runs full branch verification before commits reach GitHub (skip only with --no-verify).
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo "=========================================================="
+echo "             KINORA PRE-PUSH QUALITY GATE                 "
+echo "=========================================================="
+
+echo "==> [pre-push 1/5] Running full Repo Guard & untracked-file check..."
+node scripts/repo-guard.mjs --all --check-untracked
+
+echo "==> [pre-push 2/5] Checking version and changelog consistency..."
+npm run version:check
+npm run changelog:validate
+
+echo "==> [pre-push 3/5] Running TypeScript static typecheck..."
+npm run typecheck
+
+echo "==> [pre-push 4/5] Running full frontend Vitest suite..."
+npm test
+
+if command -v cargo >/dev/null 2>&1; then
+  echo "==> [pre-push 5/5] Running Rust fmt, clippy, and unit tests..."
+  (cd src-tauri && cargo fmt --check)
+  (cd src-tauri && cargo clippy --all-targets -- -D warnings)
+  npm run test:rust
+else
+  echo "WARN: cargo not found on PATH; skipping Rust pre-push checks (CI will enforce them)."
+fi
+
+echo "=========================================================="
+echo "         KINORA PRE-PUSH GATE PASSED SUCCESSFULLY         "
+echo "=========================================================="
