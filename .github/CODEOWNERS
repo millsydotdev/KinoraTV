@@ -1,0 +1,12 @@
+# Default repository owner
+* @millsydotdev
+
+# Security-critical native shell, network guards, IPC capabilities, and CI
+/src-tauri/ @millsydotdev
+/src/lib/native.ts @millsydotdev
+/.github/ @millsydotdev
+/.githooks/ @millsydotdev
+/scripts/repo-guard.mjs @millsydotdev
+/AGENTS.md @millsydotdev
+/SECURITY.md @millsydotdev
+/LICENSE @millsydotdev

@@ -92,7 +92,7 @@ describe('Codec detection and diagnostics (Finding 5)', () => {
   })
 
   it('provides honest codec assistance copy without em-dashes', () => {
-    expect(CODEC_HELP).not.toContain('—')
+    expect(CODEC_HELP).not.toContain('\u2014')
     expect(CODEC_HELP).toContain('Fedora')
     expect(CODEC_HELP).toContain('Debian or Ubuntu')
   })

@@ -6,10 +6,19 @@
 
 [Installation](#installation) · [Screenshots](#screenshots) · [Features](#features) · [Supported Sources](#supported-sources-and-integrations) · [Development](#development) · [Documentation](#documentation)
 
-![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-e50d24?style=flat-square)
-![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1b2332?style=flat-square)
-![Tauri 2](https://img.shields.io/badge/shell-Tauri%202%20%2B%20Rust-1b2332?style=flat-square)
-![Licence](https://img.shields.io/badge/licence-Source--Available%20(All%20Rights%20Reserved)-1b2332?style=flat-square)
+[![Latest Release](https://img.shields.io/github/v/release/millsydotdev/KinoraTV?style=flat-square&color=e50d24&label=release)](https://github.com/millsydotdev/KinoraTV/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml)
+[![Release Build](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/release.yml?branch=main&style=flat-square&label=release%20build&logo=githubactions&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/release.yml)
+[![Docker](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/docker.yml?branch=main&style=flat-square&label=docker&logo=docker&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/docker.yml)
+[![Downloads](https://img.shields.io/github/downloads/millsydotdev/KinoraTV/total?style=flat-square&color=1b2332)](https://github.com/millsydotdev/KinoraTV/releases)
+[![Open Issues](https://img.shields.io/github/issues/millsydotdev/KinoraTV?style=flat-square&color=1b2332)](https://github.com/millsydotdev/KinoraTV/issues)
+
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1b2332?style=flat-square)](#installation)
+[![Tauri 2 + Rust](https://img.shields.io/badge/shell-Tauri%202%20%2B%20Rust%201.90%2B-1b2332?style=flat-square&logo=rust&logoColor=white)](#platform-architecture-and-security)
+[![React 19 + TypeScript](https://img.shields.io/badge/UI-React%2019%20%2B%20TypeScript-1b2332?style=flat-square&logo=react&logoColor=white)](#development)
+[![Security Policy](https://img.shields.io/badge/security-policy-1b2332?style=flat-square&logo=shield&logoColor=white)](SECURITY.md)
+[![AI Agents Ready](https://img.shields.io/badge/contributors-AGENTS.md-1b2332?style=flat-square)](AGENTS.md)
+[![Licence](https://img.shields.io/badge/licence-Source--Available%20(All%20Rights%20Reserved)-1b2332?style=flat-square)](LICENSE)
 
 <br />
 
@@ -146,7 +155,7 @@ Every screenshot below was captured from the native Kinora 0.6.0 application run
 
 ### Desktop Packages
 
-Signed installers and checksums for `v0.6.0` are published on [GitHub Releases](https://github.com/millsydotdev/KinoraTV/releases/tag/v0.6.0).
+Signed installers and checksums for the latest stable release are published on [GitHub Releases](https://github.com/millsydotdev/KinoraTV/releases/latest).
 
 | Platform | Available Formats | Requirements | Webview Engine |
 |---|---|---|---|
@@ -227,10 +236,11 @@ React 19 + TypeScript (src/)          Rust + Tauri 2 (src-tauri/)
 ### Common Commands
 
 ```bash
-npm install                  # Install frontend dependencies and Tauri CLI
+npm install                  # Install frontend dependencies, Tauri CLI, and .githooks/
 npm run dev                  # Run React UI in a browser at http://localhost:5199
 npm run tauri:dev            # Launch native desktop app in development mode
 npm run tauri:dev:staging    # Launch isolated staging desktop app
+npm run guard                # Run repo guardrails (untracked files, secrets, CSP, IPC, SSRF)
 npm run typecheck            # Run TypeScript compiler checks (tsc -b)
 npm test                     # Run Vitest frontend test suite
 npm run test:rust            # Run Rust unit and integration tests (cargo test)
@@ -263,6 +273,7 @@ For environment variables, Docker fixtures, and staging build workflows, see [DE
 **Created and maintained by [millsydotdev](https://github.com/millsydotdev)** · Canonical repository: [github.com/millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV)
 
 - **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
+- **AI Coding Agents:** See [AGENTS.md](AGENTS.md) and the self-contained contributor protocols in [.agents/README.md](.agents/README.md).
 - **Support and Bug Reports:** Follow [docs/SUPPORT.md](docs/SUPPORT.md) and always scrub private playlist URLs, tokens, or credentials before posting logs.
 - **Security Vulnerabilities:** Follow responsible disclosure in [SECURITY.md](SECURITY.md).
 - **Community Standards:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
