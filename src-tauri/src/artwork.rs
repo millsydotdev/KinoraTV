@@ -512,7 +512,7 @@ impl ArtworkStore {
         let filename = cache_filename(key);
         let _ = sources::write_atomically(dir, &filename, bytes);
         let count = self.writes_since_prune.fetch_add(1, Ordering::Relaxed) + 1;
-        if count % PRUNE_EVERY_N_WRITES == 0 {
+        if count.is_multiple_of(PRUNE_EVERY_N_WRITES) {
             self.prune_if_needed();
         }
     }

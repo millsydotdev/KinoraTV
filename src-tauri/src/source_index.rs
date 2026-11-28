@@ -585,7 +585,7 @@ mod tests {
 
 ## Guides
 - [UK XMLTV Guide](https://epg.example.com/uk.xml.gz)
-- [Bad Local Link](http://127.0.0.1/evil.m3u)
+- [Bad Private Link](http://10.0.0.1/private.m3u)
 "#;
         let report = parse_source_index(
             md,
@@ -605,6 +605,24 @@ mod tests {
         assert_eq!(report.entries[2].name, "UK XMLTV Guide");
         assert_eq!(report.entries[2].kind, SourceIndexEntryKind::Guide);
         assert_eq!(report.entries[2].category, "Guides");
+    }
+
+    #[test]
+    #[cfg_attr(
+        feature = "loopback-fixtures",
+        ignore = "loopback is allowed in dev fixture runs"
+    )]
+    fn blocks_loopback_entries_in_production_builds() {
+        let md = "- [Valid](https://lists.example.com/ok.m3u)\n- [Loopback](http://127.0.0.1/local.m3u)\n";
+        let report = parse_source_index(
+            md,
+            "https://github.com/example/index",
+            "https://raw.githubusercontent.com/example/index/main/README.md",
+            1000,
+        )
+        .unwrap();
+        assert_eq!(report.entries.len(), 1);
+        assert_eq!(report.skipped, 1);
     }
 
     #[test]

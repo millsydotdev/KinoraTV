@@ -13,7 +13,8 @@ import {
   UPDATE_PENDING_VERSION_KEY,
   loadUpdateHistory,
 } from '../lib/updaterState'
-import type { UpdateCheckResult, UpdateInstallProgress, UpdateInstallResult } from '../lib/native'
+import { APP_VERSION, type UpdateCheckResult, type UpdateInstallProgress, type UpdateInstallResult } from '../lib/native'
+import changelogData from '../data/changelog.json'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -103,7 +104,7 @@ function UpdaterHarness({ onViewReleaseNotes }: { onViewReleaseNotes?: () => voi
 
 const SIGNED_AVAILABLE: UpdateCheckResult = {
   status: 'available',
-  currentVersion: '0.6.0',
+  currentVersion: APP_VERSION,
   latestVersion: '0.6.5',
   releaseDate: '2026-12-01T10:00:00Z',
   releaseNotes: 'Signed desktop release with performance and reliability fixes.',
@@ -263,7 +264,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     await clickButton('Download & Install')
 
     expect(textOf('stage')).toBe('failed')
-    expect(textOf('message')).toContain('current version v0.6.0 remains intact')
+    expect(textOf('message')).toContain(`current version v${APP_VERSION} remains intact`)
     expect(textOf('message')).toContain('Minisign signature mismatch')
     expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
     const history = loadUpdateHistory()
@@ -271,8 +272,8 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
   })
 
   it('confirms post-restart upgrade when pending version matches running APP_VERSION', async () => {
-    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, '0.6.0')
-    localStorage.setItem(UPDATE_DISMISSED_KEY, '0.6.0')
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, APP_VERSION)
+    localStorage.setItem(UPDATE_DISMISSED_KEY, APP_VERSION)
 
     await mount(
       <UpdaterProvider>
@@ -285,7 +286,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(localStorage.getItem(UPDATE_DISMISSED_KEY)).toBeNull()
     const history = JSON.parse(localStorage.getItem(UPDATE_HISTORY_KEY) ?? '[]')
     expect(history[0]?.stage).toBe('updated')
-    expect(history[0]?.toVersion).toBe('0.6.0')
+    expect(history[0]?.toVersion).toBe(APP_VERSION)
   })
 
   it('deduplicates concurrent checks, persists channel & auto-check settings, and handles offline state', async () => {
@@ -318,7 +319,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
       resolveFirst?.({
         ...SIGNED_AVAILABLE,
         status: 'upToDate',
-        latestVersion: '0.6.0',
+        latestVersion: APP_VERSION,
       })
       await Promise.resolve()
     })
@@ -334,7 +335,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
   })
 
   it('renders What\'s New offline release history alongside an online update notice and marks version seen', async () => {
-    expect(hasSeenWhatsNew('0.6.0')).toBe(false)
+    expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
     await mount(
       <WhatsNewModal
         open={true}
@@ -348,9 +349,11 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     )
 
     const bodyText = document.body.textContent ?? ''
+    const latestEntryTitle = changelogData.releases[0]?.entries[0]?.title ?? ''
     expect(bodyText).toContain('Newer release available online: v0.6.5')
     expect(bodyText).toContain('Signed desktop release ready to install.')
-    expect(bodyText).toContain('Automatic Update Notifications, Signed Updater')
-    expect(hasSeenWhatsNew('0.6.0')).toBe(true)
+    expect(latestEntryTitle.length).toBeGreaterThan(0)
+    expect(bodyText).toContain(latestEntryTitle)
+    expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
   })
 })
