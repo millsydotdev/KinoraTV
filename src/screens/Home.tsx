@@ -123,11 +123,11 @@ function HomeHero({
                 <div className="home-hero-stage-radar" />
                 {currentSlide.channel && <ChannelMark channel={currentSlide.channel} size={96} />}
                 <div className="home-hero-stage-status">
-                  <span className="home-hero-stage-live-dot" />
-                  <span>LIVE BROADCAST</span>
+                  {currentSlide.kind === 'live' && <span className="home-hero-stage-live-dot" />}
+                  <span>{currentSlide.kind === 'live' ? 'LIVE BROADCAST' : 'FEATURED TITLE'}</span>
                 </div>
                 <span className="home-hero-stage-caption">
-                  {currentSlide.channel?.name || 'Kinora Direct Feed'}
+                  {currentSlide.channel?.name || currentSlide.title || 'Kinora'}
                 </span>
               </div>
             </div>
@@ -205,17 +205,29 @@ function HomeHero({
           <button
             type="button"
             className={`home-btn-bookmark${inLibrary ? ' is-active' : ''}`}
-            title={inLibrary ? 'Remove from watchlist' : 'Add to Library'}
-            aria-label={inLibrary ? 'Remove from watchlist' : 'Add to Library'}
+            title={
+              currentSlide?.kind === 'live'
+                ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
+                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
+            }
+            aria-label={
+              currentSlide?.kind === 'live'
+                ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
+                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
+            }
             onClick={() => {
-              if (currentSlide) {
+              if (!currentSlide) return
+              if (currentSlide.kind === 'live') {
+                store.toggleFavourite(currentSlide.ref)
+                toast(inLibrary ? 'Removed from favourites' : 'Added to favourites')
+              } else {
                 store.toggleWatchlist(currentSlide.ref)
                 toast(inLibrary ? 'Removed from watchlist' : 'Added to watchlist')
               }
             }}
           >
             <Icon name={inLibrary ? 'check' : 'plus'} size={18} />
-            <span className="sr-only">Add to Library</span>
+            <span className="sr-only">{currentSlide?.kind === 'live' ? 'Toggle Favourite' : 'Add to Library'}</span>
           </button>
         </div>
       </div>
@@ -302,8 +314,8 @@ function HomeSideHub({
     <aside
       id="home-side-hub"
       className={`home-side-hub${collapsed ? ' is-collapsed' : ''}`}
-      role="dialog"
-      aria-modal={!collapsed}
+      role={collapsed ? undefined : 'dialog'}
+      aria-modal={collapsed ? undefined : true}
       aria-hidden={collapsed}
       aria-label="Live TV and Library"
     >
@@ -465,7 +477,7 @@ function HomeSideHub({
           <Icon name="bell" size={18} />
           <span>Reminders</span>
         </Link>
-        <Link to="/library?tab=watchlist" className="home-quick-act-btn">
+        <Link to="/library?tab=favourites" className="home-quick-act-btn">
           <Icon name="star" size={18} />
           <span>Favourites</span>
         </Link>
@@ -1169,18 +1181,20 @@ export function Home() {
     <div className="home-smarttv-wrapper">
       <PageHeader
         actions={
-          <button
-            type="button"
-            ref={hubToggleRef}
-            className={`header-hub-toggle-btn${hubCollapsed ? '' : ' is-active'}`}
-            aria-label={hubCollapsed ? 'Open Live & Library panel' : 'Close Live & Library panel'}
-            aria-expanded={!hubCollapsed}
-            aria-controls="home-side-hub"
-            onClick={toggleHub}
-          >
-            <Icon name="live" size={18} />
-            <span className="header-hub-btn-label">Live &amp; Library</span>
-          </button>
+          isTvMode ? undefined : (
+            <button
+              type="button"
+              ref={hubToggleRef}
+              className={`header-hub-toggle-btn${hubCollapsed ? '' : ' is-active'}`}
+              aria-label={hubCollapsed ? 'Open Live & Library panel' : 'Close Live & Library panel'}
+              aria-expanded={!hubCollapsed}
+              aria-controls="home-side-hub"
+              onClick={toggleHub}
+            >
+              <Icon name="live" size={18} />
+              <span className="header-hub-btn-label">Live &amp; Library</span>
+            </button>
+          )
         }
       />
       <div className="home-layout-container">
