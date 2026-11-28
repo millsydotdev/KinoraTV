@@ -7,11 +7,12 @@ the recommendation: `docs/RELEASE-READINESS.md`. Done: Rust M3U parsing and guar
 and playlist channels in Live TV and the other channel screens (D3); honest Settings and player
 states for playlist channels, and individual categories from `A;B` groups (D3.1); HLS playback for
 playlist channels through Rust (D4); saved sources, refreshed at startup (D5); XMLTV guides by address or
-file, matched to playlist channels, in Live TV (D6); Sources › Discovery browsing the iptv-org public
-playlist catalogue, with explicit import through the ordinary playlist path (D7). The owner approved
-M3U channel logos on 2026-11-01; they are fetched lazily through the guarded Rust image path and never
-saved. Still not approved: stream validation or probing, other playback formats, XMLTV guide artwork
-or other catalogue providers. Each needs the owner's explicit approval; that's a hard gate.
+file, matched to playlist channels, in Live TV (D6); Sources › Discovery browsing user-supplied
+source indexes (GitHub repositories, Markdown tables, JSON manifests), with explicit import through
+the ordinary playlist/guide paths (D7, upgraded in v0.6.1 with zero hardcoded third-party providers). The owner approved
+M3U channel logos on 2026-11-01; they are fetched lazily through the guarded Rust image path and cached
+locally. Still not approved: stream validation or probing, other playback formats, or XMLTV guide artwork
+scraping without user approval. Each needs the owner's explicit approval; that's a hard gate.
 
 Live path: `/home/millsy/dev/TVMovie` (symlinked from `/mnt/storage/TVMovie`). Git repo; first
 commit is the pre-Tauri baseline. Backups: `/home/millsy/dev/TVMovie-backup-pre-tauri-2026-10-22`
@@ -90,17 +91,15 @@ Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are 
   parsed guides, the per-guide generation (results of superseded imports are dropped) and the
   `guide-<id>.json` caches; guide ids are `gd-[a-z0-9-]` because they form file names. Matching is
   `xmltv::normalize_id` (trim + ASCII case), then, only if that finds nothing, `xmltv::without_feed`
-  (iptv-org's `channel@feed` ids by their channel part), then `xmltv::loose_keys` (same id ignoring punctuation, `[..]` tags and
+  (feed-suffixed `channel@feed` ids by their channel part), then `xmltv::loose_keys` (same id ignoring punctuation, `[..]` tags and
   a trailing quality; the country must agree and the guide channel must have listings), or a saved hand match; never display names. It lives in
   Rust: the page sends ids and gets matches back. Never fetch URLs found in a guide (icons, `<url>`).
-- Discovery (D7): `catalogue.rs` fetches one constant address (`catalogue::URL`) with
-  `Policy::catalogue()` (`only_hosts` + `https_only` narrow `check_url` on every hop; never use them
-  to widen anything). The page never sends a catalogue address. Entries must match
-  `https://iptv-org.github.io/iptv/<folder>/<code>.m3u` exactly, in Rust (`playlist_address`) and
-  again in `native.ts` (`CATALOGUE_ADDRESS`). Importing is `fetch_playlist`, unchanged: discovered
-  sources are ordinary playlists, never a special type. Duplicates are by exact address, never name.
-  Show provider facts and Kinora's own read results separately; never invent counts or freshness.
-  The catalogue is only read when Discovery opens, never at startup.
+- Discovery (`source_index.rs`): Zero hardcoded third-party IPTV or EPG providers exist in Kinora.
+  `fetch_source_index` accepts any user-supplied public index address (GitHub repository, Markdown/HTML
+  table or bullet list, JSON manifest, or plain M3U/XMLTV list) through `Policy::source_index()` and
+  validates every extracted URL with `fetch::check_url`. Importing an entry uses ordinary `fetch_playlist`
+  or `fetch_guide`: discovered sources are ordinary sources, never a special type. Duplicates are by exact
+  address, never name. Never auto-fetch remote indexes at startup.
 - Playback (D4): the page never gets an upstream stream address. `open_stream` returns
   `kstream://localhost/<128-bit handle>`; `src-tauri/src/stream.rs` serves it through `fetch.rs`'s
   guarded client and rewrites HLS playlists (`hls.rs`) so every segment, key, map and rendition gets
@@ -149,8 +148,8 @@ Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are 
   client, playlist download, media fetch + tests against a local test server), `src/hls.rs` (pure
   HLS rewriter + tests), `src/stream.rs` (stream sessions, handles, limits, protocol handler + tests),
   `src/sources.rs` (saved-sources file + tests), `src/xmltv.rs` (pure XMLTV parser + tests),
-  `src/guides.rs` (held guides, caches, queries + tests), `src/catalogue.rs` (Discovery index parser,
-  fixed fetch, cache + tests), `tauri.conf.json` (window, CSP, bundle), `capabilities/`, `build.rs`,
+  `src/guides.rs` (held guides, caches, queries + tests), `src/source_index.rs` (universal user-supplied
+  source index parser + guarded fetch + tests), `tauri.conf.json` (window, CSP, bundle), `capabilities/`, `build.rs`,
   `icons/` (generated from `app-icon.svg`).
 - `src/state/store.tsx` all local state (library, preferences, sources), persisted to localStorage
   (`kinora.library.v1`, `kinora.prefs.v2`, `kinora.sources.v1`). Imported playlists (`playlists`) are
@@ -163,8 +162,8 @@ Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are 
   one local day at a time for playlist channels. `store.channels` is the one channel catalogue screens
   use (playlist channels if any playlist exists, else the demo set; never both); `store.findChannel`
   resolves ids, and is passed to `resolve()` for library refs.
-- `src/state/catalogue.ts` pure Discovery logic: kind filters, accent-insensitive search, paging,
-  staleness, duplicate detection by address, unique names, refresh transitions with op tokens.
+- `src/lib/sourceIndex.ts` pure user-supplied Source Index persistence, caching, kind/category/text
+  filtering, staleness, and unique import naming.
 - `src/state/guides.ts` pure guide logic: transitions with per-operation tokens, status text, the ids
   each guide is asked about, match states (`resolveMatches`) and programmes per channel.
 - `src/state/playlists.ts` pure playlist-source logic: transitions with a per-operation token (stale

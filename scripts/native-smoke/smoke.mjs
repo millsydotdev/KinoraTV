@@ -350,8 +350,8 @@ try {
     const pills = await js(`return [...document.querySelectorAll('.source-row')].filter(r => !r.textContent.includes('Sample')).map(r => r.querySelector('strong').textContent + ' = ' + r.querySelector('.pill').textContent)`)
     note('sources after start', pills.join(' | '))
     ok('saved sources and guides restored', ['Fixture web', 'Local file', 'Fixture guide', 'Big playlist', 'Big guide'].every((n) => pills.some((p) => p.startsWith(n))))
-    if (phase === 'offline') ok('offline: the catalogue playlist keeps its channels', pills.some((p) => /^iptv-org · English = Refresh failed · \d+ channels kept/.test(p)), pills.find((p) => p.includes('English')))
-    else ok('the catalogue playlist refreshed at startup', pills.some((p) => /^iptv-org · English = Parsed/.test(p)), pills.find((p) => p.includes('English')))
+    if (phase === 'offline') ok('offline: the index playlist keeps its channels', pills.some((p) => /English = Refresh failed · \d+ channels kept/.test(p)), pills.find((p) => p.includes('English')))
+    else ok('the index playlist refreshed at startup', pills.some((p) => /English = Parsed/.test(p)), pills.find((p) => p.includes('English')))
     ok('the local file source asks for its file again', pills.some((p) => /^Local file = Saved/.test(p)))
     await go('/live?group=Favourites')
     ok('favourites survive', !!(await until(`[...document.querySelectorAll('.guide-row')].some(r => r.textContent.includes('Fixture HLS'))`)))
@@ -378,7 +378,7 @@ try {
     await until(`[...document.querySelectorAll('.source-row .pill')].length > 0 && [...document.querySelectorAll('.source-row .pill')].every(p => !/Importing|Updating/.test(p.textContent))`, 120000)
     const pills = await js(`return [...document.querySelectorAll('.source-row')].filter(r => !r.textContent.includes('Sample')).map(r => r.querySelector('strong').textContent + ' = ' + r.querySelector('.pill').textContent)`)
     note('sources with nothing reachable', pills.join(' | '))
-    ok('every playlist keeps its channels', ['Fixture web = Refresh failed · 6 channels kept', 'Big playlist = Refresh failed · 10000 channels kept'].every((p) => pills.includes(p)) && pills.some((p) => /^iptv-org · English = Refresh failed · \d+ channels kept$/.test(p)))
+    ok('every playlist keeps its channels', ['Fixture web = Refresh failed · 6 channels kept', 'Big playlist = Refresh failed · 10000 channels kept'].every((p) => pills.includes(p)) && pills.some((p) => /English = Refresh failed · \d+ channels kept$/.test(p)))
     ok('every guide keeps its programmes', ['Fixture guide = Refresh failed · 88 programmes kept', 'Big guide = Refresh failed · 136000 programmes kept'].every((p) => pills.includes(p)))
     await go('/live')
     ok('cached listings still shown', /Fixture News/.test(await until(`[...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS'))?.querySelector('.prog.is-now')?.textContent`) ?? ''))
@@ -599,7 +599,7 @@ try {
       ok('an imported entry is marked Added in the list', (await js(`return document.querySelector('.discovery .source-row')?.textContent ?? ''`)).includes('Added'))
       await js(`document.querySelector('.discovery .source-main').click()`); await wait(400)
       const d = await js(`return document.querySelector('dialog[open]')?.innerText ?? ''`)
-      ok('and offers no second import', /Added as iptv-org · English/.test(d) && !/Read this playlist/.test(d))
+      ok('and offers no second import', /Added as .*English/.test(d) && !/Read this playlist/.test(d))
     } else {
       const err = await until(`document.querySelector('.discovery .field-error')?.textContent`, 40000)
       ok('offline: the update fails with a reason and the old copy stays', /is shown\./.test(err ?? ''), err)
@@ -684,7 +684,7 @@ try {
     // The desktop app cannot open outside addresses (no opener plugin): the provider credit must be text.
     await go('/sources?tab=discovery')
     await until(`document.querySelectorAll('.discovery .source-row').length > 0`, 40000)
-    ok('the provider credit is plain text, not a dead link', (await js(`return document.querySelector('.discovery .demo-note a') === null && document.querySelector('.discovery .demo-note').textContent.includes('github.com/iptv-org/iptv')`)) === true)
+    ok('external index references stay plain text, not dead links', (await js(`return document.querySelector('.discovery .demo-note a') === null`)) === true)
     ok('the app window stays in Kinora', !/github\.com/.test(await wd('GET', `${S}/url`)))
   }
 

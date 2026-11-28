@@ -12,8 +12,8 @@ phase. They were used for the Gate D8 release-readiness report (`docs/RELEASE-RE
 - One app instance at a time: `run.sh` prints the Kinora and driver processes before and after.
 - `ns` runs everything inside `unshare -rn` (a network namespace with only loopback) to test
   offline behaviour. It stops only the processes it started.
-- Local fixtures only, except the phases that read the public iptv-org catalogue (`discovery`,
-  `release`) and play Mux's public HLS test stream (`release`).
+- Local fixtures only, except the release smoke phases that read a user-supplied source index
+  (`discovery`, `release`) and play Mux's public HLS test stream (`release`).
 
 ## Needs
 

@@ -27,7 +27,7 @@ To satisfy the Gate criteria regarding third-party network disclosures, the foll
 | **The Movie Database (TMDB)** | Search query strings (movie/show title, year) | `api.themoviedb.org`, `image.tmdb.org` | Yes (User or App Developer Key) | Mandatory attribution logo and text: *"This product uses the TMDB API but is not endorsed or certified by TMDB."* | Free for non-commercial; commercial requires enterprise agreement. | **HIGH**: Every search or library sync sends titles to TMDB, linking user's IP to their viewing/browsing interests. | **Approval Gate**: Disabled by default. Documented in Settings for explicit user opt-in before making any outbound API call. |
 | **TVMaze** | Search query strings (series title, season/ep) | `api.tvmaze.com`, `static.tvmaze.com` | No (Rate limited: 20 req/10s) | CC BY-SA 4.0; requires linkback to TVMaze. | Free non-commercial; commercial license required for high volume. | **HIGH**: Exposes titles and IP without API key authentication. | **Approval Gate**: Disabled. Secondary TV alternative requiring explicit user opt-in. |
 | **Fanart.tv** | Provider IDs (TMDB ID, TVDB ID, IMDB ID) | `webservice.fanart.tv`, `assets.fanart.tv` | Yes (Project key + VIP user key) | Fanart.tv attribution required. | Commercial use requires VIP/paid tier. | **HIGH**: Requires existing external IDs; exposes media consumption profile. | **Approval Gate**: Not recommended for initial release. |
-| **iptv-org /logos assets** | Channel identifier (`<id>.png`) | `raw.githubusercontent.com/iptv-org/logos/` | No | Unlicense (Public Domain). | Unrestricted. | **MEDIUM**: GitHub/Fastly CDN logs client IP if fetched directly. | **Local Embedded / Conservative Match Only**: Pre-package top canonical logos locally or resolve only against explicit user permission. |
+| **Third-party hosted logo packs** | Channel identifier (`<id>.png`) | External CDN / GitHub raw hosts | No | Varies by repository. | Varies. | **MEDIUM**: External CDN logs client IP if fetched directly. | **User-Source Only**: Kinora does not hardcode third-party logo packs; only source-declared `tvg-logo` and user-configured server artwork are fetched through the guarded Rust pipeline. |
 | **XMLTV `<icon>` scraping** | Arbitrary URLs embedded in third-party EPGs | Arbitrary untrusted remote hosts | No | Governed by individual EPG providers. | Unrestricted / unknown. | **CRITICAL**: EPGs often contain tracking pixels or unvetted hosts. | **REJECTED**: Kinora strictly refuses to scrape arbitrary remote URLs from `<icon>` tags in XMLTV. |
 
 ---
@@ -124,7 +124,7 @@ Kinora's `ArtworkStore` (`src-tauri/src/artwork.rs`) provides a secure, disk-bac
 ## 9. Explicit Privacy & User Approval Decisions
 
 > [!IMPORTANT]
-> **Decision on Remote Third-Party Metadata Services (TMDB / TVMaze / iptv-org remote logos)**:
+> **Decision on Remote Third-Party Metadata Services (TMDB / TVMaze / External Logo Packs)**:
 > In accordance with Kinora's privacy commitments and `AGENTS.md`, **no remote third-party metadata API requests are made silently**.
 > - Kinora currently utilizes only source-declared assets (playlist `tvg-logo` and user-configured Xtream provider artwork) routed through the Rust SSRF-guarded fetcher.
 > - An external provider settings panel is designed to require explicit user opt-in before outbound search queries can be transmitted to TMDB or other metadata services.

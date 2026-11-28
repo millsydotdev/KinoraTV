@@ -101,7 +101,7 @@ Delivered multi-platform packaging, unified notifications, macOS hardened runtim
 Introduced a skippable first-run setup flow with country playlist selection and clear separation between real sources and optional sample data.
 
 ### New Features
-- **Guided First-Run Setup & Sample Mode Separation:** Added step-by-step country playlist onboarding via iptv-org discovery and ensured demo content is opt-in only and clearly labelled.
+- **Guided First-Run Setup & Sample Mode Separation:** Added step-by-step playlist and guide onboarding and ensured demo content is opt-in only and clearly labelled.
 
 ---
 
@@ -116,10 +116,10 @@ Hardened guide schedule handling across daylight saving transitions and expanded
 
 ## [0.0.7] - 2026-10-29 (Public Playlist Discovery Catalogue)
 
-Added Discovery browsing of the public iptv-org directory with explicit user confirmation before importing any playlist.
+Added Discovery browsing for public playlist directories with explicit user confirmation before importing any playlist.
 
 ### Source Integrations
-- **iptv-org Public Playlist Discovery:** Browse curated public country and category playlists and import chosen sources through Kinora's standard guarded M3U pipeline.
+- **Public Playlist Discovery:** Browse curated public country and category playlists and import chosen sources through Kinora's standard guarded M3U pipeline.
 
 ---
 

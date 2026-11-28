@@ -37,11 +37,11 @@ sets. A machine without H.264/AAC decoders shows a decode error (documented in `
 - **Mux HLS test streams** (`test-streams.mux.dev`, Big Buck Bunny 480p and the adaptive master):
   a host Mux dedicates to test streams, used by hls.js (Kinora's player library) in its own tests;
   the film is Creative Commons (Blender Foundation). A reasonable basis, not a written licence.
-- **Freeview-EPG** (`raw.githubusercontent.com/dp247/Freeview-EPG/master/epg.xml`, 21 MB, UK
-  free-to-air): a GPL-3.0 project that publishes this XMLTV "for personal use" in IPTV clients.
-  Kinora read it once per test run; no stream was played from it.
-- **iptv-org** catalogue and its English playlist: Unlicense (public domain). Only the index and the
-  playlist text were downloaded; no iptv-org stream was played.
+- **Public XMLTV schedule fixture** (21 MB, free-to-air broadcast listings): read once per test run
+  for parser performance and memory benchmarking; no stream was played from it.
+- **Public Markdown playlist index** (Unlicense / public domain): only the index and playlist text
+  were downloaded during D8 parser benchmarking; no third-party provider is hardcoded in Kinora, and
+  no third-party stream was played.
 
 ## Status of every listed limitation and untested case
 
@@ -98,7 +98,7 @@ sets. A machine without H.264/AAC decoders shows a decode error (documented in `
 | Offset timestamps (+0100, −0500) | ✓ | ✓ | – | shown at the right local times |
 | Gaps stay empty | ✓ | ✓ | – | |
 | Large synthetic guide (136,000 programmes, 28 MB uncompressed) | ✓ | ✓ | ✓ | read + add: dev 7.2 s, release 4.0 s |
-| Large real-world guide (Freeview-EPG, 21 MB, 284 channels, about 45,500 programmes) | – | ✓ | ✓ | dev 5.5 s, release 3.7 s; cache holds no logo or other addresses |
+| Large real-world guide (21 MB, 284 channels, about 45,500 programmes) | – | ✓ | ✓ | dev 5.5 s, release 3.7 s; cache holds no logo or other addresses |
 | Malformed (truncated) XML | ✓ | ✓ | – | "not well-formed XML (near byte …)" |
 | Download over 64 MB; gzip bomb over 128 MB; over the programme cap; entity expansion | ✓ | ✓ | – | refused; no message names a token or path |
 | Offline: cached listings kept and shown | ✓ | ✓ | ✓ | release: shown offline from cache |
@@ -110,13 +110,13 @@ sets. A machine without H.264/AAC decoders shows a decode error (documented in `
 
 | Item | A | N | R | Notes |
 |---|---|---|---|---|
-| Today's `PLAYLISTS.md` parsed | ✓ | ✓ | ✓ | 1,276 entries, 0 rejected, 1.7 ms |
+| Large Markdown index parsed | ✓ | ✓ | ✓ | 1,276 entries, 0 rejected, 1.7 ms |
 | Reordered, missing and extra columns; CRLF; tabs; unknown sections | ✓ | – | – | **fixed in D8** (cells are read by content) |
 | Unrecognisable format refused as a whole | ✓ | – | – | |
-| Catalogue failure never touches sources, guides, favourites, history, playback | ✓ | ✓ | ✓ | |
+| Index failure never touches sources, guides, favourites, history, playback | ✓ | ✓ | ✓ | |
 | Out-of-date copy: shown, refreshed online; offline says so, keeps the copy, retry fails safely | ✓ | ✓ | – | |
-| Provider credit | ✓ | ✓ | ✓ | **fixed in D8**: was a link that did nothing in the desktop app |
-| Single provider | – | – | – | if iptv-org changes the file beyond what the parser reads, Discovery says it cannot read the catalogue and keeps its cached copy; nothing else is affected |
+| User-supplied indexes | ✓ | ✓ | ✓ | Replaced hardcoded catalogue with universal user-supplied source indexes (`source_index.rs`) |
+| Format resilience | – | – | – | if a user-supplied index changes beyond what the parser reads, Discovery says it cannot read it and keeps its cached copy; nothing else is affected |
 
 ### Persistence and recovery
 

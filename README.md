@@ -159,7 +159,7 @@ Select any image to inspect it at full resolution.
     <td width="50%" valign="top">
       <a href="docs/images/screenshots/sources.png"><img src="docs/images/screenshots/sources.png" alt="Sources screen listing configured public playlists and XMLTV guides" width="100%" /></a>
       <br />
-      <strong>Sources Management</strong>: Manage M3U playlists, XMLTV guides, refresh schedules, iptv-org Discovery, and providers in one view.
+      <strong>Sources Management</strong>: Manage M3U playlists, XMLTV guides, refresh schedules, user-supplied Source Indexes, and media servers in one view.
     </td>
   </tr>
 </table>
@@ -224,7 +224,7 @@ docker compose up -d --build server
 
 ### Quick Start
 
-1. **Add Sources:** Open **Sources > + Add Source** for M3U playlists, XMLTV guides, or Xtream providers, or open **Sources > Discovery** for public `iptv-org` playlists.
+1. **Add Sources:** Open **Sources > + Add Source** for M3U playlists, XMLTV guides, Xtream/Stalker portals, or Jellyfin/Emby/Plex servers, or open **Sources > Discovery** to browse any user-supplied GitHub repo, Markdown list, or JSON source index.
 2. **Add Local Folders:** Open **Settings > Local Media Libraries** to index local films, series, audio, or EPUB/PDF books.
 3. **Toggle TV Mode:** Click the TV icon in the header or press `Ctrl+Shift+T` (`Cmd+Shift+T` on macOS). Press `Ctrl+B` to collapse the sidebar.
 4. **Pair the Mobile Remote:** Open **Settings > Shortcuts &amp; Remote**, enable the local server, and scan the QR code or enter the 6-digit PIN from any phone on the same Wi-Fi.
@@ -319,4 +319,4 @@ npm run tauri:build          # Build native release binary and platform packages
 
 Kinora is published under the **Kinora Proprietary Source-Available Licence - All Rights Reserved** ([LICENSE](LICENSE)). This is **not** an OSI-approved open-source licence; commercial use, public redistribution, unauthorised forks, and AI/ML training ingestion are prohibited without prior written permission (see [docs/legal/kinora-licensing-and-ip-protection.md](docs/legal/kinora-licensing-and-ip-protection.md)).
 
-Third-party runtime libraries and bundled fonts are documented in [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt). Public playlist discovery credits [iptv-org](https://github.com/iptv-org/iptv) (Unlicense).
+Third-party runtime libraries and bundled fonts are documented in [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt). Kinora ships with no built-in TV providers, playlists, or third-party channel catalogues.

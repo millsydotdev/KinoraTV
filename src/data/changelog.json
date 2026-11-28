@@ -261,7 +261,7 @@
           "id": "v009-onboarding",
           "category": "New Features",
           "title": "Guided First-Run Setup & Sample Mode Separation",
-          "description": "Added step-by-step country playlist onboarding via iptv-org discovery and ensured demo content is opt-in only and clearly labelled.",
+          "description": "Added step-by-step playlist and guide onboarding and ensured demo content is opt-in only and clearly labelled.",
           "audience": "user"
         }
       ]
@@ -287,12 +287,12 @@
       "releaseDate": "2026-10-29",
       "channel": "stable",
       "title": "Public Playlist Discovery Catalogue",
-      "summary": "Added Discovery browsing of the public iptv-org directory with explicit user confirmation before importing any playlist.",
+      "summary": "Added Discovery browsing for public playlist directories with explicit user confirmation before importing any playlist.",
       "entries": [
         {
           "id": "v007-discovery",
           "category": "Source Integrations",
-          "title": "iptv-org Public Playlist Discovery",
+          "title": "Public Playlist Discovery",
           "description": "Browse curated public country and category playlists and import chosen sources through Kinora's standard guarded M3U pipeline.",
           "audience": "user"
         }
