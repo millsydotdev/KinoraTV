@@ -133,7 +133,7 @@ export function Library() {
       <div id="lib-panel" role="tabpanel" aria-labelledby={`lib-tab-${tab}`} className="lib-panel">
         {tab === 'overview' && <Overview go={go} onSelectResource={setSelectedResource} />}
         {tab === 'local' && <LocalMediaTab />}
-        {tab === 'artwork' && <ArtworkLibraryScreen />}
+        {tab === 'artwork' && <ArtworkLibraryScreen embedded />}
         {tab === 'watchlist' && <SavedList list="watchlist" />}
         {tab === 'favourites' && <SavedList list="favourites" />}
         {tab === 'ratings' && <RatingsTab />}
@@ -188,13 +188,21 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const recent = resolveAll(historyRefs, now, findChannel, programmeAt, demoTitles, findMovie, findSeries).slice(0, 8)
   const seeAll = (t: TabId) => <button type="button" className="view-all" onClick={() => go(t)}>View All<Icon name="right" size={16} /></button>
 
-  const nowMs = Date.now()
   const filteredHistory = library.history.filter((h) => {
-    if (analyticsTimeRange === '7d') return nowMs - h.at <= 7 * 86400000
-    if (analyticsTimeRange === '30d') return nowMs - h.at <= 30 * 86400000
-    if (analyticsTimeRange === '1y') return nowMs - h.at <= 365 * 86400000
+    if (analyticsTimeRange === '7d') return now - h.at <= 7 * 86400000
+    if (analyticsTimeRange === '30d') return now - h.at <= 30 * 86400000
+    if (analyticsTimeRange === '1y') return now - h.at <= 365 * 86400000
     return true
   })
+  const libraryTitleCount =
+    analyticsTimeRange === 'all'
+      ? new Set([
+          ...library.watchlist,
+          ...library.favourites,
+          ...library.watched,
+          ...library.history.map((h) => h.ref),
+        ]).size
+      : new Set(filteredHistory.map((h) => h.ref)).size
 
   return (
     <div className="stack">
@@ -218,28 +226,28 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
           <div className="lib-metric-box">
             <div className="lib-metric-head">
               <span className="lib-metric-icon"><Icon name="tv" size={18} /></span>
-              <span className="lib-metric-num">{store.demoTitles ? 127 : (filteredHistory.length || movies.length + series.length)}</span>
+              <span className="lib-metric-num">{libraryTitleCount}</span>
             </div>
             <span className="lib-metric-label">Titles</span>
           </div>
           <div className="lib-metric-box">
             <div className="lib-metric-head">
               <span className="lib-metric-icon"><Icon name="history" size={18} /></span>
-              <span className="lib-metric-num">{resume.length || (store.demoTitles ? 24 : 0)}</span>
+              <span className="lib-metric-num">{resume.length}</span>
             </div>
             <span className="lib-metric-label">In Progress</span>
           </div>
           <div className="lib-metric-box">
             <div className="lib-metric-head">
               <span className="lib-metric-icon"><Icon name="heart" size={18} /></span>
-              <span className="lib-metric-num">{library.watchlist.length || (store.demoTitles ? 19 : 0)}</span>
+              <span className="lib-metric-num">{library.watchlist.length}</span>
             </div>
             <span className="lib-metric-label">Watchlist</span>
           </div>
           <div className="lib-metric-box">
             <div className="lib-metric-head">
               <span className="lib-metric-icon"><Icon name="checkCircle" size={18} /></span>
-              <span className="lib-metric-num">{library.watched.length || (store.demoTitles ? 86 : 0)}</span>
+              <span className="lib-metric-num">{library.watched.length}</span>
             </div>
             <span className="lib-metric-label">Completed</span>
           </div>
@@ -634,6 +642,7 @@ function CollectionCards({ collections, onOpen }: { collections: Collection[]; o
 function Collections() {
   const now = useNow()
   const store = useStore()
+  const { isKidsMode } = useProfiles()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const openId = params.get('c')
@@ -674,7 +683,6 @@ function Collections() {
   )
 
   if (open) {
-    const { isKidsMode } = useProfiles()
     const findMovie = (sId: string, id: string) => store.xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
     const findSeries = (sId: string, id: string) => store.xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
     const targetItems = isKidsMode
@@ -696,11 +704,7 @@ function Collections() {
                 const lines = ['#EXTM3U', `#PLAYLIST:${open.name}`]
                 for (const item of items) {
                   lines.push(`#EXTINF:-1,${item.title}`)
-                  if ('channel' in item && (item as any).channel?.streamUrl) {
-                    lines.push((item as any).channel.streamUrl)
-                  } else {
-                    lines.push(`# Kinora reference: ${item.ref}`)
-                  }
+                  lines.push(`# Kinora reference: ${item.ref}`)
                 }
                 const blob = new Blob([lines.join('\n')], { type: 'audio/x-mpegurl;charset=utf-8' })
                 const url = URL.createObjectURL(blob)
@@ -726,10 +730,16 @@ function Collections() {
             items={items}
             onRemove={(r) => { store.toggleInCollection(open.id, r.ref); toast(`Removed ${r.title} from ${open.name}`, { label: 'Undo', run: () => store.toggleInCollection(open.id, r.ref) }) }}
             onReorder={(fromIdx, toIdx) => {
+              const fromRef = items[fromIdx]?.ref
+              const toRef = items[toIdx]?.ref
+              if (!fromRef || !toRef || fromRef === toRef) return
+              const realFrom = open.items.indexOf(fromRef)
+              const realTo = open.items.indexOf(toRef)
+              if (realFrom < 0 || realTo < 0) return
               const nextRefs = [...open.items]
-              const [moved] = nextRefs.splice(fromIdx, 1)
+              const [moved] = nextRefs.splice(realFrom, 1)
               if (moved) {
-                nextRefs.splice(toIdx, 0, moved)
+                nextRefs.splice(realTo, 0, moved)
                 store.reorderCollectionItems(open.id, nextRefs)
                 toast('Updated collection order')
               }

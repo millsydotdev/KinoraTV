@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { startOfDay } from '../data/channels'
-import { episodeCode, episodeRef } from '../data/refs'
+import { channelRef, episodeCode, episodeRef, localMovieRef, movieRef, seriesRef } from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { LocalMediaArt, XtreamArt } from '../components/Tiles'
@@ -53,7 +53,7 @@ const groupLabels: Record<Group, string> = { channels: 'Live TV', tv: 'On TV Tod
 const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', films: 'film', series: 'series', episodes: 'play', resources: 'sources' }
 const PER_GROUP = 8
 
-type Hit = { key: string; to: string; thumb: ReactNode; title: string; sub: string; badge?: ReactNode }
+type Hit = { key: string; ref?: string; to: string; thumb: ReactNode; title: string; sub: string; badge?: ReactNode; sortYear?: number }
 
 function Highlight({ text, q }: { text: string; q: string }) {
   const i = q ? text.toLowerCase().indexOf(q) : -1
@@ -63,6 +63,7 @@ function Highlight({ text, q }: { text: string; q: string }) {
 
 export function Search() {
   const now = useNow()
+  const navigate = useNavigate()
   const store = useStore()
   const { catalogue: localCatalogue } = useLocalMedia()
   const { channels } = store
@@ -227,6 +228,7 @@ export function Search() {
         const { provenance } = classifyMediaResource(r, isPersonal, store.demoTitles)
         return {
           key: `res:${r.id}`,
+          ref: `res:${r.id}`,
           to,
           thumb: r.artworkUrl ? (
             <div style={{ width: 44, height: 44, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-3)', overflow: 'hidden', border: '1px solid var(--line)' }}>
@@ -256,7 +258,11 @@ export function Search() {
       .map((c) => {
       const displayName = cleanChannelTitle(c.name)
       return {
-        key: c.id, to: `/live?channel=${c.id}`, thumb: <ChannelMark channel={c} size={44} />, title: displayName,
+        key: c.id,
+        ref: channelRef(c.id),
+        to: `/live?channel=${c.id}`,
+        thumb: <ChannelMark channel={c} size={44} />,
+        title: displayName,
         sub: `${c.number} · ${categoryLabel(c)}${c.hd ? ' · HD' : ''}${store.programmeAt(c, now) ? ` · Now: ${store.programmeAt(c, now)?.title}` : ''}`,
         badge: (
           <span
@@ -278,8 +284,13 @@ export function Search() {
       .sort((a, b) => a.p.start - b.p.start)
       .filter(({ c, p }) => !seen.has(c.id + p.title) && !!seen.add(c.id + p.title))
       .map(({ c, p }) => ({
-        key: p.id, to: `/live?channel=${c.id}`, thumb: (p.art || p.icon) ? <ProgrammeArt programme={p} channel={c} /> : <ChannelMark channel={c} size={44} />, title: p.title,
+        key: p.id,
+        ref: channelRef(c.id),
+        to: `/live?channel=${c.id}`,
+        thumb: (p.art || p.icon) ? <ProgrammeArt programme={p} channel={c} /> : <ChannelMark channel={c} size={44} />,
+        title: p.title,
         sub: `${p.start <= now ? 'On now' : clock(p.start, prefs.timeFormat)} · ${c.name} · ${p.category}`,
+        sortYear: p.start,
         badge: (
           <span
             className={`res-provenance-pill ${store.demoTitles ? 'provenance-dev-fixture' : 'provenance-live-broadcast'}`}
@@ -291,14 +302,16 @@ export function Search() {
       }))
 
     const safeXtreamMovies = filterKidSafeXtreamTitles(store.xtreamCatalogue.movies, store.isKidsMode)
-    const xtMovies = safeXtreamMovies.filter((m) => has(m.name, String(m.year ?? ''))).map((m) => {
+    const xtMovies: Hit[] = safeXtreamMovies.filter((m) => has(m.name, String(m.year ?? ''))).map((m) => {
       const routeId = `xt:${m.sourceId}:${m.id}`
       return {
         key: `xt:movie:${m.sourceId}:${m.id}`,
+        ref: movieRef(routeId),
         to: `/movies/${encodeURIComponent(routeId)}`,
         thumb: <XtreamArt artworkKey={m.artworkKey} fallbackTitle={m.name} fallbackYear={m.year} className="result-poster" />,
         title: m.name,
         sub: `Movie · ${m.year ?? 'Provider catalogue'}`,
+        sortYear: m.year ?? 0,
         badge: (
           <span
             className="res-provenance-pill provenance-provider-catalogue"
@@ -310,14 +323,16 @@ export function Search() {
       }
     })
     const safeXtreamSeries = filterKidSafeXtreamTitles(store.xtreamCatalogue.series, store.isKidsMode)
-    const xtSeries = safeXtreamSeries.filter((s) => has(s.name, String(s.year ?? ''))).map((s) => {
+    const xtSeries: Hit[] = safeXtreamSeries.filter((s) => has(s.name, String(s.year ?? ''))).map((s) => {
       const routeId = `xt:${s.sourceId}:${s.id}`
       return {
         key: `xt:series:${s.sourceId}:${s.id}`,
+        ref: seriesRef(routeId),
         to: `/series/${encodeURIComponent(routeId)}`,
         thumb: <XtreamArt artworkKey={s.artworkKey} fallbackTitle={s.name} fallbackYear={s.year} className="result-poster" />,
         title: s.name,
         sub: `Series · ${s.year ?? 'Provider catalogue'}`,
+        sortYear: s.year ?? 0,
         badge: (
           <span
             className="res-provenance-pill provenance-provider-catalogue"
@@ -329,11 +344,13 @@ export function Search() {
       }
     })
 
-    const discFilms = DISCOVERED_RESOURCES
+    const safeDiscoveredResources = filterKidSafeResources(DISCOVERED_RESOURCES, store.isKidsMode)
+    const discFilms: Hit[] = safeDiscoveredResources
       .filter((r) => r.category === 'films' || r.category === 'movies' || r.subcategory.includes('film') || r.subcategory.includes('cinema'))
       .filter((r) => has(r.name, r.provider, r.description, ...(r.tags ?? [])))
       .map((r) => ({
         key: `res:${r.id}`,
+        ref: `res:${r.id}`,
         to: `/movies/${encodeURIComponent(r.id)}`,
         thumb: r.artworkUrl ? (
           <div style={{ width: 44, height: 44, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-3)', overflow: 'hidden', border: '1px solid var(--line)' }}>
@@ -356,11 +373,12 @@ export function Search() {
         ),
       }))
 
-    const discSeries = DISCOVERED_RESOURCES
+    const discSeries: Hit[] = safeDiscoveredResources
       .filter((r) => r.category === 'tv' || r.category === 'series' || r.subcategory.includes('series') || r.subcategory.includes('television'))
       .filter((r) => has(r.name, r.provider, r.description, ...(r.tags ?? [])))
       .map((r) => ({
         key: `res:${r.id}`,
+        ref: `res:${r.id}`,
         to: `/series/${encodeURIComponent(r.id)}`,
         thumb: r.artworkUrl ? (
           <div style={{ width: 44, height: 44, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-3)', overflow: 'hidden', border: '1px solid var(--line)' }}>
@@ -389,8 +407,9 @@ export function Search() {
     const localMovieHits: Hit[] = localCatalogue.movies
       .filter((m) => has(m.title, m.edition ?? ''))
       .map((m) => ({
-        key: `local-movie:${m.id}`,
-        to: `/watch/${encodeURIComponent('local-movie:' + m.id)}`,
+        key: localMovieRef(m.id),
+        ref: localMovieRef(m.id),
+        to: `/watch/${encodeURIComponent(localMovieRef(m.id))}`,
         thumb: (
           <LocalMediaArt
             mediaId={m.id}
@@ -403,10 +422,11 @@ export function Search() {
         ),
         title: m.title,
         sub: `Local Film · ${m.year ?? ''} ${m.resolution ? `· ${m.resolution}` : ''}`,
+        sortYear: m.year ?? 0,
         badge: (
           <span
             className="res-provenance-pill"
-            style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4, background: 'rgba(229, 9, 20, 0.2)', color: '#ff3847', border: '1px solid rgba(229, 9, 20, 0.4)' }}
+            style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4, background: 'var(--accent-soft)', color: 'var(--accent-text)', border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)' }}
           >
             Local Library
           </span>
@@ -417,6 +437,7 @@ export function Search() {
       .filter((s) => has(s.title))
       .map((s) => ({
         key: `local-series:${s.id}`,
+        ref: `local-series:${s.id}`,
         to: '/library?tab=local',
         thumb: (
           <LocalMediaArt
@@ -430,10 +451,11 @@ export function Search() {
         ),
         title: s.title,
         sub: `Local Series · ${s.year ?? ''} · ${s.seasons.length} Season(s)`,
+        sortYear: s.year ?? 0,
         badge: (
           <span
             className="res-provenance-pill"
-            style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4, background: 'rgba(229, 9, 20, 0.2)', color: '#ff3847', border: '1px solid rgba(229, 9, 20, 0.4)' }}
+            style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4, background: 'var(--accent-soft)', color: 'var(--accent-text)', border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)' }}
           >
             Local Library
           </span>
@@ -447,10 +469,12 @@ export function Search() {
         const poster = enriched || m.posterUrl || m.art
         return {
           key: m.id,
+          ref: movieRef(m.id),
           to: `/movies/${m.id}`,
           thumb: <Art src={poster} alt={m.title} contentId={`movie:${m.id}`} fitMode="poster" eager focus={m.focus} fallbackIcon="film" fallbackYear={m.year} />,
           title: m.title,
           sub: `Movie · ${m.year} · ${m.genres.join(' / ')}`,
+          sortYear: m.year,
           badge: (
             <span
               className="res-provenance-pill provenance-public-discovery"
@@ -470,10 +494,12 @@ export function Search() {
         const poster = enriched || s.posterUrl || s.art
         return {
           key: s.id,
+          ref: seriesRef(s.id),
           to: `/series/${s.id}`,
           thumb: <Art src={poster} alt={s.title} contentId={`series:${s.id}`} fitMode="poster" eager focus={s.focus} fallbackIcon="series" />,
           title: s.title,
           sub: `Series · ${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''} · ${s.genres.join(' / ')}`,
+          sortYear: year ?? 0,
           badge: (
             <span
               className="res-provenance-pill provenance-public-discovery"
@@ -492,10 +518,12 @@ export function Search() {
         const still = enrichedStill || e.still || s.backdropUrl || ''
         return {
           key: `${s.id}/${e.id}`,
+          ref: episodeRef(s.id, e.id),
           to: `/watch/${encodeURIComponent(episodeRef(s.id, e.id))}`,
           thumb: <Art src={still} focus={e.stillFocus} eager fallbackIcon="series" />,
           title: e.title,
           sub: `${s.title} · ${episodeCode(e)} · ${e.runtime} min`,
+          sortYear: parseInt(s.years, 10) || 0,
           badge: (
             <span
               className="res-provenance-pill provenance-public-discovery"
@@ -510,7 +538,13 @@ export function Search() {
 
     groups.films = store.demoTitles
       ? [...safeMovies.filter((m) => has(m.title, m.synopsis, ...m.genres)).map((m) => ({
-          key: m.id, to: `/movies/${m.id}`, thumb: <Art src={m.posterUrl || m.art} alt={m.title} contentId={`movie:${m.id}`} focus={m.focus} fallbackIcon="film" fallbackYear={m.year} />, title: m.title, sub: `Movie · ${m.year} · ${m.genres.join(' / ')}`,
+          key: m.id,
+          ref: movieRef(m.id),
+          to: `/movies/${m.id}`,
+          thumb: <Art src={m.posterUrl || m.art} alt={m.title} contentId={`movie:${m.id}`} focus={m.focus} fallbackIcon="film" fallbackYear={m.year} />,
+          title: m.title,
+          sub: `Movie · ${m.year} · ${m.genres.join(' / ')}`,
+          sortYear: m.year,
           badge: (
             <span
               className="res-provenance-pill provenance-dev-fixture"
@@ -523,7 +557,13 @@ export function Search() {
       : [...openMovieHits, ...xtMovies, ...discFilms, ...localMovieHits]
     groups.series = store.demoTitles
       ? [...safeSeries.filter((s) => has(s.title, s.synopsis, ...s.genres)).map((s) => ({
-          key: s.id, to: `/series/${s.id}`, thumb: <Art src={s.posterUrl || s.art} alt={s.title} contentId={`series:${s.id}`} focus={s.focus} fallbackIcon="series" />, title: s.title, sub: `Series · ${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''} · ${s.genres.join(' / ')}`,
+          key: s.id,
+          ref: seriesRef(s.id),
+          to: `/series/${s.id}`,
+          thumb: <Art src={s.posterUrl || s.art} alt={s.title} contentId={`series:${s.id}`} focus={s.focus} fallbackIcon="series" />,
+          title: s.title,
+          sub: `Series · ${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''} · ${s.genres.join(' / ')}`,
+          sortYear: parseInt(s.years, 10) || 0,
           badge: (
             <span
               className="res-provenance-pill provenance-dev-fixture"
@@ -538,10 +578,12 @@ export function Search() {
       ? safeSeries.flatMap((s) =>
           s.seasons.flat().filter((e) => has(e.title, e.synopsis)).map((e) => ({
             key: `${s.id}/${e.id}`,
+            ref: episodeRef(s.id, e.id),
             to: `/watch/${encodeURIComponent(episodeRef(s.id, e.id))}`,
             thumb: <Art src={e.still} focus={e.stillFocus} />,
             title: e.title,
             sub: `${s.title} · ${episodeCode(e)} · ${e.runtime} min`,
+            sortYear: parseInt(s.years, 10) || 0,
             badge: (
               <span
                 className="res-provenance-pill provenance-dev-fixture"
@@ -554,11 +596,22 @@ export function Search() {
         )
       : openEpisodeHits
     if (scope === 'library') {
-      groups.channels = []
+      const inLibrary = (h: Hit) => {
+        const ref = h.ref ?? h.key
+        return (
+          library.watchlist.includes(ref) ||
+          library.favourites.includes(ref) ||
+          library.watched.includes(ref) ||
+          Boolean(library.progress[ref]) ||
+          h.key.startsWith('local-movie:') ||
+          h.key.startsWith('local-series:')
+        )
+      }
+      groups.channels = groups.channels.filter((c) => library.favourites.includes(c.ref ?? c.key))
       groups.tv = []
-      groups.episodes = []
-      groups.films = groups.films.filter((f) => library.watchlist.includes(f.key) || library.favourites.includes(f.key) || library.watched.includes(f.key) || !!library.progress[f.key])
-      groups.series = groups.series.filter((s) => library.watchlist.includes(s.key) || library.favourites.includes(s.key))
+      groups.episodes = groups.episodes.filter(inLibrary)
+      groups.films = groups.films.filter(inLibrary)
+      groups.series = groups.series.filter(inLibrary)
       groups.resources = groups.resources.filter((r) => store.mediaLibrary.isInPersonalLibrary(r.key.replace('res:', '')))
     } else if (scope === 'guide') {
       groups.films = []
@@ -575,33 +628,35 @@ export function Search() {
     }
   } else if (sortBy === 'newest') {
     for (const g of order) {
-      groups[g].reverse()
+      groups[g].sort((a, b) => (b.sortYear ?? 0) - (a.sortYear ?? 0) || a.title.localeCompare(b.title))
     }
   } else if (sortBy === 'relevance' && needle) {
     const qNorm = normalizeSearchString(needle)
     for (const g of order) {
       groups[g].sort((a, b) => {
+        const refA = a.ref ?? a.key
+        const refB = b.ref ?? b.key
         const itemA: MatrixItem = {
           id: a.key,
-          ref: a.key,
+          ref: refA,
           title: a.title,
           cleanTitle: a.title,
           mediaType: g === 'films' ? 'film' : g === 'series' ? 'series' : g === 'channels' ? 'channel' : g === 'episodes' ? 'episode' : 'resource',
           genres: [],
           to: a.to,
           subText: a.sub,
-          isFavourite: library.favourites.includes(a.key),
+          isFavourite: library.favourites.includes(refA),
         }
         const itemB: MatrixItem = {
           id: b.key,
-          ref: b.key,
+          ref: refB,
           title: b.title,
           cleanTitle: b.title,
           mediaType: g === 'films' ? 'film' : g === 'series' ? 'series' : g === 'channels' ? 'channel' : g === 'episodes' ? 'episode' : 'resource',
           genres: [],
           to: b.to,
           subText: b.sub,
-          isFavourite: library.favourites.includes(b.key),
+          isFavourite: library.favourites.includes(refB),
         }
         return scoreMatrixItem(itemB, qNorm) - scoreMatrixItem(itemA, qNorm)
       })
@@ -625,7 +680,7 @@ export function Search() {
     }
   }
 
-  // Quick suggestions
+  // Quick suggestions (Kids Mode filtered across all pools)
   const suggestions: Array<{ title: string; type: string; to: string }> = []
   if (needle.length >= 2 && !isSafeSearchBlocked) {
     for (const mg of matchingGenres) {
@@ -636,22 +691,23 @@ export function Search() {
       })
       if (suggestions.length >= 2) break
     }
-    for (const c of channels) {
+    const safeSuggestionChannels = filterKidSafeChannels(channels, store.isKidsMode)
+    for (const c of safeSuggestionChannels) {
       if (c.name.toLowerCase().includes(needle)) {
-        suggestions.push({ title: c.name, type: 'Channel', to: `/live?channel=${c.id}` })
+        suggestions.push({ title: cleanChannelTitle(c.name), type: 'Channel', to: `/live?channel=${c.id}` })
         if (suggestions.length >= 5) break
       }
     }
     if (suggestions.length < 5) {
       if (store.demoTitles) {
-        for (const m of movies) {
+        for (const m of filterKidSafeTitles(movies, store.isKidsMode)) {
           if (m.title.toLowerCase().includes(needle)) {
             suggestions.push({ title: m.title, type: 'Movie', to: `/movies/${m.id}` })
             if (suggestions.length >= 5) break
           }
         }
       } else {
-        for (const m of store.xtreamCatalogue.movies) {
+        for (const m of filterKidSafeXtreamTitles(store.xtreamCatalogue.movies, store.isKidsMode)) {
           if (m.name.toLowerCase().includes(needle)) {
             suggestions.push({ title: m.name, type: 'Movie', to: `/movies/${encodeURIComponent(`xt:${m.sourceId}:${m.id}`)}` })
             if (suggestions.length >= 5) break
@@ -660,7 +716,7 @@ export function Search() {
       }
     }
     if (suggestions.length < 5) {
-      for (const r of store.mediaLibrary.allResources) {
+      for (const r of filterKidSafeResources(store.mediaLibrary.allResources, store.isKidsMode)) {
         if (r.name.toLowerCase().includes(needle)) {
           suggestions.push({ title: r.name, type: r.category, to: `/sources?tab=my-sources&select=${encodeURIComponent(r.id)}` })
           if (suggestions.length >= 5) break
@@ -737,10 +793,11 @@ export function Search() {
                 key={s.to + s.title}
                 type="button"
                 className="autocomplete-item"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
-                  setQ(s.title)
                   setShowSuggestions(false)
                   store.addRecentSearch(s.title)
+                  navigate(s.to)
                 }}
               >
                 <Icon name="search" size={16} />
@@ -947,7 +1004,9 @@ export function Search() {
 
         {needle && !isSafeSearchBlocked && total === 0 && (
           <StateBlock icon="search" title={`Nothing found for “${q.trim()}”`}>
-            Check the spelling, or try a channel name, a genre such as “Thriller”, or part of a title. Search covers the demonstration catalogue and today's guide only.
+            {store.demoTitles
+              ? 'Check the spelling, or try a channel name, a genre such as “Thriller”, or part of a title. Search covers the demonstration catalogue and today\'s guide.'
+              : 'Check the spelling, or try a channel name, a genre such as “Thriller”, or part of a title from your sources and local library.'}
           </StateBlock>
         )}
 
