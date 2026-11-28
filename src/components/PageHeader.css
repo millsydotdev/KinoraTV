@@ -1,6 +1,6 @@
 .page-header {
   position: relative;
-  z-index: 20;
+  z-index: var(--z-header, 20);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -35,7 +35,7 @@
   border: none;
   color: var(--text-3, #858a93);
   cursor: pointer;
-  transition: all 140ms var(--ease);
+  transition: color 140ms var(--ease), background-color 140ms var(--ease);
 }
 
 .header-history-btn:hover {
@@ -160,17 +160,16 @@
 }
 
 .header-search-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  position: fixed;
   width: clamp(340px, 30vw, 480px);
+  max-width: calc(100vw - 32px);
   max-height: 440px;
   overflow-y: auto;
   border-radius: 12px;
-  background: var(--surface, #0f1218);
-  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.12));
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-  z-index: 100;
+  background: var(--surface-popover, var(--surface));
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-modal);
+  z-index: var(--z-popover, 120);
   display: flex;
   flex-direction: column;
 }
@@ -304,7 +303,7 @@
 }
 
 .search-pill svg {
-  color: #9ca3af;
+  color: var(--text-3);
   flex: none;
 }
 
@@ -317,9 +316,9 @@
 }
 
 .search-pill:hover {
-  border-color: rgba(255, 255, 255, 0.2);
-  color: #ffffff;
-  background: rgba(25, 30, 38, 0.95);
+  border-color: var(--line-strong);
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .search-pill-kbd {
@@ -377,16 +376,16 @@
   height: 36px;
   padding: 0 10px 0 4px;
   border-radius: 999px;
-  background: var(--surface-2, rgba(255, 255, 255, 0.06));
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  color: var(--text, #f5f5f5);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text);
   cursor: pointer;
-  transition: all 140ms var(--ease);
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
 }
 
 .header-profile-pill:hover {
-  background: var(--surface-3, rgba(255, 255, 255, 0.12));
-  border-color: var(--line-strong, rgba(255, 255, 255, 0.18));
+  background: var(--surface-3);
+  border-color: var(--line-strong);
 }
 
 .header-profile-avatar {
@@ -531,7 +530,7 @@
   }
   .header-search-popover {
     width: calc(100vw - 32px);
-    right: -40px;
+    right: 16px !important;
   }
 }
 
