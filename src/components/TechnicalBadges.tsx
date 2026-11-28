@@ -171,5 +171,5 @@ export function TechnicalBadgeGroup({
   children: ReactNode
   className?: string
 }) {
-  return <div className={`tech-badge-group ${className}`.trim()}>{children}</div>
+  return <span className={`tech-badge-group ${className}`.trim()}>{children}</span>
 }
