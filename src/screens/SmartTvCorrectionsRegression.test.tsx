@@ -88,10 +88,12 @@ describe('Smart TV Critical Corrections and Regression Suite', () => {
     })
   })
 
-  describe('Live TV Video Preview and Honest EPG (Defect #1, #2 & #3)', () => {
-    it('renders GuidePreviewPlayer and avoids fabricated Alex Jones or Bake Off fallbacks', async () => {
+  describe('Live TV Single-Dock Architecture and Honest EPG (Defect #1, #2 & #3)', () => {
+    it('removes legacy top preview stage and zombie mini-player while avoiding fabricated fallbacks', async () => {
       await mount(<LiveTV />)
-      // Check top stage is rendered
+      expect(container.querySelector('.tvguide-preview-wrapper')).toBeNull()
+      expect(container.querySelector('.mini-player')).toBeNull()
+      expect(container.querySelector('.now-playing')).toBeNull()
       expect(container.textContent).not.toContain('Alex Jones and Roman Kemp bring you the latest news')
       expect(container.textContent).not.toContain('The Great British Bake Off')
     })

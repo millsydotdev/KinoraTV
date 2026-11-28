@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistChannel } from '../lib/native'
 import { createSource } from '../state/playlists'
+import { PlaybackProvider } from '../state/playbackContext'
 import { StoreProvider } from '../state/store'
 import { LiveTV } from './LiveTV'
 
@@ -29,7 +30,9 @@ async function mount(path: string) {
     root!.render(
       <MemoryRouter initialEntries={[path]}>
         <StoreProvider initialPlaylists={[big]}>
-          <ToastProvider><Routes><Route path="/live" element={<LiveTV />} /></Routes></ToastProvider>
+          <PlaybackProvider>
+            <ToastProvider><Routes><Route path="/live" element={<LiveTV />} /></Routes></ToastProvider>
+          </PlaybackProvider>
         </StoreProvider>
       </MemoryRouter>,
     )
@@ -63,11 +66,13 @@ describe('Live TV with a large playlist', () => {
     expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 1')
   })
 
-  it('channel up and down still reach channels beyond the shown page', async () => {
+  it('channel up and down still reach channels beyond the shown page via unified PersistentPlayerDock', async () => {
     await mount('/live?channel=pl-big~tvg_3a_ch.199')
     expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true })) })
-    expect(document.querySelector('.mini-player')?.textContent).toContain('Channel 200')
+    expect(document.querySelector('.mini-player')).toBeNull()
+    expect(document.querySelector('.now-playing')).toBeNull()
+    expect(document.querySelector('.pip-dock-container')?.textContent).toContain('Channel 200')
   })
 
   it('the channels view shows a page of cards with a button for more', async () => {

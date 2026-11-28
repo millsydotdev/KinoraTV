@@ -227,6 +227,9 @@ describe('Live TV with a guide', () => {
 
   it('opens EPG Health modal and shows diagnostic status', async () => {
     await mount('/live')
+    const toolsBtn = document.querySelector('[aria-label="Live TV tools"]') as HTMLButtonElement
+    expect(toolsBtn).toBeTruthy()
+    await click(toolsBtn)
     const epgBtn = document.querySelector('[aria-label="View EPG guide diagnostics and channel mapping"]') as HTMLButtonElement
     expect(epgBtn).toBeTruthy()
     await click(epgBtn)

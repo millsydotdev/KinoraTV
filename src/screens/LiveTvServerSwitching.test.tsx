@@ -198,6 +198,11 @@ describe('Live TV multi-server organisation and category filtering', () => {
   it('supports switching between provider groups and standard categories, plus country and provider filters', async () => {
     await mountApp('/live?view=channels')
 
+    // Open consolidated Filters popover
+    const filtersTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Open channel filters"]')!
+    expect(filtersTrigger).toBeTruthy()
+    await act(async () => { filtersTrigger.click() })
+
     // Toggle to Standard Categories
     const modeBtn = [...document.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Provider Groups') || b.textContent?.includes('Standard Categories'),

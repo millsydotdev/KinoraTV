@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
 import { movies, series } from '../data/catalog'
@@ -12,13 +12,12 @@ import { deriveChannelBadges } from '../lib/qualityBadges'
 import { useToast } from '../components/Toast'
 import { PageHeader } from '../components/PageHeader'
 import { ChannelCard } from '../components/Tiles'
-import { Art, ChannelMark, ProgressBar, ProgrammeArt, StateBlock } from '../components/ui'
+import { ChannelMark, ProgressBar, ProgrammeArt, StateBlock } from '../components/ui'
 import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from '../lib/kidsMode'
-import { playbackText, type PlaybackStatus } from '../lib/playback'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { clock, dayLabel, useNow } from '../lib/time'
 import { noListingsText } from '../state/guides'
-import { categoryLabel, channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
+import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
 import { LIVE_TV_CATEGORIES, classifyChannelCategory, extractChannelLocation, getCategoryIcon } from '../data/channelCategories'
 import { BouquetManagerModal } from '../components/BouquetManagerModal'
 import { CategoryDrawer } from '../components/CategoryDrawer'
@@ -28,11 +27,10 @@ import { EpgStatusModal } from '../components/EpgStatusModal'
 import { EpgMappingModal } from '../components/EpgMappingModal'
 import { loadBouquetConfig, applyCategoryPreferences, type BouquetConfig } from '../lib/bouquetManager'
 import { useProfiles } from '../state/profiles'
-import { StoreContext, useStore } from '../state/store'
+import { useStore } from '../state/store'
 import { MediaContextMenu } from '../components/MediaContextMenu'
-import { ShareModal, type ShareItem } from '../components/ShareModal'
 import { NumericZapHUD } from '../components/NumericZapHUD'
-import { playChannelSwitchSound, playFavoriteSound } from '../lib/soundEffects'
+import { playChannelSwitchSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
 import './LiveTV.css'
 
@@ -54,13 +52,7 @@ const EPG_GENRES = [
   { name: 'Documentary', color: '#14b8a6' },
 ] as const
 
-const TIME_PRESETS = [
-  { label: 'Morning', time: '08:00', hour: 8 },
-  { label: 'Midday', time: '12:00', hour: 12 },
-  { label: 'Afternoon', time: '15:00', hour: 15 },
-  { label: 'Prime Time', time: '20:00', hour: 20 },
-  { label: 'Late Night', time: '23:00', hour: 23 },
-]
+const GUIDE_ZOOM_OPTIONS = [1, 2, 3, 4] as const
 
 function getProgrammeGenreClass(category?: string): string {
   if (!category) return ''
@@ -85,133 +77,10 @@ function useMedia(query: string) {
   return match
 }
 
-function GuidePreviewPlayer({
-  channel,
-  onInfo,
-  onTune,
-}: {
-  channel: Channel
-  onInfo: () => void
-  onTune: () => void
-}) {
-  const store = useContext(StoreContext)
-  const failure = channel.id ? store?.getStreamFailure(channel.id) : undefined
-  const { activeStream, togglePlay, toggleMute, setVolume, muted, volume, playbackState } = useUniversalPlayback()
-  const hasActivePrimary = activeStream !== null
-  const isPlayingThisChannel = activeStream?.channel?.id === channel.id || activeStream?.ref === channelRef(channel.id)
-  const isPlaying = isPlayingThisChannel && playbackState.status === 'playing'
-
-  const playback = {
-    togglePlay: isPlayingThisChannel ? togglePlay : onTune,
-    toggleMute,
-    setVolume,
-    muted,
-    volume,
-  }
-
-  return (
-    <div className="tvguide-player-card">
-      <div className="tvguide-player-media-wrap">
-        <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#0d1117', gap: 12, padding: 16, textAlign: 'center' }}>
-          <ChannelMark channel={channel} size={56} />
-          <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text, #ffffff)' }}>
-            {channel.number} {channel.name}
-          </div>
-          {isPlayingThisChannel ? (
-            <div style={{ fontSize: '0.8125rem', color: 'var(--accent, #3b82f6)' }}>
-              Currently playing in primary player
-            </div>
-          ) : hasActivePrimary ? (
-            <div style={{ fontSize: '0.8125rem', color: 'rgba(255,255,255,0.6)' }}>
-              Preview paused: primary playback active on {activeStream.title}
-            </div>
-          ) : !channel.streamUrl ? (
-            <div style={{ fontSize: '0.8125rem', color: 'rgba(255,255,255,0.6)' }}>
-              No direct stream address configured for this channel
-            </div>
-          ) : failure ? (
-            <div style={{ fontSize: '0.8125rem', color: 'var(--warn, #f59e0b)' }} data-testid="tvguide-player-offline-notice">
-              Stream offline: {failure.message}
-            </div>
-          ) : (
-            <div style={{ fontSize: '0.8125rem', color: 'rgba(255,255,255,0.6)' }}>
-              Ready to watch
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="tvguide-player-scrim" />
-      <div className="tvguide-player-top-badge">
-        <span className="tvguide-live-pill">LIVE</span>
-        <span>{channel.name}{channel.number ? ` Ch ${channel.number}` : ''}</span>
-      </div>
-
-      <div className="tvguide-player-controls-bar">
-        <div className="tvguide-player-ctrl-group">
-          {channel.streamUrl ? (
-            <button
-              type="button"
-              className="tvguide-ctrl-icon-btn"
-              onClick={playback.togglePlay}
-              aria-label={isPlaying ? 'Pause live stream' : 'Play live stream'}
-            >
-              <Icon name={isPlaying ? 'pause' : 'play'} size={16} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="tvguide-ctrl-icon-btn"
-              onClick={onTune}
-              aria-label="Tune to channel"
-            >
-              <Icon name="play" size={16} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="tvguide-ctrl-icon-btn"
-            onClick={playback.toggleMute}
-            aria-label={playback.muted ? 'Unmute' : 'Mute'}
-          >
-            <Icon name={playback.muted ? 'mute' : 'volume'} size={16} />
-          </button>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(playback.volume * 100)}
-            onChange={(e) => playback.setVolume(Number(e.target.value) / 100)}
-            onInput={(e) => playback.setVolume(Number((e.target as HTMLInputElement).value) / 100)}
-            className="tvguide-volume-slider"
-            aria-label="Volume"
-          />
-        </div>
-        <div className="tvguide-player-ctrl-group">
-          <button
-            type="button"
-            className="tvguide-ctrl-icon-btn"
-            onClick={onInfo}
-            aria-label="Show programme information"
-          >
-            <Icon name="info" size={16} />
-          </button>
-          <Link
-            to={`/watch/${encodeURIComponent(channelRef(channel.id))}`}
-            className="tvguide-ctrl-icon-btn"
-            aria-label="Fullscreen player"
-          >
-            <Icon name="fullscreen" size={16} />
-          </Link>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 export function LiveTV() {
   const now = useNow(15_000)
   const store = useStore()
+  const { activeStream, playbackState, pipMode, playStream, setPipMode } = useUniversalPlayback()
   const { isKidsMode, activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const [bouquetConfig, setBouquetConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
@@ -220,10 +89,34 @@ export function LiveTV() {
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const [catchupModalOpen, setCatchupModalOpen] = useState(false)
   const [epgStatusOpen, setEpgStatusOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<'time' | 'filters' | 'tools' | null>(null)
+  const utilityBarRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setBouquetConfig(loadBouquetConfig(profileId))
   }, [profileId])
+
+  useEffect(() => {
+    if (!openMenu) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (utilityBarRef.current && !utilityBarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null)
+      }
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setOpenMenu(null)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [openMenu])
 
   const refreshBouquetConfig = () => {
     setBouquetConfig(loadBouquetConfig(profileId))
@@ -247,8 +140,6 @@ export function LiveTV() {
   const [countryFilter, setCountryFilter] = useState<string>('All')
   const [sourceFilter, setSourceFilter] = useState<string>('All')
   const [sortMode, setSortMode] = useState<ChannelSortMode>('default')
-  const [shareItem, setShareItem] = useState<ShareItem | null>(null)
-  const [previewExpanded, setPreviewExpanded] = useState(false)
 
   const favIds = library.favourites.filter((r) => r.startsWith('channel:')).map((r) => r.slice(8))
   const recentChannelIds = useMemo(
@@ -305,10 +196,9 @@ export function LiveTV() {
   const [dayOffset, setDayOffset] = useState(0)
   const [selected, setSelected] = useState<Programme | null>(null)
   const [matchingChannel, setMatchingChannel] = useState<Channel | null>(null)
-  const [playerOpen, setPlayerOpen] = useState(() => !!params.get('channel') && !isPlayingBlocked)
-  const [playerStatus, setPlayerStatus] = useState<PlaybackStatus>('idle')
-  // "Watching" follows the media element's real state, never just the selection.
-  const reallyPlaying = playerOpen && ['playing', 'buffering', 'paused'].includes(playerStatus)
+  const dockPlaying = activeStream !== null && pipMode !== 'hidden'
+  // "Watching" follows the media element's real state in the unified dock, never just selection.
+  const reallyPlaying = dockPlaying && ['playing', 'buffering', 'paused'].includes(playbackState.status)
   const [focusId, setFocusId] = useState<string | null>(null)
   const [focusChannelId, setFocusChannelId] = useState<string | null>(null)
 
@@ -317,8 +207,8 @@ export function LiveTV() {
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
   const [contextChannel, setContextChannel] = useState<{ channel: Channel; x: number; y: number } | null>(null)
   const prevChannelRef = useRef<Channel | null>(null)
+  const lastAutoTunedRef = useRef<string | null>(null)
 
-  const [timeJumpOpen, setTimeJumpOpen] = useState(false)
   const [customJumpHour, setCustomJumpHour] = useState(20)
   const [epgSearchOpen, setEpgSearchOpen] = useState(false)
   const [epgSearchQuery, setEpgSearchQuery] = useState('')
@@ -572,7 +462,61 @@ export function LiveTV() {
     else scrollToTime(dayStart + 18.5 * 60 * MIN, false)
   })
 
-  const current = playing ? store.programmeAt(playing, now) : undefined
+  const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false) => {
+    const options = c.streamOptions?.length
+      ? c.streamOptions
+      : c.sourceId
+        ? [{
+            id: c.id,
+            channelId: c.id,
+            sourceId: c.sourceId,
+            sourceName: store.playlists.find((s) => s.id === c.sourceId)?.name ?? 'Source',
+            name: store.playlists.find((s) => s.id === c.sourceId)?.name ?? 'Source',
+            streamUrl: c.streamUrl,
+          }]
+        : []
+    const preferredOption = store.getPreferredServer(c)
+    const chosen = preferredOption
+      ?? options.find((opt) => opt.sourceId === c.sourceId)
+      ?? options[0]
+    const prog = store.programmeAt(c, now)
+
+    if (chosen?.streamUrl) {
+      playStream({
+        ref: channelRef(c.id),
+        streamUrl: chosen.streamUrl,
+        title: c.name,
+        subtitle: prog?.title,
+        channel: c,
+        isLive: true,
+        sourceId: c.sourceId ?? undefined,
+        streamOptions: options,
+        selectedServerId: chosen.id,
+      })
+      setPipMode('docked')
+      return true
+    }
+
+    if (notifyUnavailable) {
+      const reason = c.sourceId
+        ? unavailableReason(store.playlists.find((s) => s.id === chosen?.sourceId)) ?? 'This channel has no playable stream address.'
+        : 'Sample channel: connect a playlist in Sources to watch live streams.'
+      toast(reason)
+    }
+    return false
+  }, [store, now, playStream, setPipMode, toast])
+
+  // Auto-tune ?channel=<id> deep links (e.g. clicking a ChannelCard) into PersistentPlayerDock once.
+  useEffect(() => {
+    if (!playing) {
+      lastAutoTunedRef.current = null
+      return
+    }
+    if (lastAutoTunedRef.current === playing.id) return
+    lastAutoTunedRef.current = playing.id
+    if (activeStream?.ref === channelRef(playing.id) && pipMode !== 'hidden') return
+    startDockedChannel(playing, false)
+  }, [playing, activeStream?.ref, pipMode, startDockedChannel])
 
   const tune = (c: Channel, announce = true) => {
     if (store.getStreamFailure(c.id)) {
@@ -581,20 +525,22 @@ export function LiveTV() {
     if (playing && playing.id !== c.id) {
       prevChannelRef.current = playing
     }
+    lastAutoTunedRef.current = c.id
     const next = new URLSearchParams(params)
     next.set('channel', c.id)
     setParams(next, { replace: true })
     setSelected(null)
-    setPlayerOpen(true)
+    const started = startDockedChannel(c, announce)
     store.recordView(channelRef(c.id))
-    if (announce) {
+    if (announce && started) {
       toast(`Switched to ${c.number} ${c.name}`)
       playChannelSwitchSound()
     }
   }
   const step = (dir: number) => {
     const list = visible.length ? visible : channels
-    const i = list.findIndex((c) => c.id === playing?.id)
+    const activeId = playing?.id ?? (activeStream?.channel?.id)
+    const i = list.findIndex((c) => c.id === activeId)
     const c = list[(i + dir + list.length) % list.length]
     if (c) tune(c)
   }
@@ -629,7 +575,7 @@ export function LiveTV() {
         e.preventDefault()
         setCatchupModalOpen((prev) => !prev)
       }
-      if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && !openMenu && !epgSearchOpen && !bouquetModalOpen && !categoryDrawerOpen && !mosaicOpen && !catchupModalOpen && !epgStatusOpen) {
         const letter = e.key.toUpperCase()
         const matchIdx = visible.findIndex((c) => cleanChannelTitle(c.name).toUpperCase().startsWith(letter))
         if (matchIdx >= 0) {
@@ -699,12 +645,13 @@ export function LiveTV() {
       </button>
     )
   )
-  const countSummary = visible.length > 0 && (
-    <p className="live-count-summary faint tnum" role="status">
-      {group === 'All'
-        ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
-        : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`}
-    </p>
+  const countSummaryTitle = group === 'All'
+    ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
+    : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
+  const countSummaryPill = visible.length > 0 && (
+    <span className="live-count-summary faint tnum" role="status" title={countSummaryTitle}>
+      {group === 'All' ? `${visible.length} ch` : `${visible.length} in ${group}`}
+    </span>
   )
 
   const renderedRows = useMemo(() => {
@@ -829,67 +776,156 @@ export function LiveTV() {
     </div>
   )
 
-  // Header controls: unified pill group with consistent height and alignment
+  const activeFilterCount =
+    (countryFilter !== 'All' ? 1 : 0) +
+    (sourceFilter !== 'All' ? 1 : 0) +
+    (sortMode !== 'default' ? 1 : 0) +
+    (view === 'guide' && epgGenre !== 'All' ? 1 : 0)
+
+  const clearAllFilters = () => {
+    setCountryFilter('All')
+    setSourceFilter('All')
+    setSortMode('default')
+    setEpgGenre('All')
+  }
+
+  // Row 1 left: compact Date stepper + Now + consolidated Time popover (anchors, custom hour, zoom)
   const guideActions = view === 'guide' && (
     <div className="guide-actions">
       <div className="guide-date-group">
         <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} aria-label="Previous day"><Icon name="left" size={16} /></button>
         <select className="date-select" value={dayOffset} onChange={(e) => setDayOffset(Number(e.target.value))} aria-label="Guide day">
           {Array.from({ length: GUIDE_DAYS }, (_, i) => (
-            <option key={i} value={i}>{new Date(addDays(startOfDay(now), i)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</option>
+            <option key={i} value={i}>{new Date(addDays(startOfDay(now), i)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</option>
           ))}
         </select>
         <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.min(GUIDE_DAYS - 1, d + 1))} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={16} /></button>
       </div>
-      <button type="button" className="now-btn" onClick={jumpToNow} aria-label="Jump to current time"><span className="live-dot" aria-hidden="true" />Now</button>
-      <button type="button" className="now-btn" onClick={() => setTimeJumpOpen(true)} aria-label="Jump to timeline preset">
-        <Icon name="history" size={14} />
-        <span>Time Jump</span>
+
+      <button type="button" className="now-btn" onClick={jumpToNow} aria-label="Jump to current time">
+        <span className="live-dot" aria-hidden="true" />
+        <span>Now</span>
       </button>
-      <button type="button" className="now-btn" onClick={() => setEpgSearchOpen(true)} aria-label="Search guide schedule">
-        <Icon name="search" size={14} />
-        <span>Find Show</span>
-      </button>
-      <button type="button" className="now-btn" onClick={() => setEpgStatusOpen(true)} aria-label="View EPG guide diagnostics and channel mapping">
-        <Icon name="info" size={14} />
-        <span>EPG Health</span>
-      </button>
-      <div className="guide-zoom-group timeline-zoom-controls">
+
+      <div className="live-popover-wrap">
         <button
           type="button"
-          className="icon-btn zoom-btn"
-          disabled={prefs.guideZoom <= 1}
-          onClick={() => store.setPref('guideZoom', Math.max(1, prefs.guideZoom - 1) as 1 | 2 | 3 | 4)}
-          aria-label="Zoom in timeline"
-          title="Zoom in (-)"
+          className={`now-btn${openMenu === 'time' ? ' is-open' : ''}`}
+          aria-expanded={openMenu === 'time'}
+          aria-haspopup="true"
+          aria-label="Time jump and timeline zoom"
+          onClick={() => setOpenMenu((m) => (m === 'time' ? null : 'time'))}
         >
-          <Icon name="minus" size={14} />
+          <Icon name="clock" size={14} />
+          <span>Time</span>
+          <Icon name="down" size={12} />
         </button>
-        <button
-          type="button"
-          className="icon-btn zoom-btn zoom-reset-btn"
-          onClick={() => store.setPref('guideZoom', 2)}
-          aria-label="Reset zoom"
-          title="Reset zoom (1x)"
-        >
-          <span style={{ fontSize: '0.75rem', fontWeight: 600 }}>1x</span>
-        </button>
-        <button
-          type="button"
-          className="icon-btn zoom-btn"
-          disabled={prefs.guideZoom >= 4}
-          onClick={() => store.setPref('guideZoom', Math.min(4, prefs.guideZoom + 1) as 1 | 2 | 3 | 4)}
-          aria-label="Zoom out timeline"
-          title="Zoom out (+)"
-        >
-          <Icon name="plus" size={14} />
-        </button>
-        <select className="guide-zoom-select" value={prefs.guideZoom} onChange={(e) => store.setPref('guideZoom', Number(e.target.value) as 1 | 2 | 3 | 4)} aria-label="Hours visible">
-          <option value={1}>1 hour</option>
-          <option value={2}>2 hours</option>
-          <option value={3}>3 hours</option>
-          <option value={4}>4 hours</option>
-        </select>
+
+        {openMenu === 'time' && (
+          <div className="live-popover live-popover-left" role="region" aria-label="Timeline controls">
+            <div className="live-popover-section">
+              <span className="live-popover-heading">Jump to time</span>
+              <div className="live-popover-grid">
+                <button
+                  type="button"
+                  className="live-popover-chip"
+                  onClick={() => {
+                    jumpToNow()
+                    setOpenMenu(null)
+                  }}
+                >
+                  Now
+                </button>
+                <button
+                  type="button"
+                  className="live-popover-chip"
+                  onClick={() => {
+                    scrollToTime(now + 2 * 60 * MIN, true)
+                    setOpenMenu(null)
+                  }}
+                >
+                  +2 Hours
+                </button>
+                <button
+                  type="button"
+                  className="live-popover-chip"
+                  onClick={() => {
+                    scrollToTime(dayStart + 20 * 60 * MIN, true)
+                    setOpenMenu(null)
+                  }}
+                >
+                  Prime Time (8 PM)
+                </button>
+                <button
+                  type="button"
+                  className="live-popover-chip"
+                  onClick={() => {
+                    scrollToTime(dayStart + 23 * 60 * MIN, true)
+                    setOpenMenu(null)
+                  }}
+                >
+                  Late Night (11 PM)
+                </button>
+                <button
+                  type="button"
+                  className="live-popover-chip live-popover-chip-wide"
+                  onClick={() => {
+                    if (dayOffset !== 1) setDayOffset(1)
+                    window.setTimeout(() => scrollToTime(dayStart + 24 * 60 * MIN + 20 * 60 * MIN, true), 50)
+                    setOpenMenu(null)
+                  }}
+                >
+                  Tomorrow Prime Time (8 PM)
+                </button>
+              </div>
+            </div>
+
+            <div className="live-popover-section">
+              <label className="live-popover-heading" htmlFor="custom-jump-hour">Custom hour</label>
+              <div className="live-popover-row">
+                <select
+                  id="custom-jump-hour"
+                  className="live-filter-select"
+                  value={customJumpHour}
+                  onChange={(e) => setCustomJumpHour(Number(e.target.value))}
+                >
+                  {Array.from({ length: 24 }, (_, i) => (
+                    <option key={i} value={i}>{String(i).padStart(2, '0')}:00</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-small"
+                  onClick={() => {
+                    const targetTime = dayStart + customJumpHour * 60 * MIN
+                    scrollToTime(targetTime, true)
+                    setOpenMenu(null)
+                    toast(`Jumped to ${String(customJumpHour).padStart(2, '0')}:00`)
+                  }}
+                >
+                  Jump
+                </button>
+              </div>
+            </div>
+
+            <div className="live-popover-section">
+              <span className="live-popover-heading">Timeline window</span>
+              <div className="live-zoom-seg" role="group" aria-label="Hours visible">
+                {GUIDE_ZOOM_OPTIONS.map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    className={`live-zoom-seg-btn${prefs.guideZoom === hrs ? ' is-active' : ''}`}
+                    aria-pressed={prefs.guideZoom === hrs}
+                    onClick={() => store.setPref('guideZoom', hrs)}
+                  >
+                    {hrs}h
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1007,200 +1043,18 @@ export function LiveTV() {
     )
   }
 
-  const previewChannel = playing ?? (shown.length > 0 ? shown[0] : channels[0])
-  const previewProg = previewChannel ? store.programmeAt(previewChannel, now) : undefined
-  const nextProg = previewChannel ? store.nextProgramme(previewChannel, now) : undefined
-  const minsLeft = previewProg && previewProg.stop > now
-    ? Math.max(1, Math.round((previewProg.stop - now) / 60000))
-    : 42
-  const progProgress = previewProg && previewProg.stop > previewProg.start
-    ? Math.min(1, Math.max(0, (now - previewProg.start) / (previewProg.stop - previewProg.start)))
-    : 0.5
-
-  const topStage = view === 'guide' && previewChannel && (
-    <div className="tvguide-preview-wrapper">
-      <div className="tvguide-compact-bar">
-        <div className="tvguide-compact-channel-info">
-          <ChannelMark channel={previewChannel} size={30} />
-          <div className="tvguide-compact-titles">
-            <span className="tvguide-compact-channel-name">{previewChannel.name}</span>
-            <span className="tvguide-compact-prog-title">{previewProg?.title ?? `${previewChannel.name} Live`}</span>
-            <span className="tvguide-compact-prog-time">
-              {previewProg ? `${clock(previewProg.start, prefs.timeFormat)} - ${clock(previewProg.stop, prefs.timeFormat)}` : 'On air'}
-            </span>
-          </div>
-        </div>
-
-        {previewProg && (
-          <div className="tvguide-compact-prog-bar-wrap">
-            <div className="tvguide-compact-prog-bar">
-              <div className="tvguide-compact-prog-fill" style={{ width: `${Math.round(progProgress * 100)}%` }} />
-            </div>
-            <span className="tvguide-compact-mins">{minsLeft > 0 ? `${minsLeft}m left` : 'Live'}</span>
-          </div>
-        )}
-
-        <div className="tvguide-compact-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-small tvguide-watch-live-btn"
-            onClick={() => tune(previewChannel)}
-          >
-            <Icon name="play" size={14} />
-            <span>Watch Live</span>
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small btn-ghost tvguide-preview-toggle-btn ${previewExpanded ? 'is-expanded' : ''}`}
-            onClick={() => setPreviewExpanded(!previewExpanded)}
-            aria-label={previewExpanded ? 'Collapse video preview' : 'Expand video preview'}
-            title={previewExpanded ? 'Hide player preview' : 'Show player preview'}
-          >
-            <Icon name="tv" size={14} />
-            <span>{previewExpanded ? 'Hide Preview' : 'Show Preview'}</span>
-            <Icon name={previewExpanded ? 'up' : 'down'} size={12} />
-          </button>
-        </div>
-      </div>
-
-      <div className={`tvguide-top-stage ${previewExpanded ? 'is-expanded' : 'is-collapsed'}`}>
-        {/* Left Card: Live Video Player Preview */}
-        <GuidePreviewPlayer
-          channel={previewChannel}
-          onInfo={() => setSelected(previewProg ?? null)}
-          onTune={() => tune(previewChannel)}
-        />
-
-        {/* Right Card: Now Playing Info Card */}
-        <div className="tvguide-now-card">
-          <div className="tvguide-now-header-split">
-            <div className="tvguide-now-meta-block">
-              <span className="tvguide-now-kicker">Live On Air</span>
-              <h2 className="tvguide-now-title">{previewProg?.title ?? `${previewChannel.name} Live`}</h2>
-              <div className="tvguide-now-channel-time">
-                <span>{previewChannel.name}</span>
-                <span>•</span>
-                <span>{previewProg ? `${clock(previewProg.start, prefs.timeFormat)} - ${clock(previewProg.stop, prefs.timeFormat)}` : 'On air'}</span>
-              </div>
-            </div>
-            {nextProg && (
-              <div className="tvguide-next-preview-card">
-                <Art
-                  src={nextProg.art || ''}
-                  alt={nextProg.title}
-                  className="tvguide-next-thumb"
-                  fallbackIcon="tv"
-                />
-                <div className="tvguide-next-info">
-                  <span className="tvguide-next-kicker">Next on {previewChannel.name} &gt;</span>
-                  <span className="tvguide-next-name">{nextProg.title}</span>
-                  <span className="tvguide-next-time">{clock(nextProg.start, prefs.timeFormat)} - {clock(nextProg.stop, prefs.timeFormat)}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="tvguide-now-progress-wrap">
-            <div className="tvguide-now-prog-bar">
-              <div className="tvguide-now-prog-fill" style={{ width: `${Math.round(progProgress * 100)}%` }} />
-            </div>
-            <div className="tvguide-now-prog-meta">
-              <span>{minsLeft > 0 ? `${minsLeft} min left` : 'Live'}</span>
-              <span>{previewProg?.category ?? previewChannel.group ?? 'General'}</span>
-            </div>
-          </div>
-
-          <p className="tvguide-now-synopsis">
-            {previewProg?.desc ?? (previewChannel ? `Live broadcast on ${previewChannel.name}.` : 'Select a channel to browse live programming.')}
-          </p>
-
-          <div className="tvguide-now-actions-row">
-            <button
-              type="button"
-              className="tvguide-watch-live-btn"
-              onClick={() => tune(previewChannel)}
-            >
-              <Icon name="play" size={16} />
-              <span>Watch Live</span>
-            </button>
-            <button
-              type="button"
-              className="tvguide-action-pill-btn"
-              onClick={() => {
-                if (previewProg) {
-                  store.scheduleRecording(
-                    previewChannel.id,
-                    previewChannel.name,
-                    previewProg.title,
-                    previewProg.start,
-                    previewProg.stop,
-                    { programmeId: previewProg.id, description: previewProg.desc }
-                  )
-                  toast(`Recording scheduled for "${previewProg.title}"`)
-                }
-              }}
-            >
-              <Icon name="record" size={14} />
-              <span>Record</span>
-            </button>
-            <button
-              type="button"
-              className="tvguide-action-pill-btn"
-              onClick={() => {
-                if (previewProg) {
-                  store.toggleReminder(previewProg.id)
-                  toast(store.library.reminders.includes(previewProg.id) ? `Reminder removed for "${previewProg.title}"` : `Reminder set for "${previewProg.title}"`)
-                }
-              }}
-            >
-              <Icon name="bell" size={14} />
-              <span>Reminder</span>
-            </button>
-            <button
-              type="button"
-              className="tvguide-action-pill-btn"
-              onClick={() => {
-                store.toggleFavourite(channelRef(previewChannel.id))
-                playFavoriteSound()
-                toast(favIds.includes(previewChannel.id) ? `Removed ${previewChannel.name} from favourites` : `Added ${previewChannel.name} to favourites`)
-              }}
-            >
-              <Icon name="star" size={14} />
-              <span>Favourite</span>
-            </button>
-            <button
-              type="button"
-              className="tvguide-action-pill-btn"
-              onClick={() => {
-                setShareItem({
-                  title: previewProg?.title || previewChannel.name,
-                  kind: previewProg ? 'programme' : 'channel',
-                  year: previewProg?.episode ? previewProg.episode : undefined,
-                  genres: previewProg?.category ? [previewProg.category] : undefined,
-                  art: previewProg?.art || previewProg?.icon || undefined,
-                  deepLinkPath: `/live?channel=${encodeURIComponent(previewChannel.id)}`,
-                })
-              }}
-            >
-              <Icon name="share" size={14} />
-              <span>Share</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-
   return (
     <>
       <PageHeader title="Live TV" tabs={tabs} search={false} />
       <div className={`page live${reallyPlaying ? ' is-docked-playing' : ''}`}>
-        {topStage}
-        <div className="live-toolbar">
-          {guideActions}
-          <div className="live-toolbar-filters">
+        <div className="live-utility-bar" ref={utilityBarRef}>
+          <div className="live-utility-left">
+            {guideActions}
+          </div>
+
+          <div className="live-utility-right">
             <div className="live-search-box">
-              <Icon name="search" size={16} />
+              <Icon name="search" size={15} />
               <input
                 type="search"
                 placeholder="Filter channels or on air..."
@@ -1215,97 +1069,208 @@ export function LiveTV() {
               )}
             </div>
 
-            {availableCountries.length > 1 && (
-              <select
-                className="live-filter-select"
-                value={countryFilter}
-                onChange={(e) => setCountryFilter(e.target.value)}
-                aria-label="Filter by country"
+            <div className="live-popover-wrap">
+              <button
+                type="button"
+                className={`now-btn${openMenu === 'filters' ? ' is-open' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`}
+                aria-expanded={openMenu === 'filters'}
+                aria-haspopup="true"
+                aria-label="Open channel filters"
+                onClick={() => setOpenMenu((m) => (m === 'filters' ? null : 'filters'))}
               >
-                <option value="All">All countries ({availableCountries.length})</option>
-                {availableCountries.map((country) => (
-                  <option key={country} value={country}>{country}</option>
-                ))}
-              </select>
-            )}
+                <Icon name="filter" size={14} />
+                <span>Filters</span>
+                {activeFilterCount > 0 && <span className="live-filter-badge tnum">{activeFilterCount}</span>}
+                <Icon name="down" size={12} />
+              </button>
 
-            {availableSources.length > 1 && (
-              <select
-                className="live-filter-select"
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                aria-label="Filter by provider"
+              {openMenu === 'filters' && (
+                <div className="live-popover live-popover-right" role="region" aria-label="Channel and guide filters">
+                  {availableCountries.length > 1 && (
+                    <div className="live-popover-section">
+                      <span className="live-popover-heading">Country</span>
+                      <select
+                        className="live-filter-select"
+                        value={countryFilter}
+                        onChange={(e) => setCountryFilter(e.target.value)}
+                        aria-label="Filter by country"
+                      >
+                        <option value="All">All countries ({availableCountries.length})</option>
+                        {availableCountries.map((country) => (
+                          <option key={country} value={country}>{country}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {availableSources.length > 1 && (
+                    <div className="live-popover-section">
+                      <span className="live-popover-heading">Provider</span>
+                      <select
+                        className="live-filter-select"
+                        value={sourceFilter}
+                        onChange={(e) => setSourceFilter(e.target.value)}
+                        aria-label="Filter by provider"
+                      >
+                        <option value="All">All providers ({availableSources.length})</option>
+                        {availableSources.map((src) => (
+                          <option key={src.id} value={src.id}>{src.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="live-popover-section">
+                    <span className="live-popover-heading">Sort order</span>
+                    <select
+                      className="live-filter-select"
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as ChannelSortMode)}
+                      aria-label="Sort channels"
+                    >
+                      <option value="default">{SORT_MODE_LABELS['default']}</option>
+                      <option value="number">{SORT_MODE_LABELS['number']}</option>
+                      <option value="name-asc">{SORT_MODE_LABELS['name-asc']}</option>
+                      <option value="name-desc">{SORT_MODE_LABELS['name-desc']}</option>
+                      <option value="favorites-first">{SORT_MODE_LABELS['favorites-first']}</option>
+                    </select>
+                  </div>
+
+                  <div className="live-popover-section">
+                    <span className="live-popover-heading">Category grouping</span>
+                    <button
+                      type="button"
+                      className="btn btn-small btn-secondary live-popover-full-btn"
+                      onClick={() => {
+                        const next = groupingMode === 'canonical' ? 'provider' : 'canonical'
+                        setGroupingMode(next)
+                        userPreferences?.setLiveTvGroupingMode(next)
+                      }}
+                      aria-label="Switch category grouping mode"
+                    >
+                      <Icon name="folder" size={14} />
+                      <span>{groupingMode === 'canonical' ? 'Standard Categories' : 'Provider Groups'}</span>
+                    </button>
+                  </div>
+
+                  {view === 'guide' && (
+                    <div className="live-popover-section">
+                      <span className="live-popover-heading">Highlight EPG genre</span>
+                      <div className="live-genre-grid" role="group" aria-label="EPG genre filter">
+                        {EPG_GENRES.map((g) => (
+                          <button
+                            key={g.name}
+                            type="button"
+                            className={`epg-genre-pill${epgGenre === g.name ? ' is-active' : ''}`}
+                            onClick={() => setEpgGenre(g.name)}
+                            aria-pressed={epgGenre === g.name}
+                          >
+                            {g.color && <span className="epg-genre-pill-dot" style={{ background: g.color }} aria-hidden="true" />}
+                            <span>{g.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeFilterCount > 0 && (
+                    <button type="button" className="btn btn-small btn-ghost live-popover-full-btn" onClick={clearAllFilters}>
+                      Reset filters
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="live-popover-wrap">
+              <button
+                type="button"
+                className={`now-btn${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
+                aria-expanded={openMenu === 'tools'}
+                aria-haspopup="true"
+                aria-label="Live TV tools"
+                onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
               >
-                <option value="All">All providers ({availableSources.length})</option>
-                {availableSources.map((src) => (
-                  <option key={src.id} value={src.id}>{src.name}</option>
-                ))}
-              </select>
-            )}
+                <Icon name="adjustments" size={14} />
+                <span>Tools</span>
+                <Icon name="down" size={12} />
+              </button>
 
-            <select
-              className="live-filter-select"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as ChannelSortMode)}
-              aria-label="Sort channels"
-              title="Sort channels"
-            >
-              <option value="default">{SORT_MODE_LABELS['default']}</option>
-              <option value="number">{SORT_MODE_LABELS['number']}</option>
-              <option value="name-asc">{SORT_MODE_LABELS['name-asc']}</option>
-              <option value="name-desc">{SORT_MODE_LABELS['name-desc']}</option>
-              <option value="favorites-first">{SORT_MODE_LABELS['favorites-first']}</option>
-            </select>
-
-            <button
-              type="button"
-              className="btn btn-small btn-ghost"
-              onClick={() => {
-                const next = groupingMode === 'canonical' ? 'provider' : 'canonical'
-                setGroupingMode(next)
-                userPreferences?.setLiveTvGroupingMode(next)
-              }}
-              aria-label="Switch category grouping mode"
-              title={groupingMode === 'canonical' ? 'Showing standard categories - click for provider groups' : 'Showing provider groups - click for standard categories'}
-            >
-              <Icon name="folder" size={14} />
-              {groupingMode === 'canonical' ? 'Standard Categories' : 'Provider Groups'}
-            </button>
+              {openMenu === 'tools' && (
+                <div className="live-popover live-popover-right live-popover-menu" role="menu" aria-label="Live TV tools menu">
+                  {view === 'guide' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-menu-item"
+                      onClick={() => {
+                        setOpenMenu(null)
+                        setEpgSearchOpen(true)
+                      }}
+                      aria-label="Search guide schedule"
+                    >
+                      <Icon name="search" size={15} />
+                      <span>Find Show</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-menu-item"
+                    onClick={() => {
+                      setOpenMenu(null)
+                      setMosaicOpen(true)
+                    }}
+                    aria-label="Open multi-screen mosaic"
+                  >
+                    <Icon name="grid" size={15} />
+                    <span>Multi-Screen Mosaic</span>
+                    <kbd>Alt+M</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-menu-item"
+                    onClick={() => {
+                      setOpenMenu(null)
+                      setCatchupModalOpen(true)
+                    }}
+                    aria-label="Open Catch-up TV Hub"
+                  >
+                    <Icon name="history" size={15} />
+                    <span>Catch-up Hub</span>
+                    <kbd>Alt+U</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-menu-item"
+                    onClick={() => {
+                      setOpenMenu(null)
+                      setEpgStatusOpen(true)
+                    }}
+                    aria-label="View EPG guide diagnostics and channel mapping"
+                  >
+                    <Icon name="info" size={15} />
+                    <span>EPG Health</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`live-menu-item${manageMode ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setOpenMenu(null)
+                      setManageMode(!manageMode)
+                      setSelectedChannels([])
+                    }}
+                  >
+                    <Icon name="command" size={15} />
+                    <span>{manageMode ? 'Done Managing Channels' : 'Manage Channels'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-
-          <button
-            type="button"
-            className="btn btn-small btn-secondary"
-            onClick={() => setMosaicOpen(true)}
-            aria-label="Open multi-screen mosaic"
-            title="Multi-Screen Quad View (Alt+M)"
-          >
-            <Icon name="grid" size={14} />
-            <span>Mosaic</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-small btn-secondary"
-            onClick={() => setCatchupModalOpen(true)}
-            aria-label="Open Catch-up TV Hub"
-            title="Catch-up TV Replay (Alt+U)"
-          >
-            <Icon name="history" size={14} />
-            <span>Catch-up</span>
-          </button>
-
-          <button
-            type="button"
-            className={`btn btn-small ${manageMode ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => {
-              setManageMode(!manageMode)
-              setSelectedChannels([])
-            }}
-          >
-            <Icon name="command" size={14} />
-            {manageMode ? 'Done Managing' : 'Manage Channels'}
-          </button>
         </div>
 
         {manageMode && (
@@ -1358,58 +1323,62 @@ export function LiveTV() {
           </div>
         )}
 
-        <div className="chips live-chips" role="group" aria-label="Channel category">
-          <button
-            type="button"
-            className="chip-action-btn chip-category-drawer"
-            onClick={() => setCategoryDrawerOpen(true)}
-            title="Open Category Drawer (Alt+C)"
-            aria-label="Open Category Drawer"
-          >
-            <Icon name="layoutSidebar" size={14} />
-            <span>Categories</span>
-          </button>
-          {groups.map((g) => {
-            const isBouquet = g.startsWith('bouquet:')
-            const bId = isBouquet ? g.replace('bouquet:', '') : ''
-            const bq = isBouquet ? bouquetConfig.bouquets.find((b) => b.id === bId) : null
-            const iconName = isBouquet ? ((bq?.icon as any) || 'sparkles') : getCategoryIcon(g)
-            const label = isBouquet ? (bq?.name || 'Bouquet') : g
+        <div className="live-category-rail">
+          <div className="chips live-chips" role="group" aria-label="Channel category">
+            <button
+              type="button"
+              className="chip-action-btn chip-category-drawer"
+              onClick={() => setCategoryDrawerOpen(true)}
+              title="Open Category Drawer (Alt+C)"
+              aria-label="Open Category Drawer"
+            >
+              <Icon name="layoutSidebar" size={14} />
+              <span>Categories</span>
+            </button>
+            {groups.map((g) => {
+              const isBouquet = g.startsWith('bouquet:')
+              const bId = isBouquet ? g.replace('bouquet:', '') : ''
+              const bq = isBouquet ? bouquetConfig.bouquets.find((b) => b.id === bId) : null
+              const iconName = isBouquet ? ((bq?.icon as any) || 'sparkles') : getCategoryIcon(g)
+              const label = isBouquet ? (bq?.name || 'Bouquet') : g
 
-            return (
-              <button
-                key={g}
-                type="button"
-                className={isBouquet ? 'chip chip-bouquet' : 'chip'}
-                aria-pressed={group === g}
-                onClick={() => setGroup(g)}
-                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })}
-              >
-                <Icon name={iconName} size={14} />
-                <span>{label}</span>
-              </button>
-            )
-          })}
-          <button
-            type="button"
-            className="chip-action-btn chip-manage-bouquets"
-            onClick={() => setBouquetModalOpen(true)}
-            title="Manage Categories and Bouquets"
-            aria-label="Manage Categories and Bouquets"
-          >
-            <Icon name="edit" size={14} />
-            <span>Organize</span>
-          </button>
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  className={isBouquet ? 'chip chip-bouquet' : 'chip'}
+                  aria-pressed={group === g}
+                  onClick={() => setGroup(g)}
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })}
+                >
+                  <Icon name={iconName} size={14} />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="live-category-meta">
+            {countSummaryPill}
+            <button
+              type="button"
+              className="chip-action-btn chip-manage-bouquets"
+              onClick={() => setBouquetModalOpen(true)}
+              title="Manage Categories and Bouquets"
+              aria-label="Manage Categories and Bouquets"
+            >
+              <Icon name="edit" size={14} />
+              <span>Organize</span>
+            </button>
+          </div>
         </div>
 
         {view === 'channels' ? (
           <>
             {channels.length === 0 ? noPlaylistChannels : visible.length === 0 ? emptyGroupView : (
               <>
-                {countSummary}
                 <div className="grid-cards">
                   {shown.map((c) => (
-                    <ChannelCard key={c.id} channel={c} now={store.programmeAt(c, now)} next={store.nextProgramme(c, now)} to={`/live?channel=${c.id}`} format={prefs.timeFormat} selected={reallyPlaying && c.id === playing?.id} at={now} />
+                    <ChannelCard key={c.id} channel={c} now={store.programmeAt(c, now)} next={store.nextProgramme(c, now)} to={`/live?channel=${c.id}`} format={prefs.timeFormat} selected={reallyPlaying && (c.id === playing?.id || activeStream?.ref === channelRef(c.id))} at={now} />
                   ))}
                 </div>
                 {showMore}
@@ -1432,42 +1401,6 @@ export function LiveTV() {
                 </Link>
               </div>
             )}
-            {countSummary}
-            <div className="epg-anchors-bar" role="toolbar" aria-label="Quick time anchors">
-              <span className="epg-anchors-label"><Icon name="clock" size={13} /> Time Travel:</span>
-              <button type="button" className="epg-anchor-pill" onClick={jumpToNow} title="Jump to current time">
-                Now
-              </button>
-              <button type="button" className="epg-anchor-pill" onClick={() => scrollToTime(now + 2 * 60 * MIN)} title="Jump 2 hours ahead">
-                +2 Hours
-              </button>
-              <button type="button" className="epg-anchor-pill" onClick={() => scrollToTime(dayStart + 20 * 60 * MIN)} title="Jump to Prime Time (8:00 PM)">
-                Prime Time (8 PM)
-              </button>
-              <button type="button" className="epg-anchor-pill" onClick={() => scrollToTime(dayStart + 23 * 60 * MIN)} title="Jump to Late Night (11:00 PM)">
-                Late Night (11 PM)
-              </button>
-              <button type="button" className="epg-anchor-pill" onClick={() => {
-                if (dayOffset !== 1) setDayOffset(1)
-                window.setTimeout(() => scrollToTime(dayStart + 24 * 60 * MIN + 20 * 60 * MIN, true), 50)
-              }} title="Jump to Tomorrow Prime Time (8:00 PM)">
-                Tomorrow (8 PM)
-              </button>
-            </div>
-            <div className="epg-genre-bar" role="group" aria-label="EPG genre filter">
-              {EPG_GENRES.map((g) => (
-                <button
-                  key={g.name}
-                  type="button"
-                  className={`epg-genre-pill ${epgGenre === g.name ? 'is-active' : ''}`}
-                  onClick={() => setEpgGenre(g.name)}
-                  aria-pressed={epgGenre === g.name}
-                >
-                  {g.color && <span className="epg-genre-pill-dot" style={{ background: g.color }} aria-hidden="true" />}
-                  <span>{g.name}</span>
-                </button>
-              ))}
-            </div>
             <div
               className="guide-scroll"
               ref={scroller}
@@ -1517,8 +1450,9 @@ export function LiveTV() {
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
                 {renderedRows.map(({ channel: c, programmes }, idx) => {
                   const fav = favIds.includes(c.id)
-                  const isTuned = c.id === playing?.id
-                  const isPlaying = reallyPlaying && isTuned
+                  const isActiveInDock = dockPlaying && activeStream?.ref === channelRef(c.id)
+                  const isTuned = c.id === playing?.id || isActiveInDock
+                  const isPlaying = reallyPlaying && isActiveInDock
                   const cleanName = c.cleanName || cleanChannelTitle(c.name)
                   const badges = c.badges ?? parseChannelMetadata(c.name).badges
                   const failure = store.getStreamFailure(c.id)
@@ -1753,19 +1687,6 @@ export function LiveTV() {
           </section>
         )}
 
-        {playing && playerOpen && (
-          <aside className="mini-player" aria-label="Player">
-            <LivePlayer channel={playing} programme={current} now={now} onStep={step} onClose={() => setPlayerOpen(false)} onStatus={setPlayerStatus} />
-          </aside>
-        )}
-
-        {playing && (
-          <button type="button" className="now-playing" aria-expanded={playerOpen} onClick={() => setPlayerOpen(!playerOpen)}>
-            <span className="np-dot" aria-hidden="true" />
-            {reallyPlaying ? 'Now Playing' : playerOpen ? 'Opening' : 'Selected'}: {playing.name}{current ? ` - ${current.title}` : ''}
-          </button>
-        )}
-
         <Dialog open={!!selected} onClose={() => setSelected(null)} title="Programme" variant="sheet">
           {panel}
         </Dialog>
@@ -1799,70 +1720,6 @@ export function LiveTV() {
             onPlayAction={() => { tune(contextChannel.channel); setContextChannel(null) }}
           />
         )}
-
-        {/* Time Jump Dialog */}
-        <Dialog open={timeJumpOpen} onClose={() => setTimeJumpOpen(false)} title="Jump Timeline to Time">
-          <div className="time-jump-dialog">
-            <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
-              Select a schedule milestone or specify an exact hour to navigate the timeline without dragging.
-            </p>
-            <div className="time-jump-presets-grid">
-              <button
-                type="button"
-                className="time-jump-preset-btn"
-                onClick={() => {
-                  jumpToNow()
-                  setTimeJumpOpen(false)
-                }}
-              >
-                <span className="time-jump-preset-title">Now</span>
-                <span className="time-jump-preset-time">{clock(now, prefs.timeFormat)}</span>
-              </button>
-              {TIME_PRESETS.map((p) => {
-                const targetTime = dayStart + p.hour * 60 * MIN
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    className="time-jump-preset-btn"
-                    onClick={() => {
-                      scrollToTime(targetTime, true)
-                      setTimeJumpOpen(false)
-                      toast(`Jumped to ${p.label} (${clock(targetTime, prefs.timeFormat)})`)
-                    }}
-                  >
-                    <span className="time-jump-preset-title">{p.label}</span>
-                    <span className="time-jump-preset-time">{p.time}</span>
-                  </button>
-                )
-              })}
-            </div>
-            <div className="time-jump-custom">
-              <label htmlFor="custom-jump-hour" style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Custom Hour:</label>
-              <select
-                id="custom-jump-hour"
-                value={customJumpHour}
-                onChange={(e) => setCustomJumpHour(Number(e.target.value))}
-              >
-                {Array.from({ length: 24 }, (_, i) => (
-                  <option key={i} value={i}>{String(i).padStart(2, '0')}:00</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-primary btn-small"
-                onClick={() => {
-                  const targetTime = dayStart + customJumpHour * 60 * MIN
-                  scrollToTime(targetTime, true)
-                  setTimeJumpOpen(false)
-                  toast(`Jumped to ${String(customJumpHour).padStart(2, '0')}:00`)
-                }}
-              >
-                Jump
-              </button>
-            </div>
-          </div>
-        </Dialog>
 
         {/* In-EPG Schedule Search Dialog */}
         <Dialog open={epgSearchOpen} onClose={() => { setEpgSearchOpen(false); setEpgSearchQuery('') }} title="Search Today's Schedule">
@@ -1937,11 +1794,6 @@ export function LiveTV() {
             </div>
           </div>
         </Dialog>
-        <ShareModal
-          open={Boolean(shareItem)}
-          onClose={() => setShareItem(null)}
-          item={shareItem}
-        />
         <NumericZapHUD
           channels={channels}
           onTune={(ch) => tune(ch, true)}
@@ -1991,122 +1843,6 @@ export function LiveTV() {
         />
       </div>
     </>
-  )
-}
-
-function LivePlayer({ channel, programme, now, onStep, onClose, onStatus }: {
-  channel: Channel; programme?: Programme; now: number; onStep: (dir: number) => void; onClose: () => void; onStatus: (s: PlaybackStatus) => void
-}) {
-  const store = useStore()
-  const { prefs } = store
-  const {
-    playbackState,
-    playStream,
-    selectServer,
-    retry,
-  } = useUniversalPlayback()
-
-  const options = channel.streamOptions?.length
-    ? channel.streamOptions
-    : channel.sourceId
-      ? [{
-          id: channel.id,
-          channelId: channel.id,
-          sourceId: channel.sourceId,
-          sourceName: store.playlists.find((s) => s.id === channel.sourceId)?.name ?? 'Source',
-          name: store.playlists.find((s) => s.id === channel.sourceId)?.name ?? 'Source',
-          streamUrl: channel.streamUrl,
-        }]
-      : []
-  const preferredOption = store.getPreferredServer(channel)
-  const defaultOptionId = preferredOption?.id ?? options.find((option) => option.sourceId === channel.sourceId)?.id ?? options[0]?.id ?? ''
-  const [selection, setSelection] = useState({ channelId: channel.id, optionId: defaultOptionId })
-  const optionId = selection.channelId === channel.id && options.some((o) => o.id === selection.optionId)
-    ? selection.optionId
-    : defaultOptionId
-  const chosen = options.find((option) => option.id === optionId) ?? options[0]
-
-  useEffect(() => {
-    if (chosen?.streamUrl) {
-      playStream({
-        ref: channelRef(channel.id),
-        streamUrl: chosen.streamUrl,
-        title: channel.name,
-        subtitle: programme?.title,
-        channel,
-        isLive: true,
-        sourceId: channel.sourceId ?? undefined,
-        streamOptions: options,
-        selectedServerId: optionId,
-      })
-    }
-  }, [channel.id, chosen?.streamUrl, playStream])
-
-  const status = playbackState.status
-  useEffect(() => {
-    onStatus(status)
-    return () => onStatus('idle')
-  }, [status, onStatus])
-
-  const noAddress = channel.sourceId && chosen?.streamUrl === null
-    ? unavailableReason(store.playlists.find((s) => s.id === chosen.sourceId)) ?? 'This channel cannot play yet.'
-    : null
-
-  return (
-    <div className="live-player force-dark">
-      {(programme?.art || programme?.icon) && <ProgrammeArt key={programme?.id ?? programme?.art} programme={programme} alt="" eager />}
-      <div className="live-player-shade" />
-      <div className="live-player-bug">
-        <ChannelMark channel={channel} size={30} />
-        <span>
-          <strong>{channel.number} {channel.name}</strong>
-          <span className="faint">{categoryLabel(channel)}{channel.hd ? ' · HD' : ''}</span>
-        </span>
-      </div>
-      {status !== 'playing' && (
-        <div className="live-player-status" role="status">
-          <Icon name="sources" size={18} />
-          {channel.sourceId
-            ? <span>{noAddress ?? playbackText(playbackState)}{playbackState.canRetry && <>{' '}<button type="button" className="text-link" onClick={retry}>Retry</button></>}</span>
-            : <span>No stream connected: sample channel. <Link to="/sources" className="text-link">Add a source</Link></span>}
-        </div>
-      )}
-      <div className="live-player-bar">
-        {programme && (
-          <div className="live-player-now">
-            {status === 'playing' && <span className="live-dot">Live</span>}
-            <span className="tnum faint">{clock(programme.start, prefs.timeFormat)} - {clock(programme.stop, prefs.timeFormat)}</span>
-            <ProgressBar value={(now - programme.start) / (programme.stop - programme.start)} label="Programme progress" />
-          </div>
-        )}
-        <div className="live-player-controls">
-          {options.length > 1 && (
-            <label className="live-source-choice">
-              <span className="sr-only">Stream source</span>
-              <select
-                value={chosen?.id ?? ''}
-                onChange={(event) => {
-                  setSelection({ channelId: channel.id, optionId: event.target.value })
-                  store.setPreferredServer(channel.id, event.target.value)
-                  selectServer(event.target.value)
-                }}
-                aria-label="Stream source"
-              >
-                {options.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name || option.sourceName}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <button type="button" className="icon-btn" onClick={() => onStep(-1)} aria-label="Previous channel"><Icon name="up" /></button>
-          <button type="button" className="icon-btn" onClick={() => onStep(1)} aria-label="Next channel"><Icon name="down" /></button>
-          <Link to={`/watch/${encodeURIComponent(channelRef(channel.id))}`} className="icon-btn" aria-label="Open full-screen player"><Icon name="fullscreen" /></Link>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close player"><Icon name="close" /></button>
-        </div>
-      </div>
-    </div>
   )
 }
 
