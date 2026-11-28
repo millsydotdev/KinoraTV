@@ -536,6 +536,7 @@ export function AudioPlayerBar({
           eqPreset={eqPreset}
           onSelectEqPreset={setEqPreset}
           analyserNode={analyserRef.current}
+          sampleRate={audioCtxRef.current?.sampleRate ?? null}
           currentTime={currentTime}
           duration={duration}
           onSeek={handleSeek}

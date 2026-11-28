@@ -16,7 +16,8 @@ import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
 import type { StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
-import { TechnicalBadge } from '../components/TechnicalBadges'
+import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
+import { deriveLiveStreamBadges, formatBitrate, resolveActiveLevel } from '../lib/qualityBadges'
 import { ZappingOverlay } from '../components/ZappingOverlay'
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
 import { StreamTelemetry } from '../components/StreamTelemetry'
@@ -1293,29 +1294,49 @@ export function Player() {
             {item.kind === 'channel' && <ChannelMark channel={item.item} size={36} />}
             <h1>{channelItem ? `${channelItem.number} ${channelItem.cleanName || cleanChannelTitle(channelItem.name)}` : heading}</h1>
           </div>
-          <p className="muted" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {item.kind === 'channel' && (
-              isTimeshiftDelayed ? (
-                <>
-                  <span className="live-dot" style={{ background: '#f59e0b' }} data-testid="timeshift-delay-badge">
-                    -{timecode(timeshiftOffsetSecs)}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                    onClick={jumpToLiveEdge}
-                    data-testid="jump-to-live-btn"
-                  >
-                    Jump to Live
-                  </button>
-                </>
-              ) : (
-                (!hasRealStream || playback.state.status === 'playing') && <span className="live-dot" data-testid="live-edge-badge">Live</span>
-              )
-            )}
-            <span>{sub}</span>
-          </p>
+          {(() => {
+            const liveQualityBadges = deriveLiveStreamBadges({
+              videoWidth: videoRef.current?.videoWidth,
+              videoHeight: videoRef.current?.videoHeight,
+              tracks: playback.tracks,
+              channel: channelItem ?? null,
+              title: heading,
+              isLive: item.kind === 'channel',
+              hasRealStream,
+            })
+            return (
+              <p className="muted" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {item.kind === 'channel' && (
+                  isTimeshiftDelayed ? (
+                    <>
+                      <span className="live-dot" style={{ background: '#f59e0b' }} data-testid="timeshift-delay-badge">
+                        -{timecode(timeshiftOffsetSecs)}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                        onClick={jumpToLiveEdge}
+                        data-testid="jump-to-live-btn"
+                      >
+                        Jump to Live
+                      </button>
+                    </>
+                  ) : (
+                    (!hasRealStream || playback.state.status === 'playing') && <span className="live-dot" data-testid="live-edge-badge">Live</span>
+                  )
+                )}
+                <span>{sub}</span>
+                {liveQualityBadges.length > 0 && (
+                  <TechnicalBadgeGroup>
+                    {liveQualityBadges.slice(0, 5).map((b) => (
+                      <TechnicalBadge key={b} format={b} compact />
+                    ))}
+                  </TechnicalBadgeGroup>
+                )}
+              </p>
+            )
+          })()}
           {hasRealStream ? (
             playback.state.status !== 'playing' && (
               <p className="player-status" role="status">
@@ -2386,38 +2407,86 @@ export function Player() {
             </button>
           </div>
           <div className="player-drawer-body">
-            <div style={{ display: 'flex', gap: 6, marginBottom: 16, flexWrap: 'wrap' }}>
-              <TechnicalBadge format="4K" />
-              <TechnicalBadge format="HDR" />
-              <TechnicalBadge format="Dolby Atmos" />
-              <TechnicalBadge format="HEVC" />
-            </div>
+            {(() => {
+              const activeLevel = resolveActiveLevel(playback.tracks)
+              const diagBadges = deriveLiveStreamBadges({
+                videoWidth: videoRef.current?.videoWidth,
+                videoHeight: videoRef.current?.videoHeight,
+                tracks: playback.tracks,
+                channel: channelItem ?? null,
+                title: heading,
+                isLive: item.kind === 'channel',
+                hasRealStream,
+              })
+              const bitrateText = formatBitrate(activeLevel?.bitrate)
+              const fpsText = activeLevel?.frameRate ? `${Math.round(activeLevel.frameRate)} fps` : null
+              const codecText = [activeLevel?.videoCodec, activeLevel?.audioCodec].filter(Boolean).join(' / ')
+              return (
+                <>
+                  {diagBadges.length > 0 ? (
+                    <TechnicalBadgeGroup className="diag-badge-strip">
+                      {diagBadges.map((b) => (
+                        <TechnicalBadge key={b} format={b} />
+                      ))}
+                    </TechnicalBadgeGroup>
+                  ) : (
+                    <p className="faint" style={{ fontSize: '0.8125rem', marginBottom: 14 }}>
+                      Quality badges appear automatically once stream dimensions or manifest codecs are detected.
+                    </p>
+                  )}
 
-            <CollapsibleSection
-              id="diag-metrics"
-              title="Detected Playback Metrics"
-              defaultOpen={true}
-              persistKey="kinora.player.diag.metrics"
-            >
-              <dl className="diag-grid">
-                <dt>Status</dt>
-                <dd>{hasRealStream ? playback.state.status : 'Simulated / Demo'}</dd>
-                <dt>Resolution</dt>
-                <dd>{videoRef.current?.videoWidth ? `${videoRef.current.videoWidth} × ${videoRef.current.videoHeight} (Detected)` : 'Detecting...'}</dd>
-                <dt>Buffer Health</dt>
-                <dd>{getBufferAhead(videoRef.current)}</dd>
-                <dt>Protocol</dt>
-                <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
-                <dt>Audio Tracks</dt>
-                <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available` : 'Default stereo'}</dd>
-                <dt>Subtitles</dt>
-                <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available` : 'None detected'}</dd>
-                <dt>Volume</dt>
-                <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}%` : `${volume}%`}</dd>
-                <dt>Sleep Timer</dt>
-                <dd>{sleepTimerRemaining !== null && sleepTimerRemaining > 0 ? `${Math.ceil(sleepTimerRemaining / 60)} min remaining` : 'Disabled'}</dd>
-              </dl>
-            </CollapsibleSection>
+                  <CollapsibleSection
+                    id="diag-metrics"
+                    title="Detected Playback Metrics"
+                    defaultOpen={true}
+                    persistKey="kinora.player.diag.metrics"
+                  >
+                    <dl className="diag-grid">
+                      <dt>Status</dt>
+                      <dd>{hasRealStream ? playback.state.status : 'Simulated / Demo'}</dd>
+                      <dt>Resolution</dt>
+                      <dd>
+                        {videoRef.current?.videoWidth
+                          ? `${videoRef.current.videoWidth} x ${videoRef.current.videoHeight} (Detected)`
+                          : activeLevel?.width && activeLevel?.height
+                            ? `${activeLevel.width} x ${activeLevel.height} (Manifest)`
+                            : 'Not reported yet'}
+                      </dd>
+                      {bitrateText && (
+                        <>
+                          <dt>Bitrate</dt>
+                          <dd>{bitrateText}</dd>
+                        </>
+                      )}
+                      {fpsText && (
+                        <>
+                          <dt>Frame Rate</dt>
+                          <dd>{fpsText}</dd>
+                        </>
+                      )}
+                      {codecText && (
+                        <>
+                          <dt>Codecs</dt>
+                          <dd>{codecText}</dd>
+                        </>
+                      )}
+                      <dt>Buffer Health</dt>
+                      <dd>{getBufferAhead(videoRef.current)}</dd>
+                      <dt>Protocol</dt>
+                      <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
+                      <dt>Audio Tracks</dt>
+                      <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available` : 'Default stream audio'}</dd>
+                      <dt>Subtitles</dt>
+                      <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available` : 'None detected'}</dd>
+                      <dt>Volume</dt>
+                      <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}%` : `${volume}%`}</dd>
+                      <dt>Sleep Timer</dt>
+                      <dd>{sleepTimerRemaining !== null && sleepTimerRemaining > 0 ? `${Math.ceil(sleepTimerRemaining / 60)} min remaining` : 'Disabled'}</dd>
+                    </dl>
+                  </CollapsibleSection>
+                </>
+              )
+            })()}
 
             <div style={{ marginTop: 12 }}>
               <CollapsibleSection

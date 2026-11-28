@@ -14,6 +14,8 @@ import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import { isTitleKidSafe } from '../lib/kidsMode'
 import type { XtreamSeriesDetails as ProviderSeriesDetails } from '../lib/native'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { TechnicalBadge } from '../components/TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { CollectionDialog } from '../components/CollectionDialog'
 import { RatingControls } from '../components/RatingControls'
@@ -242,7 +244,9 @@ export function SeriesDetail() {
                 <span>{s.seasons.length} season{s.seasons.length > 1 ? 's' : ''}</span>
                 <span>{totalEps} episodes</span>
                 {richSeriesMeta?.network && <span>{richSeriesMeta.network}</span>}
-                <span className="badge-tech">4K HDR</span>
+                {deriveMediaBadges({ title: s.title }).map((b) => (
+                  <TechnicalBadge key={b} format={b} compact />
+                ))}
                 <AgeRatingBadge rating={s.certificate} system="bbfc" />
                 {s.trailerUrl && (
                   <button
@@ -514,6 +518,9 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
             {show.year !== null && <span>{show.year}</span>}
             {seasons.length > 0 && <span>{seasons.length} season{seasons.length > 1 ? 's' : ''}</span>}
             {totalEps > 0 && <span>{totalEps} episodes</span>}
+            {deriveMediaBadges({ title: show.name }).map((b) => (
+              <TechnicalBadge key={b} format={b} compact />
+            ))}
             <span>Provider catalogue</span>
             <button
               type="button"

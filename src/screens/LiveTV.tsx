@@ -8,6 +8,7 @@ import { Dialog } from '../components/Dialog'
 import { Icon } from '../components/Icon'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
+import { deriveChannelBadges } from '../lib/qualityBadges'
 import { useToast } from '../components/Toast'
 import { PageHeader } from '../components/PageHeader'
 import { ChannelCard } from '../components/Tiles'
@@ -2144,8 +2145,7 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
     return '12'
   }, [p.title, p.category, channel?.group])
 
-  const is4K = Boolean(channel?.name.includes('4K') || channel?.name.includes('UHD') || p.title.includes('4K'))
-  const isHD = Boolean(!is4K && (channel?.name.includes('HD') || p.title.includes('HD') || true))
+  const panelBadges = deriveChannelBadges(channel, p, { onNow, canCatchup })
 
   return (
     <div className="panel-inner">
@@ -2172,9 +2172,9 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
 
       <div className="panel-badges">
         <AgeRatingBadge rating={rating} />
-        {onNow && <TechnicalBadge format="Live" compact />}
-        {is4K ? <TechnicalBadge format="4K" compact /> : isHD ? <TechnicalBadge format="HD" compact /> : null}
-        {(canCatchup || channel?.tvArchive === 1) && <TechnicalBadge format="Catch-up" compact />}
+        {panelBadges.map((b) => (
+          <TechnicalBadge key={b} format={b} compact />
+        ))}
       </div>
 
       <div className="meta">

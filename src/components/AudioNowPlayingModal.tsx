@@ -4,6 +4,7 @@ import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
 import { AudioVisualizer } from './AudioVisualizer'
 import type { AudioTrackState } from '../state/mediaLibrary'
+import { deriveAudioBadges } from '../lib/qualityBadges'
 import './AudioNowPlayingModal.css'
 
 export interface AudioNowPlayingModalProps {
@@ -19,6 +20,7 @@ export interface AudioNowPlayingModalProps {
   eqPreset?: EqualizerPreset
   onSelectEqPreset?: (preset: EqualizerPreset) => void
   analyserNode?: AnalyserNode | null
+  sampleRate?: number | null
   currentTime?: number
   duration?: number
   onSeek?: (timeSec: number) => void
@@ -57,6 +59,7 @@ export function AudioNowPlayingModal({
   eqPreset: externalEqPreset,
   onSelectEqPreset: onExternalSelectEqPreset,
   analyserNode,
+  sampleRate,
   currentTime = 0,
   duration = 0,
   onSeek,
@@ -195,12 +198,17 @@ export function AudioNowPlayingModal({
         <div className="anp-meta">
           <h2 className="anp-title">{track.name}</h2>
           <div className="anp-provider">{track.provider}</div>
-          <div className="anp-format-tags">
-            <span className="anp-format-badge">AAC Stereo</span>
-            <span className="anp-format-badge">320 kbps</span>
-            <span className="anp-format-badge">48 kHz</span>
-            <span className="anp-format-badge">Low Latency</span>
-          </div>
+          {(() => {
+            const audioBadges = deriveAudioBadges(track, { sampleRate })
+            if (audioBadges.length === 0) return null
+            return (
+              <div className="anp-format-tags">
+                {audioBadges.map((tag) => (
+                  <span key={tag} className="anp-format-badge">{tag}</span>
+                ))}
+              </div>
+            )
+          })()}
         </div>
 
         {/* Equalizer Presets */}

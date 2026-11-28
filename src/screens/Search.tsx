@@ -7,6 +7,8 @@ import { episodeCode, episodeRef } from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { LocalMediaArt, XtreamArt } from '../components/Tiles'
+import { TechnicalBadge } from '../components/TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
 import { clock, useNow } from '../lib/time'
 import { categoryLabel, cleanChannelTitle } from '../state/playlists'
@@ -974,9 +976,17 @@ export function Search() {
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                           <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><Highlight text={h.title} q={needle} /></strong>
                           {h.badge}
-                          {(g === 'films' || g === 'series') && (
-                            <span className="badge-tech" style={{ marginLeft: 'auto', fontSize: '0.625rem' }}>4K HDR</span>
-                          )}
+                          {(g === 'films' || g === 'series') && (() => {
+                            const hitBadges = deriveMediaBadges({ title: h.title }).slice(0, 2)
+                            if (hitBadges.length === 0) return null
+                            return (
+                              <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
+                                {hitBadges.map((b) => (
+                                  <TechnicalBadge key={b} format={b} compact />
+                                ))}
+                              </span>
+                            )
+                          })()}
                         </span>
                         <span>{h.sub}</span>
                       </span>

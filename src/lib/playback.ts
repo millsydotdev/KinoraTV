@@ -90,9 +90,27 @@ export function playbackText(s: PlaybackState): string {
 }
 
 export interface Track { id: number; label: string; lang: string | null }
-export interface LevelInfo { id: number; height: number; width?: number; bitrate?: number; name?: string }
-export interface Tracks { audio: Track[]; audioId: number; subtitles: Track[]; subtitleId: number; levels: LevelInfo[]; levelId: number }
-const NO_TRACKS: Tracks = { audio: [], audioId: -1, subtitles: [], subtitleId: -1, levels: [], levelId: -1 }
+export interface LevelInfo {
+  id: number
+  height: number
+  width?: number
+  bitrate?: number
+  name?: string
+  videoCodec?: string
+  audioCodec?: string
+  videoRange?: string
+  frameRate?: number
+}
+export interface Tracks {
+  audio: Track[]
+  audioId: number
+  subtitles: Track[]
+  subtitleId: number
+  levels: LevelInfo[]
+  levelId: number
+  activeLevelId?: number
+}
+const NO_TRACKS: Tracks = { audio: [], audioId: -1, subtitles: [], subtitleId: -1, levels: [], levelId: -1, activeLevelId: -1 }
 
 export interface PlaybackPrefs {
   quality: string
@@ -329,14 +347,31 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           audioId: player.audioTrack,
           subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: t.name || t.lang || `Track ${t.id + 1}`, lang: t.lang ?? null })),
           subtitleId: player.subtitleTrack,
-          levels: player.levels.map((l, id) => ({
-            id,
-            height: l.height,
-            width: l.width,
-            bitrate: l.bitrate,
-            name: l.name || (l.height ? `${l.height}p` : `Level ${id + 1}`),
-          })),
+          levels: player.levels.map((l, id) => {
+            const rawLevel = l as unknown as {
+              videoCodec?: string
+              audioCodec?: string
+              videoRange?: string
+              frameRate?: number
+              attrs?: Record<string, string>
+            }
+            const attrFps = rawLevel.attrs?.['FRAME-RATE'] ? Number.parseFloat(rawLevel.attrs['FRAME-RATE']) : undefined
+            const frameRate = rawLevel.frameRate ?? (attrFps && Number.isFinite(attrFps) ? attrFps : undefined)
+            const videoRange = rawLevel.videoRange ?? rawLevel.attrs?.['VIDEO-RANGE']
+            return {
+              id,
+              height: l.height,
+              width: l.width,
+              bitrate: l.bitrate,
+              name: l.name || (l.height ? `${l.height}p` : `Level ${id + 1}`),
+              videoCodec: rawLevel.videoCodec || undefined,
+              audioCodec: rawLevel.audioCodec || undefined,
+              videoRange: videoRange || undefined,
+              frameRate,
+            }
+          }),
           levelId: player.autoLevelEnabled ? -1 : player.currentLevel,
+          activeLevelId: player.currentLevel,
         })
       }
       player.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, data) => {

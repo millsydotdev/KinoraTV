@@ -8,7 +8,8 @@ import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLab
 import { ContentRail } from '../components/ContentRail'
 import { useToast } from '../components/Toast'
 import { ChannelMark, Art } from '../components/ui'
-import { type TechnicalFormat } from '../components/TechnicalBadges'
+import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
+import { deriveChannelBadges, deriveMediaBadges } from '../lib/qualityBadges'
 import { useNow, clock } from '../lib/time'
 import { NOT_TESTED } from '../state/playlists'
 import { useProfiles } from '../state/profiles'
@@ -174,6 +175,9 @@ function HomeHero({
           {currentSlide?.isLive && (
             <span className="badge-live">LIVE</span>
           )}
+          {currentSlide && deriveMediaBadges({ title: currentSlide.title }).slice(0, 3).map((b) => (
+            <TechnicalBadge key={b} format={b} compact />
+          ))}
           {currentSlide?.genres && currentSlide.genres.length > 0 && (
             <div className="home-hero-genre-tags" aria-label="Genres">
               {currentSlide.genres.slice(0, 3).map((g: string) => (
@@ -329,7 +333,14 @@ function HomeSideHub({
           ) : previewChannel ? (
             <div className="home-mini-live-stage">
               <div className="home-mini-live-stage-crt" />
-              <span className="home-mini-live-corner-tag">HD 1080p</span>
+              {(() => {
+                const miniBadges = deriveChannelBadges(previewChannel, previewProg).filter((b) => b !== 'Live')
+                return miniBadges.length > 0 ? (
+                  <span className="home-mini-live-corner-tag">
+                    <TechnicalBadge format={miniBadges[0]!} compact />
+                  </span>
+                ) : null
+              })()}
               <div className="home-mini-live-center">
                 <ChannelMark channel={previewChannel} size={54} />
                 <div className="home-mini-live-status-pill">

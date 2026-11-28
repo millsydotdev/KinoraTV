@@ -401,10 +401,20 @@ function runFrontendChecks(files) {
           `${file}:${i + 1}`,
         )
       }
-      if (mode === 'staged' && /import\(\s*['"]hls\.js['"]\s*\)|from\s+['"]hls\.js['"]/.test(line)) {
+      if (
+        file !== 'src/lib/playback.ts' &&
+        /import\(\s*['"]hls\.js(?:\/light)?['"]\s*\)|from\s+['"]hls\.js(?:\/light)?['"]/.test(line)
+      ) {
         fail(
           'ARCHITECTURE',
-          "Use `hls.js/light` instead of full `hls.js` bundle (per AGENTS.md).",
+          'Keep hls.js playback centralized inside src/lib/playback.ts.',
+          `${file}:${i + 1}`,
+        )
+      }
+      if (file === 'src/lib/playback.ts' && /\benableWorker\s*:\s*true\b/.test(line)) {
+        fail(
+          'FRONTEND-SEC',
+          'hls.js must keep enableWorker: false to preserve strict CSP without worker-src.',
           `${file}:${i + 1}`,
         )
       }

@@ -12,6 +12,8 @@ import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import type { XtreamMovieDetails } from '../lib/native'
 import { isTitleKidSafe } from '../lib/kidsMode'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { TechnicalBadge } from '../components/TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { ArtworkLightboxModal } from '../components/ArtworkLightboxModal'
 import { CollectionDialog } from '../components/CollectionDialog'
@@ -236,8 +238,14 @@ function MovieDetailView({
                 <span>{movie.year}</span>
                 <span>{runtimeLabel(richMeta?.runtime || movie.runtime)}</span>
                 {richMeta?.director && <span>Dir. {richMeta.director}</span>}
-                <span className="badge-tech">4K HDR</span>
-                <span className="badge-tech">DOLBY VISION</span>
+                {deriveMediaBadges({
+                  title: movie.title,
+                  audio: movie.audio,
+                  subtitles: movie.subtitles,
+                  includeIndicators: true,
+                }).map((b) => (
+                  <TechnicalBadge key={b} format={b} compact />
+                ))}
                 <AgeRatingBadge rating={movie.certificate} system="bbfc" />
                 {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
                 {(movie as unknown as { trailerUrl?: string }).trailerUrl && (
@@ -449,7 +457,7 @@ function MovieDetailView({
           imageUrl={movie.art}
           title={movie.title}
           dimensions="1920 x 1080 Cinema Backdrop"
-          format="JPEG 4K Master"
+          format="Backdrop Artwork"
         />
       )}
 
@@ -548,6 +556,12 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               </span>
             )}
             <span>{container}</span>
+            {deriveMediaBadges({
+              title: details?.name || movie.name,
+              extension: details?.containerExtension || movie.extension,
+            }).map((b) => (
+              <TechnicalBadge key={b} format={b} compact />
+            ))}
             <span>Provider catalogue</span>
             {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
           </div>
