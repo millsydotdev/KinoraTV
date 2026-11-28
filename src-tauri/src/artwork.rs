@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,11 +27,16 @@ use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
 use crate::sources;
 
-static REQUESTS: Semaphore = Semaphore::const_new(20);
-const MAX_CACHE_BYTES: u64 = 150 * 1024 * 1024;
-const PRUNE_TARGET_BYTES: u64 = 100 * 1024 * 1024;
-const MAX_CACHE_FILES: usize = 3000;
+static REQUESTS: Semaphore = Semaphore::const_new(24);
+const MAX_CACHE_BYTES: u64 = 250 * 1024 * 1024;
+const PRUNE_TARGET_BYTES: u64 = 180 * 1024 * 1024;
+const MAX_CACHE_FILES: usize = 5000;
+const PRUNE_EVERY_N_WRITES: usize = 64;
+const MAX_MEM_CACHE_ENTRIES: usize = 256;
+const MAX_MEM_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const FAILED_RETRY_TTL: Duration = Duration::from_secs(30);
+const IMAGE_ACCEPT_HEADER: &str =
+    "image/avif,image/webp,image/png,image/jpeg,image/gif,image/bmp,image/x-icon,image/svg+xml,*/*;q=0.8";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +63,15 @@ pub fn detect_raster_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/gif")
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis" || &bytes[8..12] == b"mif1")
+    {
+        Some("image/avif")
+    } else if bytes.len() >= 2 && &bytes[..2] == b"BM" {
+        Some("image/bmp")
+    } else if bytes.len() >= 4 && &bytes[..4] == b"\x00\x00\x01\x00" {
+        Some("image/x-icon")
     } else {
         None
     }
@@ -179,8 +194,8 @@ pub fn is_svg(bytes: &[u8]) -> bool {
 /// - Entity expansions (XXE / DTD attacks).
 /// - Malformed XML or deeply nested trees (>2,000 elements).
 pub fn sanitize_and_validate_svg(bytes: &[u8]) -> Result<&str, &'static str> {
-    if bytes.len() > 256 * 1024 {
-        return Err("SVG is larger than 256 KB limit");
+    if bytes.len() > 512 * 1024 {
+        return Err("SVG is larger than 512 KB limit");
     }
     let s = std::str::from_utf8(bytes).map_err(|_| "SVG is not valid UTF-8")?;
     let lower = s.to_ascii_lowercase();
@@ -332,9 +347,16 @@ pub fn cache_filename(key: &str) -> String {
     format!("{h1:016x}{h2:016x}.bin")
 }
 
+struct MemCache {
+    entries: HashMap<String, Artwork>,
+    total_bytes: usize,
+}
+
 pub struct ArtworkStore {
     dir: Option<PathBuf>,
     pruning: Mutex<()>,
+    writes_since_prune: AtomicUsize,
+    mem_cache: Mutex<MemCache>,
     failed: Mutex<HashMap<String, Instant>>,
 }
 
@@ -349,6 +371,11 @@ impl ArtworkStore {
         Self {
             dir,
             pruning: Mutex::new(()),
+            writes_since_prune: AtomicUsize::new(0),
+            mem_cache: Mutex::new(MemCache {
+                entries: HashMap::new(),
+                total_bytes: 0,
+            }),
             failed: Mutex::new(HashMap::new()),
         }
     }
@@ -413,6 +440,11 @@ impl ArtworkStore {
 
     pub fn clear_cache(&self) -> u64 {
         self.clear_failed();
+        {
+            let mut mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
+            mem.entries.clear();
+            mem.total_bytes = 0;
+        }
         let Some(ref dir) = self.dir else { return 0 };
         let _lock = self.pruning.lock().unwrap_or_else(|p| p.into_inner());
         let Ok(entries) = fs::read_dir(dir) else {
@@ -431,19 +463,58 @@ impl ArtworkStore {
         freed
     }
 
+    fn put_mem_cache(&self, key: &str, art: Artwork) {
+        let size = art.bytes.len();
+        if size > MAX_MEM_CACHE_BYTES / 4 {
+            return;
+        }
+        let mut mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = mem.entries.remove(key) {
+            mem.total_bytes = mem.total_bytes.saturating_sub(old.bytes.len());
+        }
+        if mem.entries.len() >= MAX_MEM_CACHE_ENTRIES
+            || mem.total_bytes.saturating_add(size) > MAX_MEM_CACHE_BYTES
+        {
+            mem.entries.clear();
+            mem.total_bytes = 0;
+        }
+        mem.total_bytes = mem.total_bytes.saturating_add(size);
+        mem.entries.insert(key.to_string(), art);
+    }
+
     pub fn read_cached(&self, key: &str) -> Option<Artwork> {
+        {
+            let mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(hit) = mem.entries.get(key) {
+                return Some(hit.clone());
+            }
+        }
         let dir = self.dir.as_ref()?;
         let path = dir.join(cache_filename(key));
         let bytes = fs::read(&path).ok()?;
         let mime_type = detect_raster_mime(&bytes)?;
-        Some(Artwork { mime_type, bytes })
+        let art = Artwork { mime_type, bytes };
+        self.put_mem_cache(key, art.clone());
+        Some(art)
     }
 
     pub fn write_cached(&self, key: &str, bytes: &[u8]) {
+        if let Some(mime_type) = detect_raster_mime(bytes) {
+            self.put_mem_cache(
+                key,
+                Artwork {
+                    mime_type,
+                    bytes: bytes.to_vec(),
+                },
+            );
+        }
         let Some(dir) = self.dir.as_ref() else { return };
         let filename = cache_filename(key);
         let _ = sources::write_atomically(dir, &filename, bytes);
-        self.prune_if_needed();
+        let count = self.writes_since_prune.fetch_add(1, Ordering::Relaxed) + 1;
+        if count % PRUNE_EVERY_N_WRITES == 0 {
+            self.prune_if_needed();
+        }
     }
 
     fn prune_if_needed(&self) {
@@ -515,12 +586,8 @@ impl ArtworkStore {
                     let _permit = REQUESTS.acquire().await.map_err(|_| {
                         IngestError::new(ErrorCode::Busy, "Logo loading is busy. Try again later.")
                     })?;
-                    if let Ok((raw_bytes, _)) = fetch::download_bytes(
-                        checked.as_str(),
-                        &policy,
-                        "image/png,image/jpeg,image/webp,image/gif,image/svg+xml;q=0.9",
-                    )
-                    .await
+                    if let Ok((raw_bytes, _)) =
+                        fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await
                     {
                         if !is_region_block(checked.host_str(), &raw_bytes) {
                             let decoded = if let Some(raster_mime) = detect_raster_mime(&raw_bytes)
@@ -625,12 +692,8 @@ impl ArtworkStore {
         let _permit = REQUESTS.acquire().await.map_err(|_| {
             IngestError::new(ErrorCode::Busy, "Artwork loading is busy. Try again later.")
         })?;
-        let download_result = fetch::download_bytes(
-            checked.as_str(),
-            &policy,
-            "image/png,image/jpeg,image/webp,image/gif,image/svg+xml;q=0.9",
-        )
-        .await;
+        let download_result =
+            fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await;
         let (raw_bytes, _) = match download_result {
             Ok(res) => res,
             Err(_) => {
@@ -721,6 +784,15 @@ mod tests {
         assert_eq!(detect_raster_mime(b"GIF89arest"), Some("image/gif"));
         assert_eq!(detect_raster_mime(b"GIF87arest"), Some("image/gif"));
         assert_eq!(detect_raster_mime(b"RIFF0000WEBPrest"), Some("image/webp"));
+        assert_eq!(
+            detect_raster_mime(b"\x00\x00\x00\x1cftypavifrest"),
+            Some("image/avif")
+        );
+        assert_eq!(detect_raster_mime(b"BM\x00\x00"), Some("image/bmp"));
+        assert_eq!(
+            detect_raster_mime(b"\x00\x00\x01\x00\x01\x00"),
+            Some("image/x-icon")
+        );
         assert_eq!(
             detect_raster_mime(b"<svg xmlns='http://www.w3.org/2000/svg'>"),
             None
@@ -848,9 +920,9 @@ mod tests {
             sanitize_and_validate_svg(b"<!doctype html><html><body>not svg</body></html>").is_err()
         );
 
-        // Oversized SVG (>256KB)
+        // Oversized SVG (>512KB)
         let mut big = Vec::from(&b"<svg xmlns='http://www.w3.org/2000/svg'><!-- "[..]);
-        big.resize(300 * 1024, b'x');
+        big.resize(540 * 1024, b'x');
         big.extend_from_slice(b" --></svg>");
         assert!(sanitize_and_validate_svg(&big).is_err());
     }

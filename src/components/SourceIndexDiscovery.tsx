@@ -1,0 +1,391 @@
+/**
+ * User-Supplied Source Index Discovery component.
+ * Lets users add any GitHub repository, Markdown playlist index, JSON source manifest,
+ * or playlist/guide list URL, browse its entries locally from cache, and import individual
+ * playlists or XMLTV guides through Kinora's ordinary guarded import path.
+ * Zero hardcoded third-party providers or channels.
+ */
+
+import { useMemo, useState } from 'react'
+import { Icon } from './Icon'
+import { DemoNote, StateBlock } from './ui'
+import { useToast } from './Toast'
+import { fetchGuide, fetchPlaylist, fetchSourceIndex, type SourceIndexEntry, type SourceIndexEntryKind } from '../lib/native'
+import { addressLabel } from '../state/playlists'
+import {
+  filterSourceIndexEntries,
+  isSourceIndexStale,
+  listSourceIndexCategories,
+  loadSavedSourceIndexes,
+  removeSavedSourceIndex,
+  saveSourceIndex,
+  uniqueImportName,
+  type SavedSourceIndex,
+} from '../lib/sourceIndex'
+import { relative, useNow } from '../lib/time'
+import { useStore } from '../state/store'
+
+const INDEX_PAGE_SIZE = 50
+
+export function SourceIndexDiscovery() {
+  const store = useStore()
+  const toast = useToast()
+  const now = useNow()
+
+  const [indexes, setIndexes] = useState<SavedSourceIndex[]>(() => loadSavedSourceIndexes())
+  const [selectedId, setSelectedId] = useState<string | null>(() => loadSavedSourceIndexes()[0]?.id ?? null)
+  const [indexUrl, setIndexUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [importingUrl, setImportingUrl] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [kindFilter, setKindFilter] = useState<SourceIndexEntryKind | 'all'>('all')
+  const [categoryFilter, setCategoryFilter] = useState<string>('all')
+  const [query, setQuery] = useState('')
+  const [shown, setShown] = useState(INDEX_PAGE_SIZE)
+
+  const activeIndex = useMemo(
+    () => indexes.find((idx) => idx.id === selectedId) ?? indexes[0] ?? null,
+    [indexes, selectedId],
+  )
+
+  const categories = useMemo(
+    () => (activeIndex ? listSourceIndexCategories(activeIndex.entries) : []),
+    [activeIndex],
+  )
+
+  const filteredEntries = useMemo(
+    () =>
+      activeIndex
+        ? filterSourceIndexEntries(activeIndex.entries, {
+            kind: kindFilter,
+            category: categoryFilter,
+            query,
+          })
+        : [],
+    [activeIndex, kindFilter, categoryFilter, query],
+  )
+
+  const handleAddIndex = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = indexUrl.trim()
+    if (!trimmed) return
+    setBusy(true)
+    setError(null)
+    try {
+      const report = await fetchSourceIndex(trimmed)
+      if (!report) {
+        setError('Source index fetching requires the Kinora desktop app.')
+        return
+      }
+      const updated = saveSourceIndex(report)
+      setIndexes(updated)
+      const saved = updated.find((u) => u.sourceUrl.toLowerCase() === report.sourceUrl.toLowerCase())
+      if (saved) setSelectedId(saved.id)
+      setIndexUrl('')
+      setKindFilter('all')
+      setCategoryFilter('all')
+      setQuery('')
+      setShown(INDEX_PAGE_SIZE)
+      toast(`Indexed ${report.entries.length} source(s) from ${report.title}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Kinora could not read this source index.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRefreshIndex = async (idx: SavedSourceIndex) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const report = await fetchSourceIndex(idx.sourceUrl)
+      if (!report) {
+        setError('Source index refresh requires the Kinora desktop app.')
+        return
+      }
+      const updated = saveSourceIndex(report)
+      setIndexes(updated)
+      toast(`Refreshed ${report.title} (${report.entries.length} entries)`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh this source index.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRemoveIndex = (id: string) => {
+    const next = removeSavedSourceIndex(id)
+    setIndexes(next)
+    if (selectedId === id) {
+      setSelectedId(next[0]?.id ?? null)
+    }
+    toast('Removed source index')
+  }
+
+  const handleImportEntry = async (entry: SourceIndexEntry) => {
+    if (!activeIndex) return
+    setImportingUrl(entry.url)
+    try {
+      if (entry.kind === 'guide') {
+        const existingGuide = store.guides.find((g) => g.url === entry.url)
+        if (existingGuide) {
+          toast(`Guide already imported as ${existingGuide.name}`)
+          return
+        }
+        const name = uniqueImportName(entry.name, activeIndex.title, store.guides.map((g) => g.name))
+        const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+        const summary = await fetchGuide(guideId, entry.url)
+        if (!summary) {
+          toast('Importing XMLTV guides requires the Kinora desktop app.')
+          return
+        }
+        store.addGuide(
+          guideId,
+          {
+            name,
+            origin: 'url',
+            url: entry.url,
+            label: addressLabel(entry.url),
+            playlists: store.playlists.map((p) => p.id),
+          },
+          summary,
+        )
+        toast(`Imported EPG guide: ${name}`)
+      } else {
+        const existingPlaylist = store.playlists.find((p) => p.url === entry.url)
+        if (existingPlaylist) {
+          toast(`Playlist already imported as ${existingPlaylist.name}`)
+          return
+        }
+        const name = uniqueImportName(entry.name, activeIndex.title, store.playlists.map((p) => p.name))
+        const report = await fetchPlaylist(entry.url)
+        if (!report) {
+          toast('Importing playlists requires the Kinora desktop app.')
+          return
+        }
+        store.addPlaylist(
+          {
+            name,
+            origin: 'url',
+            url: entry.url,
+            label: addressLabel(entry.url),
+          },
+          report,
+        )
+        toast(`Imported playlist: ${name}`)
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : `Could not import ${entry.name}`)
+    } finally {
+      setImportingUrl(null)
+    }
+  }
+
+  return (
+    <div className="discovery source-index-discovery">
+      <DemoNote>
+        Kinora ships with zero hardcoded third-party playlists or channel lists. Paste any GitHub
+        repository URL, raw Markdown index, JSON source manifest, or M3U/XMLTV directory you trust
+        to browse and import entries on demand. Nothing is fetched until you choose it.
+      </DemoNote>
+
+      <form
+        className="source-index-form"
+        onSubmit={handleAddIndex}
+        style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}
+      >
+        <label className="sr-only" htmlFor="source-index-url-input">
+          Source index URL (GitHub repo, Markdown index, or JSON manifest)
+        </label>
+        <input
+          id="source-index-url-input"
+          type="url"
+          className="input"
+          style={{ flex: '1 1 320px' }}
+          placeholder="https://github.com/owner/repo or https://example.com/index.json"
+          value={indexUrl}
+          onChange={(e) => setIndexUrl(e.target.value)}
+          disabled={busy}
+          required
+        />
+        <button type="submit" className="btn btn-primary btn-small" disabled={busy || !indexUrl.trim()}>
+          <Icon name="plus" size={16} />
+          {busy ? 'Reading Index...' : 'Add Source Index'}
+        </button>
+      </form>
+
+      {error && (
+        <p className="field-error" role="alert" style={{ marginBottom: 12 }}>
+          {error}
+        </p>
+      )}
+
+      {indexes.length > 0 && (
+        <div
+          className="source-index-tabs"
+          role="tablist"
+          aria-label="Saved source indexes"
+          style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}
+        >
+          {indexes.map((idx) => (
+            <button
+              key={idx.id}
+              type="button"
+              role="tab"
+              aria-selected={activeIndex?.id === idx.id}
+              className={`chip${activeIndex?.id === idx.id ? ' is-active' : ''}`}
+              onClick={() => {
+                setSelectedId(idx.id)
+                setKindFilter('all')
+                setCategoryFilter('all')
+                setQuery('')
+                setShown(INDEX_PAGE_SIZE)
+              }}
+            >
+              <span>{idx.title}</span>
+              <span className="faint tnum"> ({idx.entries.length})</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!activeIndex ? (
+        <StateBlock icon="radar" title="No source indexes added yet">
+          Paste a GitHub repository URL, Markdown playlist index, or JSON source manifest above to
+          browse playlists and XMLTV guides locally without hardcoding any third-party provider.
+        </StateBlock>
+      ) : (
+        <>
+          <div className="catalogue-bar" role="status">
+            <span className="faint">
+              {activeIndex.entries.length} entries · cached {relative(activeIndex.fetchedAt, now)}
+              {isSourceIndexStale(activeIndex, now) ? ' (update recommended)' : ''}
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() => void handleRefreshIndex(activeIndex)}
+                disabled={busy}
+              >
+                <Icon name="refresh" size={15} />
+                Refresh index
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() => handleRemoveIndex(activeIndex.id)}
+                disabled={busy}
+              >
+                <Icon name="trash" size={15} />
+                Remove
+              </button>
+            </div>
+          </div>
+
+          <div className="catalogue-filters" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+            <div className="chips" role="group" aria-label="Filter entry type">
+              {(['all', 'playlist', 'guide'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`chip${kindFilter === k ? ' is-active' : ''}`}
+                  aria-pressed={kindFilter === k}
+                  onClick={() => {
+                    setKindFilter(k)
+                    setShown(INDEX_PAGE_SIZE)
+                  }}
+                >
+                  {k === 'all' ? 'All' : k === 'playlist' ? 'Playlists' : 'EPG Guides'}
+                </button>
+              ))}
+            </div>
+
+            {categories.length > 1 && (
+              <select
+                className="input"
+                aria-label="Filter by category"
+                style={{ width: 'auto', minWidth: 150 }}
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value)
+                  setShown(INDEX_PAGE_SIZE)
+                }}
+              >
+                <option value="all">All categories ({categories.length})</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            )}
+
+            <label className="field catalogue-search" style={{ flex: '1 1 200px', marginBottom: 0 }}>
+              <span className="sr-only">Search index entries</span>
+              <input
+                className="input"
+                type="search"
+                value={query}
+                placeholder="Search playlists or guides..."
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  setShown(INDEX_PAGE_SIZE)
+                }}
+              />
+            </label>
+          </div>
+
+          {filteredEntries.length === 0 ? (
+            <p className="muted" role="status">
+              No entries match your current filter.
+            </p>
+          ) : (
+            <>
+              <ul className="source-list">
+                {filteredEntries.slice(0, shown).map((entry) => {
+                  const alreadyImported =
+                    entry.kind === 'guide'
+                      ? store.guides.some((g) => g.url === entry.url)
+                      : store.playlists.some((p) => p.url === entry.url)
+                  const isImporting = importingUrl === entry.url
+                  return (
+                    <li key={entry.id} className="source-row">
+                      <div className="source-main" style={{ cursor: 'default' }}>
+                        <Icon name={entry.kind === 'guide' ? 'guide' : 'live'} size={18} />
+                        <span className="cell-stack">
+                          <strong>{entry.name}</strong>
+                          <span className="faint">
+                            {entry.kind === 'guide' ? 'XMLTV Guide' : 'M3U Playlist'} · {entry.category}
+                            {entry.channels != null ? ` · ${entry.channels} channels` : ''}
+                          </span>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-small ${alreadyImported ? 'btn-ghost' : 'btn-secondary'}`}
+                        disabled={alreadyImported || isImporting}
+                        onClick={() => void handleImportEntry(entry)}
+                      >
+                        <Icon name={alreadyImported ? 'check' : 'plus'} size={15} />
+                        {alreadyImported ? 'Imported' : isImporting ? 'Importing...' : 'Import'}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+              {filteredEntries.length > shown && (
+                <button
+                  type="button"
+                  className="btn btn-secondary catalogue-more"
+                  onClick={() => setShown((n) => n + INDEX_PAGE_SIZE)}
+                >
+                  Show {Math.min(INDEX_PAGE_SIZE, filteredEntries.length - shown)} more of {filteredEntries.length - shown}
+                </button>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

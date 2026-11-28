@@ -319,7 +319,13 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
       : providerArt
 
   const providerResult: ArtworkResolution | null =
-    effectiveProviderArt && effectiveProviderArt.trim() && isValidArtForRole(effectiveProviderArt, type, title)
+    effectiveProviderArt &&
+    effectiveProviderArt.trim() &&
+    validateArtworkSuitability(effectiveProviderArt, type as ArtworkRole, {
+      contentTitle: title,
+      acceptSourceArtwork: true,
+      allowLocalNetwork: true,
+    }).isValid
       ? {
           src: effectiveProviderArt.trim(),
           provider: 'provider',
@@ -334,7 +340,7 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
             selectedUrl: effectiveProviderArt.trim(),
             suitabilityScore: 0.9,
             confidence: 0.9,
-            rationale: 'Supplied directly by connected provider metadata',
+            rationale: 'Supplied directly by connected source artwork',
           },
         }
       : null

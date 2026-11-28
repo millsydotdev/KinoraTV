@@ -422,8 +422,8 @@ function useStoreValue(
     })
   }, [profileId])
   const [setup, setSetup] = usePersisted<{ done: boolean }>('kinora.setup.v1', () => ({ done: false }))
-  // `providers` (the demonstration discovery switches before D7) is dropped from older saved copies.
-  const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: demoSources(Date.now()) }), ({ sources }) => ({ sources }))
+  // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
+  const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }))
 
   // Imported playlists: saved by Rust (sources.rs), never in localStorage. Restored once at start.
   const [playlists, setPlaylists] = useState<PlaylistSource[]>(() => {
@@ -437,13 +437,17 @@ function useStoreValue(
     return initialPlaylists
   })
   const lastOp = useRef(0)
+  // Defer metadata enrichment until after initial paint so first load stays snappy.
   useEffect(() => {
-    void hydrateMetadataCredentialsFromVault().then(() => {
-      const cfg = loadMetadataConfig()
-      if (cfg.tmdbEnabled || cfg.tvmazeEnabled) {
-        void artworkEngine.runEnrichment()
-      }
-    })
+    const timer = window.setTimeout(() => {
+      void hydrateMetadataCredentialsFromVault().then(() => {
+        const cfg = loadMetadataConfig()
+        if (cfg.tmdbEnabled || cfg.tvmazeEnabled) {
+          void artworkEngine.runEnrichment()
+        }
+      })
+    }, 3000)
+    return () => window.clearTimeout(timer)
   }, [])
   const [restored, setRestored] = useState(() => !inNativeShell())
   const [storageNotice, setStorageNotice] = useState<StorageNotice | 'save-failed' | null>(null)
@@ -510,8 +514,8 @@ function useStoreValue(
         setMappings((current) => (current.length > 0 ? current : loaded.mappings))
         setXtreamSources((current) => current.length > 0 ? current : restoredXtream)
         setRestored(true)
-        // Guides: cached programmes first (local, quick), then address guides refreshed one at a time,
-        // alongside the playlist refreshes. Each is bounded by fetch.rs's limits; nothing waits on them.
+        // Guides: restore cached programmes immediately; only re-download stale/uncached address guides in bounded parallel.
+        const GUIDE_FRESH_CACHE_MS = 2 * 60 * 60 * 1000
         void (async () => {
           const loadedSummaries = new Map(
             await Promise.all(
@@ -525,44 +529,83 @@ function useStoreValue(
               return summary && x.status === 'saved' && !x.summary ? { ...x, summary } : x
             }))
           }
-          for (const g of loaded.guides) {
-            const url = g.url
-            if (!live) return
-            if (g.origin === 'url' && url) await runGuideImport(setGuides, g.id, ++lastOp.current, () => fetchGuide(g.id, url))
-          }
-        })()
-        // Xtream: restore cached movie, series and live catalogues so channels, titles and artwork appear immediately after restart
-        void (async () => {
-          for (const xs of loaded.xtreamSources ?? []) {
-            const cat = await loadXtreamCatalogue(xs.id).catch(() => null)
-            if (!live || !cat) continue
-            const withSource = (items: XtreamEntry[], kind: XtreamTitle['kind']): XtreamTitle[] => items.map((item) => ({ ...item, sourceId: xs.id, kind }))
-            const liveWithSource = (cat.liveStreams ?? []).map((s) => ({ ...s, sourceId: xs.id }))
-            const liveCatsWithSource = (cat.liveCategories ?? []).map((c) => ({ ...c, sourceId: xs.id }))
-            const vodCatsWithSource = (cat.vodCategories ?? []).map((c) => ({ ...c, sourceId: xs.id }))
-            const seriesCatsWithSource = (cat.seriesCategories ?? []).map((c) => ({ ...c, sourceId: xs.id }))
-            setXtreamCatalogue((current) => ({
-              movies: [...current.movies.filter((item) => item.sourceId !== xs.id), ...withSource(cat.movies, 'movie')],
-              series: [...current.series.filter((item) => item.sourceId !== xs.id), ...withSource(cat.series, 'series')],
-              liveStreams: [...current.liveStreams.filter((item) => item.sourceId !== xs.id), ...liveWithSource],
-              liveCategories: [...current.liveCategories.filter((item) => item.sourceId !== xs.id), ...liveCatsWithSource],
-              vodCategories: [...current.vodCategories.filter((item) => item.sourceId !== xs.id), ...vodCatsWithSource],
-              seriesCategories: [...current.seriesCategories.filter((item) => item.sourceId !== xs.id), ...seriesCatsWithSource],
-            }))
-            if (cat.capabilities || cat.userInfo || cat.serverInfo) {
-              setXtreamSources((current) => current.map((s) => s.id === xs.id ? {
-                ...s,
-                capabilities: cat.capabilities ?? s.capabilities,
-                userInfo: cat.userInfo ?? s.userInfo,
-                serverInfo: cat.serverInfo ?? s.serverInfo,
-              } : s))
+          const nowMs = Date.now()
+          const staleGuides = loaded.guides.filter((g) => {
+            if (g.origin !== 'url' || !g.url) return false
+            const cached = loadedSummaries.get(g.id)
+            if (cached && g.lastSuccess && nowMs - g.lastSuccess < GUIDE_FRESH_CACHE_MS) {
+              return false
             }
+            return true
+          })
+          // Bounded parallel guide refreshes (2 at a time)
+          for (let i = 0; i < staleGuides.length; i += 2) {
+            if (!live) return
+            await Promise.all(
+              staleGuides.slice(i, i + 2).map((g) =>
+                runGuideImport(setGuides, g.id, ++lastOp.current, () => fetchGuide(g.id, g.url!)),
+              ),
+            )
           }
         })()
-        for (const s of loaded.sources) {
-          const url = s.url
+        // Xtream: restore ALL cached catalogues in parallel and commit ONE batched state update (avoids N re-indexes).
+        void (async () => {
+          const xtList = loaded.xtreamSources ?? []
+          if (xtList.length === 0) return
+          const loadedCats = await Promise.all(
+            xtList.map(async (xs) => ({ xs, cat: await loadXtreamCatalogue(xs.id).catch(() => null) })),
+          )
           if (!live) return
-          if (s.origin === 'url' && url) await runImport(setPlaylists, s.id, ++lastOp.current, () => fetchPlaylist(url))
+          const valid = loadedCats.filter((entry): entry is { xs: SavedXtreamSource; cat: XtreamCatalogue } => entry.cat !== null)
+          if (valid.length === 0) return
+          const loadedIds = new Set(valid.map((v) => v.xs.id))
+          setXtreamCatalogue((current) => ({
+            movies: [
+              ...current.movies.filter((item) => !loadedIds.has(item.sourceId)),
+              ...valid.flatMap(({ xs, cat }) => cat.movies.map((item) => ({ ...item, sourceId: xs.id, kind: 'movie' as const }))),
+            ],
+            series: [
+              ...current.series.filter((item) => !loadedIds.has(item.sourceId)),
+              ...valid.flatMap(({ xs, cat }) => cat.series.map((item) => ({ ...item, sourceId: xs.id, kind: 'series' as const }))),
+            ],
+            liveStreams: [
+              ...current.liveStreams.filter((item) => !loadedIds.has(item.sourceId)),
+              ...valid.flatMap(({ xs, cat }) => (cat.liveStreams ?? []).map((s) => ({ ...s, sourceId: xs.id }))),
+            ],
+            liveCategories: [
+              ...current.liveCategories.filter((item) => !loadedIds.has(item.sourceId)),
+              ...valid.flatMap(({ xs, cat }) => (cat.liveCategories ?? []).map((c) => ({ ...c, sourceId: xs.id }))),
+            ],
+            vodCategories: [
+              ...current.vodCategories.filter((item) => !loadedIds.has(item.sourceId)),
+              ...valid.flatMap(({ xs, cat }) => (cat.vodCategories ?? []).map((c) => ({ ...c, sourceId: xs.id }))),
+            ],
+            seriesCategories: [
+              ...current.seriesCategories.filter((item) => !loadedIds.has(item.sourceId)),
+              ...valid.flatMap(({ xs, cat }) => (cat.seriesCategories ?? []).map((c) => ({ ...c, sourceId: xs.id }))),
+            ],
+          }))
+          const metaById = new Map(valid.map(({ xs, cat }) => [xs.id, cat]))
+          setXtreamSources((current) => current.map((s) => {
+            const cat = metaById.get(s.id)
+            if (!cat || (!cat.capabilities && !cat.userInfo && !cat.serverInfo)) return s
+            return {
+              ...s,
+              capabilities: cat.capabilities ?? s.capabilities,
+              userInfo: cat.userInfo ?? s.userInfo,
+              serverInfo: cat.serverInfo ?? s.serverInfo,
+            }
+          }))
+        })()
+        // Refresh URL playlists in bounded parallel (3 at a time) so startup stream resolution is 3x faster.
+        const urlSources = loaded.sources.filter((s) => s.origin === 'url' && Boolean(s.url))
+        for (let i = 0; i < urlSources.length; i += 3) {
+          if (!live) return
+          await Promise.all(
+            urlSources.slice(i, i + 3).map((s) =>
+              runImport(setPlaylists, s.id, ++lastOp.current, () => fetchPlaylist(s.url!)),
+            ),
+          )
         }
       }, () => { if (live) setStorageNotice('unreadable') })
       .finally(() => {

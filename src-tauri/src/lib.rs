@@ -35,6 +35,7 @@ pub mod parking;
 #[cfg(feature = "desktop")]
 mod pin;
 mod remote_server;
+mod source_index;
 mod sources;
 #[cfg(feature = "desktop")]
 mod stalker;
@@ -1236,6 +1237,14 @@ mod desktop {
         guides.remove(&id)
     }
 
+    /// Fetches and parses a user-supplied source index (GitHub repo, Markdown index, or JSON manifest).
+    #[tauri::command]
+    async fn fetch_source_index(
+        url: String,
+    ) -> Result<source_index::SourceIndexReport, ingest::IngestError> {
+        source_index::fetch_source_index(&url, now_ms()).await
+    }
+
     /// The cached public source catalogue, if there is a usable one. Reads only Kinora's own cache.
     #[tauri::command]
     async fn load_catalogue(
@@ -1844,6 +1853,7 @@ mod desktop {
                 remove_guide,
                 load_catalogue,
                 refresh_catalogue,
+                fetch_source_index,
                 test_source_connection,
                 hash_parental_pin,
                 verify_parental_pin,

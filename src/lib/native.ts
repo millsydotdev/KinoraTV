@@ -2133,6 +2133,61 @@ export async function loadCatalogue(): Promise<Catalogue | null> {
   return raw === null ? null : parseCatalogue(raw)
 }
 
+export type SourceIndexEntryKind = 'playlist' | 'guide'
+
+export interface SourceIndexEntry {
+  id: string
+  name: string
+  url: string
+  kind: SourceIndexEntryKind
+  category: string
+  country: string | null
+  channels: number | null
+}
+
+export interface SourceIndexReport {
+  sourceUrl: string
+  resolvedUrl: string
+  title: string
+  fetchedAt: number
+  entries: SourceIndexEntry[]
+  skipped: number
+}
+
+/**
+ * Fetches and parses a user-supplied public source index (GitHub repo, Markdown table,
+ * JSON manifest, or M3U/XMLTV URL list) through Rust's guarded fetcher.
+ */
+export async function fetchSourceIndex(url: string): Promise<SourceIndexReport | null> {
+  if (!isTauri()) return null
+  let raw: unknown
+  try {
+    raw = await invoke('fetch_source_index', { url })
+  } catch (e) {
+    throw toIngestError(e, 'Kinora could not read this source index.')
+  }
+  const obj = raw as Record<string, unknown> | null
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.entries)) {
+    throw new IngestError('not-catalogue', 'The source index format was not recognised.')
+  }
+  return {
+    sourceUrl: String(obj.sourceUrl ?? url),
+    resolvedUrl: String(obj.resolvedUrl ?? url),
+    title: String(obj.title ?? 'Source Index'),
+    fetchedAt: typeof obj.fetchedAt === 'number' ? obj.fetchedAt : Date.now(),
+    skipped: typeof obj.skipped === 'number' ? obj.skipped : 0,
+    entries: (obj.entries as Array<Record<string, unknown>>).map((e, i) => ({
+      id: String(e.id ?? `idx-${i}`),
+      name: String(e.name ?? 'Untitled'),
+      url: String(e.url ?? ''),
+      kind: e.kind === 'guide' ? 'guide' : 'playlist',
+      category: String(e.category ?? 'General'),
+      country: typeof e.country === 'string' ? e.country : null,
+      channels: typeof e.channels === 'number' ? e.channels : null,
+    })),
+  }
+}
+
 /** Fetches the catalogue in Rust from its one fixed address. `null` outside the native shell. */
 export async function refreshCatalogue(): Promise<Catalogue | null> {
   if (!isTauri()) return null

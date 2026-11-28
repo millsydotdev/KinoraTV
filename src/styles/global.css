@@ -631,10 +631,26 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   object-fit: cover;
   object-position: center 12%;
 }
-.art.is-aspect-contain {
+.art.is-aspect-contain,
+.art.is-portrait-art {
   background: var(--surface-2, #12151a);
+  overflow: hidden;
 }
-.art.is-aspect-contain img {
+.art-ambient-blur {
+  position: absolute !important;
+  inset: -12% !important;
+  width: 124% !important;
+  height: 124% !important;
+  object-fit: cover !important;
+  filter: blur(22px) saturate(1.15) brightness(0.42);
+  transform: scale(1.08);
+  pointer-events: none;
+  z-index: 0;
+}
+.art.is-aspect-contain img:not(.art-ambient-blur),
+.art.is-portrait-art img:not(.art-ambient-blur) {
+  position: relative;
+  z-index: 1;
   object-fit: contain !important;
   object-position: center !important;
 }

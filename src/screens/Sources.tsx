@@ -11,7 +11,7 @@ import {
   connectXtream, disconnectXtream, fetchGuide, fetchPlaylist, guideChannels, guideProgrammes, readGuideFile, readPlaylistFile, removeGuide, testSourceConnection, testXtreamConnection,
   type Catalogue, type CatalogueEntry, type ConnectionTestResult, type GuideChannel, type GuideSummary, type PlaylistReport, type StorageNotice, type XtreamConnectionReport,
 } from '../lib/native'
-import { FILTERS, KIND_LABEL, PAGE_SIZE, PROVIDER, PROVIDER_URL, filterEntries, importedAs, isStale, placeOf, uniqueName, type CatalogueFilter } from '../state/catalogue'
+import { KIND_LABEL, PROVIDER, importedAs, placeOf, uniqueName } from '../state/catalogue'
 import { GUIDE_ACCEPT, checkGuideUrl, guideFileName, guideStatusText, guideStatusTone, readGuideForPreview, type GuideSource } from '../state/guides'
 import {
   NOT_TESTED, UNCATEGORISED, addressLabel, channelGroups, checkPlaylistUrl, defaultName, fileLabel, readForPreview, statusText, statusTone, toChannels, unavailableReason,
@@ -35,6 +35,7 @@ import {
 import { SourcesPersonalTab } from './SourcesPersonalTab'
 import { SourcesTechnicalTab } from './SourcesTechnicalTab'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
+import { SourceIndexDiscovery } from '../components/SourceIndexDiscovery'
 import { MEDIA_TAXONOMY, getCategory } from '../data/mediaTaxonomy'
 import type { MediaResource } from '../data/personalLibrary'
 import './Sources.css'
@@ -863,31 +864,19 @@ function SourceDetail({ source: s, onRefresh, onRemove }: { source: Source; onRe
 
 const channelCount = (n: number) => `${n} ${n === 1 ? 'channel' : 'channels'}`
 
-/** The public catalogue: iptv-org's playlists, listed for browsing. Nothing is fetched from a playlist until one is chosen. */
+/** User-supplied Source Index Discovery: zero hardcoded third-party playlists. */
 function Discovery() {
-  const store = useStore()
-  const now = useNow()
-  const { openCatalogue } = store
-  const [filter, setFilter] = useState<CatalogueFilter>('country')
-  const [query, setQuery] = useState('')
-  const [shown, setShown] = useState(PAGE_SIZE)
-  const [openId, setOpenId] = useState<string | null>(null)
-  const [discoveryMode, setDiscoveryMode] = useState<'playlists' | 'all-media'>('playlists')
-  useEffect(() => { void openCatalogue() }, [openCatalogue])
-  const { status, catalogue: c, error } = store.catalogue
-  const results = c ? filterEntries(c.entries, filter, query) : []
-  const open = c?.entries.find((e) => e.id === openId)
-  const changeFilter = (f: CatalogueFilter) => { setFilter(f); setShown(PAGE_SIZE) }
+  const [discoveryMode, setDiscoveryMode] = useState<'indexes' | 'all-media'>('indexes')
 
   return (
     <div className="discovery">
       <div className="catalogue-mode-bar" style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
         <button
           type="button"
-          className={`btn btn-small ${discoveryMode === 'playlists' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setDiscoveryMode('playlists')}
+          className={`btn btn-small ${discoveryMode === 'indexes' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setDiscoveryMode('indexes')}
         >
-          <Icon name="live" size={16} /> Public IPTV Playlists ({c?.entries.length ?? 0})
+          <Icon name="live" size={16} /> Source Indexes (GitHub / M3U / JSON)
         </button>
         <button
           type="button"
@@ -901,77 +890,7 @@ function Discovery() {
       {discoveryMode === 'all-media' ? (
         <SourcesMasterDiscovery />
       ) : (
-        <>
-          <DemoNote>
-            These playlists come from the {PROVIDER} project ({PROVIDER_URL.replace('https://', '')}),
-            which collects links to publicly available streams and puts its lists in the public domain. Kinora does not run, check or endorse
-            them or the streams they list, and cannot tell you whether they are legal to watch where you live. A playlist is only downloaded
-            when you choose to read it, and streams only when you play a channel.
-          </DemoNote>
-
-          <div className="catalogue-bar" role="status">
-            <span className="faint">
-              {status === 'loading' ? (c ? 'Checking for an updated catalogue…' : 'Loading the catalogue…')
-                : c ? `${c.entries.length} playlists · catalogue fetched ${relative(c.fetchedAt, now)}${isStale(c, now) ? ', so it may be out of date' : ''}` : ''}
-            </span>
-            {(c || status === 'failed') && (
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void store.refreshCatalogue()} disabled={status === 'loading'}>
-                <Icon name="refresh" size={16} />{c ? 'Check for updates' : 'Try again'}
-              </button>
-            )}
-          </div>
-          {status === 'failed' && error && c && <p className="field-error" role="alert">{error} The copy fetched {relative(c.fetchedAt, now)} is shown.</p>}
-
-          {!c ? (
-            status === 'failed'
-              ? <StateBlock icon="warning" title="The catalogue is not available">{error} Your sources, guides and favourites are not affected.</StateBlock>
-              : <StateBlock icon="radar" title="Loading the catalogue" />
-          ) : (
-            <>
-              <div className="catalogue-filters">
-                <Segmented label="Show" value={filter} onChange={changeFilter} options={FILTERS} />
-                <label className="field catalogue-search">
-                  <span className="sr-only">Search the catalogue</span>
-                  <input className="input" type="search" value={query} placeholder="Search by name or code" onChange={(e) => { setQuery(e.target.value); setShown(PAGE_SIZE) }} />
-                </label>
-              </div>
-              {results.length === 0 ? (
-                <p className="muted" role="status">{query.trim() ? `No ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} match “${query.trim()}”.` : 'The catalogue lists none of these.'}</p>
-              ) : (
-                <>
-                  <p className="faint" role="status">{results.length} {results.length === 1 ? 'playlist' : 'playlists'}</p>
-                  <ul className="source-list">
-                    {results.slice(0, shown).map((e) => {
-                      const added = importedAs(e, store.playlists)
-                      const place = placeOf(e, c.entries)
-                      return (
-                        <li key={e.id} className="source-row">
-                          <button type="button" className="source-main" onClick={() => setOpenId(e.id)} aria-label={`${e.name}, ${KIND_LABEL[e.kind]}${added ? ', added' : ''}. Open details`}>
-                            <span className="source-icon" aria-hidden="true">{e.flag ?? <Icon name="live" />}</span>
-                            <span className="source-id">
-                              <strong>{e.name}</strong>
-                              <span className="faint">{[KIND_LABEL[e.kind], place, e.channels !== null ? `${channelCount(e.channels)} listed by ${PROVIDER}` : null].filter(Boolean).join(' · ')}</span>
-                            </span>
-                            {added && <span className="pill pill-healthy">Added</span>}
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                  {results.length > shown && (
-                    <button type="button" className="btn btn-secondary catalogue-more" onClick={() => setShown((n) => n + PAGE_SIZE)}>
-                      Show {Math.min(PAGE_SIZE, results.length - shown)} more of {results.length - shown}
-                    </button>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          <Dialog open={!!open} onClose={() => setOpenId(null)} title={open?.name ?? ''} variant="sheet">
-            {open && c && <CatalogueDetail key={open.id} entry={open} catalogue={c} />}
-          </Dialog>
-        </>
+        <SourceIndexDiscovery />
       )}
     </div>
   )

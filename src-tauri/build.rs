@@ -91,6 +91,7 @@ fn main() {
             "remove_guide",
             "load_catalogue",
             "refresh_catalogue",
+            "fetch_source_index",
             "test_source_connection",
             "hash_parental_pin",
             "verify_parental_pin",

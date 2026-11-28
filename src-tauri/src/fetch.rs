@@ -75,11 +75,11 @@ impl Default for Policy {
 }
 
 impl Policy {
-    /// Small channel logos use the same destination and redirect guards as every remote fetch.
+    /// Channel logos use the same destination and redirect guards as every remote fetch.
     pub fn logo() -> Self {
         Self {
-            max_bytes: 256 * 1024,
-            max_redirects: 3,
+            max_bytes: 2 * 1024 * 1024,
+            max_redirects: 4,
             connect_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(10),
             noun: "logo",
@@ -90,8 +90,8 @@ impl Policy {
     /// Movie, series and programme artwork: posters, backdrops, episode stills.
     pub fn artwork() -> Self {
         Self {
-            max_bytes: 4 * 1024 * 1024,
-            max_redirects: 3,
+            max_bytes: 8 * 1024 * 1024,
+            max_redirects: 4,
             connect_timeout: Duration::from_secs(8),
             total_timeout: Duration::from_secs(20),
             noun: "artwork",
@@ -106,6 +106,19 @@ impl Policy {
             max_bytes: MAX_GUIDE_BYTES,
             total_timeout: Duration::from_secs(90),
             noun: "guide",
+            ..Self::default()
+        }
+    }
+
+    /// User-supplied public source indexes (GitHub repos, Markdown tables, JSON manifests).
+    /// Keeps every anti-SSRF and no-proxy destination guard intact.
+    pub fn source_index() -> Self {
+        Self {
+            max_bytes: 4 * 1024 * 1024,
+            max_redirects: 3,
+            connect_timeout: Duration::from_secs(8),
+            total_timeout: Duration::from_secs(20),
+            noun: "source index",
             ..Self::default()
         }
     }

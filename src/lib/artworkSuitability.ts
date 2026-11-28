@@ -29,6 +29,8 @@ export interface ArtworkSuitabilityOptions {
   isTrustedLocalSource?: boolean
   allowLocalNetwork?: boolean
   trustedHosts?: string[]
+  /** Accept any valid image URL supplied directly by a connected user source (framed cleanly in UI). */
+  acceptSourceArtwork?: boolean
 }
 
 /**
@@ -55,6 +57,7 @@ export function validateArtworkSuitability(
   let effectiveTitle: string | null | undefined = contentTitle
   let isTrustedLocalSource = false
   let allowLocalNetwork = false
+  let acceptSourceArtwork = false
   let trustedHosts: string[] = []
 
   if (optionsOrInspection) {
@@ -62,6 +65,7 @@ export function validateArtworkSuitability(
       'inspection' in optionsOrInspection ||
       'isTrustedLocalSource' in optionsOrInspection ||
       'allowLocalNetwork' in optionsOrInspection ||
+      'acceptSourceArtwork' in optionsOrInspection ||
       'trustedHosts' in optionsOrInspection
     ) {
       const opts = optionsOrInspection as ArtworkSuitabilityOptions
@@ -71,6 +75,7 @@ export function validateArtworkSuitability(
       }
       isTrustedLocalSource = Boolean(opts.isTrustedLocalSource)
       allowLocalNetwork = Boolean(opts.allowLocalNetwork)
+      acceptSourceArtwork = Boolean(opts.acceptSourceArtwork)
       trustedHosts = opts.trustedHosts ?? []
     } else {
       inspection = optionsOrInspection as ImageInspection
@@ -130,6 +135,17 @@ export function validateArtworkSuitability(
         suitabilityScore: 0.0,
         rejectionReason: `Invalid MIME type ${inspection.mimeType} (must be an image format)`,
       }
+    }
+  }
+
+  // For source-provided artwork, accept all safe image URLs and handle framing cleanly in the UI
+  // rather than discarding user source posters, backdrops, or logos over aspect/path heuristics.
+  if (acceptSourceArtwork) {
+    return {
+      isValid: true,
+      suitabilityScore: 0.9,
+      width: inspection?.width,
+      height: inspection?.height,
     }
   }
 

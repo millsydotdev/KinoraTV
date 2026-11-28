@@ -192,8 +192,21 @@ export function Art({
   const state = !effectiveSrc ? 'error' : imageState
   const inlinePos = focus !== undefined && focus !== 50 ? { objectPosition: `${focus}% 50%` } : undefined
 
+  const showAmbientBackdrop =
+    state === 'loaded' &&
+    Boolean(resolvedSrc) &&
+    (aspectClass === 'is-aspect-contain' || aspectClass === 'is-portrait-art')
+
   return (
     <div ref={containerRef} className={`art ${state === 'loading' ? 'is-loading' : ''} ${aspectClass} ${className}`}>
+      {showAmbientBackdrop && (
+        <img
+          src={resolvedSrc}
+          alt=""
+          aria-hidden="true"
+          className="art-ambient-blur"
+        />
+      )}
       {state !== 'error' && resolvedSrc ? (
         <img
           ref={imgRef}
