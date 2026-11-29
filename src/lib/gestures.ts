@@ -20,7 +20,7 @@ export interface FrameStepResult {
   text: string
 }
 
-const GESTURE_ACTIVATION_THRESHOLD_PX = 8
+const GESTURE_ACTIVATION_THRESHOLD_PX = 12
 const DEFAULT_FPS = 25
 
 /**
@@ -154,6 +154,7 @@ export class PlayerGestureManager {
   private startVolume = 1.0
   private startBrightness = 1.0
   private startTime = 0
+  private isPointerDown = false
   private isEngaged = false
 
   public onPointerDown(
@@ -170,6 +171,7 @@ export class PlayerGestureManager {
     this.startVolume = currentVolume
     this.startBrightness = currentBrightness
     this.startTime = currentTime
+    this.isPointerDown = true
     this.isEngaged = false
   }
 
@@ -177,6 +179,9 @@ export class PlayerGestureManager {
     coord: PointerCoord,
     rect: { width: number; height: number }
   ): GestureState | null {
+    if (!this.isPointerDown) {
+      return null
+    }
     const deltaX = coord.clientX - this.startX
     const deltaY = coord.clientY - this.startY
     const distance = Math.hypot(deltaX, deltaY)
@@ -226,6 +231,7 @@ export class PlayerGestureManager {
   public onPointerUp(): { wasGesture: boolean; finalZone: GestureZone } {
     const wasGesture = this.isEngaged
     const finalZone = this.zone
+    this.isPointerDown = false
     this.isEngaged = false
     return { wasGesture, finalZone }
   }

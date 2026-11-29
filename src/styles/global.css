@@ -288,7 +288,20 @@
   --elevation-3: 0 20px 48px rgba(20, 30, 50, 0.18);
 }
 /* The player and live preview always sit on artwork, so they keep the dark tokens in every theme. */
-.force-dark { --bg-rgb: 9 11 16; --bg: rgb(9 11 16); --accent-deep: color-mix(in oklab, var(--accent) 40%, #151922); --focus: #ffffff; color: var(--text); }
+.force-dark {
+  --bg-rgb: 9 11 16;
+  --bg: rgb(9 11 16);
+  --text-1: var(--text);
+  --fg: var(--text);
+  --fg-muted: var(--text-2);
+  --fg-dim: var(--text-3);
+  --muted: var(--text-3);
+  --text-faint: var(--text-3);
+  --accent-deep: color-mix(in oklab, var(--accent) 40%, #151922);
+  --accent-soft: color-mix(in oklab, var(--accent) 20%, transparent);
+  --focus: #ffffff;
+  color: var(--text);
+}
 
 :root {
   --bg: rgb(var(--bg-rgb));

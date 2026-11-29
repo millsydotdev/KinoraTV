@@ -106,6 +106,31 @@ function MenuOption({ selected, onSelect, children }: { selected: boolean; onSel
   )
 }
 
+const INTERACTIVE_PLAYER_SELECTOR =
+  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud'
+
+function readStoredSubtitleStyles(): SubtitleStyleSettings {
+  if (typeof window === 'undefined') return DEFAULT_SUBTITLE_STYLES
+  try {
+    const rawColor = localStorage.getItem('kinora.sub_color.v1')
+    const rawOpacity = localStorage.getItem('kinora.sub_bg_opacity.v1')
+    const color = rawColor && /^#[0-9a-fA-F]{3,8}$/.test(rawColor.trim())
+      ? rawColor.trim()
+      : DEFAULT_SUBTITLE_STYLES.color
+    const parsedOpacity = rawOpacity !== null ? Number(rawOpacity) : Number.NaN
+    const backgroundOpacity = Number.isFinite(parsedOpacity)
+      ? Math.max(0, Math.min(1, parsedOpacity))
+      : DEFAULT_SUBTITLE_STYLES.backgroundOpacity
+    return {
+      ...DEFAULT_SUBTITLE_STYLES,
+      color,
+      backgroundOpacity,
+    }
+  } catch {
+    return DEFAULT_SUBTITLE_STYLES
+  }
+}
+
 function getBufferAhead(video: HTMLVideoElement | null): string {
   if (!video || !video.buffered.length) return '0.0s (Live edge)'
   try {
@@ -169,6 +194,8 @@ export function Player() {
   const [transientNotice, setTransientNotice] = useState<string | null>(null)
   const transientNoticeTimerRef = useRef<number | null>(null)
   const gestureManagerRef = useRef<PlayerGestureManager>(new PlayerGestureManager())
+  const suppressNextClickRef = useRef(false)
+  const currentEpgItemRef = useRef<HTMLDivElement | null>(null)
   const [gestureOsd, setGestureOsd] = useState<GestureState | null>(null)
   const gestureOsdTimerRef = useRef<number | null>(null)
 
@@ -184,11 +211,35 @@ export function Player() {
   const [eqPreset, setEqPreset] = useState<EqPreset>('flat')
 
   // Subtitle synchronization, styling and external loader
-  const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(DEFAULT_SUBTITLE_STYLES)
+  const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(readStoredSubtitleStyles)
   const [externalSubTitle, setExternalSubTitle] = useState<string | null>(null)
   const externalSubTrackRef = useRef<HTMLTrackElement | null>(null)
   const externalSubBlobUrlRef = useRef<string | null>(null)
   const subFileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'kinora.sub_color.v1' || e.key === 'kinora.sub_bg_opacity.v1') {
+        const stored = readStoredSubtitleStyles()
+        setSubStyles((prev) => ({
+          ...prev,
+          color: stored.color,
+          backgroundOpacity: stored.backgroundOpacity,
+        }))
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  useEffect(() => {
+    if (activeDrawer !== 'epg') return
+    const el = currentEpgItemRef.current
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center' })
+    }
+  }, [activeDrawer, ref])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -1169,6 +1220,14 @@ export function Player() {
 
   const handleVideoCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     showControls()
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false
+      return
+    }
+    const target = e.target as HTMLElement | null
+    if (target?.closest(INTERACTIVE_PLAYER_SELECTOR)) {
+      return
+    }
     if (activeDrawer !== 'none') {
       setActiveDrawer('none')
       return
@@ -1199,13 +1258,9 @@ export function Player() {
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
-    const target = e.target as HTMLElement
-    if (
-      target.closest(
-        'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud',
-      )
-    ) {
+    if (e.button !== 0 || activeDrawer !== 'none') return
+    const target = e.target as HTMLElement | null
+    if (target?.closest(INTERACTIVE_PLAYER_SELECTOR)) {
       return
     }
     const rect = e.currentTarget.getBoundingClientRect()
@@ -1221,12 +1276,17 @@ export function Player() {
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.buttons === 0) {
+      gestureManagerRef.current.onPointerUp()
+      return
+    }
     const rect = e.currentTarget.getBoundingClientRect()
     const state = gestureManagerRef.current.onPointerMove(
       { clientX: e.clientX, clientY: e.clientY },
       rect
     )
     if (!state) return
+    if (state.type === 'seek' && durationSec <= 0) return
 
     setGestureOsd(state)
     if (gestureOsdTimerRef.current !== null) {
@@ -1251,8 +1311,9 @@ export function Player() {
   const handlePointerUp = () => {
     const { wasGesture } = gestureManagerRef.current.onPointerUp()
     if (wasGesture) {
-      if (gestureOsd && gestureOsd.type === 'seek') {
-        const target = gestureOsd.value
+      suppressNextClickRef.current = true
+      if (gestureOsd && gestureOsd.type === 'seek' && durationSec > 0) {
+        const target = Math.max(0, Math.min(durationSec, gestureOsd.value))
         seek(target)
         if (videoRef.current) {
           try { videoRef.current.currentTime = target } catch {}
@@ -1268,9 +1329,56 @@ export function Player() {
     }
   }
 
+  const drawerTabs = (
+    <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
+      {channelItem && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDrawer === 'epg'}
+          className={`player-drawer-tab ${activeDrawer === 'epg' ? 'is-active' : ''}`}
+          onClick={() => setActiveDrawer('epg')}
+        >
+          Guide
+        </button>
+      )}
+      {channelItem && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDrawer === 'channels'}
+          className={`player-drawer-tab ${activeDrawer === 'channels' ? 'is-active' : ''}`}
+          onClick={() => setActiveDrawer('channels')}
+        >
+          Channels
+        </button>
+      )}
+      {fromPlaylist && streamOptions.length > 0 && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDrawer === 'servers'}
+          className={`player-drawer-tab ${activeDrawer === 'servers' ? 'is-active' : ''}`}
+          onClick={() => setActiveDrawer('servers')}
+        >
+          Servers ({streamOptions.length})
+        </button>
+      )}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeDrawer === 'diagnostics'}
+        className={`player-drawer-tab ${activeDrawer === 'diagnostics' ? 'is-active' : ''}`}
+        onClick={() => setActiveDrawer('diagnostics')}
+      >
+        Stream Info
+      </button>
+    </div>
+  )
+
   return (
     <div
-      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${!controlsVisible && activeDrawer === 'none' ? ' controls-hidden' : ''}`}
+      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${!controlsVisible && activeDrawer === 'none' ? ' controls-hidden' : ''}`}
       ref={shell}
       style={{ background: hasRealStream ? 'transparent' : '#000' }}
       onMouseMove={showControls}
@@ -1362,7 +1470,7 @@ export function Player() {
                       </span>
                       <button
                         type="button"
-                        className="btn ghost sm"
+                        className="btn btn-ghost btn-small"
                         style={{ padding: '2px 8px', fontSize: '0.75rem' }}
                         onClick={jumpToLiveEdge}
                         data-testid="jump-to-live-btn"
@@ -1478,7 +1586,19 @@ export function Player() {
         </div>
       </div>
 
-      {prefs.subtitles && !hasRealStream && <p className={`player-sub sub-line sub-${prefs.subtitleSize} sub-${prefs.subtitleStyle}`}>[Subtitles: {prefs.subtitleLanguage}]</p>}
+      {prefs.subtitles && !hasRealStream && (
+        <p
+          className={`player-sub sub-line sub-${prefs.subtitleSize} sub-${prefs.subtitleStyle}`}
+          style={{
+            color: subStyles.color,
+            ...(prefs.subtitleStyle === 'boxed'
+              ? { backgroundColor: `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})` }
+              : {}),
+          }}
+        >
+          [Subtitles: {prefs.subtitleLanguage}]
+        </p>
+      )}
 
       <input
         type="file"
@@ -1660,24 +1780,26 @@ export function Player() {
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn player-seek-btn"
                   onClick={() => seekTimeshift(-15)}
                   aria-label="Rewind live TV 15 seconds"
                   data-tip="Rewind 15s"
                   data-testid="timeshift-rewind-btn"
                 >
-                  <Icon name="left" />
+                  <Icon name="left" size={16} />
+                  <span className="player-seek-label tnum">15s</span>
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn player-seek-btn"
                   disabled={!isTimeshiftDelayed}
                   onClick={() => seekTimeshift(15)}
                   aria-label="Fast-forward live TV 15 seconds"
                   data-tip="Forward 15s"
                   data-testid="timeshift-forward-btn"
                 >
-                  <Icon name="right" />
+                  <span className="player-seek-label tnum">15s</span>
+                  <Icon name="right" size={16} />
                 </button>
                 <button
                   type="button"
@@ -1708,10 +1830,18 @@ export function Player() {
 
             {durationSec > 0 && (
               <>
-                <button type="button" className="icon-btn" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s"><Icon name="left" /></button>
-                <button type="button" className="icon-btn" onClick={() => seek(pos + 10)} aria-label="Forward 10 seconds" data-tip="Forward 10 s"><Icon name="right" /></button>
+                <button type="button" className="icon-btn player-seek-btn" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s">
+                  <Icon name="left" size={16} />
+                  <span className="player-seek-label tnum">10s</span>
+                </button>
+                <button type="button" className="icon-btn player-seek-btn" onClick={() => seek(pos + 10)} aria-label="Forward 10 seconds" data-tip="Forward 10 s">
+                  <span className="player-seek-label tnum">10s</span>
+                  <Icon name="right" size={16} />
+                </button>
               </>
             )}
+
+            <span className="control-divider" aria-hidden="true" />
 
             {hasRealStream && playback.ready && (
               <>
@@ -1826,7 +1956,7 @@ export function Player() {
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 12px 8px', gap: '8px' }}>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-small"
                         onClick={() => nudgeSubtitleSync(-0.25)}
                         title="Nudge earlier by 250ms (or press [)"
                       >
@@ -1837,7 +1967,7 @@ export function Player() {
                       </span>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-small"
                         onClick={() => nudgeSubtitleSync(0.25)}
                         title="Nudge later by 250ms (or press ])"
                       >
@@ -2308,50 +2438,7 @@ export function Player() {
               <Icon name="close" size={16} />
             </button>
           </div>
-          <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
-            {channelItem && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeDrawer === 'epg'}
-                className={`player-drawer-tab ${activeDrawer === 'epg' ? 'is-active' : ''}`}
-                onClick={() => setActiveDrawer('epg')}
-              >
-                Guide
-              </button>
-            )}
-            {channelItem && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={false}
-                className="player-drawer-tab"
-                onClick={() => setActiveDrawer('channels')}
-              >
-                Channels
-              </button>
-            )}
-            {fromPlaylist && streamOptions.length > 0 && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeDrawer === 'servers'}
-                className={`player-drawer-tab ${activeDrawer === 'servers' ? 'is-active' : ''}`}
-                onClick={() => setActiveDrawer('servers')}
-              >
-                Servers ({streamOptions.length})
-              </button>
-            )}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeDrawer === 'diagnostics'}
-              className={`player-drawer-tab ${activeDrawer === 'diagnostics' ? 'is-active' : ''}`}
-              onClick={() => setActiveDrawer('diagnostics')}
-            >
-              Stream Info
-            </button>
-          </div>
+          {drawerTabs}
           {activeDrawer === 'servers' && (
           <div className="player-drawer-body">
             <p style={{ fontSize: '0.8125rem', color: 'var(--text-2)', margin: '0 0 6px 0' }}>
@@ -2658,7 +2745,11 @@ export function Player() {
               todaySchedule.map((prog) => {
                 const isCurrent = prog.start <= now && now < prog.stop
                 return (
-                  <div key={prog.id} className={`quick-epg-programme ${isCurrent ? 'is-current' : ''}`}>
+                  <div
+                    key={prog.id}
+                    ref={isCurrent ? currentEpgItemRef : undefined}
+                    className={`quick-epg-programme ${isCurrent ? 'is-current' : ''}`}
+                  >
                     <span className="quick-epg-time">
                       {clock(prog.start, prefs.timeFormat)} - {clock(prog.stop, prefs.timeFormat)}
                       {isCurrent && <span className="live-dot" style={{ marginLeft: '8px' }}>On Now</span>}
@@ -2679,6 +2770,7 @@ export function Player() {
         <QuickChannelDrawer
           channels={store.channels}
           currentChannelId={channelItem?.id}
+          headerTabs={drawerTabs}
           favouriteIds={store.library.favourites.flatMap((fRef) => {
             const resolved = resolve(fRef, now, store.findChannel, store.programmeAt, store.demoTitles)
             return resolved && resolved.kind === 'channel' && 'id' in resolved.item ? [(resolved.item as { id: string }).id] : []
