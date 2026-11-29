@@ -1465,7 +1465,7 @@ export function Player() {
                 {item.kind === 'channel' && (
                   isTimeshiftDelayed ? (
                     <>
-                      <span className="live-dot" style={{ background: '#f59e0b' }} data-testid="timeshift-delay-badge">
+                      <span className="live-dot player-live-badge is-delayed" data-testid="timeshift-delay-badge">
                         -{timecode(timeshiftOffsetSecs)}
                       </span>
                       <button
@@ -1479,7 +1479,11 @@ export function Player() {
                       </button>
                     </>
                   ) : (
-                    (!hasRealStream || playback.state.status === 'playing') && <span className="live-dot" data-testid="live-edge-badge">Live</span>
+                    (!hasRealStream || playback.state.status === 'playing') && (
+                      <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
+                        Live
+                      </span>
+                    )
                   )
                 )}
                 <span>{sub}</span>

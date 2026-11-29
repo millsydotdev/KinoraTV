@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { genresOf, movies } from '../data/catalog'
 import { OPEN_MOVIES } from '../data/openCatalogue'
@@ -103,9 +103,23 @@ export function Movies() {
 
   const [activeTab, setActiveTab] = useState<string>('browse')
   const [selectedMovie, setSelectedMovie] = useState<any>(null)
+  const lastFocusedElementRef = useRef<HTMLElement | null>(null)
   const [selectedGenre, setSelectedGenre] = useState<string | null>(() => params.get('genre'))
   const [selectedSubgenre, setSelectedSubgenre] = useState<string | null>(null)
   const [heroIndex, setHeroIndex] = useState(0)
+
+  useEffect(() => {
+    if (!selectedMovie) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setSelectedMovie(null)
+        lastFocusedElementRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
+  }, [selectedMovie])
 
   const urlGenreParam = params.get('genre')
   const urlMovieParam = params.get('movie')
@@ -475,7 +489,10 @@ export function Movies() {
             <button
               type="button"
               className="movies-side-close-btn"
-              onClick={() => setSelectedMovie(null)}
+              onClick={() => {
+                setSelectedMovie(null)
+                lastFocusedElementRef.current?.focus()
+              }}
               aria-label="Close movie details"
             >
               <Icon name="close" size={16} />
@@ -1069,7 +1086,10 @@ export function Movies() {
           {activeMovie && (
             <div
               className="movies-side-backdrop"
-              onClick={() => setSelectedMovie(null)}
+              onClick={() => {
+                setSelectedMovie(null)
+                lastFocusedElementRef.current?.focus()
+              }}
               aria-hidden="true"
             />
           )}

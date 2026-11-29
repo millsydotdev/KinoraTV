@@ -129,7 +129,10 @@ export function MediaContextMenu({
         role="menuitem"
         onClick={() => {
           store.toggleWatchlist(itemRef)
-          toast(inWatchlist ? `Removed “${title}” from Watchlist` : `Added “${title}” to Watchlist`)
+          toast(
+            inWatchlist ? `Removed “${title}” from Watchlist` : `Added “${title}” to Watchlist`,
+            inWatchlist ? { label: 'Undo', run: () => store.toggleWatchlist(itemRef) } : undefined
+          )
           onClose()
         }}
       >
@@ -143,7 +146,10 @@ export function MediaContextMenu({
         role="menuitem"
         onClick={() => {
           store.toggleFavourite(itemRef)
-          toast(isFavourite ? `Removed “${title}” from Favourites` : `Added “${title}” to Favourites`)
+          toast(
+            isFavourite ? `Removed “${title}” from Favourites` : `Added “${title}” to Favourites`,
+            isFavourite ? { label: 'Undo', run: () => store.toggleFavourite(itemRef) } : undefined
+          )
           onClose()
         }}
       >

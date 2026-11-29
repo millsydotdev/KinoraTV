@@ -1401,6 +1401,8 @@ function useStoreValue(
       setLibrary((l) => (l.history[0]?.ref === ref ? l : { ...l, history: [{ ref, at: Date.now() }, ...l.history.filter((h) => h.ref !== ref)].slice(0, 100) }))
     },
     removeHistory: (ref: Ref) => setLibrary((l) => ({ ...l, history: l.history.filter((h) => h.ref !== ref) })),
+    restoreHistoryItem: (ref: Ref, at = Date.now()) =>
+      setLibrary((l) => ({ ...l, history: [{ ref, at }, ...l.history.filter((h) => h.ref !== ref)].slice(0, 100) })),
     clearHistory: () => setLibrary((l) => ({ ...l, history: [], progress: {} })),
     createCollection: (name: string, items: Ref[] = [], description = '') => {
       const id = `c-${Date.now().toString(36)}`

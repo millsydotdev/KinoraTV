@@ -609,7 +609,10 @@ export function LiveTV() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const lastFocusedProgRef = useRef<HTMLElement | null>(null)
+
   const select = (p: Programme) => {
+    lastFocusedProgRef.current = document.activeElement as HTMLElement | null
     setSelected(p)
     setFocusId(p.id)
     setFocusChannelId(p.channelId)
@@ -1693,7 +1696,15 @@ export function LiveTV() {
           </section>
         )}
 
-        <Dialog open={!!selected} onClose={() => setSelected(null)} title="Programme" variant="sheet">
+        <Dialog
+          open={!!selected}
+          onClose={() => {
+            setSelected(null)
+            lastFocusedProgRef.current?.focus()
+          }}
+          title="Programme"
+          variant="sheet"
+        >
           {panel}
         </Dialog>
 

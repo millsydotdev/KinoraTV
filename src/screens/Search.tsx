@@ -861,6 +861,38 @@ export function Search() {
         </div>
       </div>
 
+      {scope !== 'all' && (
+        <div
+          className="search-scope-notice"
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 14px',
+            background: 'var(--surface-2)',
+            borderRadius: 'var(--r-s)',
+            border: '1px solid var(--line)',
+            margin: '0 0 16px',
+            fontSize: '0.8125rem',
+            color: 'var(--text)',
+          }}
+        >
+          <Icon name="info" size={15} />
+          <span>
+            Showing results filtered to <strong>{scope === 'library' ? 'My Library' : 'Live Guide'}</strong> only.
+          </span>
+          <button
+            type="button"
+            className="text-link"
+            style={{ marginLeft: 'auto', fontSize: '0.8125rem' }}
+            onClick={() => setScope('all')}
+          >
+            Search all catalogue content
+          </button>
+        </div>
+      )}
+
       {needle && (
         <div className="chips search-filters" role="group" aria-label="Result type">
           <button type="button" className="chip" aria-pressed={filter === 'all'} onClick={() => update('type', '')}>All <span className="count tnum">{total}</span></button>

@@ -584,11 +584,21 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
             disabled={selectedRefs.length === 0}
             onClick={() => {
               const count = selectedRefs.length
-              selectedRefs.forEach((r) => {
+              const savedList = [...selectedRefs]
+              savedList.forEach((r) => {
                 const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
                 toggle(r)
               })
-              toast(`Removed ${count} item${count === 1 ? '' : 's'} from ${list}`)
+              toast(`Removed ${count} item${count === 1 ? '' : 's'} from ${list}`, {
+                label: 'Undo',
+                run: () => {
+                  savedList.forEach((r) => {
+                    const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
+                    toggle(r)
+                  })
+                  toast(`Restored ${count} item${count === 1 ? '' : 's'} to ${list}`)
+                },
+              })
               setSelectedRefs([])
             }}
           >
@@ -823,7 +833,23 @@ function History() {
                     </span>
                     <span className="faint history-when">{relative(h.at, now)}</span>
                   </Link>
-                  <button type="button" className="icon-btn" aria-label={`Remove ${r.title} from history`} onClick={() => store.removeHistory(h.ref)}><Icon name="close" size={16} /></button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Remove ${r.title} from history`}
+                    onClick={() => {
+                      store.removeHistory(h.ref)
+                      toast(`Removed ${r.title} from history`, {
+                        label: 'Undo',
+                        run: () => {
+                          store.restoreHistoryItem(h.ref, h.at)
+                          toast(`Restored ${r.title} to history`)
+                        },
+                      })
+                    }}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
                 </li>
               ))}
             </ul>
