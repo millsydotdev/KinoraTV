@@ -44,6 +44,19 @@ export function EpgMappingModal({
 
   useEffect(() => {
     if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
+
+  useEffect(() => {
+    if (!open) return
     setSelectedGuideId(currentMapping?.guide || availableGuides[0]?.id || '')
     setSelectedXmltvId(currentMapping?.xmltvId || '')
     setSearchTerm(cleanChannelForMatching(channel.name))

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
@@ -69,6 +69,19 @@ export function AudioNowPlayingModal({
   const [viewMode, setViewMode] = useState<'visualizer' | 'lyrics'>(() => (track.lyrics ? 'lyrics' : 'visualizer'))
   const eqPreset = externalEqPreset ?? internalEqPreset
   const setEqPreset = onExternalSelectEqPreset ?? setInternalEqPreset
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [isOpen, onClose])
 
   if (!isOpen) return null
 

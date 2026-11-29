@@ -598,7 +598,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: var(--z-modal, 200);
   padding: 24px;
   animation: ds-fade-in 0.15s ease;
 }
@@ -859,7 +859,7 @@
 
 .ds-tooltip {
   position: absolute;
-  z-index: 1100;
+  z-index: var(--z-toast, 260);
   padding: 5px 10px;
   font-size: 12px;
   font-weight: 500;

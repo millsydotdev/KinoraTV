@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import { Icon } from './Icon'
 import type { Channel } from '../data/types'
 import type { GuideSource, Mapping } from '../state/guides'
@@ -30,6 +30,19 @@ export function EpgStatusModal({
 }: EpgStatusModalProps) {
   const [activeTab, setActiveTab] = useState<FilterTab>('all')
   const [searchQuery, setSearchQuery] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
 
   // Compute stats across all channels
   const stats = useMemo(() => {

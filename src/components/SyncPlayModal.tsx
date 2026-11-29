@@ -39,6 +39,19 @@ export function SyncPlayModal({
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
+
+  useEffect(() => {
     const unsub = syncPlayManager.subscribe((r) => {
       setRoom(r)
     })

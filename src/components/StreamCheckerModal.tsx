@@ -47,6 +47,19 @@ export function StreamCheckerModal({
   const [notice, setNotice] = useState<string | null>(null)
   const checkerRef = useRef<StreamHealthChecker | null>(null)
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
+
   // Initialize health checker instance
   useEffect(() => {
     if (!open) return
