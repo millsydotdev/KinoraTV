@@ -28,6 +28,7 @@ import { loadBingeSettings } from '../lib/bingeMode'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { getPreviousChannelId, recordChannelTune } from '../lib/channelRecall'
 import { type EqPreset } from '../lib/audioEnhancer'
+import { useFeatureFlag } from '../lib/featureFlags'
 import {
   parseSubtitleText,
   cuesToVttBlobUrl,
@@ -191,6 +192,7 @@ export function Player() {
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const [subtitleSearchOpen, setSubtitleSearchOpen] = useState(false)
   const [syncPlayOpen, setSyncPlayOpen] = useState(false)
+  const isSyncPlayEnabled = useFeatureFlag('syncPlay')
   const [transientNotice, setTransientNotice] = useState<string | null>(null)
   const transientNoticeTimerRef = useRef<number | null>(null)
   const gestureManagerRef = useRef<PlayerGestureManager>(new PlayerGestureManager())
@@ -2346,15 +2348,17 @@ export function Player() {
                       Capture Snapshot (Alt+S)
                     </MenuOption>
                   )}
-                  <MenuOption
-                    selected={syncPlayOpen}
-                    onSelect={() => {
-                      setSyncPlayOpen(true)
-                      close()
-                    }}
-                  >
-                    SyncPlay Co-Watching...
-                  </MenuOption>
+                  {isSyncPlayEnabled && (
+                    <MenuOption
+                      selected={syncPlayOpen}
+                      onSelect={() => {
+                        setSyncPlayOpen(true)
+                        close()
+                      }}
+                    >
+                      SyncPlay Co-Watching...
+                    </MenuOption>
+                  )}
                   <MenuOption
                     selected={statsHudOpen}
                     onSelect={() => {
@@ -2890,7 +2894,7 @@ export function Player() {
       })()}
 
       {/* SyncPlay Co-Watching Group Modal (portaled to body) */}
-      {syncPlayOpen && (() => {
+      {isSyncPlayEnabled && syncPlayOpen && (() => {
         const modal = (
           <SyncPlayModal
             open={syncPlayOpen}

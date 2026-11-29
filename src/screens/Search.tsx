@@ -20,6 +20,7 @@ import '../components/ResourceCard.css'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { useToast } from '../components/Toast'
+import { useFeatureFlag } from '../lib/featureFlags'
 import {
   filterKidSafeChannels,
   filterKidSafeProgrammes,
@@ -86,6 +87,9 @@ export function Search() {
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [smartModalOpen, setSmartModalOpen] = useState(false)
   const [vkOpen, setVkOpen] = useState(false)
+
+  const isVoiceSearchEnabled = useFeatureFlag('voiceSearch')
+  const isSmartCollectionsEnabled = useFeatureFlag('smartCollections')
   const input = useRef<HTMLInputElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const needle = q.trim().toLowerCase()
@@ -763,12 +767,14 @@ export function Search() {
             autoComplete="off"
             spellCheck={false}
           />
-          <VoiceSearchButton
-            onSearchQuery={(query) => {
-              setQ(query)
-              setParams({ q: query })
-            }}
-          />
+          {isVoiceSearchEnabled && (
+            <VoiceSearchButton
+              onSearchQuery={(query) => {
+                setQ(query)
+                setParams({ q: query })
+              }}
+            />
+          )}
           <button
             type="button"
             className="icon-btn vk-toggle-btn"
@@ -837,15 +843,17 @@ export function Search() {
           Live Guide Only
         </button>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            onClick={() => setSmartModalOpen(true)}
-            title="Dynamic Smart Collections"
-          >
-            <Icon name="sparkles" size={14} />
-            <span>Smart Collections</span>
-          </button>
+          {isSmartCollectionsEnabled && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={() => setSmartModalOpen(true)}
+              title="Dynamic Smart Collections"
+            >
+              <Icon name="sparkles" size={14} />
+              <span>Smart Collections</span>
+            </button>
+          )}
           <label htmlFor="search-sort" className="faint" style={{ fontSize: '0.8125rem' }}>Sort:</label>
           <select
             id="search-sort"

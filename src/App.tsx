@@ -51,6 +51,7 @@ import { RemoteHintBar } from './components/RemoteHintBar'
 import { TraktSettingsModal } from './components/TraktSettingsModal'
 import { DownloadsModal } from './components/DownloadsModal'
 import { channelRef, downloadRef } from './data/refs'
+import { useFeatureFlag } from './lib/featureFlags'
 import { loadTraktConfig, performTraktSync } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
@@ -220,6 +221,7 @@ function Shell() {
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false)
   const [screensaverActive, setScreensaverActive] = useState(false)
   const screensaverTimerRef = useRef<number | null>(null)
+  const isScreensaverEnabled = useFeatureFlag('ambientScreensaver')
 
   const mediaActivelyPlaying =
     inPlayer ||
@@ -242,7 +244,7 @@ function Shell() {
       window.clearTimeout(screensaverTimerRef.current)
       screensaverTimerRef.current = null
     }
-    if (mediaActivelyPlaying) return
+    if (!isScreensaverEnabled || mediaActivelyPlaying) return
     // 3 minutes (180,000 ms) idle on desktop/TV when no media is playing
     screensaverTimerRef.current = window.setTimeout(() => {
       if (!hasLiveDomMediaPlaying()) {
@@ -779,13 +781,15 @@ function Shell() {
           navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)
         }}
       />
-      <AmbientScreensaver
-        visible={screensaverActive}
-        onDismiss={() => {
-          setScreensaverActive(false)
-          resetScreensaverTimer()
-        }}
-      />
+      {isScreensaverEnabled && (
+        <AmbientScreensaver
+          visible={screensaverActive}
+          onDismiss={() => {
+            setScreensaverActive(false)
+            resetScreensaverTimer()
+          }}
+        />
+      )}
     </NavMenuContext.Provider>
   )
 }

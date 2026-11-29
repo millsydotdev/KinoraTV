@@ -48,6 +48,7 @@ import { TraktSettingsModal } from '../components/TraktSettingsModal'
 import { useCasting } from '../lib/casting/manager'
 import { loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
 import { WhatsNewModal } from '../components/WhatsNewModal'
+import { useAllFeatureFlags, type FlagCategory } from '../lib/featureFlags'
 import { KPlayMark } from '../components/KPlayMark'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import './Settings.css'
@@ -72,6 +73,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'profiles', label: 'User Profile', icon: 'user', blurb: 'Household profiles, Kids mode, avatar, parental lock' },
   { id: 'privacy', label: 'Privacy & Security', icon: 'shield', blurb: 'Telemetry, permissions, security policies' },
   { id: 'data', label: 'Advanced', icon: 'adjustments', blurb: 'Data backup, export, reset, performance' },
+  { id: 'labs', label: 'Labs & Feature Flags', icon: 'sparkles', blurb: 'Configure experimental features, modular extensions, and progressive rollouts' },
   { id: 'about', label: 'About Kinora', icon: 'info', blurb: 'Version, licences, documentation' },
 ]
 
@@ -1345,6 +1347,8 @@ function Section({ id }: { id: string }) {
       return <ProfilesSection />
     case 'data':
       return <DataSection />
+    case 'labs':
+      return <LabsSection />
     default:
       return <About />
   }
@@ -3497,6 +3501,68 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           </span>
         </Row>
       )}
+    </>
+  )
+}
+
+function LabsSection() {
+  const { flags, definitions, setFlag, resetFlags } = useAllFeatureFlags()
+  const toast = useToast()
+
+  const categories: { key: FlagCategory; title: string; hint: string }[] = [
+    { key: 'playback', title: 'Playback & Audio DSP', hint: 'Core player capabilities and timeshift systems' },
+    { key: 'integrations', title: 'Integrations & Protocols', hint: 'External servers, middleware, and casting targets' },
+    { key: 'discovery', title: 'Discovery & Media Organisation', hint: 'Multi-screen grids, taxonomy, and directory browsing' },
+    { key: 'system', title: 'System & Automation', hint: 'Screensavers, voice input, and health telemetry' },
+  ]
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p className="faint" style={{ margin: 0, fontSize: '0.875rem' }}>
+          Enable or disable modular subsystems and experimental features. Changes take effect immediately.
+        </p>
+        <button
+          type="button"
+          className="btn btn-secondary btn-small"
+          onClick={() => {
+            resetFlags()
+            toast('Reset all feature flags to defaults')
+          }}
+        >
+          <Icon name="refresh" size={14} />
+          Reset All Defaults
+        </button>
+      </div>
+
+      {categories.map((cat) => {
+        const catFlags = definitions.filter((f) => f.category === cat.key)
+        if (catFlags.length === 0) return null
+        return (
+          <Group key={cat.key} title={cat.title}>
+            {catFlags.map((meta) => {
+              const enabled = flags[meta.key] ?? meta.defaultValue
+              return (
+                <Row
+                  key={meta.key}
+                  id={`flag-${meta.key}`}
+                  title={`${meta.name} [${meta.stability.toUpperCase()}]`}
+                  hint={meta.description}
+                >
+                  <Switch
+                    checked={enabled}
+                    onChange={(v) => {
+                      setFlag(meta.key, v)
+                      toast(v ? `Enabled ${meta.name}` : `Disabled ${meta.name}`)
+                    }}
+                    label={meta.name}
+                  />
+                </Row>
+              )
+            })}
+          </Group>
+        )
+      })}
     </>
   )
 }

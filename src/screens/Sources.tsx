@@ -17,6 +17,7 @@ import {
   type PlaylistSource,
 } from '../state/playlists'
 import { useStore, type XtreamSource } from '../state/store'
+import { useFeatureFlag } from '../lib/featureFlags'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { StalkerServerModal } from '../components/StalkerServerModal'
@@ -66,6 +67,10 @@ export function Sources() {
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
   const [stalkerModalOpen, setStalkerModalOpen] = useState(false)
 
+  const isStalkerEnabled = useFeatureFlag('stalkerPortal')
+  const isDeadStreamTrackerEnabled = useFeatureFlag('deadStreamTracker')
+  const isSourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
+
   const detail = store.sources.find((s) => s.id === detailId)
   const playlistDetail = store.playlists.find((s) => s.id === detailId)
   const guideDetail = store.guides.find((g) => g.id === detailId)
@@ -103,7 +108,9 @@ export function Sources() {
       <button type="button" role="tab" className="tab" aria-selected={tab === 'my-sources'} onClick={() => setParams({ tab: 'my-sources' }, { replace: true })}>
         My Sources ({store.mediaLibrary.mySources.length})
       </button>
-      <button type="button" role="tab" className="tab" aria-selected={tab === 'discovery'} onClick={() => setParams({ tab: 'discovery' }, { replace: true })}>Discovery</button>
+      {isSourceDiscoveryEnabled && (
+        <button type="button" role="tab" className="tab" aria-selected={tab === 'discovery'} onClick={() => setParams({ tab: 'discovery' }, { replace: true })}>Discovery</button>
+      )}
       <button type="button" role="tab" className="tab" aria-selected={tab === 'technical'} onClick={() => setParams({ tab: 'technical' }, { replace: true })}>Technical & EPG</button>
     </div>
   )
@@ -116,7 +123,7 @@ export function Sources() {
         search={false}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {store.channels.length > 0 && (
+            {isDeadStreamTrackerEnabled && store.channels.length > 0 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
@@ -126,14 +133,16 @@ export function Sources() {
                 Check Stream Health
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-small"
-              onClick={() => setStalkerModalOpen(true)}
-            >
-              <Icon name="sources" size={16} />
-              Stalker / MAG
-            </button>
+            {isStalkerEnabled && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setStalkerModalOpen(true)}
+              >
+                <Icon name="sources" size={16} />
+                Stalker / MAG
+              </button>
+            )}
             <Link to="/sources/add" className="btn btn-primary btn-small">
               <Icon name="plus" size={16} />
               Add Source

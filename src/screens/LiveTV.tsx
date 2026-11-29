@@ -28,6 +28,7 @@ import { EpgMappingModal } from '../components/EpgMappingModal'
 import { loadBouquetConfig, applyCategoryPreferences, type BouquetConfig } from '../lib/bouquetManager'
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
+import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { playChannelSwitchSound } from '../lib/soundEffects'
@@ -87,6 +88,7 @@ export function LiveTV() {
   const [bouquetModalOpen, setBouquetModalOpen] = useState(false)
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false)
   const [mosaicOpen, setMosaicOpen] = useState(false)
+  const isLiveMosaicEnabled = useFeatureFlag('liveMosaic')
   const [catchupModalOpen, setCatchupModalOpen] = useState(false)
   const [epgStatusOpen, setEpgStatusOpen] = useState(false)
   const [openMenu, setOpenMenu] = useState<'time' | 'filters' | 'tools' | null>(null)
@@ -573,7 +575,7 @@ export function LiveTV() {
         e.preventDefault()
         setCategoryDrawerOpen((prev) => !prev)
       }
-      if (e.altKey && (e.key === 'm' || e.key === 'M')) {
+      if (isLiveMosaicEnabled && e.altKey && (e.key === 'm' || e.key === 'M')) {
         e.preventDefault()
         setMosaicOpen((prev) => !prev)
       }
@@ -1222,20 +1224,22 @@ export function LiveTV() {
                       <span>Find Show</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="live-menu-item"
-                    onClick={() => {
-                      setOpenMenu(null)
-                      setMosaicOpen(true)
-                    }}
-                    aria-label="Open multi-screen mosaic"
-                  >
-                    <Icon name="grid" size={15} />
-                    <span>Multi-Screen Mosaic</span>
-                    <kbd>Alt+M</kbd>
-                  </button>
+                  {isLiveMosaicEnabled && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-menu-item"
+                      onClick={() => {
+                        setOpenMenu(null)
+                        setMosaicOpen(true)
+                      }}
+                      aria-label="Open multi-screen mosaic"
+                    >
+                      <Icon name="grid" size={15} />
+                      <span>Multi-Screen Mosaic</span>
+                      <kbd>Alt+M</kbd>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
