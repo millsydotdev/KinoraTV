@@ -538,18 +538,24 @@ export function Movies() {
               <Icon name="play" size={16} />
               <span>Watch Now</span>
             </Link>
-            <button
-              type="button"
-              className="movies-side-icon-btn"
-              aria-label="Toggle watchlist"
-              onClick={() => {
-                const targetRef = activeMovie.itemRef || movieRef(activeMovie.id)
-                store.toggleWatchlist(targetRef)
-                toast('Updated watchlist')
-              }}
-            >
-              <Icon name="check" size={18} />
-            </button>
+            {(() => {
+              const targetRef = activeMovie.itemRef || movieRef(activeMovie.id)
+              const inWatchlist = store.library.watchlist.includes(targetRef)
+              return (
+                <button
+                  type="button"
+                  className={`movies-side-icon-btn${inWatchlist ? ' is-active' : ''}`}
+                  aria-label={inWatchlist ? `Remove ${activeMovie.title} from watchlist` : `Add ${activeMovie.title} to watchlist`}
+                  title={inWatchlist ? 'In your watchlist' : 'Add to watchlist'}
+                  onClick={() => {
+                    store.toggleWatchlist(targetRef)
+                    toast(inWatchlist ? `Removed ${activeMovie.title} from watchlist` : `Added ${activeMovie.title} to watchlist`)
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'bookmark'} size={18} />
+                </button>
+              )
+            })()}
             <button
               type="button"
               className="movies-side-icon-btn"

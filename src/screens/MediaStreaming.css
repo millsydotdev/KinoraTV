@@ -1128,6 +1128,11 @@
   background: var(--surface-3);
   border-color: var(--line-strong);
 }
+.movies-side-icon-btn.is-active {
+  background: var(--accent-soft, rgb(var(--accent-rgb) / 0.15));
+  border-color: var(--accent);
+  color: var(--accent-text, var(--accent));
+}
 .movies-side-specs-table {
   display: grid;
   gap: 6px;

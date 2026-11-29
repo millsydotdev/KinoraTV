@@ -314,8 +314,6 @@ function HomeSideHub({
     <aside
       id="home-side-hub"
       className={`home-side-hub${collapsed ? ' is-collapsed' : ''}`}
-      role={collapsed ? undefined : 'dialog'}
-      aria-modal={collapsed ? undefined : true}
       aria-hidden={collapsed}
       aria-label="Live TV and Library"
     >
