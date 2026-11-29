@@ -366,10 +366,11 @@
   --font: 'Hanken Grotesk Variable', 'Segoe UI', system-ui, sans-serif;
   --font-brand: 'Outfit Variable', 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --side-w: clamp(230px, 15.8vw, 264px);
+  --side-w: clamp(244px, 17vw, 272px);
   --side-compact-w: 76px;
   --content-inset-left: var(--side-w);
-  --head-h: 76px;
+  --head-h: 64px;
+  --scrim: 0 0 0;
   --audio-bar-height: 0px;
   --bottom-chrome-offset: var(--audio-bar-height, 0px);
   /* Unified z-index layering scale */
@@ -577,9 +578,16 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .input:focus-visible, .select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .input[aria-invalid='true'] { border-color: var(--bad); }
 .select {
-  appearance: none; padding-right: 36px; cursor: pointer; font-weight: 500; font-size: 0.875rem;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
-  background-position: right 17px center, right 12px center; background-size: 5px 5px; background-repeat: no-repeat;
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 34px;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 0.875rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23858a93' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+  background-size: 13px 13px;
+  background-repeat: no-repeat;
 }
 .select option { background: var(--raised); color: var(--text); }
 .select-inline { width: auto; }

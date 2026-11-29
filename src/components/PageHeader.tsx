@@ -711,7 +711,7 @@ export function PageHeader({
   title,
   tabs,
   search = true,
-  searchPlaceholder = 'Search movies, series, channels, programmes and more...',
+  searchPlaceholder = 'Search Kinora...',
   overlay = false,
   actions,
 }: {
@@ -747,7 +747,8 @@ export function PageHeader({
   }, [])
 
   return (
-    <header className={`page-header${overlay ? ' is-overlay' : ''}`}>
+    <header className={`page-header${overlay ? ' is-overlay' : ''}${tabs ? ' has-tabs' : ''}`}>
+      <div className="page-header-main-row">
       <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={openNav}><Icon name="menu" /></button>
       
       <div className="header-history-nav">
@@ -773,7 +774,6 @@ export function PageHeader({
 
       <div className="page-header-left">
         {title && <h1 className="page-title">{title}</h1>}
-        {tabs}
       </div>
 
       <div className="page-header-right">
@@ -825,6 +825,8 @@ export function PageHeader({
         <HeaderProfileMenu />
         <time className="header-clock tnum" dateTime={new Date(now).toISOString()}>{clock(now, prefs.timeFormat)}</time>
       </div>
+      </div>
+      {tabs && <div className="page-header-tabs-row">{tabs}</div>}
       {castOpen && typeof document !== 'undefined' && createPortal(
         <CastModal open={castOpen} onClose={() => setCastOpen(false)} />,
         document.body,

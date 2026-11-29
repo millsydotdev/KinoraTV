@@ -1,50 +1,28 @@
 .whats-new-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.78);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgb(var(--scrim, 0 0 0) / 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 10000;
+  z-index: var(--z-modal, 200);
   padding: 1.5rem;
-  animation: whatsNewFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes whatsNewFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .whats-new-modal {
   width: 100%;
   max-width: 720px;
-  background: var(--surface-modal, #14141a);
+  background: var(--surface-modal, var(--surface));
   border: 1px solid var(--line-strong);
   border-radius: 14px;
-  box-shadow: var(--shadow-modal, 0 24px 64px rgba(0, 0, 0, 0.65));
+  box-shadow: var(--shadow-modal, var(--shadow));
   display: flex;
   flex-direction: column;
   max-height: 88vh;
   max-height: 88dvh;
   overflow: hidden;
-  animation: whatsNewSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes whatsNewSlideUp {
-  from {
-    opacity: 0;
-    transform: translateY(16px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .whats-new-header {
@@ -141,27 +119,27 @@
 }
 
 .tag-feature {
-  background: rgba(229, 9, 20, 0.18);
-  color: rgb(255, 80, 80);
-  border: 1px solid rgba(229, 9, 20, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
 }
 
 .tag-improvement {
-  background: rgba(56, 189, 248, 0.15);
-  color: rgb(56, 189, 248);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: color-mix(in oklab, var(--info) 16%, transparent);
+  color: var(--info);
+  border: 1px solid color-mix(in oklab, var(--info) 35%, transparent);
 }
 
 .tag-fix {
-  background: rgba(34, 197, 94, 0.15);
-  color: rgb(34, 197, 94);
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  background: color-mix(in oklab, var(--ok) 16%, transparent);
+  color: var(--ok);
+  border: 1px solid color-mix(in oklab, var(--ok) 35%, transparent);
 }
 
 .tag-security {
-  background: rgba(234, 179, 8, 0.15);
-  color: rgb(234, 179, 8);
-  border: 1px solid rgba(234, 179, 8, 0.3);
+  background: color-mix(in oklab, var(--warn) 16%, transparent);
+  color: var(--warn);
+  border: 1px solid color-mix(in oklab, var(--warn) 35%, transparent);
 }
 
 .whats-new-item-body {

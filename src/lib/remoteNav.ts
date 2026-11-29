@@ -407,7 +407,10 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
       // Player screen owns its own layered Escape stack (drawer -> popover -> fullscreen -> exit)
       if (onWatchRoute && e.key === 'Escape') return
       handleRemoteBack()
-    } else if (e.key === 'Home' && !e.ctrlKey && !e.metaKey) {
+    } else if (
+      (e.key === 'Home' && e.altKey && !e.ctrlKey && !e.metaKey) ||
+      (e.key === 'Home' && !e.ctrlKey && !e.metaKey && !e.shiftKey && document.documentElement.dataset.mode === 'tv')
+    ) {
       e.preventDefault()
       handleRemoteHome()
     } else if (e.key === 'MediaPlayPause' || e.key === 'Play' || e.key === 'Pause') {

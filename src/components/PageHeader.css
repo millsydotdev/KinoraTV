@@ -2,12 +2,53 @@
   position: relative;
   z-index: var(--z-header, 20);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  flex-direction: column;
+  gap: 8px;
   min-height: var(--head-h, 64px);
   padding: 12px var(--gutter, 24px);
   box-sizing: border-box;
+}
+
+.page-header.has-tabs {
+  padding-bottom: 6px;
+}
+
+.page-header-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.page-header-tabs-row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.page-header-tabs-row .tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  width: 100%;
+  padding-bottom: 2px;
+}
+
+.page-header-tabs-row .tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.page-header-tabs-row .tabs .tab {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .page-header.is-overlay {
@@ -45,44 +86,19 @@
 
 .page-header-left {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.page-header-left .tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  scroll-behavior: smooth;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-  -webkit-overflow-scrolling: touch;
-  max-width: 100%;
-  padding-bottom: 3px;
-}
-
-.page-header-left .tabs::-webkit-scrollbar {
-  height: 3px;
-}
-
-.page-header-left .tabs::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 2px;
-}
-
-.page-header-left .tabs .tab {
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 
 .page-title {
   font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .page-header-right {
@@ -456,10 +472,12 @@
   }
 }
 
-@media (max-width: 1280px) {
+@media (max-width: 1180px) {
   .page-header {
-    gap: 10px;
     padding: 10px var(--gutter, 16px);
+  }
+  .page-header-main-row {
+    gap: 10px;
   }
   .page-header-right {
     gap: 8px;
@@ -502,7 +520,7 @@
     margin-left: -4px;
     order: 1;
   }
-  .page-header {
+  .page-header-main-row {
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 10px;
