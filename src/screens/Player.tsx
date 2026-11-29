@@ -1331,6 +1331,41 @@ export function Player() {
     }
   }
 
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaY) < 2 || inAppPip) return
+    const targetEl = e.target as HTMLElement | null
+    if (targetEl && targetEl.closest('.menu-pop, .player-drawer, dialog, [aria-modal="true"], input, select, textarea')) {
+      return
+    }
+    // React attaches wheel listeners as passive, so no preventDefault here; the player is a
+    // fixed full-viewport surface, so there is nothing behind it to scroll.
+    showControls()
+    const step = e.deltaY < 0 ? 0.05 : -0.05
+    const curVol = hasRealStream ? playback.volume : volume / 100
+    const nextVol = Math.max(0, Math.min(1, Math.round((curVol + step) * 100) / 100))
+    if (hasRealStream) {
+      playback.setVolume(nextVol)
+    } else {
+      setVolume(Math.round(nextVol * 100))
+    }
+    const percent = Math.round(nextVol * 100)
+    setGestureOsd({
+      active: true,
+      zone: 'right',
+      type: 'volume',
+      value: nextVol,
+      percent,
+      text: `${percent}%`,
+    })
+    if (gestureOsdTimerRef.current !== null) {
+      window.clearTimeout(gestureOsdTimerRef.current)
+    }
+    gestureOsdTimerRef.current = window.setTimeout(() => {
+      setGestureOsd(null)
+      gestureOsdTimerRef.current = null
+    }, 1200)
+  }
+
   const drawerTabs = (
     <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
       {channelItem && (
@@ -1389,6 +1424,7 @@ export function Player() {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onWheel={handleWheel}
     >
       {/* Background artwork when video has not yet rendered or playing demo */}
       {(!hasRealStream || playback.state.status !== 'playing') && (

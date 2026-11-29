@@ -1,29 +1,45 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import './OfflineBanner.css'
+
+const RESTORED_NOTICE_MS = 3500
 
 export function OfflineBanner() {
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false))
   const [justRestored, setJustRestored] = useState(false)
   const [dismissed, setDismissed] = useState(false)
+  const restoredTimer = useRef<number | null>(null)
 
   useEffect(() => {
+    const clearRestoredTimer = () => {
+      if (restoredTimer.current !== null) {
+        window.clearTimeout(restoredTimer.current)
+        restoredTimer.current = null
+      }
+    }
+
     const handleOffline = () => {
+      clearRestoredTimer()
       setIsOffline(true)
       setJustRestored(false)
       setDismissed(false)
     }
 
     const handleOnline = () => {
+      clearRestoredTimer()
       setIsOffline(false)
       setJustRestored(true)
-      const timer = window.setTimeout(() => setJustRestored(false), 3500)
-      return () => window.clearTimeout(timer)
+      setDismissed(false)
+      restoredTimer.current = window.setTimeout(() => {
+        restoredTimer.current = null
+        setJustRestored(false)
+      }, RESTORED_NOTICE_MS)
     }
 
     window.addEventListener('offline', handleOffline)
     window.addEventListener('online', handleOnline)
     return () => {
+      clearRestoredTimer()
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('online', handleOnline)
     }
@@ -36,7 +52,7 @@ export function OfflineBanner() {
       <div className="offline-banner is-online-restored" role="status">
         <div className="offline-banner-content">
           <Icon name="check" size={16} />
-          <span>Network connection restored. All stream endpoints and guides operational.</span>
+          <span>Back online. Sources and guides will refresh on their next update.</span>
         </div>
         <button
           type="button"

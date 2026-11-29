@@ -73,7 +73,7 @@ describe('Kinora Frontend Expansion Features Suite', () => {
       window.dispatchEvent(new Event('online'))
     })
     expect(container.querySelector('.offline-banner.is-online-restored')).not.toBeNull()
-    expect(container.textContent).toContain('Network connection restored')
+    expect(container.textContent).toContain('Back online')
   })
 
   it('ArtworkLightboxModal: renders high-res viewer and toggles zoom state', async () => {

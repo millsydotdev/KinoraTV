@@ -203,8 +203,11 @@ export function focusAndReveal(element: HTMLElement) {
   )
 
   try {
+    const reduceMotion =
+      document.documentElement.dataset.motion === 'reduce' ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     element.scrollIntoView({
-      behavior: 'smooth',
+      behavior: reduceMotion ? 'auto' : 'smooth',
       block: 'nearest',
       inline: 'nearest',
     })
@@ -233,7 +236,8 @@ export function saveRouteFocus(pathname: string) {
 }
 
 /** Restores previous focus when returning to a pathname. */
-export function restoreRouteFocus(pathname: string): boolean {
+export function restoreRouteFocus(pathname: string, options: { revealFallback?: boolean } = {}): boolean {
+  const revealFallback = options.revealFallback ?? true
   if (typeof document === 'undefined') return false
   const selector = routeFocusMemory.get(pathname)
   if (selector) {
@@ -251,7 +255,11 @@ export function restoreRouteFocus(pathname: string): boolean {
     container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
 
   if (defaultTarget) {
-    focusAndReveal(defaultTarget)
+    if (revealFallback) {
+      focusAndReveal(defaultTarget)
+    } else if (typeof defaultTarget.focus === 'function') {
+      defaultTarget.focus({ preventScroll: true })
+    }
     return true
   }
   return false

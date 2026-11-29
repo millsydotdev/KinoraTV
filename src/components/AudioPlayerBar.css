@@ -9,6 +9,7 @@
   -webkit-backdrop-filter: blur(16px);
   border-top: 1px solid var(--line);
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
+  padding-bottom: var(--safe-bottom, 0px);
   animation: slideUp 180ms var(--ease);
   transition: left 220ms cubic-bezier(0.2, 0, 0, 1);
 }

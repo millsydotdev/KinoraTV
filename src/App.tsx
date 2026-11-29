@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { ToastProvider } from './components/Toast'
 import { NotificationProvider } from './components/Notifications'
 import { BackgroundTaskProvider } from './components/BackgroundTaskCenter'
@@ -474,16 +474,46 @@ function Shell() {
     }
   }, [navigate, store])
 
+  // Scroll memory per route: back/forward (POP) returns to where the user was; new navigation
+  // starts at the top. Position is tracked live because by effect cleanup the next route has
+  // already rendered and the old scroll offset may have been clamped.
+  const navigationType = useNavigationType()
+  const scrollMemory = useRef(new Map<string, number>())
+  // Layout effect: the listener must switch routes before the browser clamps the old offset.
+  useLayoutEffect(() => {
+    const remember = () => { scrollMemory.current.set(pathname, window.scrollY) }
+    window.addEventListener('scroll', remember, { passive: true })
+    return () => window.removeEventListener('scroll', remember)
+  }, [pathname])
+
   useEffect(() => {
+    const saved = navigationType === 'POP' ? scrollMemory.current.get(pathname) : undefined
     window.scrollTo(0, 0)
+    let attempts = 0
+    let restoreFrame: number | null = null
+    // Lazy routes and artwork grow the page after mount; retry until the target fits (about 1s max).
+    const restoreScroll = () => {
+      restoreFrame = null
+      if (saved === undefined || saved <= 0) return
+      const reachable = document.documentElement.scrollHeight - window.innerHeight >= saved
+      if (reachable || attempts >= 60) {
+        window.scrollTo(0, saved)
+        return
+      }
+      attempts += 1
+      restoreFrame = window.requestAnimationFrame(restoreScroll)
+    }
+    restoreScroll()
     const timer = setTimeout(() => {
-      restoreRouteFocus(pathname)
+      // When a scroll position is being restored, a fallback focus must not jump the page.
+      restoreRouteFocus(pathname, { revealFallback: saved === undefined || saved <= 0 })
     }, 80)
     return () => {
       saveRouteFocus(pathname)
       clearTimeout(timer)
+      if (restoreFrame !== null) window.cancelAnimationFrame(restoreFrame)
     }
-  }, [pathname])
+  }, [pathname, navigationType])
 
   // A new profile opens on setup, once per launch; it can be skipped and run again from Settings › Data.
   const offeredSetup = useRef(false)
@@ -669,6 +699,35 @@ function Shell() {
     traktModalOpen ||
     downloadsModalOpen ||
     screensaverActive
+
+  // Lock background scroll while any modal surface is open. Matches native open dialogs and
+  // aria-modal surfaces only (those are mounted solely while open). Checks are batched per frame.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    let frame: number | null = null
+    const updateModalOpen = () => {
+      frame = null
+      const hasOpenDialog = Boolean(document.querySelector('dialog[open], [aria-modal="true"]'))
+      if (anyOverlayOpen || hasOpenDialog) {
+        document.body.dataset.modalOpen = 'true'
+      } else {
+        delete document.body.dataset.modalOpen
+      }
+    }
+    const schedule = () => {
+      if (frame === null) frame = window.requestAnimationFrame(updateModalOpen)
+    }
+
+    updateModalOpen()
+    const observer = new MutationObserver(schedule)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'aria-modal'] })
+    return () => {
+      observer.disconnect()
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      delete document.body.dataset.modalOpen
+    }
+  }, [anyOverlayOpen])
+
   const showRemoteHint = prefs.viewMode === 'tv' && !inPlayer && !anyOverlayOpen
 
   return (

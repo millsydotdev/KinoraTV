@@ -5,7 +5,7 @@
   position: fixed;
   left: var(--content-inset-left, var(--side-w, 0px));
   right: 0;
-  bottom: calc(14px + var(--bottom-chrome-offset, var(--audio-bar-height, 0px)));
+  bottom: calc(14px + var(--safe-bottom, 0px) + var(--bottom-chrome-offset, var(--audio-bar-height, 0px)));
   z-index: 30;
   padding: 0 var(--gutter, 24px);
   display: flex;
