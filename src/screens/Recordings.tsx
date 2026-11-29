@@ -271,7 +271,7 @@ export function Recordings() {
             <div className="dvr-storage-bar-track">
               <div
                 className={`dvr-storage-bar-fill ${storage.isLowDisk || usagePct > 85 ? 'is-warning' : ''}`}
-                style={{ width: `${Math.max(2, usagePct)}%` }}
+                style={{ width: `${usedBytes > 0 ? Math.max(2, usagePct) : 0}%` }}
               />
             </div>
             {storage.isLowDisk && (

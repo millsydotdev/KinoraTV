@@ -11,6 +11,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
 import type {
   MediaServerConnectionTest,
@@ -48,7 +49,7 @@ export class EmbyAdapter {
   private clientName = 'Kinora'
   private deviceName = 'Desktop'
   private deviceId = 'kinora-desktop-emby'
-  private version = '0.6.0'
+  private version = APP_VERSION
 
   constructor(config: { url: string; authToken?: string; userId?: string }) {
     this.baseUrl = config.url.replace(/\/+$/, '')

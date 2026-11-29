@@ -12,6 +12,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
 import type {
   MediaServerConnectionTest,
@@ -80,7 +81,7 @@ export class JellyfinAdapter {
   private clientName = 'Kinora'
   private deviceName = 'Desktop'
   private deviceId = 'kinora-desktop-v060'
-  private version = '0.6.0'
+  private version = APP_VERSION
 
   constructor(config: { url: string; authToken?: string; userId?: string }) {
     this.baseUrl = config.url.replace(/\/+$/, '')

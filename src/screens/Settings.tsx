@@ -261,17 +261,19 @@ export function Settings() {
     }
   }, [routeSection, querySection, highlight, navigate])
 
+  const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
+
   return (
     <>
       <PageHeader title="Settings" />
       <div className="page settings-page">
         <div className="settings-header-banner">
           <div className="settings-header-icon-box">
-            <Icon name="cog" size={24} />
+            <Icon name={activeSectionMeta?.icon ?? 'cog'} size={24} />
           </div>
           <div>
-            <h2 className="settings-header-title">Settings</h2>
-            <p className="settings-header-desc">Customise Kinora, manage your media, sources and playback preferences.</p>
+            <h2 className="settings-header-title">{activeSectionMeta?.label ?? 'Preferences'}</h2>
+            <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Customise Kinora, manage your media, sources and playback preferences.'}</p>
           </div>
         </div>
 
@@ -398,7 +400,10 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
         <h4 className="settings-aside-card-title">Theme Presets</h4>
         <div className="settings-presets-grid" role="group" aria-label="Theme Presets">
           {THEME_PRESETS.map((p) => {
-            const isPresetActive = prefs.accent === p.accent
+            const isPresetActive =
+              prefs.theme === p.theme &&
+              prefs.accent === p.accent &&
+              (p.accent !== 'custom' || (prefs.customAccent ?? '').toLowerCase() === p.accentHex.toLowerCase())
             return (
               <button
                 key={p.id}

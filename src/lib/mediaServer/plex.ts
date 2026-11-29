@@ -12,6 +12,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
 import type {
   MediaServerConnectionTest,
@@ -29,7 +30,7 @@ export class PlexAdapter {
   private token: string
   private clientIdentifier = 'kinora-desktop'
   private productName = 'Kinora'
-  private version = '0.6.0'
+  private version = APP_VERSION
 
   constructor(config: { url: string; authToken?: string; clientIdentifier?: string }) {
     this.baseUrl = config.url.replace(/\/+$/, '')

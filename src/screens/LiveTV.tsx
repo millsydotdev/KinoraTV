@@ -426,6 +426,7 @@ export function LiveTV() {
         setWidth(e.contentRect.width)
         setScrollState((prev) => ({
           ...prev,
+          left: el.scrollLeft,
           clientWidth: el.clientWidth || e.contentRect.width || 1200,
           clientHeight: el.clientHeight || 0,
         }))
@@ -434,7 +435,7 @@ export function LiveTV() {
     ro.observe(el)
     return () => ro.disconnect()
   }, [view])
-  const colW = compactCol ? 64 : 248
+  const colW = compactCol ? 116 : 248
   const rawPpm = (width - colW) / (prefs.guideZoom * 60)
   const ppm = Number.isFinite(rawPpm) && rawPpm > 0 ? Math.max(3, rawPpm) : 3
   const x = (t: number) => {
@@ -442,8 +443,13 @@ export function LiveTV() {
     return Number.isFinite(val) ? val : 0
   }
 
-  const scrollToTime = (t: number, smooth = true) =>
-    scroller.current?.scrollTo({ left: Math.max(0, x(t) - 30 * ppm), behavior: smooth ? 'smooth' : 'auto' })
+  const scrollToTime = (t: number, smooth = true) => {
+    const targetLeft = Math.max(0, x(t) - 30 * ppm)
+    scroller.current?.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' })
+    if (!smooth) {
+      setScrollState((prev) => (prev.left === targetLeft ? prev : { ...prev, left: targetLeft }))
+    }
+  }
 
   const jumpToNow = () => {
     if (dayOffset !== 0) {
@@ -1492,11 +1498,11 @@ export function LiveTV() {
                           aria-label={`Watch ${c.number} ${c.name}${isPlaying ? ', now watching' : ''}${failure ? `, offline (${failure.message})` : ''}`}
                           aria-current={isTuned ? 'true' : undefined}
                         >
-                          <ChannelMark channel={c} size={compactCol ? 32 : 34} />
-                          {!compactCol && (
-                            <span className="guide-channel-name">
-                              <strong title={c.name}>{cleanName}</strong>
-                              {c.name !== cleanName && <span className="sr-only">{c.name}</span>}
+                          <ChannelMark channel={c} size={compactCol ? 24 : 34} />
+                          <span className="guide-channel-name">
+                            <strong title={c.name}>{cleanName}</strong>
+                            {c.name !== cleanName && <span className="sr-only">{c.name}</span>}
+                            {!compactCol && (
                               <span className="guide-channel-subline">
                                 {isPlaying && <span className="watching"><Icon name="play" size={9} />Watching</span>}
                                 {failure && (
@@ -1518,8 +1524,8 @@ export function LiveTV() {
                                   </span>
                                 )}
                               </span>
-                            </span>
-                          )}
+                            )}
+                          </span>
                           {!compactCol && <span className="guide-channel-no tnum">{c.number}</span>}
                         </button>
                         {!compactCol && (
@@ -1613,7 +1619,7 @@ export function LiveTV() {
                                   title={`${p.title} (${clock(p.start, prefs.timeFormat)} - ${clock(p.stop, prefs.timeFormat)})`}
                                   aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', on now' : ''}`}
                                 >
-                                  <span className="prog-label" style={labelOffset > 0 ? { transform: `translateX(${labelOffset}px)` } : undefined}>
+                                  <span className="prog-label" style={labelOffset > 0 ? { paddingLeft: `${labelOffset}px` } : undefined}>
                                     <span className="prog-title">
                                       {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" />}
                                       {onNow && (w >= 100 || p.title.toLowerCase().includes('live')) && (

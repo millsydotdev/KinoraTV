@@ -377,11 +377,9 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding-bottom: 2px;
-  scrollbar-width: none;
 }
 
 .live-chips::-webkit-scrollbar {
@@ -456,9 +454,9 @@
 .guide-scroll {
   position: relative;
   overflow: auto;
-  max-height: calc(100vh - var(--head-h) - 136px);
-  max-height: calc(100dvh - var(--head-h) - 136px);
-  min-height: 440px;
+  max-height: calc(100vh - var(--head-h) - 184px);
+  max-height: calc(100dvh - var(--head-h) - 184px);
+  min-height: 360px;
   overscroll-behavior: contain;
   scrollbar-color: var(--surface-3) transparent;
   border-radius: var(--r-m);
@@ -800,16 +798,18 @@
 
 .prog-label {
   position: relative;
+  z-index: 3;
   display: grid;
   gap: 2px;
   min-width: 0;
+  width: 100%;
   max-width: 100%;
+  box-sizing: border-box;
   overflow: hidden;
 }
 
 .prog:hover:not(.prog-gap) {
   background: var(--surface-2);
-  z-index: 2;
 }
 
 .prog-title {
@@ -883,20 +883,21 @@
 
 .now-line {
   position: absolute;
-  top: 0;
+  top: 44px;
   bottom: 0;
   width: 2px;
   margin-left: -1px;
   background: var(--accent, #e50914);
-  z-index: 6;
+  opacity: 0.78;
+  z-index: 2;
   pointer-events: none;
-  box-shadow: 0 0 8px var(--accent-glow, rgba(229, 9, 20, 0.8)), 0 0 16px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 6px var(--accent-glow, rgba(229, 9, 20, 0.55));
 }
 
 .now-line::before {
   content: 'Now';
   position: absolute;
-  top: -24px;
+  top: -22px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--accent, #e50914);
@@ -1416,16 +1417,32 @@
 }
 
 @media (max-width: 640px) {
+  .live-utility-left,
+  .live-utility-right {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .live-search-box {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .live-search-box input {
+    width: 100%;
+    min-width: 0;
+  }
   .guide-date-group .icon-btn {
     display: none;
   }
   .guide-channel {
-    padding-right: 6px;
+    padding-right: 4px;
   }
   .guide-channel-tune {
-    grid-template-columns: auto;
-    justify-content: center;
-    padding: 0;
+    grid-template-columns: auto 1fr;
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .guide-channel-name strong {
+    font-size: 0.75rem;
   }
   .guide-hint {
     display: none;
