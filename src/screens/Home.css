@@ -1497,8 +1497,34 @@
 }
 @media (max-width: 760px) {
   .home-hero-cinematic {
-    padding: 24px 20px;
-    min-height: 380px;
+    padding: 58px 20px 52px;
+    min-height: 360px;
+  }
+  .home-hero-main-title {
+    font-size: clamp(1.65rem, 6.5vw, 2.25rem);
+  }
+  .home-hero-btns {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .home-hero-nav-arrow {
+    top: 14px;
+    transform: none;
+    width: 34px;
+    height: 34px;
+  }
+  .home-hero-nav-arrow:hover {
+    transform: scale(1.06);
+  }
+  .home-hero-nav-arrow.prev {
+    left: auto;
+    right: 56px;
+  }
+  .home-hero-nav-arrow.next {
+    right: 14px;
+  }
+  .home-hero-dots {
+    bottom: 14px;
   }
   .header-hub-btn-label {
     display: none;
@@ -1968,12 +1994,16 @@
   z-index: 10;
 }
 
-/* Continue watching cards: bottom right play button aligned with metadata */
+/* Continue watching cards: bottom right play button aligned cleanly beside metadata */
+.content-rail[data-rail-id="continue-watching"] .card-wide .card-overlay {
+  right: 60px;
+}
+
 .content-rail[data-rail-id="continue-watching"] .card-wide .card-play {
   top: auto;
   left: auto;
   right: 14px;
-  bottom: 14px;
+  bottom: 18px;
   margin: 0;
   width: 36px;
   height: 36px;

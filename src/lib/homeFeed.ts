@@ -468,7 +468,6 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
         year: m.year,
         genres: m.genres,
         line: `${m.year} · ${m.genres[0] || 'Cinema'}`,
-        badges: ['4K'],
       })
     }
   } else if (safeXtreamMovies.length > 0) {
@@ -513,7 +512,6 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
         year: m.year,
         genres: m.genres,
         line: `${m.year} · ${m.genres[0] || 'Cinema'}`,
-        badges: ['4K'],
       })
     }
   }

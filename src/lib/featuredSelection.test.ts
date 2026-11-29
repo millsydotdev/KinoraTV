@@ -269,6 +269,39 @@ describe('featuredSelection', () => {
       expect(mediaSlide).toBeDefined()
       expect(mediaSlide?.title).toBe('NASA Live Deep Space Stream')
       expect(mediaSlide?.kicker).toBe('FEATURED NATURE SCIENCE')
+      expect(mediaSlide?.playUrl).toBe('/library?resource=res-nasa')
+    })
+
+    it('never features raw API or EPG schedule endpoints on the Home hero', () => {
+      const apiResource: MediaResource = {
+        id: 'res-epg-tvmaze-api',
+        name: 'TVMaze Schedule & Programme API',
+        category: 'epg',
+        subcategory: 'schedule-apis',
+        provider: 'TVMaze Community',
+        resourceType: 'api',
+        url: 'https://api.tvmaze.com/schedule',
+        description: 'Open REST API providing schedule timetables in JSON format.',
+        artworkUrl: 'https://static.tvmaze.com/images/tvm-header-logo.png',
+        dateDiscovered: '2026-10-25',
+        lastVerified: '2026-11-11',
+        verificationStatus: 'verified',
+        provides: 'JSON schedules',
+        tags: ['api', 'tvmaze'],
+        supportedByKinora: true,
+        discoveryUrl: 'https://www.tvmaze.com/api',
+      }
+
+      const slides = selectFeaturedSlides({
+        now,
+        demoTitles: false,
+        channels: [],
+        mediaLibrary: [apiResource],
+      })
+
+      expect(slides.length).toBeGreaterThan(0)
+      expect(slides.some((s) => s.id === 'res-epg-tvmaze-api')).toBe(false)
+      expect(slides.every((s) => !s.playUrl.startsWith('http'))).toBe(true)
     })
   })
 })

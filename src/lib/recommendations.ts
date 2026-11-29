@@ -271,7 +271,7 @@ export function computeRecommendations({
         art: s.art,
         focus: s.focus,
         to: `/series/${s.id}`,
-        meta: `${s.seasons.length} seasons · ${s.genres[0]}`,
+        meta: `${s.seasons.length} ${s.seasons.length === 1 ? 'season' : 'seasons'} · ${s.genres[0]}`,
         score,
         reason,
       })

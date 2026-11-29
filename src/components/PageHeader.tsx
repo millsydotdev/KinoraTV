@@ -488,7 +488,7 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
         results.push({
           id: `series-${s.id}`,
           title: s.title,
-          subtitle: `${s.seasons?.length || 1} Seasons - ${s.genres?.slice(0, 2).join(', ') || 'Series'}`,
+          subtitle: `${s.seasons?.length || 1} ${(s.seasons?.length || 1) === 1 ? 'Season' : 'Seasons'} - ${s.genres?.slice(0, 2).join(', ') || 'Series'}`,
           type: 'series',
           to: `/series/${encodeURIComponent(s.id)}`,
           badge: 'Series',

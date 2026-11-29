@@ -357,7 +357,7 @@ function HomeSideHub({
                 <ChannelMark channel={previewChannel} size={54} />
                 <div className="home-mini-live-status-pill">
                   <span className="home-mini-live-dot" />
-                  <span>BROADCAST ON AIR</span>
+                  <span>On Air</span>
                 </div>
                 <div className="home-mini-signal-bars" aria-hidden="true">
                   <span className="bar b1" /><span className="bar b2" /><span className="bar b3" /><span className="bar b4" />
@@ -804,7 +804,18 @@ export function Home() {
         )
       }
       if (!demoTitles) {
-        return <HomeLiveTvSetupBanner key="live-tv-setup" onLookAround={() => setPref('demoMode', true)} />
+        return (
+          <HomeLiveTvSetupBanner
+            key="live-tv-setup"
+            onLookAround={() => {
+              setPref('demoMode', true)
+              toast('Sample mode enabled: exploring with fictional channels, films and series')
+              if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }
+            }}
+          />
+        )
       }
       return null
     },
@@ -1225,7 +1236,9 @@ export function Home() {
             <p className="footer-note faint">
               {channelMode === 'playlists'
                 ? `Channels come from your imported playlists (${NOT_TESTED.toLowerCase()}). ${xtreamSources.length > 0 ? 'Films and series come from your provider.' : 'Kinora has no source for films and series yet.'}`
-                : 'Sample mode: movies, series, channels and the guide are fictional, and nothing is streamed. Add a source, or turn sample mode off in Settings › Data.'}
+                : demoTitles
+                  ? 'Sample mode: movies, series, channels and the guide are fictional, and nothing is streamed. Add a source, or turn sample mode off in Settings › Data.'
+                  : 'Open catalogue: browsing public domain classics and curated archives. Connect a playlist or tuner in Sources for live television.'}
             </p>
 
             <HomeCustomizeModal open={customizeOpen} onClose={() => setCustomizeOpen(false)} />

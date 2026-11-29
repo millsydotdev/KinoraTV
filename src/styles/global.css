@@ -699,6 +699,22 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   object-fit: contain !important;
   object-position: center !important;
 }
+/* Full-bleed poster containers crop wide cinematic stills cleanly instead of heavy letterbox bars */
+.card-poster .card-media.is-aspect-contain .art-ambient-blur,
+.poster-card .card-media.is-aspect-contain .art-ambient-blur,
+.streaming-card-poster .art.is-aspect-contain .art-ambient-blur,
+.detail-hero-poster-wrap .art.is-aspect-contain .art-ambient-blur,
+.season-poster-thumb .art.is-aspect-contain .art-ambient-blur {
+  display: none;
+}
+.card-poster .card-media.is-aspect-contain img:not(.art-ambient-blur),
+.poster-card .card-media.is-aspect-contain img:not(.art-ambient-blur),
+.streaming-card-poster .art.is-aspect-contain img:not(.art-ambient-blur),
+.detail-hero-poster-wrap .art.is-aspect-contain img:not(.art-ambient-blur),
+.season-poster-thumb .art.is-aspect-contain img:not(.art-ambient-blur) {
+  object-fit: cover !important;
+  object-position: center 20% !important;
+}
 .channel-card-ambient {
   position: absolute;
   inset: 0;

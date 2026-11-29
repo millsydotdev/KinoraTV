@@ -664,7 +664,11 @@ export function SeriesBrowse() {
                       key={s.id}
                       to="/library?tab=local"
                       title={s.title}
-                      sub={[s.year, `${s.seasons?.length || 0} Seasons`, `${totalEpisodes} Episodes`].filter(Boolean).join(' · ')}
+                      sub={[
+                        s.year,
+                        `${s.seasons?.length || 0} ${(s.seasons?.length || 0) === 1 ? 'Season' : 'Seasons'}`,
+                        `${totalEpisodes} ${totalEpisodes === 1 ? 'Episode' : 'Episodes'}`,
+                      ].filter(Boolean).join(' · ')}
                       art={s.artPath || undefined}
                       badges={['LOCAL']}
                       itemRef={routeId}

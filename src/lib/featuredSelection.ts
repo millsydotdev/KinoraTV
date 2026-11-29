@@ -1,10 +1,27 @@
 import type { Movie, Series, Channel, Programme, XtreamTitle } from '../data/types'
 import { movieRef, seriesRef, channelRef } from '../data/refs'
 import { featured, movies, series } from '../data/catalog'
+import { OPEN_MOVIES } from '../data/openCatalogue'
 import { filterKidSafeTitles, filterKidSafeChannels, filterKidSafeXtreamTitles } from './kidsMode'
 import { clock } from './time'
 import { categoryLabel } from '../state/playlists'
 import type { MediaResource } from '../data/personalLibrary'
+
+function isHeroEligibleMediaResource(r: MediaResource): boolean {
+  const type = (r.resourceType || '').toLowerCase()
+  const cat = (r.category || '').toLowerCase()
+  if (type === 'api' || type === 'metadata' || type === 'guide' || type === 'directory') {
+    return false
+  }
+  if (cat === 'epg' || cat === 'metadata' || cat === 'guide') {
+    return false
+  }
+  const url = (r.url || '').toLowerCase()
+  if (/^https?:\/\/api\.|\/api\/|\.(json|xml)(\?|$)/i.test(url)) {
+    return false
+  }
+  return true
+}
 
 export interface FeaturedSlide {
   id: string
@@ -269,9 +286,42 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
     }
   }
 
-  // C. Cultural / Documentary / Media Resource (from personal media library)
-  if (mediaLibrary.length > 0 && slides.length < 4) {
-    const scoredMedia = mediaLibrary.map((r) => {
+  // B2. Fresh-launch open classic cinema fallback when no live channels or Xtream sources exist yet
+  if (slides.length === 0 && safeChannels.length === 0) {
+    const openMovieIds = new Set(OPEN_MOVIES.map((om) => om.id))
+    const safeOpenMovies = filterKidSafeTitles(
+      demoMovies.filter((m) => openMovieIds.has(m.id)),
+      isKidsMode,
+    )
+    for (const m of safeOpenMovies.slice(0, 3)) {
+      const ref = movieRef(m.id)
+      slides.push({
+        id: m.id,
+        kind: 'movie',
+        ref,
+        title: m.title,
+        tagline: m.tagline,
+        synopsis: m.synopsis,
+        kicker: 'PUBLIC DOMAIN CINEMA',
+        badgeIcon: 'film',
+        art: m.art,
+        backdropUrl: m.backdropUrl || m.art,
+        imdbId: m.imdbId,
+        focus: m.focus,
+        genres: m.genres,
+        yearOrYears: m.year,
+        runtime: m.runtime ? formatMinutes(m.runtime) : null,
+        certificate: m.certificate,
+        to: `/movies/${m.id}`,
+        playUrl: `/watch/${encodeURIComponent(ref)}`,
+      })
+    }
+  }
+
+  // C. Cultural / Documentary / Media Resource (from personal media library, excluding API/EPG endpoints)
+  const eligibleMedia = mediaLibrary.filter(isHeroEligibleMediaResource)
+  if (eligibleMedia.length > 0 && slides.length < 4) {
+    const scoredMedia = eligibleMedia.map((r) => {
       let score = 0
       if (r.artworkUrl) score += 40
       if (favSet.has(`media:${r.id}`)) score += 30
@@ -294,7 +344,7 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         art: topMedia.artworkUrl,
         genres: [topMedia.provider || cat],
         to: `/library?resource=${topMedia.id}`,
-        playUrl: topMedia.playbackUrl || topMedia.url || `/library?resource=${topMedia.id}`,
+        playUrl: `/library?resource=${topMedia.id}`,
       })
     }
   }
