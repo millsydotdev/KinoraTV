@@ -473,7 +473,7 @@
   border-color: var(--line-strong);
 }
 .server-card.is-active {
-  background: rgba(229, 9, 20, 0.08);
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
   border-color: var(--accent);
 }
 .server-card-header-btn {
@@ -583,7 +583,7 @@
 }
 .quick-epg-programme.is-current {
   border-left-color: var(--accent);
-  background: rgba(229, 9, 20, 0.08);
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
 }
 .quick-epg-time {
   font-size: 0.75rem;
@@ -618,7 +618,7 @@
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 12px rgba(229, 9, 20, 0.35);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 12px color-mix(in oklab, var(--accent) 35%, transparent);
   transition: transform 0.15s ease, background 0.15s ease;
   animation: introFadeIn 0.3s ease;
 }
@@ -640,7 +640,7 @@
   right: var(--gutter);
   z-index: 66;
   background: rgba(15, 17, 23, 0.96);
-  border: 1px solid color-mix(in oklab, var(--accent, #e50914) 55%, var(--line-strong));
+  border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line-strong));
   border-radius: var(--r-m);
   padding: 14px 18px;
   color: #fff;

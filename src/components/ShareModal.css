@@ -40,7 +40,7 @@
 }
 
 .share-modal-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .share-modal-heading {
@@ -111,7 +111,7 @@
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .share-media-title {
@@ -237,7 +237,7 @@
 .share-url-input:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .share-native-row {

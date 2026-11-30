@@ -37,7 +37,7 @@
   border-color: color-mix(in oklab, var(--bad, #ff7070) 45%, var(--line));
 }
 .ds-toast-info {
-  border-color: color-mix(in oklab, var(--accent, #e50914) 45%, var(--line));
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
 }
 
 .ds-toast-content {
@@ -62,7 +62,7 @@
 .ds-toast-action-btn {
   background: none;
   border: none;
-  color: var(--accent, #e50914);
+  color: var(--accent);
   font-weight: 600;
   font-size: 12px;
   cursor: pointer;
@@ -153,7 +153,7 @@
   font-size: 11px;
   font-weight: 600;
   padding: 2px 7px;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: var(--accent-ink, #fff);
   border-radius: 9999px;
 }
@@ -253,8 +253,8 @@
 }
 
 .ds-notif-item.is-unread {
-  background: var(--accent-soft, rgba(229, 9, 20, 0.08));
-  border-color: color-mix(in oklab, var(--accent, #e50914) 38%, var(--line));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 8%, transparent));
+  border-color: color-mix(in oklab, var(--accent) 38%, var(--line));
 }
 
 .ds-notif-item-icon {
@@ -304,7 +304,7 @@
   margin-top: 4px;
   background: rgb(var(--accent-rgb, 229 9 20) / 0.15);
   border: 1px solid rgb(var(--accent-rgb, 229 9 20) / 0.25);
-  color: var(--accent, #e50914);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 600;
   padding: 3px 8px;

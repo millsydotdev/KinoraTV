@@ -459,26 +459,17 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
           <Icon name="layers" size={18} style={{ color: 'var(--text)' }} />
           <h4 className="settings-aside-card-title">Interface Density</h4>
         </div>
-        <div className="settings-density-segmented" role="radiogroup" aria-label="Interface Density">
-          {densityOptions.map((opt) => {
-            const isActive = prefs.density === opt.value
-            return (
-              <button
-                key={opt.label}
-                type="button"
-                className={`settings-density-btn ${isActive ? 'is-active' : ''}`}
-                onClick={() => {
-                  setPref('density', opt.value)
-                  toast(`Density: ${opt.label}`)
-                }}
-                role="radio"
-                aria-checked={isActive}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
+        <Segmented
+          label="Interface Density"
+          className="segmented-fill"
+          value={prefs.density}
+          options={densityOptions}
+          onChange={(v) => {
+            setPref('density', v)
+            const opt = densityOptions.find((o) => o.value === v)
+            if (opt) toast(`Density: ${opt.label}`)
+          }}
+        />
       </div>
     </>
   )

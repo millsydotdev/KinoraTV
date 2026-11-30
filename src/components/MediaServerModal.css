@@ -40,7 +40,7 @@
 }
 
 .ms-card-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
   display: flex;
   align-items: center;
 }
@@ -63,8 +63,8 @@
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(229, 9, 20, 0.15);
-  color: var(--accent, #e50914);
+  background: color-mix(in oklab, var(--accent) 15%, transparent);
+  color: var(--accent);
 }
 
 .ms-card-url {
@@ -116,9 +116,9 @@
 }
 
 .ms-type-tab.active {
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #fff;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .ms-field-grid {

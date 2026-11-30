@@ -39,13 +39,13 @@
   width: 38px;
   height: 38px;
   border-radius: 8px;
-  background: rgba(229, 9, 20, 0.12);
-  border: 1px solid rgba(229, 9, 20, 0.4);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent);
   color: #ff253b;
   display: grid;
   place-items: center;
   flex: none;
-  box-shadow: 0 0 12px rgba(229, 9, 20, 0.25);
+  box-shadow: 0 0 12px color-mix(in oklab, var(--accent) 25%, transparent);
 }
 
 .streaming-title-meta {
@@ -102,10 +102,10 @@
 }
 
 .streaming-nav-pill.is-active {
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: var(--accent-ink, #ffffff);
-  border-color: var(--accent, #e50914);
-  box-shadow: 0 2px 14px var(--accent-glow, rgba(229, 9, 20, 0.55));
+  border-color: var(--accent);
+  box-shadow: 0 2px 14px var(--accent-glow, color-mix(in oklab, var(--accent) 55%, transparent));
 }
 
 /* Featured Hero Stage */
@@ -252,7 +252,7 @@
   height: 44px;
   box-sizing: border-box;
   border-radius: 999px;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: var(--accent-ink, #ffffff) !important;
   font-weight: 700;
   font-size: 0.9375rem;
@@ -324,8 +324,8 @@
   width: 22px;
   height: 5px;
   border-radius: 999px;
-  background: var(--accent, #e50914);
-  box-shadow: 0 0 8px var(--accent-glow, rgba(229, 9, 20, 0.7));
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow, color-mix(in oklab, var(--accent) 70%, transparent));
 }
 
 .streaming-carousel-nav {
@@ -426,13 +426,13 @@
 
 .streaming-genre-tile:hover {
   transform: translateY(-2px) scale(1.03);
-  border-color: rgba(242, 13, 36, 0.65);
+  border-color: color-mix(in oklab, var(--accent) 65%, transparent);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
 }
 
 .streaming-genre-tile.is-active {
-  border-color: var(--accent, #e50914);
-  box-shadow: 0 0 12px var(--accent-glow, rgba(229, 9, 20, 0.4));
+  border-color: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow, color-mix(in oklab, var(--accent) 40%, transparent));
 }
 
 .streaming-genre-tile-art,
@@ -546,8 +546,8 @@
 }
 
 .streaming-rail-btn:hover:not(:disabled) {
-  background: var(--accent-hover, rgba(229, 9, 20, 0.9));
-  border-color: var(--accent, #e50914);
+  background: var(--accent-hover, color-mix(in oklab, var(--accent) 90%, transparent));
+  border-color: var(--accent);
   transform: translateY(-60%) scale(1.04);
 }
 
@@ -755,7 +755,7 @@
 
 .streaming-card-progress-fill {
   height: 100%;
-  background: #f20d24;
+  background: var(--accent);
 }
 
 /* Empty State Container */
@@ -861,7 +861,7 @@
 .streaming-card-fallback-glow {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at center, rgba(229, 9, 20, 0.08) 0%, transparent 70%);
+  background: radial-gradient(circle at center, color-mix(in oklab, var(--accent) 8%, transparent) 0%, transparent 70%);
   pointer-events: none;
 }
 
@@ -1098,7 +1098,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: var(--accent, #e50d24);
+  background: var(--accent);
   color: var(--accent-ink, #ffffff);
   border: none;
   border-radius: 8px;

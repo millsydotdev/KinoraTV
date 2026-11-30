@@ -79,13 +79,13 @@
   width: 24px;
   height: 24px;
   flex: none;
-  filter: drop-shadow(0 2px 8px var(--accent-glow, rgba(229, 9, 20, 0.35)));
+  filter: drop-shadow(0 2px 8px var(--accent-glow, color-mix(in oklab, var(--accent) 35%, transparent)));
   transition: transform 180ms ease, filter 180ms ease;
 }
 
 .sidebar-brand:hover .logo-mark {
   transform: scale(1.05);
-  filter: drop-shadow(0 4px 14px var(--accent-glow, rgba(229, 9, 20, 0.6)));
+  filter: drop-shadow(0 4px 14px var(--accent-glow, color-mix(in oklab, var(--accent) 60%, transparent)));
 }
 
 .logo-text {
@@ -110,7 +110,7 @@
   font-size: 0.68rem;
   font-weight: 850;
   letter-spacing: 0.04em;
-  color: var(--accent, #e50914);
+  color: var(--accent);
   background: transparent;
   border: none;
   padding: 0;
@@ -352,15 +352,15 @@
   bottom: 9px;
   width: 3.5px;
   border-radius: 999px;
-  background: var(--accent, #e50914);
+  background: var(--accent);
 }
 
 .sidebar-root-btn.is-active .sidebar-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .sidebar-root-btn.is-active .sidebar-chevron {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 /* 6. Collapsed Navigation Item Styling (44px button inside 48px inner slot, zero clipping) */
@@ -379,8 +379,8 @@
 }
 
 .sidebar.is-collapsed .sidebar-root-btn.is-active {
-  background: var(--accent-soft, rgba(229, 9, 20, 0.16));
-  border-color: color-mix(in oklab, var(--accent, #e50914) 40%, transparent);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent));
+  border-color: color-mix(in oklab, var(--accent) 40%, transparent);
 }
 
 .sidebar.is-collapsed .sidebar-root-btn.is-active::before {
@@ -404,9 +404,9 @@
 }
 
 .sidebar-root-btn.is-active .sidebar-badge {
-  background: var(--accent-soft, rgba(229, 9, 20, 0.2));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 20%, transparent));
   color: var(--accent-text);
-  border-color: color-mix(in oklab, var(--accent, #e50914) 30%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .sidebar-badge.is-rec {
@@ -494,12 +494,12 @@
 .sidebar-child-link.is-active {
   color: var(--text);
   font-weight: 600;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.14));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 14%, transparent));
   border-color: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .sidebar-child-link.is-active .sidebar-child-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 /* 9. Visually Separate Settings Area Anchored at Bottom */
@@ -600,8 +600,8 @@
   }
 
   .sidebar .sidebar-root-btn.is-active {
-    background: var(--accent-soft, rgba(229, 9, 20, 0.16)) !important;
-    border-color: color-mix(in oklab, var(--accent, #e50914) 40%, transparent) !important;
+    background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent)) !important;
+    border-color: color-mix(in oklab, var(--accent) 40%, transparent) !important;
   }
 
   .sidebar .sidebar-root-btn.is-active::before {

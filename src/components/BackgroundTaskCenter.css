@@ -5,7 +5,7 @@
 }
 
 .ds-task-btn.is-active {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .ds-task-spin {
@@ -21,7 +21,7 @@
   position: absolute;
   top: 2px;
   right: 2px;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #fff;
   font-size: 10px;
   font-weight: 700;

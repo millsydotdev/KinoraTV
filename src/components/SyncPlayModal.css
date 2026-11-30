@@ -125,7 +125,7 @@
 .syncplay-input:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .syncplay-action-btn {
@@ -143,7 +143,7 @@
 }
 
 .syncplay-primary-btn {
-  background: var(--accent, #e50d24);
+  background: var(--accent);
   color: var(--accent-ink, #ffffff);
 }
 

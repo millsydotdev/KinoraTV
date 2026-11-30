@@ -13,14 +13,14 @@
 
 .res-card:hover {
   transform: translateY(-2px);
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   box-shadow: var(--card-shadow, 0 10px 26px rgba(0, 0, 0, 0.6));
 }
 
 .res-card:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 2px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   box-shadow: var(--card-shadow, 0 12px 28px rgba(0, 0, 0, 0.7));
   z-index: 4;
 }

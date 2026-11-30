@@ -73,7 +73,7 @@
 }
 
 .breadcrumb-episode {
-  color: var(--accent, #e50914);
+  color: var(--accent);
   font-weight: 700;
 }
 
@@ -91,8 +91,8 @@
 }
 
 .episode-detail-close-btn:hover {
-  background: var(--accent-hover, rgba(229, 9, 20, 0.8));
-  border-color: var(--accent, #e50914);
+  background: var(--accent-hover, color-mix(in oklab, var(--accent) 80%, transparent));
+  border-color: var(--accent);
   color: #ffffff;
   transform: scale(1.05);
 }
@@ -183,7 +183,7 @@
   width: 68px;
   height: 68px;
   border-radius: 50%;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: var(--accent-ink, #ffffff);
   display: grid;
   place-items: center;
@@ -233,8 +233,8 @@
 }
 
 .episode-pill-code {
-  background: rgba(229, 9, 20, 0.16);
-  border: 1px solid rgba(229, 9, 20, 0.5);
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 50%, transparent);
   color: #ff4d4f;
   font-weight: 800;
   font-size: 0.8125rem;
@@ -374,7 +374,7 @@
 }
 
 .nav-arrow {
-  color: var(--accent, #e50914);
+  color: var(--accent);
   flex-shrink: 0;
 }
 

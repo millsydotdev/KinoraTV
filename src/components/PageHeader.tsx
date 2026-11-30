@@ -210,7 +210,7 @@ function HeaderProfileMenu() {
             style={{
               fontSize: '8px',
               fontWeight: 800,
-              background: 'var(--accent, #e50914)',
+              background: 'var(--accent)',
               color: 'var(--accent-ink, #ffffff)',
               padding: '1px 4px',
               borderRadius: '3px',

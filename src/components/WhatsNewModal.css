@@ -38,7 +38,7 @@
   align-items: center;
   gap: 0.4rem;
   padding: 0.25rem 0.65rem;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.14));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 14%, transparent));
   border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
   border-radius: 9999px;
   color: var(--accent-text, #ff6b73);
@@ -223,7 +223,7 @@
 }
 
 .whats-new-version-chip.is-active {
-  background: var(--accent-soft, rgba(229, 9, 20, 0.16));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent));
   border-color: var(--accent);
   color: var(--text);
 }
@@ -259,7 +259,7 @@
   margin: 0.65rem 1.5rem 0;
   padding: 0.55rem 0.85rem;
   border-radius: 8px;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.14));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 14%, transparent));
   border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent);
   font-size: 0.8125rem;
   color: var(--text);

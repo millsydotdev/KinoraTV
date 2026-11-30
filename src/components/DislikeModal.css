@@ -42,7 +42,7 @@
 }
 
 .ds-dislike-btn:focus-visible {
-  outline: 2px solid var(--accent, #e50914);
+  outline: 2px solid var(--accent);
 }
 
 .ds-dislike-chevron {

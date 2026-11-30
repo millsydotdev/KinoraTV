@@ -95,7 +95,7 @@
 .subtitle-input-query:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .subtitle-select {

@@ -1157,16 +1157,16 @@ export function Player() {
 
   if (isRestricted) {
     return (
-      <div className="player-restricted-barrier" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg, #0b0d10)', color: '#fff', padding: '24px' }}>
-        <div style={{ maxWidth: '440px', textAlign: 'center', background: 'var(--card-bg, #1a1e24)', border: '1px solid var(--line)', borderRadius: '16px', padding: '32px' }}>
-          <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent, #e50914)' }}>
+      <div className="player-restricted-barrier force-dark" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg)', color: 'var(--text)', padding: '24px' }}>
+        <div className="state">
+          <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent)' }}>
             <Icon name="lock" size={48} />
           </div>
-          <h2 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Restricted in Kids Mode</h2>
-          <p style={{ color: 'var(--text-2)', fontSize: '0.95rem', marginBottom: '24px' }}>
+          <h2 className="title-m" style={{ marginBottom: '8px' }}>Restricted in Kids Mode</h2>
+          <p>
             <strong>{item?.title ?? 'This content'}</strong> is rated 12A/15/18 or contains mature themes that are blocked under this profile.
           </p>
-          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '16px' }}>
             <button type="button" className="btn btn-secondary" onClick={leave}>
               Back to Safety
             </button>

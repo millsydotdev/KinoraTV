@@ -1029,17 +1029,18 @@ export function LiveTV() {
       <>
         <PageHeader title="Live TV" />
         <div className="page live" style={{ display: 'grid', placeItems: 'center', minHeight: '60vh', padding: '24px' }}>
-          <div style={{ maxWidth: '440px', textAlign: 'center', background: 'var(--card-bg, #1a1e24)', border: '1px solid var(--line)', borderRadius: '16px', padding: '32px' }}>
-            <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent, #e50914)' }}>
+          <div className="state">
+            <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent)' }}>
               <Icon name="lock" size={48} />
             </div>
-            <h2 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Restricted in Kids Mode</h2>
-            <p style={{ color: 'var(--text-2)', fontSize: '0.95rem', marginBottom: '24px' }}>
+            <h2 className="title-m" style={{ marginBottom: '8px' }}>Restricted in Kids Mode</h2>
+            <p>
               This channel is restricted and unavailable in Kids Mode.
             </p>
             <button
               type="button"
               className="btn btn-primary"
+              style={{ marginTop: '16px' }}
               onClick={() => {
                 const next = new URLSearchParams(params)
                 next.delete('channel')

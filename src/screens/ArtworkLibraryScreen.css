@@ -34,8 +34,8 @@
   width: 40px;
   height: 40px;
   border-radius: 10px;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.15));
-  color: var(--accent, #e50914);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 15%, transparent));
+  color: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -130,8 +130,8 @@
 }
 
 .artwork-filter-btn.is-active {
-  background: var(--accent, #e50914);
-  border-color: var(--accent, #e50914);
+  background: var(--accent);
+  border-color: var(--accent);
   color: var(--accent-ink, #ffffff);
 }
 
@@ -163,7 +163,7 @@
 .artwork-search-input:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .artwork-search-clear {
@@ -253,7 +253,7 @@
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .artwork-card-title {
@@ -309,8 +309,8 @@
   width: 72px;
   height: 72px;
   border-radius: 50%;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.1));
-  color: var(--accent, #e50914);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 10%, transparent));
+  color: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -378,7 +378,7 @@
 }
 
 .artwork-modal-header-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .artwork-modal-heading {
@@ -414,8 +414,8 @@
   gap: 10px;
   padding: 10px 14px;
   border-radius: 8px;
-  background: rgba(229, 9, 20, 0.15);
-  border: 1px solid rgba(229, 9, 20, 0.3);
+  background: color-mix(in oklab, var(--accent) 15%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
   color: #ff7b72;
   font-size: 0.85rem;
 }
@@ -449,7 +449,7 @@
 }
 
 .artwork-dropzone:hover {
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   background: rgba(255, 255, 255, 0.02);
 }
 
@@ -521,8 +521,8 @@
 }
 
 .artwork-type-btn.is-active {
-  border-color: var(--accent, #e50914);
-  background: rgba(229, 9, 20, 0.12);
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
 }
 
 .artwork-type-label {
@@ -570,7 +570,7 @@
 .artwork-select:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .artwork-custom-inputs {
@@ -592,7 +592,7 @@
 .artwork-text-input:focus-visible {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .artwork-modal-footer {

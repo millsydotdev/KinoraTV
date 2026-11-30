@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { closeClientServerStream, closeStream, inNativeShell, IngestError, openClientServerStream, openM3uCatchup, openStream, openXtreamCatchup, type StreamOptions } from './native'
 import { clientSyncManager } from './clientSync'
+import { languageName, trackLabel } from './languageNames'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error' | 'unsupported'
 
@@ -129,6 +130,7 @@ export function matchLanguage(tracks: Track[], language: string): Track | undefi
   const codes = LANG_CODES[base] ?? []
   return tracks.find((t) => t.label.toLowerCase().startsWith(base.toLowerCase()))
     ?? tracks.find((t) => t.lang !== null && codes.includes(t.lang.toLowerCase().split('-')[0] ?? ''))
+    ?? tracks.find((t) => t.lang !== null && languageName(t.lang.split('-')[0])?.toLowerCase() === base.toLowerCase())
 }
 
 /** The highest level at or under a quality cap such as `720p`; -1 means no cap. Exported for tests. */
@@ -378,9 +380,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       const showTracks = () => {
         if (!live) return
         setTracks({
-          audio: player.audioTracks.map((t) => ({ id: t.id, label: t.name || t.lang || `Track ${t.id + 1}`, lang: t.lang ?? null })),
+          audio: player.audioTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
           audioId: player.audioTrack,
-          subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: t.name || t.lang || `Track ${t.id + 1}`, lang: t.lang ?? null })),
+          subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
           subtitleId: player.subtitleTrack,
           levels: player.levels.map((l, id) => {
             const rawLevel = l as unknown as {
@@ -410,13 +412,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         })
       }
       player.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, data) => {
-        const list = data.audioTracks.map((t) => ({ id: t.id, label: t.name, lang: t.lang ?? null }))
+        const list = data.audioTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null }))
         const pick = matchLanguage(list, prefsRef.current.audioLanguage)
         if (pick && pick.id !== player.audioTrack) player.audioTrack = pick.id
         showTracks()
       })
       player.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
-        const list = data.subtitleTracks.map((t) => ({ id: t.id, label: t.name, lang: t.lang ?? null }))
+        const list = data.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null }))
         const pick = prefsRef.current.subtitles ? matchLanguage(list, prefsRef.current.subtitleLanguage) ?? list[0] : undefined
         player.subtitleTrack = pick ? pick.id : -1
         showTracks()

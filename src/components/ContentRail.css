@@ -45,7 +45,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: var(--accent-ink, #ffffff);
   display: inline-grid;
   place-items: center;
@@ -54,7 +54,7 @@
 }
 
 .content-rail-icon.is-clapperboard {
-  color: var(--accent, #e50914);
+  color: var(--accent);
   flex: none;
 }
 

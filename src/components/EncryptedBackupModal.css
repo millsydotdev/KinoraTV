@@ -94,7 +94,7 @@
 }
 
 .enc-backup-input:focus-visible {
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 1px;
 }
@@ -159,7 +159,7 @@
 }
 
 .enc-checkbox-row input[type="checkbox"] {
-  accent-color: var(--accent, #e50914);
+  accent-color: var(--accent);
   cursor: pointer;
 }
 

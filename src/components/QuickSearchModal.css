@@ -64,8 +64,8 @@
 }
 
 .quick-search-input-row:focus-within {
-  border-color: var(--accent, #e50914);
-  box-shadow: 0 0 0 2px rgba(229, 9, 20, 0.25);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 25%, transparent);
 }
 
 .quick-search-input-icon {
@@ -131,9 +131,9 @@
 }
 
 .quick-search-pill.is-active {
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #ffffff;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   font-weight: 600;
 }
 
@@ -172,7 +172,7 @@
 }
 
 .quick-search-item.is-selected {
-  outline: 2px solid var(--accent, #e50914);
+  outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
 

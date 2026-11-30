@@ -87,7 +87,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent, #e50914);
+  background: var(--accent);
 }
 
 .anp-close-btn {
@@ -182,7 +182,7 @@
 .anp-bar {
   flex: 1;
   max-width: 6px;
-  background: linear-gradient(to top, var(--accent, #e50914), var(--accent-text, #ff6b73));
+  background: linear-gradient(to top, var(--accent), var(--accent-text, #ff6b73));
   border-radius: 3px;
   min-height: 4px;
   transition: height 80ms ease;
