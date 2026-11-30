@@ -1223,12 +1223,14 @@ html[data-sidebar='collapsed'] { --side-w: 76px; }
   .grid-4 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .grid-4 > :nth-child(n + 4) { display: none; }
   .grid-7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } .grid-7 > :nth-child(n + 5) { display: none; }
 }
-/* Touch screens: every compact control keeps at least a 44x44px hit area. */
-@media (hover: none) and (pointer: coarse) {
+/* Touch screens and mobile viewport: every interactive control keeps at least a 44x44px hit area. */
+@media (hover: none) and (pointer: coarse), (max-width: 760px) {
   .btn-small, .btn-sm { min-height: 44px; }
   .icon-btn { min-width: 44px; min-height: 44px; }
-  .tab { min-height: 44px; }
+  .tab { min-height: 44px; display: inline-flex; align-items: center; }
   .select, .input, .input-text { min-height: 44px; }
+  .chip { min-height: 44px; padding: 0 14px; display: inline-flex; align-items: center; }
+  .header-profile-pill { min-height: 44px; min-width: 44px; justify-content: center; }
 }
 
 @media (max-width: 760px) {

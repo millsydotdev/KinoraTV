@@ -81,12 +81,15 @@ type BoolPref = { [K in keyof Prefs]: Prefs[K] extends boolean ? K : never }[key
 
 const PENDING = 'Applies to films and series'
 
-function Row({ title, hint, pending, children, htmlFor, id }: { title: string; hint?: string; pending?: boolean; children: ReactNode; htmlFor?: string; id?: string }) {
+function Row({ title, hint, pending, badge, children, htmlFor, id }: { title: string; hint?: string; pending?: boolean; badge?: ReactNode; children: ReactNode; htmlFor?: string; id?: string }) {
   const rowId = id ?? `set-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
   return (
     <div className="set-row" id={rowId}>
       <div className="set-text">
-        {htmlFor ? <label htmlFor={htmlFor} className="set-title">{title}</label> : <span className="set-title">{title}</span>}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          {htmlFor ? <label htmlFor={htmlFor} className="set-title">{title}</label> : <span className="set-title">{title}</span>}
+          {badge}
+        </div>
         {hint && <span className="faint">{hint}</span>}
         {pending && <span className="pending-tag">{PENDING}</span>}
       </div>
@@ -3537,7 +3540,15 @@ function LabsSection() {
                 <Row
                   key={meta.key}
                   id={`flag-${meta.key}`}
-                  title={`${meta.name} [${meta.stability.toUpperCase()}]`}
+                  title={meta.name}
+                  badge={
+                    <span
+                      className={`badge ${meta.stability === 'stable' ? 'badge-accent' : meta.stability === 'beta' ? 'badge-warn' : 'badge-bad'}`}
+                      style={{ fontSize: '0.625rem', padding: '1px 6px', textTransform: 'uppercase' }}
+                    >
+                      {meta.stability}
+                    </span>
+                  }
                   hint={meta.description}
                 >
                   <Switch

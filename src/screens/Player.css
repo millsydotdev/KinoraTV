@@ -1,5 +1,5 @@
 /* Full-viewport player: artwork stands in for the picture until a stream exists. */
-.player { position: fixed; inset: 0; z-index: 60; background: #000; display: grid; grid-template-rows: auto 1fr auto; isolation: isolate; }
+.player { position: fixed; inset: 0; z-index: 60; background: #000; display: grid; grid-template-rows: auto 1fr auto; isolation: isolate; user-select: none; -webkit-user-select: none; }
 .player > .player-bottom { grid-row: 3; }
 .player-art { position: absolute !important; inset: 0; z-index: -1; }
 .player-art img { filter: brightness(0.7); }
@@ -146,6 +146,10 @@
   flex-shrink: 0;
 }
 .player-seek-btn {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
   width: auto !important;
   padding: 0 11px;
   gap: 3px;

@@ -357,7 +357,6 @@
 .home-body {
   padding-top: 4px;
   overflow-x: clip;
-  max-width: 100%;
 }
 
 .home-rails-header {
@@ -2012,6 +2011,14 @@
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(4px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.content-rail[data-rail-id="continue-watching"] .card-wide .card-play svg {
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  border: none;
+  background: transparent;
 }
 
 .content-rail[data-rail-id="continue-watching"] .card-wide:hover .card-play,

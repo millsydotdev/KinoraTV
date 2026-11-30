@@ -30,6 +30,25 @@
     linear-gradient(180deg, rgb(var(--bg-rgb) / 0.55) 0%, rgb(var(--bg-rgb) / 0) 22%);
 }
 .detail-hero-content { max-width: min(980px, 100%); display: grid; gap: 12px; justify-items: start; }
+.detail-hero .btn-ghost {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.detail-hero .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+.detail-hero .kicker,
+.detail-hero .detail-synopsis,
+.detail-hero .meta {
+  color: rgba(255, 255, 255, 0.88);
+}
+.detail-hero .title-xl {
+  color: #ffffff;
+}
 .detail-hero-layout {
   display: flex;
   align-items: flex-end;

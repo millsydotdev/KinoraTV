@@ -2120,9 +2120,26 @@ export function Player() {
                   {(close) => (
                     <>
                       <p className="menu-label">Audio track</p>
-                      {audioTracks.map((t) => (
-                        <MenuOption key={t} selected={t.startsWith(prefs.audioLanguage)} onSelect={() => { store.setPref('audioLanguage', t.split(' ')[0] ?? t); close() }}>{t}</MenuOption>
-                      ))}
+                      {audioTracks.map((t, idx) => {
+                        const isMatch =
+                          prefs.audioLanguage === t ||
+                          (!audioTracks.includes(prefs.audioLanguage) &&
+                            t.startsWith(prefs.audioLanguage) &&
+                            audioTracks.findIndex((x) => x.startsWith(prefs.audioLanguage)) === idx) ||
+                          (!audioTracks.some((x) => x === prefs.audioLanguage || x.startsWith(prefs.audioLanguage)) && idx === 0)
+                        return (
+                          <MenuOption
+                            key={t}
+                            selected={isMatch}
+                            onSelect={() => {
+                              store.setPref('audioLanguage', t)
+                              close()
+                            }}
+                          >
+                            {t}
+                          </MenuOption>
+                        )
+                      })}
                     </>
                   )}
                 </Menu>

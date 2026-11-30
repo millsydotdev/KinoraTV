@@ -56,6 +56,19 @@
   left: 0;
   right: 0;
   top: 0;
+  color: #ffffff;
+}
+
+.page-header.is-overlay .icon-btn,
+.page-header.is-overlay .header-history-btn,
+.page-header.is-overlay .header-clock {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.page-header.is-overlay .icon-btn:hover,
+.page-header.is-overlay .header-history-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.15);
 }
 
 /* History Navigation (< >) */

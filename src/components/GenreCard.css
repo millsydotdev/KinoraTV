@@ -187,3 +187,13 @@
   flex-wrap: wrap;
   gap: 12px;
 }
+
+.genre-hero-banner a,
+.genre-hero-banner .faint,
+.genre-hero-banner-overlay span {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.genre-hero-banner a:hover {
+  color: #ffffff;
+}
