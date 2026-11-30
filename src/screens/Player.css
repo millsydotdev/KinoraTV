@@ -220,7 +220,7 @@
 .menu-pop {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 40px);
   min-width: 200px;
   max-width: calc(100vw - 24px);
   max-height: 72vh;
@@ -250,6 +250,11 @@
 @media (max-width: 640px) {
   .player .volume { display: none; }
   .player-sub { bottom: 190px; }
+  .player .menu-pop {
+    bottom: calc(100% + 94px);
+    max-height: calc(72vh - 94px);
+    max-height: calc(72dvh - 94px);
+  }
 }
 
 /* Subtitle tracks from the stream, drawn by the webview; size and style follow Settings + in-player controls. */
@@ -322,6 +327,12 @@
   transform: translateY(20px);
   pointer-events: none;
 }
+.player.controls-hidden .player-bottom:has(.menu-pop) {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.player.controls-hidden:has(.menu-pop) { cursor: auto; }
 .player.controls-hidden {
   cursor: none;
 }
