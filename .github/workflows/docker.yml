@@ -73,7 +73,7 @@ jobs:
           trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
           READY=false
           for i in $(seq 1 20); do
-            if RESP=$(curl -fsS http://127.0.0.1:5198/api/info 2>/dev/null); then
+            if RESP=$(curl -kfsS https://127.0.0.1:5198/api/info 2>/dev/null); then
               echo "Kinora Server /api/info response: $RESP"
               echo "$RESP" | grep -q "${{ steps.ver.outputs.version }}"
               READY=true
