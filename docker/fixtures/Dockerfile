@@ -1,6 +1,6 @@
 # Kinora Synthetic Media, EPG & Xtream Codes Fixture Server
 # Lightweight, secure, non-root Alpine container for local and CI testing.
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 
 LABEL maintainer="millsydotdev" \
       description="Kinora local mock IPTV, EPG and stream fixture server" \
