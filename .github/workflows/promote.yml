@@ -60,7 +60,7 @@ jobs:
           echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
