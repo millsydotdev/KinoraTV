@@ -308,7 +308,7 @@ regex 1.13.1: MIT OR Apache-2.0
 regex-automata 0.4.18: MIT OR Apache-2.0
 regex-syntax 0.8.11: MIT OR Apache-2.0
 reqwest 0.13.5: MIT OR Apache-2.0
-resvg 0.49.0: Apache-2.0 OR MIT
+resvg 0.50.0: Apache-2.0 OR MIT
 rgb 0.8.53: MIT
 ring 0.17.14: Apache-2.0 AND ISC
 roxmltree 0.21.2: MIT OR Apache-2.0
@@ -411,7 +411,7 @@ unicode-ident 1.0.27: (MIT OR Apache-2.0) AND Unicode-3.0
 untrusted 0.9.0: ISC
 url 2.5.9: MIT OR Apache-2.0
 urlpattern 0.6.0: MIT
-usvg 0.49.0: Apache-2.0 OR MIT
+usvg 0.50.0: Apache-2.0 OR MIT
 utf8_iter 1.0.4: Apache-2.0 OR MIT
 uuid 1.28.0: Apache-2.0 OR MIT
 walkdir 2.5.0: Unlicense/MIT
@@ -1152,7 +1152,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@tauri-apps/api 2.12.5, pdfjs-dist 6.5.438, fdeflate 0.3.7, field-offset 0.3.6, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.17, raw-window-handle 0.6.2, resvg 0.49.0, sync_wrapper 1.0.2, tauri 2.12.7, tauri-codegen 2.7.6, tauri-macros 2.7.6, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, usvg 0.49.0
+@tauri-apps/api 2.12.5, pdfjs-dist 6.5.438, fdeflate 0.3.7, field-offset 0.3.6, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.17, raw-window-handle 0.6.2, resvg 0.50.0, sync_wrapper 1.0.2, tauri 2.12.7, tauri-codegen 2.7.6, tauri-macros 2.7.6, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, usvg 0.50.0
 ========================================================================
 Apache License
                            Version 2.0, January 2004
@@ -11635,7 +11635,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-resvg 0.49.0, usvg 0.49.0
+resvg 0.50.0, usvg 0.50.0
 ========================================================================
 Copyright 2017 the Resvg Authors
 

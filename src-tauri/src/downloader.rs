@@ -142,6 +142,19 @@ impl DownloadEngine {
         extension: &str,
         artwork_url: Option<String>,
     ) -> Result<DownloadItem, IngestError> {
+        let item = self.queue_download(url, title, kind, extension, artwork_url)?;
+        self.spawn_worker(item.id.clone());
+        Ok(item)
+    }
+
+    fn queue_download(
+        &self,
+        url: &str,
+        title: &str,
+        kind: &str,
+        extension: &str,
+        artwork_url: Option<String>,
+    ) -> Result<DownloadItem, IngestError> {
         let policy = Policy::default();
         fetch::check_url(url, &policy)?;
 
@@ -179,8 +192,6 @@ impl DownloadEngine {
             guard.push(item.clone());
         }
         self.persist();
-
-        self.spawn_worker(id);
         Ok(item)
     }
 
@@ -213,6 +224,12 @@ impl DownloadEngine {
     }
 
     pub fn resume_download(self: &Arc<Self>, id: &str) -> Result<DownloadItem, IngestError> {
+        let result = self.queue_resume(id)?;
+        self.spawn_worker(id.to_string());
+        Ok(result)
+    }
+
+    fn queue_resume(&self, id: &str) -> Result<DownloadItem, IngestError> {
         let mut guard = self.items.lock().unwrap();
         let item = guard
             .iter_mut()
@@ -228,8 +245,6 @@ impl DownloadEngine {
         let result = item.clone();
         drop(guard);
         self.persist();
-
-        self.spawn_worker(id.to_string());
         Ok(result)
     }
 
@@ -530,7 +545,10 @@ impl DownloadEngine {
             Err(_) => return,
         };
         if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
-            if item.status == DownloadStatus::Completed {
+            if matches!(
+                item.status,
+                DownloadStatus::Completed | DownloadStatus::Cancelled | DownloadStatus::Paused
+            ) {
                 return;
             }
             item.status = DownloadStatus::Failed;
@@ -754,7 +772,7 @@ mod tests {
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
 
         let item = engine
-            .start_download(
+            .queue_download(
                 "http://example.com/movie.mp4",
                 "Blade Runner 2049",
                 "movie",
@@ -784,7 +802,7 @@ mod tests {
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
 
         let item = engine
-            .start_download(
+            .queue_download(
                 "http://example.com/ep1.mkv",
                 "Severance S01E01",
                 "episode",
@@ -796,13 +814,14 @@ mod tests {
         let paused = engine.pause_download(&item.id).unwrap();
         assert_eq!(paused.status, DownloadStatus::Paused);
 
-        let resumed = engine.resume_download(&item.id).unwrap();
+        let resumed = engine.queue_resume(&item.id).unwrap();
         assert!(
             resumed.status == DownloadStatus::Queued
                 || resumed.status == DownloadStatus::Downloading
         );
 
         engine.cancel_download(&item.id).unwrap();
+        engine.mark_failed(&item.id, "Late network failure.");
         let cancelled = engine.get(&item.id).unwrap();
         assert_eq!(cancelled.status, DownloadStatus::Cancelled);
     }
@@ -813,7 +832,7 @@ mod tests {
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
 
         let item = engine
-            .start_download(
+            .queue_download(
                 "http://example.com/song.mp3",
                 "Ambient Theme",
                 "audio",
@@ -833,7 +852,7 @@ mod tests {
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
 
         let item = engine
-            .start_download(
+            .queue_download(
                 "http://example.com/sample.mp4",
                 "Sample Clip",
                 "movie",
