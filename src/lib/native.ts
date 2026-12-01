@@ -1700,7 +1700,7 @@ export async function openStream(streamUrl: string, options?: StreamOptions): Pr
           raw = await invokeStalker()
         } catch (err) {
           // If the app restarted and Rust session was cleared, auto-reconnect saved portal once
-          const errMsg = String(err ?? '')
+          const errMsg = toIngestError(err).message
           if (errMsg.toLowerCase().includes('no active stalker')) {
             try {
               const savedRaw = typeof localStorage !== 'undefined'
@@ -2095,6 +2095,35 @@ export interface SourceIndexReport {
   skipped: number
 }
 
+export interface SavedSourceIndex extends SourceIndexReport {
+  id: string
+}
+
+function parseSavedSourceIndex(raw: unknown): SavedSourceIndex {
+  const value = raw as Record<string, unknown> | null
+  if (!value || typeof value.id !== 'string') {
+    throw new IngestError('not-catalogue', 'A saved source index arrived in an unexpected shape.')
+  }
+  const report = value as unknown as SourceIndexReport
+  if (typeof report.sourceUrl !== 'string' || typeof report.resolvedUrl !== 'string' ||
+      typeof report.title !== 'string' || typeof report.fetchedAt !== 'number' ||
+      !Number.isFinite(report.fetchedAt) || typeof report.skipped !== 'number' ||
+      !Number.isInteger(report.skipped) || !Array.isArray(report.entries) ||
+      report.entries.length > 5000) {
+    throw new IngestError('not-catalogue', 'A saved source index arrived in an unexpected shape.')
+  }
+  for (const entry of report.entries) {
+    if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string' ||
+        typeof entry.url !== 'string' || (entry.kind !== 'playlist' && entry.kind !== 'guide') ||
+        typeof entry.category !== 'string' ||
+        !(entry.country === null || typeof entry.country === 'string') ||
+        !(entry.channels === null || (typeof entry.channels === 'number' && Number.isInteger(entry.channels)))) {
+      throw new IngestError('not-catalogue', 'A saved source index entry arrived in an unexpected shape.')
+    }
+  }
+  return { id: value.id, ...report }
+}
+
 /**
  * Fetches and parses a user-supplied public source index (GitHub repo, Markdown table,
  * JSON manifest, or M3U/XMLTV URL list) through Rust's guarded fetcher.
@@ -2127,6 +2156,57 @@ export async function fetchSourceIndex(url: string): Promise<SourceIndexReport |
       channels: typeof e.channels === 'number' ? e.channels : null,
     })),
   }
+}
+
+export async function loadSourceIndexes(): Promise<SavedSourceIndex[] | null> {
+  if (!isTauri()) return null
+  let raw: unknown
+  try {
+    raw = await invoke('load_source_indexes')
+  } catch (e) {
+    throw toIngestError(e)
+  }
+  if (!Array.isArray(raw) || raw.length > 32) {
+    throw new IngestError('not-catalogue', 'Saved source indexes arrived in an unexpected shape.')
+  }
+  let indexes = raw.map(parseSavedSourceIndex)
+
+  const legacyKey = 'kinora.source_indexes.v1'
+  try {
+    const cached = localStorage.getItem(legacyKey)
+    if (cached) {
+      const legacy = JSON.parse(cached) as unknown
+      if (!Array.isArray(legacy)) throw new Error('Invalid saved index cache.')
+      const known = new Set(indexes.map((item) => item.sourceUrl.trim()))
+      const merged = [...indexes]
+      for (const item of legacy) {
+        const index = parseSavedSourceIndex(item)
+        if (!known.has(index.sourceUrl.trim())) {
+          known.add(index.sourceUrl.trim())
+          merged.push(index)
+        }
+      }
+      await saveSourceIndexes(merged)
+      indexes = merged
+      localStorage.removeItem(legacyKey)
+    }
+  } catch (e) {
+    throw e instanceof IngestError ? e : toIngestError(e)
+  }
+  return indexes
+}
+
+const sourceIndexSaves = serial()
+
+export async function saveSourceIndexes(indexes: SavedSourceIndex[]): Promise<void> {
+  if (!isTauri()) return
+  await sourceIndexSaves(async () => {
+    try {
+      await invoke('save_source_indexes', { indexes })
+    } catch (e) {
+      throw toIngestError(e)
+    }
+  })
 }
 
 export type ConnectionResultCategory =
@@ -2872,6 +2952,7 @@ export interface RemoteServerStatus {
   localIp: string
   pairingPin: string
   serverUrl: string
+  tlsFingerprint: string
   connectedClients: number
   mode?: PlatformMode
   trustedDevicesCount?: number
@@ -2952,7 +3033,8 @@ export async function startRemoteServer(port?: number, pin?: string): Promise<Re
       port: port || 5198,
       localIp: '127.0.0.1',
       pairingPin: pin || '7492',
-      serverUrl: `http://127.0.0.1:${port || 5198}`,
+      serverUrl: `https://127.0.0.1:${port || 5198}`,
+      tlsFingerprint: '',
       connectedClients: 0,
       mode: 'server',
       trustedDevicesCount: 0,
@@ -2983,7 +3065,8 @@ export async function getRemoteServerStatus(): Promise<RemoteServerStatus | null
       port: 5198,
       localIp: '127.0.0.1',
       pairingPin: '7492',
-      serverUrl: 'http://127.0.0.1:5198',
+      serverUrl: 'https://127.0.0.1:5198',
+      tlsFingerprint: '',
       connectedClients: 0,
       mode: 'standalone',
       trustedDevicesCount: 0,
@@ -3223,6 +3306,7 @@ export interface DlnaDevice {
 /** Opens a proxied channel or media stream on a paired LAN Kinora Server through the native kstream bridge. */
 export async function openClientServerStream(
   serverUrl: string,
+  fingerprint: string,
   authToken: string,
   target: string | { channelId?: string; mediaId?: string }
 ): Promise<OpenedStream | null> {
@@ -3231,7 +3315,7 @@ export async function openClientServerStream(
   const mediaId = typeof target === 'string' ? null : target.mediaId ?? null
   const raw = await invoke<{ url: string; session: number; format: 'hls' | 'dash' | 'direct' }>(
     'open_client_server_stream',
-    { serverUrl, authToken, channelId, mediaId }
+    { serverUrl, fingerprint, authToken, channelId, mediaId }
   )
   if (!raw || typeof raw.url !== 'string' || typeof raw.session !== 'number') return null
   return {
@@ -3244,6 +3328,7 @@ export async function openClientServerStream(
 /** Fetches a cached raster artwork asset from a paired LAN Kinora Server as a safe data URL. */
 export async function fetchClientServerArtwork(
   serverUrl: string,
+  fingerprint: string,
   authToken: string,
   artworkKey: string
 ): Promise<string | null> {
@@ -3251,7 +3336,7 @@ export async function fetchClientServerArtwork(
   try {
     const raw = await invoke<{ mimeType: string; bytes: number[] } | null>(
       'fetch_client_server_artwork',
-      { serverUrl, authToken, artworkKey }
+      { serverUrl, fingerprint, authToken, artworkKey }
     )
     if (!raw || !raw.mimeType || !Array.isArray(raw.bytes) || raw.bytes.length === 0) return null
     let binary = ''
@@ -3280,6 +3365,7 @@ export interface ClientServerResponse {
 /** Executes a CSP-safe LAN API request to a paired Kinora Server through Rust IPC. */
 export async function clientServerRequest(
   serverUrl: string,
+  fingerprint: string,
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
   authToken?: string | null,
@@ -3290,6 +3376,7 @@ export async function clientServerRequest(
   }
   return invoke<ClientServerResponse>('client_server_request', {
     serverUrl,
+    fingerprint,
     method,
     path,
     authToken: authToken ?? null,
@@ -3331,11 +3418,12 @@ export async function mediaServerRequest(
 /** Connects a CSP-safe background SSE stream from a paired Kinora Server via Rust IPC. */
 export async function connectClientServerSse(
   serverUrl: string,
+  fingerprint: string,
   authToken: string
 ): Promise<boolean> {
   if (!isTauri()) return false
   try {
-    return await invoke<boolean>('client_server_sse_connect', { serverUrl, authToken })
+    return await invoke<boolean>('client_server_sse_connect', { serverUrl, fingerprint, authToken })
   } catch {
     return false
   }

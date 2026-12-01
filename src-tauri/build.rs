@@ -90,6 +90,8 @@ fn main() {
             "guide_programmes",
             "remove_guide",
             "fetch_source_index",
+            "load_source_indexes",
+            "save_source_indexes",
             "test_source_connection",
             "hash_parental_pin",
             "verify_parental_pin",

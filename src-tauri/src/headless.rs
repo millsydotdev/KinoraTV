@@ -525,11 +525,12 @@ pub fn run_headless_server(port: Option<u16>, custom_pin: Option<String>) {
         };
 
         println!("============================================================");
-        println!("  Kinora Media Server v0.6.0 (Headless Mode)");
+        println!("  Kinora Media Server v{} (Headless Mode)", env!("CARGO_PKG_VERSION"));
         println!("============================================================");
         println!("  Web Remote & Client API:  {}", status.server_url);
         println!("  UDP Discovery Beacon:     Port 5197 (Broadcast)");
         println!("  Pairing PIN:              {}", status.pairing_pin);
+        println!("  TLS SHA-256 Fingerprint:  {}", status.tls_fingerprint);
         println!("  Storage Directory:        {}", data_dir.display());
         println!(
             "  Cached Catalogue:         {} sources, {} channels, {} EPG entries, {} media items",

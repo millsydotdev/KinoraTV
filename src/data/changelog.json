@@ -97,6 +97,14 @@
           "audience": "user"
         },
         {
+          "id": "v061-security-review-followups",
+          "category": "Security and Privacy",
+          "title": "Pinned HTTPS Remote Access and Credential-Safe Source Indexes",
+          "description": "Encrypted LAN remote control and client sync with HTTPS and a persisted server certificate. Native clients verify its SHA-256 fingerprint before sending credentials; the server displays the fingerprint for browser users to verify manually.",
+          "details": "Moved token-bearing Source Index URLs from browser storage to a private native file, bounded Stalker portal response reads, repaired the Docker install-hooks stage, and cleared CI's subtitle-preference false positive.",
+          "audience": "user"
+        },
+        {
           "id": "v061-licence-and-catalogue-cleanup",
           "category": "Security and Privacy",
           "title": "Catalogue and Licence Disclosure Cleanup",

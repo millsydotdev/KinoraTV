@@ -24,6 +24,7 @@ RUN chown -R node:node /app
 USER node
 
 COPY --chown=node:node package.json package-lock.json ./
+COPY --chown=node:node scripts/install-hooks.sh ./scripts/install-hooks.sh
 
 # ==============================================================================
 # Target: web-dev (for developers running React frontend inside container)
@@ -64,7 +65,7 @@ FROM ubuntu:24.04 AS builder
 
 LABEL maintainer="millsydotdev" \
       description="Kinora Linux desktop build and CI quality gate environment" \
-      version="0.6.0"
+      version="0.6.1"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     RUSTUP_HOME=/usr/local/rustup \
@@ -110,6 +111,7 @@ USER developer
 
 # Copy dependencies definitions
 COPY --chown=developer:developer package.json package-lock.json ./
+COPY --chown=developer:developer scripts/install-hooks.sh ./scripts/install-hooks.sh
 COPY --chown=developer:developer src-tauri/Cargo.toml src-tauri/Cargo.lock ./src-tauri/
 
 # Install frontend dependencies

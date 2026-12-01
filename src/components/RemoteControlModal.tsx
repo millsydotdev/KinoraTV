@@ -265,6 +265,10 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
                         </button>
                       </div>
                     </div>
+                    <div className="remote-url-block">
+                      <span className="remote-pin-label">TLS SHA-256 Fingerprint</span>
+                      <code style={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{status.tlsFingerprint}</code>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -277,7 +281,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
                 <ol>
                   <li>Ensure your smartphone, tablet, or AI agent is on the same local Wi-Fi.</li>
                   <li>Scan the QR code or open the browser address shown above.</li>
-                  <li>Enter the pairing PIN on your device to complete secure pairing.</li>
+                  <li>Verify the TLS fingerprint on the client before entering the pairing PIN.</li>
                 </ol>
               </div>
             </>

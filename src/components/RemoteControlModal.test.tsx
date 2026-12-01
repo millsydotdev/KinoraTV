@@ -26,7 +26,8 @@ describe('RemoteControlModal', () => {
     port: 5198,
     localIp: '192.168.1.120',
     pairingPin: '7492',
-    serverUrl: 'http://192.168.1.120:5198',
+    serverUrl: 'https://192.168.1.120:5198',
+    tlsFingerprint: 'AA'.repeat(32),
     connectedClients: 1,
   }
 
@@ -66,7 +67,7 @@ describe('RemoteControlModal', () => {
     expect(host.textContent).toContain('1 client connected')
 
     const input = host.querySelector<HTMLInputElement>('.remote-url-input')
-    expect(input?.value).toBe('http://192.168.1.120:5198')
+    expect(input?.value).toBe('https://192.168.1.120:5198')
 
     const svg = host.querySelector('svg')
     expect(svg).not.toBeNull()
@@ -92,7 +93,7 @@ describe('RemoteControlModal', () => {
       copyBtn?.click()
     })
 
-    expect(writeTextMock).toHaveBeenCalledWith('http://192.168.1.120:5198')
+    expect(writeTextMock).toHaveBeenCalledWith('https://192.168.1.120:5198')
     expect(host.textContent).toContain('Copied')
   })
 

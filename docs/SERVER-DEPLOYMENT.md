@@ -67,8 +67,8 @@ CLI flags override environment variables:
 
 - Open **TCP `5198`** on your local network interface only (do **not** expose port `5198` directly to the public internet without a private VPN such as WireGuard or Tailscale).
 - Open **UDP `5197`** on your local LAN if you want zero-configuration server discovery.
-- Pairing a desktop Kinora Client: open **Settings -> Platform & Devices**, select **Client Mode**, scan for your server (or enter `http://<server-ip>:5198`), and enter the pairing PIN shown in the server log.
-- Opening the Mobile Web Remote: open `http://<server-ip>:5198` on any phone or tablet on the same Wi-Fi and enter the pairing PIN.
+- Pairing a desktop Kinora Client: open **Settings -> Platform & Devices**, select **Client Mode**, scan for your server (or enter `https://<server-ip>:5198`), compare the SHA-256 TLS fingerprint shown in the server log, then enter the pairing PIN.
+- Opening the Mobile Web Remote: open `https://<server-ip>:5198` on the same Wi-Fi. Confirm the browser certificate fingerprint matches the server log before proceeding, then enter the pairing PIN.
 
 ## Upgrading, Health Verification & Rollback
 

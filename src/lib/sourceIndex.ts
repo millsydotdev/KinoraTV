@@ -4,40 +4,14 @@
  * GitHub repository, raw Markdown index, JSON manifest, or playlist list they own or trust.
  */
 
-import type { SourceIndexEntry, SourceIndexEntryKind, SourceIndexReport } from './native'
+import type { SavedSourceIndex, SourceIndexEntry, SourceIndexEntryKind, SourceIndexReport } from './native'
+export type { SavedSourceIndex } from './native'
 
-export const SOURCE_INDEXES_STORAGE_KEY = 'kinora.source_indexes.v1'
 export const SOURCE_INDEX_STALE_MS = 24 * 60 * 60 * 1000
 
-export interface SavedSourceIndex extends SourceIndexReport {
-  id: string
-}
-
-export function loadSavedSourceIndexes(): SavedSourceIndex[] {
-  try {
-    const raw = localStorage.getItem(SOURCE_INDEXES_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (item): item is SavedSourceIndex =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof item.id === 'string' &&
-        typeof item.sourceUrl === 'string' &&
-        Array.isArray(item.entries),
-    )
-  } catch {
-    return []
-  }
-}
-
-export function saveSourceIndex(report: SourceIndexReport): SavedSourceIndex[] {
-  const existing = loadSavedSourceIndexes()
+export function saveSourceIndex(existing: SavedSourceIndex[], report: SourceIndexReport): SavedSourceIndex[] {
   const normalizedUrl = report.sourceUrl.trim()
-  const idx = existing.findIndex(
-    (s) => s.sourceUrl.trim().toLowerCase() === normalizedUrl.toLowerCase(),
-  )
+  const idx = existing.findIndex((s) => s.sourceUrl.trim() === normalizedUrl)
   const record: SavedSourceIndex = {
     ...report,
     id: idx >= 0 ? existing[idx]!.id : `sidx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -45,22 +19,11 @@ export function saveSourceIndex(report: SourceIndexReport): SavedSourceIndex[] {
   const next = idx >= 0
     ? existing.map((item, i) => (i === idx ? record : item))
     : [record, ...existing]
-  try {
-    localStorage.setItem(SOURCE_INDEXES_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // Storage quota safety
-  }
   return next
 }
 
-export function removeSavedSourceIndex(id: string): SavedSourceIndex[] {
-  const next = loadSavedSourceIndexes().filter((item) => item.id !== id)
-  try {
-    localStorage.setItem(SOURCE_INDEXES_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // Storage safety
-  }
-  return next
+export function removeSavedSourceIndex(existing: SavedSourceIndex[], id: string): SavedSourceIndex[] {
+  return existing.filter((item) => item.id !== id)
 }
 
 export function isSourceIndexStale(index: SavedSourceIndex, now = Date.now()): boolean {

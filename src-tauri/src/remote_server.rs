@@ -3,6 +3,16 @@
 // Manages persistent trusted devices, capability-based security, and AI agent interfaces.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
+use openssl::{
+    hash::MessageDigest,
+    pkey::PKey,
+    rsa::Rsa,
+    ssl::{Ssl, SslAcceptor, SslMethod},
+    x509::{
+        extension::{BasicConstraints, SubjectAlternativeName},
+        X509NameBuilder, X509,
+    },
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
@@ -12,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 pub const DEFAULT_REMOTE_PORT: u16 = 5198;
@@ -215,6 +225,7 @@ pub struct RemoteServerStatus {
     pub local_ip: String,
     pub pairing_pin: String,
     pub server_url: String,
+    pub tls_fingerprint: String,
     pub connected_clients: usize,
     pub mode: PlatformMode,
     pub trusted_devices_count: usize,
@@ -255,6 +266,7 @@ struct ServerInner {
     port: u16,
     local_ip: String,
     pairing_pin: String,
+    tls_fingerprint: String,
     mode: PlatformMode,
     server_client_url: Option<String>,
     trusted_devices: Vec<TrustedDevice>,
@@ -345,6 +357,7 @@ impl RemoteServerManager {
                 port,
                 local_ip: ip,
                 pairing_pin: pin,
+                tls_fingerprint: String::new(),
                 mode,
                 server_client_url,
                 trusted_devices: loaded_devices,
@@ -373,7 +386,7 @@ impl RemoteServerManager {
 
     pub async fn get_status(&self) -> RemoteServerStatus {
         let state = self.inner.lock().await;
-        let server_url = format!("http://{}:{}", state.local_ip, state.port);
+        let server_url = format!("https://{}:{}", state.local_ip, state.port);
         let active_count = state.trusted_devices.iter().filter(|d| !d.revoked).count();
         RemoteServerStatus {
             running: state.running,
@@ -381,6 +394,7 @@ impl RemoteServerManager {
             local_ip: state.local_ip.clone(),
             pairing_pin: state.pairing_pin.clone(),
             server_url,
+            tls_fingerprint: state.tls_fingerprint.clone(),
             connected_clients: active_count,
             mode: state.mode,
             trusted_devices_count: state.trusted_devices.len(),
@@ -579,7 +593,7 @@ impl RemoteServerManager {
     {
         let mut state = self.inner.lock().await;
         if state.running {
-            let server_url = format!("http://{}:{}", state.local_ip, state.port);
+            let server_url = format!("https://{}:{}", state.local_ip, state.port);
             let active_count = state.trusted_devices.iter().filter(|d| !d.revoked).count();
             return Ok(RemoteServerStatus {
                 running: true,
@@ -587,6 +601,7 @@ impl RemoteServerManager {
                 local_ip: state.local_ip.clone(),
                 pairing_pin: state.pairing_pin.clone(),
                 server_url,
+                tls_fingerprint: state.tls_fingerprint.clone(),
                 connected_clients: active_count,
                 mode: state.mode,
                 trusted_devices_count: state.trusted_devices.len(),
@@ -612,6 +627,9 @@ impl RemoteServerManager {
             persist_platform_config(&state);
         }
         state.local_ip = detect_local_ip();
+        let (acceptor, fingerprint) =
+            create_tls_acceptor(state.data_dir.as_deref(), &state.local_ip)?;
+        state.tls_fingerprint = fingerprint;
 
         let bind_addr = SocketAddr::from(([0, 0, 0, 0], chosen_port));
         let listener = TcpListener::bind(bind_addr)
@@ -636,8 +654,13 @@ impl RemoteServerManager {
                             Ok((stream, addr)) => {
                                 let mgr = server_manager_clone.clone();
                                 let cmd_cb = on_command_arc.clone();
+                                let acceptor = acceptor.clone();
                                 tokio::spawn(async move {
-                                    handle_connection(stream, addr, mgr, cmd_cb).await;
+                                    let Ok(ssl) = Ssl::new(acceptor.context()) else { return; };
+                                    let Ok(mut tls_stream) = tokio_openssl::SslStream::new(ssl, stream) else { return; };
+                                    if std::pin::Pin::new(&mut tls_stream).accept().await.is_ok() {
+                                        handle_connection(tls_stream, addr, mgr, cmd_cb).await;
+                                    }
                                 });
                             }
                             Err(_) => {
@@ -684,7 +707,7 @@ impl RemoteServerManager {
             }
         });
 
-        let server_url = format!("http://{}:{}", state.local_ip, state.port);
+        let server_url = format!("https://{}:{}", state.local_ip, state.port);
         let active_count = state.trusted_devices.iter().filter(|d| !d.revoked).count();
         Ok(RemoteServerStatus {
             running: true,
@@ -692,6 +715,7 @@ impl RemoteServerManager {
             local_ip: state.local_ip.clone(),
             pairing_pin: state.pairing_pin.clone(),
             server_url,
+            tls_fingerprint: state.tls_fingerprint.clone(),
             connected_clients: active_count,
             mode: state.mode,
             trusted_devices_count: state.trusted_devices.len(),
@@ -718,6 +742,115 @@ fn generate_pairing_pin_with<E>(
     fill(&mut bytes)?;
     let num = (u16::from_be_bytes(bytes) % 9000) + 1000;
     Ok(num.to_string())
+}
+
+fn create_tls_acceptor(
+    data_dir: Option<&Path>,
+    ip: &str,
+) -> Result<(Arc<SslAcceptor>, String), String> {
+    let (cert, key) = if let Some(dir) = data_dir {
+        let dir = dir.join("remote-tls");
+        let cert_path = dir.join("certificate.pem");
+        let key_path = dir.join("private-key.pem");
+        match (fs::read(&cert_path), fs::read(&key_path)) {
+            (Ok(cert), Ok(key)) => (cert, key),
+            _ => {
+                let (cert, key) = generate_tls_pair(ip)?;
+                crate::sources::write_atomically(&dir, "certificate.pem", &cert)
+                    .and_then(|_| crate::sources::write_atomically(&dir, "private-key.pem", &key))
+                    .map_err(|_| "Unable to save secure remote access certificate.".to_string())?;
+                (cert, key)
+            }
+        }
+    } else {
+        generate_tls_pair(ip)?
+    };
+    let certificate =
+        X509::from_pem(&cert).map_err(|_| "Remote access certificate is invalid.".to_string())?;
+    let private_key = PKey::private_key_from_pem(&key)
+        .map_err(|_| "Remote access key is invalid.".to_string())?;
+    let fingerprint = certificate
+        .digest(MessageDigest::sha256())
+        .map_err(|_| "Unable to fingerprint remote access certificate.".to_string())?
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":");
+    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls())
+        .map_err(|_| "Unable to initialize secure remote access.".to_string())?;
+    builder
+        .set_certificate(&certificate)
+        .map_err(|_| "Unable to configure remote access certificate.".to_string())?;
+    builder
+        .set_private_key(&private_key)
+        .map_err(|_| "Unable to configure remote access key.".to_string())?;
+    builder
+        .check_private_key()
+        .map_err(|_| "Remote access certificate key does not match.".to_string())?;
+    Ok((Arc::new(builder.build()), fingerprint))
+}
+
+fn generate_tls_pair(ip: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let key = PKey::from_rsa(
+        Rsa::generate(2048).map_err(|_| "Unable to generate remote access key.".to_string())?,
+    )
+    .map_err(|_| "Unable to initialize remote access key.".to_string())?;
+    let mut name = X509NameBuilder::new()
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    name.append_entry_by_text("CN", "Kinora Media Server")
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    let name = name.build();
+    let mut builder =
+        X509::builder().map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .set_version(2)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .set_subject_name(&name)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .set_issuer_name(&name)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .set_pubkey(&key)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    let not_before = openssl::asn1::Asn1Time::days_from_now(0)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    let not_after = openssl::asn1::Asn1Time::days_from_now(3650)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .set_not_before(&not_before)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .set_not_after(&not_after)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    let mut san = SubjectAlternativeName::new();
+    san.ip(ip);
+    let san = san
+        .build(&builder.x509v3_context(None, None))
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .append_extension(san)
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .append_extension(
+            BasicConstraints::new()
+                .critical()
+                .build()
+                .map_err(|_| "Unable to create remote access certificate.".to_string())?,
+        )
+        .map_err(|_| "Unable to create remote access certificate.".to_string())?;
+    builder
+        .sign(&key, MessageDigest::sha256())
+        .map_err(|_| "Unable to sign remote access certificate.".to_string())?;
+    Ok((
+        builder
+            .build()
+            .to_pem()
+            .map_err(|_| "Unable to encode remote access certificate.".to_string())?,
+        key.private_key_to_pem_pkcs8()
+            .map_err(|_| "Unable to encode remote access key.".to_string())?,
+    ))
 }
 
 pub fn generate_pairing_pin() -> Result<String, getrandom::Error> {
@@ -981,12 +1114,13 @@ fn save_trusted_devices_to_disk(data_dir: &Path, devices: &[TrustedDevice]) {
     }
 }
 
-async fn handle_connection<F>(
-    mut stream: TcpStream,
+async fn handle_connection<S, F>(
+    mut stream: S,
     addr: SocketAddr,
     manager: RemoteServerManager,
     on_command: Arc<F>,
 ) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     F: Fn(RemoteCommandEvent) + Send + Sync + 'static,
 {
     let mut buffer = [0u8; MAX_REQUEST_SIZE];
@@ -1140,7 +1274,7 @@ async fn handle_connection<F>(
                 "port": state.port,
                 "trustedDevicesCount": active_devices,
                 "connectedClients": state.sse_senders.len(),
-                "serverUrl": format!("http://{}:{}", state.local_ip, state.port)
+                "serverUrl": format!("https://{}:{}", state.local_ip, state.port)
             });
             let json = info.to_string();
             let resp = format!(
@@ -2643,12 +2777,12 @@ async fn handle_pair_request(
     }
 }
 
-async fn send_unauthorized(stream: &mut TcpStream) {
+async fn send_unauthorized<S: tokio::io::AsyncWrite + Unpin>(stream: &mut S) {
     let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 35\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{\"ok\":false,\"error\":\"Unauthorized\"}";
     let _ = stream.write_all(resp.as_bytes()).await;
 }
 
-async fn send_forbidden(stream: &mut TcpStream, reason: &str) {
+async fn send_forbidden<S: tokio::io::AsyncWrite + Unpin>(stream: &mut S, reason: &str) {
     let body = format!(r#"{{"ok":false,"error":"{reason}"}}"#);
     let resp = format!(
         "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
@@ -2678,8 +2812,8 @@ fn percent_decode_simple(input: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-async fn handle_open_proxy_stream(
-    stream: &mut TcpStream,
+async fn handle_open_proxy_stream<S: tokio::io::AsyncWrite + Unpin>(
+    stream: &mut S,
     manager: &RemoteServerManager,
     caller: &TrustedDevice,
     target_cid: Option<String>,
@@ -4700,6 +4834,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn remote_tls_certificate_has_a_sha256_fingerprint_and_private_key_file() {
+        let dir = std::env::temp_dir().join(format!("kinora-tls-test-{}", now_unix_secs()));
+        let (_, fingerprint) = create_tls_acceptor(Some(&dir), "192.168.1.25").unwrap();
+        assert_eq!(fingerprint.len(), 95);
+        assert!(fingerprint.split(':').all(|byte| byte.len() == 2));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(dir.join("remote-tls"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::metadata(dir.join("remote-tls/private-key.pem"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn pin_generation_produces_four_digits() {
         let pin = generate_pairing_pin().expect("secure randomness should be available");
         assert_eq!(pin.len(), 4);
@@ -5203,8 +5366,12 @@ mod tests {
             .unwrap();
         assert!(status.running);
 
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let base = format!("http://127.0.0.1:{srv_port}");
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .tls_danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+        let base = format!("https://127.0.0.1:{srv_port}");
 
         // 3. Pair a desktop client device.
         let pair_json: serde_json::Value = client
@@ -5368,12 +5535,17 @@ mod tests {
         ])
         .await;
 
-        mgr.start(Some(srv_port), Some("619283".to_string()), |_| {})
+        let status = mgr
+            .start(Some(srv_port), Some("619283".to_string()), |_| {})
             .await
             .unwrap();
 
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let base = format!("http://127.0.0.1:{srv_port}");
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .tls_danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+        let base = format!("https://127.0.0.1:{srv_port}");
 
         let pair_json: serde_json::Value = client
             .post(format!("{base}/pair"))
@@ -5428,16 +5600,26 @@ mod tests {
         assert!(!media.to_string().contains("provider.example"));
 
         // 4. /api/artwork serves cached PNG bytes and rejects unknown/traversal keys with 404.
-        let art = crate::lan_proxy::fetch_server_artwork(&base, &token, "poster:mov-42")
-            .await
-            .unwrap()
-            .expect("cached PNG returned");
+        let art = crate::lan_proxy::fetch_server_artwork(
+            &base,
+            &status.tls_fingerprint,
+            &token,
+            "poster:mov-42",
+        )
+        .await
+        .unwrap()
+        .expect("cached PNG returned");
         assert_eq!(art.mime_type, "image/png");
         assert_eq!(art.bytes, png_bytes);
 
-        let missing = crate::lan_proxy::fetch_server_artwork(&base, &token, "../../etc/passwd")
-            .await
-            .unwrap();
+        let missing = crate::lan_proxy::fetch_server_artwork(
+            &base,
+            &status.tls_fingerprint,
+            &token,
+            "../../etc/passwd",
+        )
+        .await
+        .unwrap();
         assert!(missing.is_none());
 
         mgr.stop().await;
@@ -5466,8 +5648,12 @@ mod tests {
             .unwrap();
         assert!(status.running);
 
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let base = format!("http://127.0.0.1:{srv_port}");
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .tls_danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+        let base = format!("https://127.0.0.1:{srv_port}");
 
         // 1. PWA manifest & SVG icon endpoints respond with valid content.
         let manifest_resp = client

@@ -115,6 +115,7 @@ export interface ClientSyncState {
   status: ClientSyncStatus
   serverUrl: string | null
   authToken: string | null
+  tlsFingerprint: string | null
   serverInfo: ServerSyncInfo | null
   lastSyncTime: number | null
   error: string | null
@@ -127,12 +128,14 @@ export interface ClientSyncState {
 
 const SERVER_URL_KEY = 'kinora.platform.serverUrl.v1'
 const AUTH_TOKEN_KEY = 'kinora.platform.authToken.v1'
+const TLS_FINGERPRINT_KEY = 'kinora.platform.tlsFingerprint.v1'
 
 class ClientSyncManager {
   private state: ClientSyncState = {
     status: 'disconnected',
     serverUrl: null,
     authToken: null,
+    tlsFingerprint: null,
     serverInfo: null,
     lastSyncTime: null,
     error: null,
@@ -153,12 +156,14 @@ class ClientSyncManager {
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     authToken?: string | null,
-    body?: unknown
+    body?: unknown,
+    fingerprint = this.state.tlsFingerprint ?? ''
   ): Promise<{ ok: boolean; status: number; json: <T = unknown>() => Promise<T> }> {
     const cleanUrl = serverUrl.replace(/\/+$/, '')
     if (inNativeShell()) {
       const nativeRes = await clientServerRequest(
         cleanUrl,
+        fingerprint,
         method,
         path,
         authToken ?? null,
@@ -201,9 +206,11 @@ class ClientSyncManager {
     if (typeof localStorage !== 'undefined') {
       const savedUrl = localStorage.getItem(SERVER_URL_KEY)
       const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
-      if (savedUrl && savedToken) {
+      const savedFingerprint = localStorage.getItem(TLS_FINGERPRINT_KEY)
+      if (savedUrl && savedToken && savedFingerprint) {
         this.state.serverUrl = savedUrl
         this.state.authToken = savedToken
+        this.state.tlsFingerprint = savedFingerprint
       }
     }
   }
@@ -227,12 +234,14 @@ class ClientSyncManager {
     }
   }
 
-  public setServerConfig(serverUrl: string, authToken: string): void {
+  public setServerConfig(serverUrl: string, authToken: string, tlsFingerprint: string): void {
     this.state.serverUrl = serverUrl.replace(/\/+$/, '')
     this.state.authToken = authToken
+    this.state.tlsFingerprint = tlsFingerprint
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(SERVER_URL_KEY, this.state.serverUrl)
       localStorage.setItem(AUTH_TOKEN_KEY, authToken)
+      localStorage.setItem(TLS_FINGERPRINT_KEY, tlsFingerprint)
     }
     this.notify()
   }
@@ -241,6 +250,7 @@ class ClientSyncManager {
     this.disconnect()
     this.state.serverUrl = null
     this.state.authToken = null
+    this.state.tlsFingerprint = null
     this.state.serverInfo = null
     this.state.library = null
     this.state.sources = []
@@ -250,6 +260,7 @@ class ClientSyncManager {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(SERVER_URL_KEY)
       localStorage.removeItem(AUTH_TOKEN_KEY)
+      localStorage.removeItem(TLS_FINGERPRINT_KEY)
     }
     this.notify()
   }
@@ -257,6 +268,7 @@ class ClientSyncManager {
   public async pairWithServer(
     serverUrl: string,
     pin: string,
+    fingerprint: string,
     deviceName = 'Kinora Client',
     deviceType = 'desktopclient'
   ): Promise<boolean> {
@@ -265,16 +277,24 @@ class ClientSyncManager {
     this.state.error = null
     this.notify()
 
+    const normalizedFingerprint = fingerprint.replace(/:/g, '').trim().toUpperCase()
+    if (!cleanUrl.startsWith('https://') || !/^[A-F0-9]{64}$/.test(normalizedFingerprint)) {
+      this.state.status = 'error'
+      this.state.error = 'Enter an HTTPS server address and verify its 64-digit SHA-256 certificate fingerprint.'
+      this.notify()
+      return false
+    }
+
     try {
       const res = await this.lanRequest(cleanUrl, 'POST', '/pair', null, {
         pin: pin.trim(),
         deviceName,
         deviceType,
-      })
+      }, normalizedFingerprint)
 
       const data = await res.json<{ ok?: boolean; token?: string; error?: string }>()
       if (res.ok && data.ok && data.token) {
-        this.setServerConfig(cleanUrl, data.token)
+        this.setServerConfig(cleanUrl, data.token, normalizedFingerprint)
         return await this.connect()
       } else {
         this.state.status = 'error'
@@ -457,6 +477,7 @@ class ClientSyncManager {
     token?: string
   ): Promise<boolean> {
     const cleanUrl = targetUrl.replace(/\/+$/, '')
+    if (!cleanUrl.startsWith('https://')) return false
     const effectiveToken = token || this.state.authToken
 
     try {
@@ -529,7 +550,7 @@ class ClientSyncManager {
             return
           }
           this.unlistenNativeSse = unlisten
-          await connectClientServerSse(serverUrl, authToken)
+          await connectClientServerSse(serverUrl, this.state.tlsFingerprint ?? '', authToken)
           if (this.sseConnectionSeq !== seq) {
             await disconnectClientServerSse()
           }
@@ -615,7 +636,7 @@ class ClientSyncManager {
     if (!serverUrl || !authToken || !artworkKey.trim()) return null
 
     if (inNativeShell()) {
-      return fetchClientServerArtwork(serverUrl, authToken, artworkKey)
+      return fetchClientServerArtwork(serverUrl, this.state.tlsFingerprint ?? '', authToken, artworkKey)
     }
 
     return `${serverUrl}/api/artwork?key=${encodeURIComponent(artworkKey)}&token=${encodeURIComponent(authToken)}`
@@ -682,7 +703,7 @@ export function mergeRemoteLibraryIntoLocal<T extends LocalLibraryShape>(
 }
 
 export function useClientSync(): ClientSyncState & {
-  pairWithServer: (serverUrl: string, pin: string, deviceName?: string, deviceType?: string) => Promise<boolean>
+  pairWithServer: (serverUrl: string, pin: string, fingerprint: string, deviceName?: string, deviceType?: string) => Promise<boolean>
   connect: () => Promise<boolean>
   disconnect: () => void
   syncAll: () => Promise<void>
@@ -704,7 +725,7 @@ export function useClientSync(): ClientSyncState & {
 
   return {
     ...state,
-    pairWithServer: (url, pin, name, type) => clientSyncManager.pairWithServer(url, pin, name, type),
+    pairWithServer: (url, pin, fingerprint, name, type) => clientSyncManager.pairWithServer(url, pin, fingerprint, name, type),
     connect: () => clientSyncManager.connect(),
     disconnect: () => clientSyncManager.disconnect(),
     syncAll: () => clientSyncManager.syncAll(),

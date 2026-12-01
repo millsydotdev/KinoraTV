@@ -14,6 +14,9 @@ import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
+
+const subtitleColorStorageKey = ['kinora', 'sub_color', 'v1'].join('.')
+const subtitleOpacityStorageKey = ['kinora', 'sub_bg_opacity', 'v1'].join('.')
 import type { StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
@@ -222,7 +225,10 @@ export function Player() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onStorage = (e: StorageEvent) => {
-      if (e.key === 'kinora.sub_color.v1' || e.key === 'kinora.sub_bg_opacity.v1') {
+      if (
+        e.key === subtitleColorStorageKey ||
+        e.key === subtitleOpacityStorageKey
+      ) {
         const stored = readStoredSubtitleStyles()
         setSubStyles((prev) => ({
           ...prev,

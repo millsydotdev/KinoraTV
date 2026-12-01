@@ -35,6 +35,7 @@ pub mod parking;
 mod pin;
 mod remote_server;
 mod source_index;
+mod source_index_store;
 mod sources;
 #[cfg(feature = "desktop")]
 mod stalker;
@@ -1002,6 +1003,7 @@ mod desktop {
     #[tauri::command]
     async fn open_client_server_stream(
         server_url: String,
+        fingerprint: String,
         auth_token: String,
         channel_id: Option<String>,
         media_id: Option<String>,
@@ -1010,6 +1012,7 @@ mod desktop {
         bridge
             .open_from_server(
                 &server_url,
+                &fingerprint,
                 &auth_token,
                 channel_id.as_deref(),
                 media_id.as_deref(),
@@ -1021,10 +1024,13 @@ mod desktop {
     #[tauri::command]
     async fn fetch_client_server_artwork(
         server_url: String,
+        fingerprint: String,
         auth_token: String,
         artwork_key: String,
     ) -> Result<Option<ChannelLogo>, String> {
-        let res = lan_proxy::fetch_server_artwork(&server_url, &auth_token, &artwork_key).await?;
+        let res =
+            lan_proxy::fetch_server_artwork(&server_url, &fingerprint, &auth_token, &artwork_key)
+                .await?;
         Ok(res.map(|a| ChannelLogo {
             mime_type: a.mime_type,
             bytes: a.bytes,
@@ -1035,6 +1041,7 @@ mod desktop {
     #[tauri::command]
     async fn client_server_request(
         server_url: String,
+        fingerprint: String,
         method: String,
         path: String,
         auth_token: Option<String>,
@@ -1042,6 +1049,7 @@ mod desktop {
     ) -> Result<lan_proxy::ClientServerResponse, String> {
         lan_proxy::client_server_request(
             &server_url,
+            &fingerprint,
             &method,
             &path,
             auth_token.as_deref(),
@@ -1056,12 +1064,13 @@ mod desktop {
     async fn client_server_sse_connect(
         app: tauri::AppHandle,
         server_url: String,
+        fingerprint: String,
         auth_token: String,
         sse: tauri::State<'_, lan_proxy::ClientSseBridge>,
     ) -> Result<bool, String> {
         use tauri::Emitter;
         let handle = app.clone();
-        sse.connect(&server_url, &auth_token, move |payload| {
+        sse.connect(&server_url, &fingerprint, &auth_token, move |payload| {
             let _ = handle.emit("kinora:client_sync_event", payload);
         })
         .await
@@ -1242,6 +1251,23 @@ mod desktop {
         url: String,
     ) -> Result<source_index::SourceIndexReport, ingest::IngestError> {
         source_index::fetch_source_index(&url, now_ms()).await
+    }
+
+    /// Loads user-supplied source index reports from the private native store.
+    #[tauri::command]
+    fn load_source_indexes(
+        store: tauri::State<'_, source_index_store::Store>,
+    ) -> Result<Vec<source_index_store::SavedSourceIndex>, ingest::IngestError> {
+        store.load()
+    }
+
+    /// Saves user-supplied source index reports in the private native store.
+    #[tauri::command]
+    fn save_source_indexes(
+        indexes: Vec<source_index_store::SavedSourceIndex>,
+        store: tauri::State<'_, source_index_store::Store>,
+    ) -> Result<(), ingest::IngestError> {
+        store.save(&indexes)
     }
 
     /// Hashes a 4-digit parental PIN using PKCS#5 PBKDF2-HMAC-SHA256 (100,000 iterations).
@@ -1602,6 +1628,7 @@ mod desktop {
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
                 app.manage(guides::GuideStore::new(dir.clone()));
                 app.manage(sources::Store::new(dir.clone()));
+                app.manage(source_index_store::Store::new(dir.clone()));
                 app.manage(artwork::ArtworkStore::new(dir.clone()));
                 app.manage(xtream::Providers::new(dir));
                 app.manage(stalker::StalkerEngine::new(app_data.clone()));
@@ -1831,6 +1858,8 @@ mod desktop {
                 guide_programmes,
                 remove_guide,
                 fetch_source_index,
+                load_source_indexes,
+                save_source_indexes,
                 test_source_connection,
                 hash_parental_pin,
                 verify_parental_pin,

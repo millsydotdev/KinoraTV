@@ -106,11 +106,6 @@ export function PersistentPlayerDock() {
     }
   }
 
-  // Never cover invalid or Kids-Mode-restricted /watch/ screens with a black fullscreen video frame
-  if (watchRouteInvalidOrRestricted) {
-    return null
-  }
-
   if (!activeStream && !hasStreamOnRoute) {
     return null
   }
@@ -162,6 +157,8 @@ export function PersistentPlayerDock() {
   return (
     <aside
       className={`pip-dock-container is-${pipMode}${touchControlsOpen ? ' is-controls-open' : ''}`}
+      hidden={watchRouteInvalidOrRestricted}
+      style={watchRouteInvalidOrRestricted ? { display: 'none' } : undefined}
       aria-label="Picture-in-picture player"
       onClick={(e) => {
         if (pipMode !== 'docked') return

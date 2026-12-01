@@ -6,17 +6,24 @@
  * Zero hardcoded third-party providers or channels.
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Icon } from './Icon'
 import { DemoNote, StateBlock } from './ui'
 import { useToast } from './Toast'
-import { fetchGuide, fetchPlaylist, fetchSourceIndex, type SourceIndexEntry, type SourceIndexEntryKind } from '../lib/native'
+import {
+  fetchGuide,
+  fetchPlaylist,
+  fetchSourceIndex,
+  loadSourceIndexes,
+  saveSourceIndexes,
+  type SourceIndexEntry,
+  type SourceIndexEntryKind,
+} from '../lib/native'
 import { addressLabel } from '../state/playlists'
 import {
   filterSourceIndexEntries,
   isSourceIndexStale,
   listSourceIndexCategories,
-  loadSavedSourceIndexes,
   removeSavedSourceIndex,
   saveSourceIndex,
   uniqueImportName,
@@ -32,12 +39,24 @@ export function SourceIndexDiscovery() {
   const toast = useToast()
   const now = useNow()
 
-  const [indexes, setIndexes] = useState<SavedSourceIndex[]>(() => loadSavedSourceIndexes())
-  const [selectedId, setSelectedId] = useState<string | null>(() => loadSavedSourceIndexes()[0]?.id ?? null)
+  const [indexes, setIndexes] = useState<SavedSourceIndex[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [indexUrl, setIndexUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [importingUrl, setImportingUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let current = true
+    void loadSourceIndexes().then((saved) => {
+      if (!current || !saved) return
+      setIndexes(saved)
+      setSelectedId(saved[0]?.id ?? null)
+    }).catch((err) => {
+      if (current) setError(err instanceof Error ? err.message : 'Could not load saved source indexes.')
+    })
+    return () => { current = false }
+  }, [])
 
   const [kindFilter, setKindFilter] = useState<SourceIndexEntryKind | 'all'>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
@@ -78,9 +97,10 @@ export function SourceIndexDiscovery() {
         setError('Source index fetching requires the Kinora desktop app.')
         return
       }
-      const updated = saveSourceIndex(report)
+      const updated = saveSourceIndex(indexes, report)
+      await saveSourceIndexes(updated)
       setIndexes(updated)
-      const saved = updated.find((u) => u.sourceUrl.toLowerCase() === report.sourceUrl.toLowerCase())
+      const saved = updated.find((u) => u.sourceUrl.trim() === report.sourceUrl.trim())
       if (saved) setSelectedId(saved.id)
       setIndexUrl('')
       setKindFilter('all')
@@ -104,7 +124,8 @@ export function SourceIndexDiscovery() {
         setError('Source index refresh requires the Kinora desktop app.')
         return
       }
-      const updated = saveSourceIndex(report)
+      const updated = saveSourceIndex(indexes, report)
+      await saveSourceIndexes(updated)
       setIndexes(updated)
       toast(`Refreshed ${report.title} (${report.entries.length} entries)`)
     } catch (err) {
@@ -114,13 +135,18 @@ export function SourceIndexDiscovery() {
     }
   }
 
-  const handleRemoveIndex = (id: string) => {
-    const next = removeSavedSourceIndex(id)
-    setIndexes(next)
-    if (selectedId === id) {
-      setSelectedId(next[0]?.id ?? null)
+  const handleRemoveIndex = async (id: string) => {
+    const next = removeSavedSourceIndex(indexes, id)
+    try {
+      await saveSourceIndexes(next)
+      setIndexes(next)
+      if (selectedId === id) {
+        setSelectedId(next[0]?.id ?? null)
+      }
+      toast('Removed source index')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove this source index.')
     }
-    toast('Removed source index')
   }
 
   const handleImportEntry = async (entry: SourceIndexEntry) => {

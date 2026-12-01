@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/core', async (importOriginal) => {
   return { ...actual, isTauri: () => shell.inside ?? actual.isTauri(), invoke: shell.invoke }
 })
 beforeEach(() => {
+  vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
 })
@@ -200,6 +201,25 @@ describe('stream session boundary', () => {
       url: 'https://cdn.example/custom.m3u8',
       options: opts,
     })
+  })
+
+  it('reconnects a saved Stalker portal when Rust returns a structured inactive-session error', async () => {
+    shell.inside = true
+    vi.stubGlobal('localStorage', {
+      getItem: () => JSON.stringify([
+        { portalUrl: 'https://portal.example/c', mac: '00:11:22:33:44:55' },
+      ]),
+    })
+    shell.invoke
+      .mockRejectedValueOnce({ code: 'network', message: 'No active Stalker session.' })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(ok)
+
+    await expect(openStream('stalker://create_link?cmd=live')).resolves.toEqual(ok)
+    expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual([
+      'open_stalker_stream', 'connect_stalker', 'open_stalker_stream',
+    ])
+    vi.unstubAllGlobals()
   })
 
   it('sends stream commands one at a time, so the session Rust keeps is the last one asked for', async () => {

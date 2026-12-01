@@ -2422,6 +2422,7 @@ function DataSection() {
   const clientSync = useClientSync()
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
   const [serverTargetPin, setServerTargetPin] = useState('')
+  const [serverTargetFingerprint, setServerTargetFingerprint] = useState(clientSync.tlsFingerprint || '')
   const voiceControl = useVoiceAndAgentControl()
   const [testAgentCommand, setTestAgentCommand] = useState('')
 
@@ -2647,16 +2648,19 @@ function DataSection() {
             hint={
               clientSync.status === 'connected'
                 ? `Connected to ${clientSync.serverUrl} (${clientSync.sources.length} sources, ${clientSync.channels.length} channels synced)`
-                : 'Enter the network address and pairing PIN of your central Kinora Server.'
+                : 'Use HTTPS. Copy the SHA-256 fingerprint from the server screen and verify it before pairing.'
             }
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', maxWidth: '440px' }}>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
                   type="text"
-                  placeholder="http://192.168.1.50:5198"
+                  placeholder="https://192.168.1.50:5198"
                   value={serverTargetUrl}
-                  onChange={(e) => setServerTargetUrl(e.target.value)}
+                  onChange={(e) => {
+                    setServerTargetUrl(e.target.value)
+                    setServerTargetFingerprint('')
+                  }}
                   className="input-text"
                   style={{ flex: 1, padding: '6px 10px', fontSize: '13px' }}
                 />
@@ -2672,10 +2676,10 @@ function DataSection() {
                 <button
                   type="button"
                   className="btn btn-primary btn-small"
-                  disabled={!serverTargetUrl || !serverTargetPin || clientSync.status === 'connecting'}
+                  disabled={!serverTargetUrl || !serverTargetPin || !serverTargetFingerprint || clientSync.status === 'connecting'}
                   onClick={async () => {
                     const cleanUrl = serverTargetUrl.trim().replace(/\/+$/, '')
-                    const ok = await clientSync.pairWithServer(cleanUrl, serverTargetPin)
+                    const ok = await clientSync.pairWithServer(cleanUrl, serverTargetPin, serverTargetFingerprint)
                     if (ok) {
                       await setPlatformMode('client', cleanUrl)
                       toast('Connected to Kinora Server')
@@ -2687,6 +2691,17 @@ function DataSection() {
                   {clientSync.status === 'connecting' ? 'Connecting...' : 'Connect'}
                 </button>
               </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                Server TLS SHA-256 fingerprint
+                <input
+                  type="text"
+                  value={serverTargetFingerprint}
+                  onChange={(e) => setServerTargetFingerprint(e.target.value)}
+                  className="input-text"
+                  placeholder="Copy from the Kinora Server screen"
+                  style={{ width: '100%', padding: '6px 10px', fontSize: '13px' }}
+                />
+              </label>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   type="button"
@@ -2696,7 +2711,8 @@ function DataSection() {
                     const found = await discoverKinoraServers(2)
                     if (found.length > 0 && found[0]) {
                       const srv = found[0]
-                      setServerTargetUrl(`http://${srv.ip}:${srv.port}`)
+                      setServerTargetUrl(`https://${srv.ip}:${srv.port}`)
+                      setServerTargetFingerprint('')
                       toast(`Found ${srv.name} at ${srv.ip}:${srv.port}`)
                     } else {
                       toast('No Kinora servers detected on local network')

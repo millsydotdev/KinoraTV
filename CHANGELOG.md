@@ -30,6 +30,7 @@ Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emb
 ### Security and Privacy
 - **Repository Guardrails, Pre-Commit Hooks & Channel Logo Hygiene:** Added automated repo-guard checks for secrets, CSP, Rust SSRF/no_proxy invariants, 3-way IPC parity, and untracked files, and ensured Genre Browse live cards render exclusively through the guarded ChannelMark path without exposing raw channel URLs.
 - **DLNA Discovery and Pairing Hardening:** Restricted DLNA device requests to safe local network addresses, disabled redirects, bounded device-description reads, and made remote pairing fail closed when secure randomness is unavailable.
+- **Pinned HTTPS Remote Access and Credential-Safe Source Indexes:** Encrypted LAN remote control and client sync with HTTPS and a persisted server certificate. Native clients verify its SHA-256 fingerprint before sending credentials; the server displays the fingerprint for browser users to verify manually.
 - **Catalogue and Licence Disclosure Cleanup:** Removed bundled stream references, broadcaster logos, and UK-copyrighted catalogue titles, and corrected licence disclosures across the app and project documentation.
 
 ### Performance Improvements

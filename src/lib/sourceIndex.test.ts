@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, beforeEach } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   filterSourceIndexEntries,
   isSourceIndexStale,
   listSourceIndexCategories,
-  loadSavedSourceIndexes,
   removeSavedSourceIndex,
   saveSourceIndex,
   SOURCE_INDEX_STALE_MS,
@@ -26,23 +25,28 @@ const sampleReport: SourceIndexReport = {
 }
 
 describe('sourceIndex', () => {
-  beforeEach(() => {
-    localStorage.clear()
-  })
-
-  it('saves, updates, caches, and removes user-supplied source indexes cleanly', () => {
-    expect(loadSavedSourceIndexes()).toEqual([])
-    const saved = saveSourceIndex(sampleReport)
+  it('adds, updates, and removes user-supplied source indexes in memory', () => {
+    const saved = saveSourceIndex([], sampleReport)
     expect(saved).toHaveLength(1)
     expect(saved[0]!.title).toBe('Public Broadcasts')
 
     // Updating the same sourceUrl replaces in-place instead of duplicating
-    const updated = saveSourceIndex({ ...sampleReport, fetchedAt: 20_000 })
+    const updated = saveSourceIndex(saved, { ...sampleReport, fetchedAt: 20_000 })
     expect(updated).toHaveLength(1)
     expect(updated[0]!.fetchedAt).toBe(20_000)
 
-    const afterRemove = removeSavedSourceIndex(updated[0]!.id)
+    const afterRemove = removeSavedSourceIndex(updated, updated[0]!.id)
     expect(afterRemove).toEqual([])
+  })
+
+  it('keeps case-sensitive paths as distinct index addresses', () => {
+    const upper = saveSourceIndex([], sampleReport)
+    const lower = saveSourceIndex(upper, {
+      ...sampleReport,
+      sourceUrl: 'https://github.com/example-org/Public-broadcasts',
+    })
+    expect(lower).toHaveLength(2)
+    expect(lower[0]!.id).not.toBe(lower[1]!.id)
   })
 
   it('filters by kind, category, and accent-insensitive query', () => {
@@ -52,7 +56,7 @@ describe('sourceIndex', () => {
   })
 
   it('detects staleness and produces unique import names within 48 chars', () => {
-    const [saved] = saveSourceIndex(sampleReport)
+    const [saved] = saveSourceIndex([], sampleReport)
     expect(isSourceIndexStale(saved!, 10_000 + SOURCE_INDEX_STALE_MS)).toBe(false)
     expect(isSourceIndexStale(saved!, 10_000 + SOURCE_INDEX_STALE_MS + 1)).toBe(true)
 

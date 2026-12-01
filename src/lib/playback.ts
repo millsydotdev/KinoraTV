@@ -310,6 +310,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           if (inNativeShell()) {
             opened = await openClientServerStream(
               syncState.serverUrl,
+              syncState.tlsFingerprint ?? '',
               syncState.authToken,
               isMedia ? { mediaId: targetId } : { channelId: targetId },
             )

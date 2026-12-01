@@ -18,6 +18,41 @@ const STB_USER_AGENT: &str = "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/
 const STB_MODEL_HEADER: &str = "Model: MAG250; Link: WiFi";
 const MAX_VOD_PAGES: usize = 5;
 const MAX_VOD_ITEMS: usize = 500;
+const MAX_STALKER_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+async fn read_response_text(
+    mut response: reqwest::Response,
+    host: &str,
+    action: &str,
+    max_bytes: usize,
+) -> Result<String, IngestError> {
+    let too_large = || {
+        IngestError::new(
+            ErrorCode::TooLarge,
+            format!("Stalker response from {host} while {action} exceeds the size limit."),
+        )
+    };
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(too_large());
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        IngestError::new(
+            ErrorCode::HttpStatus,
+            format!("Could not read Stalker response from {host} while {action}."),
+        )
+    })? {
+        if bytes.len() + chunk.len() > max_bytes {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
 
 fn val_to_str(v: Option<&Value>) -> Option<String> {
     v.and_then(|val| {
@@ -295,12 +330,8 @@ impl StalkerEngine {
                 })?;
 
             let status = res.status().as_u16();
-            let text = res.text().await.map_err(|_| {
-                IngestError::new(
-                    ErrorCode::HttpStatus,
-                    format!("Could not read response from {host} while {action_label}."),
-                )
-            })?;
+            let text =
+                read_response_text(res, &host, action_label, MAX_STALKER_RESPONSE_BYTES).await?;
 
             if attempt == 0 && is_auth_failure(status, &text) {
                 if let Ok(fresh_token) = self.reauthenticate().await {
@@ -373,7 +404,14 @@ impl StalkerEngine {
                 continue;
             }
 
-            let text = match res.text().await {
+            let text = match read_response_text(
+                res,
+                &host,
+                "connecting to portal",
+                MAX_STALKER_RESPONSE_BYTES,
+            )
+            .await
+            {
                 Ok(t) => t,
                 Err(_) => {
                     last_err = Some(IngestError::new(
@@ -430,7 +468,13 @@ impl StalkerEngine {
                 )
             })?;
 
-        let profile_text = profile_res.text().await.unwrap_or_default();
+        let profile_text = read_response_text(
+            profile_res,
+            &host,
+            "loading profile",
+            MAX_STALKER_RESPONSE_BYTES,
+        )
+        .await?;
         let profile = Self::parse_profile_from_response(&profile_text, &norm_mac);
 
         let session = StalkerSession {
@@ -638,12 +682,8 @@ impl StalkerEngine {
                 )
             })?;
 
-        let text = res.text().await.map_err(|_| {
-            IngestError::new(
-                ErrorCode::HttpStatus,
-                format!("Failed to read Stalker handshake response from {host}."),
-            )
-        })?;
+        let text =
+            read_response_text(res, &host, "reauthenticating", MAX_STALKER_RESPONSE_BYTES).await?;
 
         let token = Self::parse_token_from_response(&text)?;
 
@@ -1036,6 +1076,51 @@ mod urlencoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn local_response(body: &'static str) -> reqwest::Response {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{body}"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let response = reqwest::Client::new()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap();
+        server.await.unwrap();
+        response
+    }
+
+    #[tokio::test]
+    async fn response_body_is_bounded_as_chunks_arrive() {
+        let oversized = local_response("2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n").await;
+        let error = read_response_text(oversized, "portal", "loading", 4)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::TooLarge);
+
+        let normal = local_response("2\r\nok\r\n0\r\n\r\n").await;
+        assert_eq!(
+            read_response_text(normal, "portal", "loading", 4)
+                .await
+                .unwrap(),
+            "ok"
+        );
+    }
 
     #[test]
     fn validates_and_normalizes_mac_addresses() {
