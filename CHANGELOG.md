@@ -25,6 +25,7 @@ Kinora 0.6.1 removes all hardcoded third-party IPTV/EPG providers in favour of u
 
 ### Security and Privacy
 - **Repository Guardrails, Pre-Commit Hooks & Channel Logo Hygiene:** Added automated repo-guard checks for secrets, CSP, Rust SSRF/no_proxy invariants, 3-way IPC parity, and untracked files, and ensured Genre Browse live cards render exclusively through the guarded ChannelMark path without exposing raw channel URLs.
+- **DLNA Discovery and Pairing Hardening:** Restricted DLNA device requests to safe local network addresses, disabled redirects, bounded device-description reads, and made remote pairing fail closed when secure randomness is unavailable.
 
 ### Bug Fixes
 - **Cross-Screen Reliability, Kids Mode, Light Theme & Accessibility Fixes:** Fixed Search library-scope ref matching, Newest sorting, and Kids Mode autocomplete filtering; fixed Library Collections hooks and drag reordering; restored the unreachable Library & History Settings section and live OS theme syncing; fixed Recordings modal dismissal and styling; and eliminated duplicate h1 headings and raw channel logo img elements in Genre Browse.

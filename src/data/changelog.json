@@ -71,6 +71,13 @@
           "title": "Repository Guardrails, Pre-Commit Hooks & Channel Logo Hygiene",
           "description": "Added automated repo-guard checks for secrets, CSP, Rust SSRF/no_proxy invariants, 3-way IPC parity, and untracked files, and ensured Genre Browse live cards render exclusively through the guarded ChannelMark path without exposing raw channel URLs.",
           "audience": "user"
+        },
+        {
+          "id": "v061-dlna-pairing-hardening",
+          "category": "Security and Privacy",
+          "title": "DLNA Discovery and Pairing Hardening",
+          "description": "Restricted DLNA device requests to safe local network addresses, disabled redirects, bounded device-description reads, and made remote pairing fail closed when secure randomness is unavailable.",
+          "audience": "user"
         }
       ]
     },
