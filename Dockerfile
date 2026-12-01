@@ -61,7 +61,7 @@ RUN npm run build
 # ==============================================================================
 # Target: builder (Full Linux CI runner and native packaging environment)
 # ==============================================================================
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:26.04 AS builder
 
 LABEL maintainer="millsydotdev" \
       description="Kinora Linux desktop build and CI quality gate environment" \
