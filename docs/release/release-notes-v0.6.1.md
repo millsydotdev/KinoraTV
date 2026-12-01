@@ -1,6 +1,6 @@
 # Kinora v0.6.1: Universal Discovery, Media Integrations & Full-App Reliability
 
-**Release Date:** 2026-11-28
+**Release Date:** 2026-11-28  
 **Channel:** stable
 
 Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emby/Plex and Stalker/MAG integration; upgrades the Cinema Player, Live TV dock, and media quality badges; adds Labs feature flags and CSP-safe PDF canvas rendering; and improves updater reliability, backup recovery, artwork loading, privacy, and accessibility.
