@@ -30,12 +30,12 @@ describe('clientSyncManager', () => {
   })
 
   it('manages server configuration and storage persistence', () => {
-    clientSyncManager.setServerConfig('http://192.168.1.100:5198/', 'test-tok-123')
+    clientSyncManager.setServerConfig('https://192.168.1.100:5198/', 'test-tok-123', 'AA'.repeat(32))
     const state = clientSyncManager.getState()
 
-    expect(state.serverUrl).toBe('http://192.168.1.100:5198')
+    expect(state.serverUrl).toBe('https://192.168.1.100:5198')
     expect(state.authToken).toBe('test-tok-123')
-    expect(localStorage.getItem('kinora.platform.serverUrl.v1')).toBe('http://192.168.1.100:5198')
+    expect(localStorage.getItem('kinora.platform.serverUrl.v1')).toBe('https://192.168.1.100:5198')
     expect(localStorage.getItem('kinora.platform.authToken.v1')).toBe('test-tok-123')
 
     clientSyncManager.clearServerConfig()
@@ -51,7 +51,7 @@ describe('clientSyncManager', () => {
       json: async () => ({ ok: false, error: 'Incorrect PIN' }),
     } as Response)
 
-    const success = await clientSyncManager.pairWithServer('http://192.168.1.50:5198', '1111')
+    const success = await clientSyncManager.pairWithServer('https://192.168.1.50:5198', '1111', 'AA'.repeat(32))
     expect(success).toBe(false)
     expect(clientSyncManager.getState().status).toBe('error')
     expect(clientSyncManager.getState().error).toBe('Incorrect PIN')
@@ -64,7 +64,7 @@ describe('clientSyncManager', () => {
       mode: 'server',
       localIp: '192.168.1.50',
       port: 5198,
-      serverUrl: 'http://192.168.1.50:5198',
+      serverUrl: 'https://192.168.1.50:5198',
     }
 
     const mockChannels = [{ id: 'ch-1', name: 'BBC One', number: 101 }]
@@ -119,7 +119,7 @@ describe('clientSyncManager', () => {
       return { ok: true, json: async () => ({ ok: true }) } as Response
     })
 
-    const ok = await clientSyncManager.pairWithServer('http://192.168.1.50:5198', '7492', 'Living Room Tablet')
+    const ok = await clientSyncManager.pairWithServer('https://192.168.1.50:5198', '7492', 'AA'.repeat(32), 'Living Room Tablet')
     expect(ok).toBe(true)
 
     const state = clientSyncManager.getState()
@@ -136,14 +136,14 @@ describe('clientSyncManager', () => {
   })
 
   it('syncs watch progress to remote server', async () => {
-    clientSyncManager.setServerConfig('http://192.168.1.50:5198', 'tok-abc')
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response)
     globalThis.fetch = fetchSpy
 
     const synced = await clientSyncManager.syncWatchProgress('movie:night-living-dead', 'Night of the Living Dead', 320, 5800)
     expect(synced).toBe(true)
-    expect(fetchSpy).toHaveBeenCalledWith('http://192.168.1.50:5198/api/sync/progress', expect.objectContaining({
+    expect(fetchSpy).toHaveBeenCalledWith('https://192.168.1.50:5198/api/sync/progress', expect.objectContaining({
       method: 'POST',
       headers: expect.objectContaining({
         Authorization: 'Bearer tok-abc',
@@ -152,14 +152,14 @@ describe('clientSyncManager', () => {
   })
 
   it('toggles library items on remote server', async () => {
-    clientSyncManager.setServerConfig('http://192.168.1.50:5198', 'tok-abc')
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response)
     globalThis.fetch = fetchSpy
 
     const toggled = await clientSyncManager.toggleLibraryItem('toggle_favourite', 'ch-1')
     expect(toggled).toBe(true)
-    expect(fetchSpy).toHaveBeenCalledWith('http://192.168.1.50:5198/api/sync/library', expect.objectContaining({
+    expect(fetchSpy).toHaveBeenCalledWith('https://192.168.1.50:5198/api/sync/library', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ action: 'toggle_favourite', id: 'ch-1' }),
     }))
@@ -169,7 +169,7 @@ describe('clientSyncManager', () => {
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response)
     globalThis.fetch = fetchSpy
 
-    const sent = await clientSyncManager.castMedia('http://192.168.1.80:5198', {
+    const sent = await clientSyncManager.castMedia('https://192.168.1.80:5198', {
       title: 'Night of the Living Dead',
       streamUrl: 'http://example.com/stream.m3u8',
       position: 120,
@@ -177,7 +177,7 @@ describe('clientSyncManager', () => {
     }, 'target-token-xyz')
 
     expect(sent).toBe(true)
-    expect(fetchSpy).toHaveBeenCalledWith('http://192.168.1.80:5198/api/cast', expect.objectContaining({
+    expect(fetchSpy).toHaveBeenCalledWith('https://192.168.1.80:5198/api/cast', expect.objectContaining({
       method: 'POST',
       headers: expect.objectContaining({
         Authorization: 'Bearer target-token-xyz',
@@ -186,9 +186,9 @@ describe('clientSyncManager', () => {
   })
 
   it('opens and closes a proxied stream session on the server without exposing upstream URLs', async () => {
-    clientSyncManager.setServerConfig('http://192.168.1.50:5198', 'tok-abc')
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
-    const proxyUrl = 'http://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210'
+    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210'
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -207,7 +207,7 @@ describe('clientSyncManager', () => {
     expect(opened?.sessionKey).toBe('0123456789abcdef0123456789abcdef')
     expect(opened?.format).toBe('hls')
     expect(fetchSpy).toHaveBeenCalledWith(
-      'http://192.168.1.50:5198/api/stream/open',
+      'https://192.168.1.50:5198/api/stream/open',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({
@@ -222,7 +222,7 @@ describe('clientSyncManager', () => {
 
     await clientSyncManager.closeServerStream('0123456789abcdef0123456789abcdef')
     expect(fetchSpy).toHaveBeenCalledWith(
-      'http://192.168.1.50:5198/api/stream/close',
+      'https://192.168.1.50:5198/api/stream/close',
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ sessionKey: '0123456789abcdef0123456789abcdef' }),
@@ -231,9 +231,9 @@ describe('clientSyncManager', () => {
   })
 
   it('opens proxied media stream and builds authenticated artwork URL', async () => {
-    clientSyncManager.setServerConfig('http://192.168.1.50:5198', 'tok-abc')
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
-    const proxyUrl = 'http://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -251,7 +251,7 @@ describe('clientSyncManager', () => {
     expect(opened?.format).toBe('direct')
     expect(opened?.streamUrl).toBe(proxyUrl)
     expect(fetchSpy).toHaveBeenCalledWith(
-      'http://192.168.1.50:5198/api/stream/open',
+      'https://192.168.1.50:5198/api/stream/open',
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ mediaId: 'mov-1' }),
@@ -259,7 +259,7 @@ describe('clientSyncManager', () => {
     )
 
     const artUrl = await clientSyncManager.fetchServerArtwork('poster:mov-1')
-    expect(artUrl).toBe('http://192.168.1.50:5198/api/artwork?key=poster%3Amov-1&token=tok-abc')
+    expect(artUrl).toBe('https://192.168.1.50:5198/api/artwork?key=poster%3Amov-1&token=tok-abc')
   })
 
   it('routes LAN API calls and SSE lifecycle through native Rust IPC when in Tauri shell', async () => {
@@ -290,7 +290,7 @@ describe('clientSyncManager', () => {
               mode: 'server',
               localIp: '192.168.1.50',
               port: 5198,
-              serverUrl: 'http://192.168.1.50:5198',
+              serverUrl: 'https://192.168.1.50:5198',
             }),
           }
         }
@@ -313,19 +313,21 @@ describe('clientSyncManager', () => {
     const fetchSpy = vi.fn()
     globalThis.fetch = fetchSpy
 
-    const paired = await clientSyncManager.pairWithServer('http://192.168.1.50:5198', '7492', 'Desktop Client')
+    const paired = await clientSyncManager.pairWithServer('https://192.168.1.50:5198', '7492', 'AA'.repeat(32), 'Desktop Client')
     expect(clientSyncManager.getState().error).toBeNull()
     expect(paired).toBe(true)
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(tauriMock.invoke).toHaveBeenCalledWith('client_server_request', {
-      serverUrl: 'http://192.168.1.50:5198',
+      serverUrl: 'https://192.168.1.50:5198',
+      fingerprint: 'A'.repeat(64),
       method: 'POST',
       path: '/pair',
       authToken: null,
       body: expect.stringContaining('"pin":"7492"'),
     })
     expect(tauriMock.invoke).toHaveBeenCalledWith('client_server_request', {
-      serverUrl: 'http://192.168.1.50:5198',
+      serverUrl: 'https://192.168.1.50:5198',
+      fingerprint: 'A'.repeat(64),
       method: 'GET',
       path: '/api/channels',
       authToken: 'native-tok-99',
@@ -336,7 +338,8 @@ describe('clientSyncManager', () => {
     // Allow async native SSE setup to complete, then emit a live sync_progress event.
     await new Promise((r) => setTimeout(r, 10))
     expect(tauriMock.invoke).toHaveBeenCalledWith('client_server_sse_connect', {
-      serverUrl: 'http://192.168.1.50:5198',
+      serverUrl: 'https://192.168.1.50:5198',
+      fingerprint: 'A'.repeat(64),
       authToken: 'native-tok-99',
     })
     expect(sseCallback).not.toBeNull()

@@ -37,7 +37,7 @@ pub struct Policy {
     /// Longest wait for the next bytes of a response. `None` for playlists (the total timeout
     /// covers them); set for media, where a stalled live stream must not hold a request open.
     pub read_timeout: Option<Duration>,
-    /// What is being fetched, for error messages: "playlist", "guide", "logo", "catalogue" or "provider catalogue".
+    /// What is being fetched, for error messages: "playlist", "guide", "logo", "source index" or "provider catalogue".
     pub noun: &'static str,
     /// When not empty, the only host names this policy fetches from, on every request and redirect
     /// hop. Narrows the destination checks; it never replaces them.
@@ -75,11 +75,11 @@ impl Default for Policy {
 }
 
 impl Policy {
-    /// Small channel logos use the same destination and redirect guards as every remote fetch.
+    /// Channel logos use the same destination and redirect guards as every remote fetch.
     pub fn logo() -> Self {
         Self {
-            max_bytes: 256 * 1024,
-            max_redirects: 3,
+            max_bytes: 2 * 1024 * 1024,
+            max_redirects: 4,
             connect_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(10),
             noun: "logo",
@@ -90,8 +90,8 @@ impl Policy {
     /// Movie, series and programme artwork: posters, backdrops, episode stills.
     pub fn artwork() -> Self {
         Self {
-            max_bytes: 4 * 1024 * 1024,
-            max_redirects: 3,
+            max_bytes: 8 * 1024 * 1024,
+            max_redirects: 4,
             connect_timeout: Duration::from_secs(8),
             total_timeout: Duration::from_secs(20),
             noun: "artwork",
@@ -110,16 +110,15 @@ impl Policy {
         }
     }
 
-    /// The public source catalogue (catalogue.rs): one fixed https address on one host. Every
-    /// destination check still applies; this policy only narrows them.
-    pub fn catalogue() -> Self {
+    /// User-supplied public source indexes (GitHub repos, Markdown tables, JSON manifests).
+    /// Keeps every anti-SSRF and no-proxy destination guard intact.
+    pub fn source_index() -> Self {
         Self {
-            max_bytes: 2 * 1024 * 1024,
+            max_bytes: 4 * 1024 * 1024,
             max_redirects: 3,
+            connect_timeout: Duration::from_secs(8),
             total_timeout: Duration::from_secs(20),
-            noun: "catalogue",
-            only_hosts: &[crate::catalogue::HOST],
-            https_only: true,
+            noun: "source index",
             ..Self::default()
         }
     }
@@ -1159,10 +1158,10 @@ async fn media_server_request_inner(
     let host = url.host_str().unwrap_or_default().to_owned();
 
     let method_upper = method.trim().to_ascii_uppercase();
-    if method_upper != "GET" && method_upper != "POST" {
+    if method_upper != "GET" && method_upper != "POST" && method_upper != "DELETE" {
         return Err(IngestError::new(
             ErrorCode::InvalidUrl,
-            "Media server requests support only GET and POST.",
+            "Media server requests support only GET, POST, and DELETE.",
         ));
     }
 
@@ -1177,10 +1176,10 @@ async fn media_server_request_inner(
         .build()
         .map_err(|_| network(format!("Could not initialize request for {host}.")))?;
 
-    let mut req = if method_upper == "POST" {
-        client.post(url)
-    } else {
-        client.get(url)
+    let mut req = match method_upper.as_str() {
+        "POST" => client.post(url),
+        "DELETE" => client.delete(url),
+        _ => client.get(url),
     };
 
     for (k, v) in headers {
@@ -2443,6 +2442,9 @@ mod tests {
                             body.len()
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("DELETE /Videos/ActiveEncodings") {
+                        let resp = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = socket.write_all(resp.as_bytes()).await;
                     } else if first_line.starts_with("GET /redirect-leak") {
                         let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                         let _ = socket.write_all(resp.as_bytes()).await;
@@ -2467,6 +2469,28 @@ mod tests {
         assert!(res.ok);
         assert_eq!(res.status, 200);
         assert!(res.body.contains("Movies"));
+
+        // Guarded DELETE succeeds for stopping active transcoding sessions
+        let del = media_server_request(
+            &format!("http://{addr}/Videos/ActiveEncodings?playSessionId=ps-1"),
+            "DELETE",
+            &headers,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(del.ok);
+        assert_eq!(del.status, 204);
+
+        // Unsupported HTTP methods remain refused
+        let put_err = media_server_request(
+            &format!("http://{addr}/Users/u1/Views"),
+            "PUT",
+            &headers,
+            None,
+        )
+        .await;
+        assert!(put_err.is_err());
 
         // Redirect attempt is refused to protect credentials
         let redir = media_server_request(

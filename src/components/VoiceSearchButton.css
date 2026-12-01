@@ -34,15 +34,15 @@
 
 .voice-search-btn.listening {
   color: var(--accent-ink, #ffffff);
-  background: var(--accent, #e50914);
-  box-shadow: 0 0 0 3px var(--accent-soft, rgba(229, 9, 20, 0.28));
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft, color-mix(in oklab, var(--accent) 28%, transparent));
 }
 
 .voice-hud {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 999;
+  z-index: var(--z-popover, 120);
   min-width: 200px;
   max-width: 320px;
   padding: 8px 12px;
@@ -69,7 +69,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--accent, #e50914);
+  background: var(--accent);
 }
 
 .voice-transcript {

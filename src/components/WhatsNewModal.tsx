@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { APP_VERSION } from '../lib/native'
 import {
@@ -88,10 +89,14 @@ export function WhatsNewModal({
       setSelectedCategory('All')
       markWhatsNewSeen(version)
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') onClose()
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          onClose()
+        }
       }
-      window.addEventListener('keydown', onKeyDown)
-      return () => window.removeEventListener('keydown', onKeyDown)
+      window.addEventListener('keydown', onKeyDown, true)
+      return () => window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [open, onClose, version, initialRelease.version])
 
@@ -120,7 +125,7 @@ export function WhatsNewModal({
 
   if (!open) return null
 
-  return (
+  const dialogNode = (
     <div
       className="whats-new-backdrop"
       role="dialog"
@@ -273,4 +278,6 @@ export function WhatsNewModal({
       </div>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode
 }

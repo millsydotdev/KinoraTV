@@ -1,8 +1,10 @@
 import { useState, useEffect, useContext, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { ChannelMark } from './ui'
 import type { Channel } from '../data/types'
 import { StoreContext } from '../state/store'
+import { useUniversalPlayback, type ActiveStreamItem } from '../state/playbackContext'
 import { useStreamPlayback, playbackText } from '../lib/playback'
 import './LiveMosaicGrid.css'
 
@@ -28,12 +30,39 @@ export function LiveMosaicGrid({
   onTuneFullChannel,
 }: LiveMosaicGridProps) {
   const store = useContext(StoreContext)
+  const playbackCtx = useUniversalPlayback()
+  const suspendedStreamRef = useRef<ActiveStreamItem | null>(null)
+  const tunedFromMosaicRef = useRef(false)
+  const playbackCtxRef = useRef(playbackCtx)
+  playbackCtxRef.current = playbackCtx
+
   const [layout, setLayout] = useState<MosaicLayout>('2x2')
   const [focusedIndex, setFocusedIndex] = useState<number>(0)
   const [pickingSlotIndex, setPickingSlotIndex] = useState<number | null>(null)
   const [channelSearch, setChannelSearch] = useState('')
   const [nowTick, setNowTick] = useState(() => Date.now())
   const activeVideoRef = useRef<HTMLVideoElement | null>(null)
+
+  // Suspend primary PlaybackProvider session while mosaic is open so Rust's single kstream session
+  // is not fought over by two concurrent players; restore on close if the user did not tune elsewhere.
+  useEffect(() => {
+    if (!open) return
+    tunedFromMosaicRef.current = false
+    const ctx = playbackCtxRef.current
+    if (ctx.activeStream) {
+      suspendedStreamRef.current = ctx.activeStream
+      ctx.stopPlayback()
+    }
+    return () => {
+      if (!tunedFromMosaicRef.current && suspendedStreamRef.current) {
+        const toRestore = suspendedStreamRef.current
+        suspendedStreamRef.current = null
+        playbackCtxRef.current.playStream(toRestore)
+      } else {
+        suspendedStreamRef.current = null
+      }
+    }
+  }, [open])
 
   const [slots, setSlots] = useState<TileSlot[]>(() => {
     const list: TileSlot[] = [
@@ -94,6 +123,12 @@ export function LiveMosaicGrid({
 
   if (!open) return null
 
+  const tuneAndClose = (channel: Channel) => {
+    tunedFromMosaicRef.current = true
+    onTuneFullChannel(channel)
+    onClose()
+  }
+
   const handleSelectChannelForSlot = (channel: Channel) => {
     if (pickingSlotIndex === null) return
     setSlots((prev) => {
@@ -133,8 +168,8 @@ export function LiveMosaicGrid({
     return c.name.toLowerCase().includes(q) || (c.group && c.group.toLowerCase().includes(q))
   })
 
-  return (
-    <div className="mosaic-backdrop" role="dialog" aria-label="Live TV Multi-Screen Mosaic">
+  const content = (
+    <div className="mosaic-backdrop" role="dialog" aria-modal="true" aria-label="Live TV Multi-Screen Mosaic">
       <div className="mosaic-header">
         <div className="mosaic-header-left">
           <Icon name="grid" size={20} className="mosaic-title-icon" />
@@ -221,8 +256,7 @@ export function LiveMosaicGrid({
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
                   if (isFocused && channel) {
-                    onTuneFullChannel(channel)
-                    onClose()
+                    tuneAndClose(channel)
                   } else {
                     setFocusedIndex(index)
                   }
@@ -230,8 +264,7 @@ export function LiveMosaicGrid({
               }}
               onDoubleClick={() => {
                 if (channel) {
-                  onTuneFullChannel(channel)
-                  onClose()
+                  tuneAndClose(channel)
                 }
               }}
             >
@@ -349,8 +382,7 @@ export function LiveMosaicGrid({
                         className="mosaic-tile-action-btn"
                         onClick={(e) => {
                           e.stopPropagation()
-                          onTuneFullChannel(channel)
-                          onClose()
+                          tuneAndClose(channel)
                         }}
                         title="Watch Fullscreen"
                         aria-label="Watch Fullscreen"
@@ -444,4 +476,6 @@ export function LiveMosaicGrid({
       )}
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content
 }

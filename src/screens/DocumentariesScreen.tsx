@@ -6,7 +6,7 @@ export function DocumentariesScreen() {
     <div className="media-hero-banner doc-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">FACTUAL & INVESTIGATIVE CINEMA</span>
-        <h1 className="media-hero-title">Documentaries & Non-Fiction</h1>
+        <h2 className="media-hero-title">Documentaries & Non-Fiction</h2>
         <p className="media-hero-subtitle">
           In-depth documentary cinema, investigative journalism, wildlife profiles, and historical archives
           from public broadcasters and national cultural film boards.

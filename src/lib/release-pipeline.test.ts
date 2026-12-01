@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const REPO_ROOT = resolve(__dirname, '../..')
+const PKG_VERSION = (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }).version
 const GEN_SCRIPT = join(REPO_ROOT, 'scripts/generate-updater-manifest.cjs')
 const VERIFY_SCRIPT = join(REPO_ROOT, 'scripts/verify-release-assets.cjs')
 
@@ -25,7 +26,7 @@ function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex')
 }
 
-function buildReleaseFixture(version = '0.6.0'): string {
+function buildReleaseFixture(version = PKG_VERSION): string {
   const dir = mkdtempSync(join(tmpdir(), 'kinora-release-fixture-'))
   tempDirs.push(dir)
 
@@ -76,8 +77,8 @@ afterEach(() => {
 })
 
 describe('Release manifest generation and asset verification scripts', () => {
-  it('generates and verifies a complete 4-platform signed v0.6.0 release bundle', () => {
-    const dir = buildReleaseFixture('0.6.0')
+  it('generates and verifies a complete 4-platform signed release bundle', () => {
+    const dir = buildReleaseFixture(PKG_VERSION)
 
     const genOut = execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], {
       cwd: REPO_ROOT,
@@ -92,7 +93,7 @@ describe('Release manifest generation and asset verification scripts', () => {
       build_commit?: string
       build_timestamp?: number
     }
-    expect(manifest.version).toBe('0.6.0')
+    expect(manifest.version).toBe(PKG_VERSION)
     expect(manifest.build_commit).toMatch(/^[0-9a-f]{7,40}$/)
     expect(typeof manifest.build_timestamp).toBe('number')
     expect(manifest.build_timestamp).toBeGreaterThan(1_700_000_000)
@@ -102,15 +103,15 @@ describe('Release manifest generation and asset verification scripts', () => {
       encoding: 'utf8',
     })
     expect(verifyOut).toContain('[RELEASE VERIFY OK]')
-    expect(verifyOut).toContain('v0.6.0')
+    expect(verifyOut).toContain(`v${PKG_VERSION}`)
   })
 
   it('rejects a bundle with a tampered SHA256SUMS.txt entry', () => {
-    const dir = buildReleaseFixture('0.6.0')
+    const dir = buildReleaseFixture(PKG_VERSION)
     execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
 
     // Tamper with AppImage bytes after checksum generation
-    writeFileSync(join(dir, 'Kinora_0.6.0_amd64.AppImage'), Buffer.from('TAMPERED-BYTES', 'utf8'))
+    writeFileSync(join(dir, `Kinora_${PKG_VERSION}_amd64.AppImage`), Buffer.from('TAMPERED-BYTES', 'utf8'))
 
     let failed = false
     let stderr = ''
@@ -125,7 +126,7 @@ describe('Release manifest generation and asset verification scripts', () => {
   })
 
   it('rejects a bundle containing a duplicate unprefixed Kinora.app.tar.gz archive', () => {
-    const dir = buildReleaseFixture('0.6.0')
+    const dir = buildReleaseFixture(PKG_VERSION)
     execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
     writeFileSync(join(dir, 'Kinora.app.tar.gz'), Buffer.from('duplicate', 'utf8'))
 
@@ -142,9 +143,9 @@ describe('Release manifest generation and asset verification scripts', () => {
   })
 
   it('rejects a bundle when a required platform artifact is missing', () => {
-    const dir = buildReleaseFixture('0.6.0')
+    const dir = buildReleaseFixture(PKG_VERSION)
     execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
-    rmSync(join(dir, 'Kinora_0.6.0_x64-setup.exe'))
+    rmSync(join(dir, `Kinora_${PKG_VERSION}_x64-setup.exe`))
 
     let failed = false
     let stderr = ''
@@ -159,8 +160,8 @@ describe('Release manifest generation and asset verification scripts', () => {
   })
 
   it('rejects a bundle with an invalid or corrupted Minisign signature payload', () => {
-    const dir = buildReleaseFixture('0.6.0')
-    writeFileSync(join(dir, 'Kinora_0.6.0_amd64.AppImage.sig'), 'not-a-valid-minisign-signature', 'utf8')
+    const dir = buildReleaseFixture(PKG_VERSION)
+    writeFileSync(join(dir, `Kinora_${PKG_VERSION}_amd64.AppImage.sig`), 'not-a-valid-minisign-signature', 'utf8')
 
     let failed = false
     let stderr = ''

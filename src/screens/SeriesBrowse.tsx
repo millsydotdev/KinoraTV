@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { genresOf, series } from '../data/catalog'
 import { episodeCode, episodeRef, seriesRef } from '../data/refs'
@@ -65,9 +65,24 @@ export function SeriesBrowse() {
   const [params, setParams] = useSearchParams()
 
   const [activeTab, setActiveTab] = useState<string>('browse')
-  const [selectedGenre, setSelectedGenre] = useState<string | null>(null)
+  const [selectedGenre, setSelectedGenre] = useState<string | null>(() => params.get('genre'))
   const [selectedSubgenre, setSelectedSubgenre] = useState<string | null>(null)
   const [heroIndex, setHeroIndex] = useState(0)
+
+  const urlGenreParam = params.get('genre')
+  const urlSeriesParam = params.get('series')
+  useEffect(() => {
+    if (urlSeriesParam) {
+      navigate(`/series/${encodeURIComponent(urlSeriesParam)}`, { replace: true })
+    }
+  }, [urlSeriesParam, navigate])
+
+  useEffect(() => {
+    if (urlGenreParam) {
+      setSelectedGenre(urlGenreParam)
+      setSelectedSubgenre(null)
+    }
+  }, [urlGenreParam])
   const [trailerModal, setTrailerModal] = useState<{
     open: boolean
     title: string
@@ -136,7 +151,11 @@ export function SeriesBrowse() {
 
   const activeParentGenre = useMemo(() => {
     if (!selectedGenre) return null
-    return getGenreById(selectedGenre)
+    return (
+      getGenreById(selectedGenre) ??
+      TV_GENRE_DEFS.find((g) => g.name.toLowerCase() === selectedGenre.toLowerCase()) ??
+      null
+    )
   }, [selectedGenre])
 
   const subgenres = useMemo(() => {
@@ -550,7 +569,7 @@ export function SeriesBrowse() {
               }}
               title="Clear genre filter"
             >
-              <span>Genre: {selectedGenre}</span>
+              <span>Genre: {activeParentGenre?.name ?? selectedGenre}</span>
               <Icon name="close" size={14} />
             </button>
             {activeParentGenre && (
@@ -619,9 +638,11 @@ export function SeriesBrowse() {
             {/* Browse by Genre Row */}
             <StreamingGenreRow
               genres={TV_GENRES}
-              selectedGenre={selectedGenre}
+              selectedGenre={activeParentGenre?.name ?? selectedGenre}
               onSelectGenre={(genreName) => {
-                setSelectedGenre(genreName)
+                const match = TV_GENRE_DEFS.find((g) => g.name.toLowerCase() === genreName.toLowerCase() || g.id === genreName)
+                setSelectedGenre(match?.id ?? genreName)
+                setSelectedSubgenre(null)
                 setActiveTab('browse')
               }}
               onViewAll={() => setActiveTab('genres')}
@@ -643,7 +664,11 @@ export function SeriesBrowse() {
                       key={s.id}
                       to="/library?tab=local"
                       title={s.title}
-                      sub={[s.year, `${s.seasons?.length || 0} Seasons`, `${totalEpisodes} Episodes`].filter(Boolean).join(' · ')}
+                      sub={[
+                        s.year,
+                        `${s.seasons?.length || 0} ${(s.seasons?.length || 0) === 1 ? 'Season' : 'Seasons'}`,
+                        `${totalEpisodes} ${totalEpisodes === 1 ? 'Episode' : 'Episodes'}`,
+                      ].filter(Boolean).join(' · ')}
                       art={s.artPath || undefined}
                       badges={['LOCAL']}
                       itemRef={routeId}
@@ -918,7 +943,10 @@ export function SeriesBrowse() {
                 key={g.id}
                 genre={g}
                 showSubgenres={false}
-                onClick={() => setSelectedGenre(g.name)}
+                onClick={() => {
+                  setSelectedGenre(g.id)
+                  setSelectedSubgenre(null)
+                }}
               />
             ))}
           </div>
@@ -973,6 +1001,17 @@ export function SeriesBrowse() {
                       />
                     )
                   })}
+                </div>
+              )}
+              {displayedXtream.length > providerLimit && (
+                <div style={{ display: 'flex', justifyContent: 'center', marginTop: 20 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setProviderLimit((n) => n + 100)}
+                  >
+                    Load {Math.min(100, displayedXtream.length - providerLimit)} more of {displayedXtream.length - providerLimit} shows
+                  </button>
                 </div>
               )}
             </div>

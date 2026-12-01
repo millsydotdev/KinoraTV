@@ -47,13 +47,13 @@
 .lib-rating-row {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 8px 14px 8px 8px; border-radius: var(--radius-md, 8px);
-  background: var(--surface-card, #0d0f12); border: 1px solid var(--graphite-border, #292d33);
+  background: var(--surface); border: 1px solid var(--line);
 }
 .lib-rating-link { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
 .lib-rating-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lib-rating-info strong { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-rating-info .faint { font-size: 12px; }
-.lib-dislike-reason { font-size: 11px; color: #f87171; text-transform: capitalize; }
+.lib-dislike-reason { font-size: 11px; color: var(--bad); text-transform: capitalize; }
 .lib-rating-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 
 /* Library Viewing Analytics HUD */
@@ -69,7 +69,7 @@
 }
 .library-analytics-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 14px;
 }
 .lib-metric-box {
@@ -83,8 +83,8 @@
   transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
 }
 .lib-metric-box:hover {
-  border-color: var(--accent, #e50914);
-  box-shadow: 0 0 12px var(--accent-glow, rgba(229, 9, 20, 0.25));
+  border-color: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow, color-mix(in oklab, var(--accent) 25%, transparent));
 }
 .lib-metric-head {
   display: flex;
@@ -96,9 +96,9 @@
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.12));
-  border: 1px solid var(--accent-soft, rgba(229, 9, 20, 0.3));
-  color: var(--accent, #e50914);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 12%, transparent));
+  border: 1px solid var(--accent-soft, color-mix(in oklab, var(--accent) 30%, transparent));
+  color: var(--accent);
   display: grid;
   place-items: center;
   flex: none;
@@ -106,7 +106,7 @@
 .lib-metric-num {
   font-size: 1.625rem;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }

@@ -27,7 +27,7 @@
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.16));
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent));
   color: var(--accent-text, #ff6b73);
   flex-shrink: 0;
 }

@@ -4,7 +4,7 @@ import { PageHeader } from './PageHeader'
 import { Icon } from './Icon'
 import { ResourceCard, type ResourceCardVariant } from './ResourceCard'
 import { ResourceDetailModal } from './ResourceDetailModal'
-import { StateBlock } from './ui'
+import { Segmented, StateBlock } from './ui'
 import { filterKidSafeResources } from '../lib/kidsMode'
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
@@ -135,7 +135,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           <div className="media-hero-banner">
             <div className="media-hero-content">
               <span className="media-hero-kicker">KINORA MEDIA LIBRARY</span>
-              <h1 className="media-hero-title">{categoryDef?.name}</h1>
+              <h2 className="media-hero-title">{categoryDef?.name}</h2>
               <p className="media-hero-subtitle">{categoryDef?.description}</p>
 
               <div className="media-hero-stats">
@@ -231,29 +231,16 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
 
           <div className="media-filters-group">
             {/* View filter: Public Discovery, My Sources, Favourites */}
-            <div className="media-view-segmented" role="group" aria-label="View Filter">
-              <button
-                type="button"
-                className={`media-seg-btn ${viewFilter === 'all' ? 'active' : ''}`}
-                onClick={() => setViewFilter('all')}
-              >
-                Public Discovery
-              </button>
-              <button
-                type="button"
-                className={`media-seg-btn ${viewFilter === 'my-sources' ? 'active' : ''}`}
-                onClick={() => setViewFilter('my-sources')}
-              >
-                My Sources ({categoryResources.filter((r) => store.mediaLibrary.isInPersonalLibrary(r.id)).length})
-              </button>
-              <button
-                type="button"
-                className={`media-seg-btn ${viewFilter === 'favourites' ? 'active' : ''}`}
-                onClick={() => setViewFilter('favourites')}
-              >
-                Favourites
-              </button>
-            </div>
+            <Segmented
+              label="View filter"
+              value={viewFilter}
+              onChange={setViewFilter}
+              options={[
+                { value: 'all', label: 'Public Discovery' },
+                { value: 'my-sources', label: `My Sources (${categoryResources.filter((r) => store.mediaLibrary.isInPersonalLibrary(r.id)).length})` },
+                { value: 'favourites', label: 'Favourites' },
+              ]}
+            />
 
             {/* Status filter */}
             <select

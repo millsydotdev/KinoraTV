@@ -55,7 +55,7 @@
 }
 
 .virtual-kb-title-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .virtual-kb-close-btn {
@@ -104,7 +104,7 @@
   display: inline-block;
   width: 2px;
   height: 1.25em;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   margin-left: 2px;
   animation: virtualKbBlink 1s step-end infinite;
 }
@@ -145,7 +145,7 @@
 .virtual-kb-shortcut-btn:hover,
 .virtual-kb-shortcut-btn:focus-visible {
   background: var(--surface-3, rgba(255, 255, 255, 0.15));
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   color: #ffffff;
   transform: translateY(-1px);
 }
@@ -186,14 +186,14 @@
 .virtual-kb-key:hover,
 .virtual-kb-key:focus-visible {
   background: var(--surface-selected, #2b3240);
-  border-color: var(--accent, #e50914);
-  box-shadow: 0 0 10px rgba(229, 9, 20, 0.35);
+  border-color: var(--accent);
+  box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 35%, transparent);
   transform: scale(1.08);
   z-index: 2;
 }
 
 .virtual-kb-key.is-active {
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #ffffff;
   border-color: #ffffff;
 }
@@ -251,7 +251,7 @@
 
 .virtual-kb-btn-paste:hover,
 .virtual-kb-btn-paste:focus-visible {
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   background: var(--surface-3, rgba(255, 255, 255, 0.12));
 }
 
@@ -262,21 +262,21 @@
 
 .virtual-kb-btn-space:hover,
 .virtual-kb-btn-space:focus-visible {
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   background: var(--surface-3, rgba(255, 255, 255, 0.12));
 }
 
 .virtual-kb-btn-submit {
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #ffffff;
   border-color: transparent;
   padding: 0 24px;
-  box-shadow: 0 4px 12px rgba(229, 9, 20, 0.3);
+  box-shadow: 0 4px 12px color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .virtual-kb-btn-submit:hover,
 .virtual-kb-btn-submit:focus-visible {
   background: var(--accent-red-hover, #f40612);
   transform: scale(1.04);
-  box-shadow: 0 6px 16px rgba(229, 9, 20, 0.45);
+  box-shadow: 0 6px 16px color-mix(in oklab, var(--accent) 45%, transparent);
 }

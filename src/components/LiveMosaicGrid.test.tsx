@@ -90,10 +90,10 @@ describe('LiveMosaicGrid', () => {
         />,
       )
     })
-    expect(host.querySelector('.mosaic-backdrop')).toBeNull()
+    expect(document.querySelector('.mosaic-backdrop')).toBeNull()
   })
 
-  it('renders 4 tiles and layout controls when open', async () => {
+  it('renders 4 tiles and layout controls when open (portaled to document.body)', async () => {
     await act(async () => {
       root.render(
         <LiveMosaicGrid
@@ -105,10 +105,13 @@ describe('LiveMosaicGrid', () => {
       )
     })
 
-    const title = host.querySelector('.mosaic-title')
+    const backdrop = document.querySelector('.mosaic-backdrop')
+    expect(backdrop?.parentElement).toBe(document.body)
+
+    const title = document.querySelector('.mosaic-title')
     expect(title?.textContent).toBe('Multi-Screen Mosaic')
 
-    const tiles = host.querySelectorAll('.mosaic-tile')
+    const tiles = document.querySelectorAll('.mosaic-tile')
     expect(tiles.length).toBe(4)
 
     // Slot 0 is focused by default
@@ -127,10 +130,10 @@ describe('LiveMosaicGrid', () => {
       )
     })
 
-    const grid = host.querySelector('.mosaic-grid')
+    const grid = document.querySelector('.mosaic-grid')
     expect(grid?.classList.contains('layout-2x2')).toBe(true)
 
-    const focusModeBtn = host.querySelectorAll('.mosaic-btn-mode')[1] as HTMLButtonElement
+    const focusModeBtn = document.querySelectorAll('.mosaic-btn-mode')[1] as HTMLButtonElement
     await act(async () => {
       focusModeBtn.click()
     })
@@ -150,7 +153,7 @@ describe('LiveMosaicGrid', () => {
       )
     })
 
-    const tiles = host.querySelectorAll('.mosaic-tile')
+    const tiles = document.querySelectorAll('.mosaic-tile')
     const tile2 = tiles[1] as HTMLElement
 
     await act(async () => {
@@ -175,7 +178,7 @@ describe('LiveMosaicGrid', () => {
       )
     })
 
-    const fullscreenBtn = host.querySelector(
+    const fullscreenBtn = document.querySelector(
       '.mosaic-tile.slot-0 .mosaic-tile-action-btn[title="Watch Fullscreen"]',
     ) as HTMLButtonElement
     expect(fullscreenBtn).not.toBeNull()
@@ -200,10 +203,10 @@ describe('LiveMosaicGrid', () => {
       )
     })
 
-    const grid = host.querySelector('.mosaic-grid')
+    const grid = document.querySelector('.mosaic-grid')
     expect(grid?.classList.contains('layout-2x2')).toBe(true)
 
-    const dualBtn = host.querySelectorAll('.mosaic-btn-mode')[2] as HTMLButtonElement
+    const dualBtn = document.querySelectorAll('.mosaic-btn-mode')[2] as HTMLButtonElement
     expect(dualBtn?.textContent).toContain('2×1 Dual')
     await act(async () => {
       dualBtn.click()
@@ -225,11 +228,11 @@ describe('LiveMosaicGrid', () => {
     })
 
     // Initially slot 0 has Sports 1 and slot 1 has Sports 2
-    expect(host.querySelector('.mosaic-tile.slot-0 .mosaic-ch-title')?.textContent).toBe('Sports 1')
-    expect(host.querySelector('.mosaic-tile.slot-1 .mosaic-ch-title')?.textContent).toBe('Sports 2')
+    expect(document.querySelector('.mosaic-tile.slot-0 .mosaic-ch-title')?.textContent).toBe('Sports 1')
+    expect(document.querySelector('.mosaic-tile.slot-1 .mosaic-ch-title')?.textContent).toBe('Sports 2')
 
     // Find swap button on slot 1
-    const swapBtn = host.querySelector(
+    const swapBtn = document.querySelector(
       '.mosaic-tile.slot-1 .mosaic-tile-action-btn[title="Swap to Primary Screen"]',
     ) as HTMLButtonElement
     expect(swapBtn).not.toBeNull()
@@ -239,7 +242,7 @@ describe('LiveMosaicGrid', () => {
     })
 
     // After swapping, slot 0 has Sports 2 and slot 1 has Sports 1
-    expect(host.querySelector('.mosaic-tile.slot-0 .mosaic-ch-title')?.textContent).toBe('Sports 2')
-    expect(host.querySelector('.mosaic-tile.slot-1 .mosaic-ch-title')?.textContent).toBe('Sports 1')
+    expect(document.querySelector('.mosaic-tile.slot-0 .mosaic-ch-title')?.textContent).toBe('Sports 2')
+    expect(document.querySelector('.mosaic-tile.slot-1 .mosaic-ch-title')?.textContent).toBe('Sports 1')
   })
 })

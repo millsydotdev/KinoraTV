@@ -6,7 +6,7 @@ export function NatureScienceScreen() {
     <div className="media-hero-banner nature-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">EXPLORATION, ASTRONOMY & WILDLIFE</span>
-        <h1 className="media-hero-title">Nature, Science & Space</h1>
+        <h2 className="media-hero-title">Nature, Science & Space</h2>
         <p className="media-hero-subtitle">
           Live wildlife webcams from around the planet, NASA spaceflight video archives, ocean sanctuary cameras,
           and astronomical exploration feeds from deep space observatories.

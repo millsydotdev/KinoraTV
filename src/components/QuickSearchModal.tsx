@@ -127,7 +127,7 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
         mediaType: 'series',
         genres: s.genres || [],
         to: `/series?series=${encodeURIComponent(s.id)}`,
-        subText: `${s.seasons?.length || 1} Seasons · ${s.genres?.slice(0, 2).join(', ') || 'Series'}`,
+        subText: `${s.seasons?.length || 1} ${(s.seasons?.length || 1) === 1 ? 'Season' : 'Seasons'} · ${s.genres?.slice(0, 2).join(', ') || 'Series'}`,
         badgeText: 'Series',
       })
     }

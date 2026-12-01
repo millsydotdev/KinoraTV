@@ -10,8 +10,10 @@ import { useToast } from '../components/Toast'
 import { Art, ProgressBar, StateBlock } from '../components/ui'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import type { XtreamMovieDetails } from '../lib/native'
-import { isTitleKidSafe } from '../lib/kidsMode'
+import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { TechnicalBadge } from '../components/TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { ArtworkLightboxModal } from '../components/ArtworkLightboxModal'
 import { CollectionDialog } from '../components/CollectionDialog'
@@ -51,7 +53,22 @@ export function MovieDetail() {
 
   const imported = store.xtreamCatalogue.movies.find((item) => `xt:${item.sourceId}:${item.id}` === id || String(item.id) === id)
 
-  if (imported) return <XtreamMovieDetail key={`${imported.sourceId}:${imported.id}`} movie={imported} />
+  if (imported) {
+    if (store.isKidsMode && !isXtreamTitleKidSafe(imported)) {
+      return (
+        <div className="page" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <StateBlock
+            icon="lock"
+            title="Restricted in Kids Mode"
+            action={<Link to="/movies" className="btn btn-primary">Browse Family Movies</Link>}
+          >
+            {imported.name} is restricted for child profiles.
+          </StateBlock>
+        </div>
+      )
+    }
+    return <XtreamMovieDetail key={`${imported.sourceId}:${imported.id}`} movie={imported} />
+  }
 
   const cleanResId = id.replace(/^res:/, '')
   const publicRes = store.mediaLibrary.allResources.find((r) => r.id === cleanResId || r.id === id)
@@ -228,7 +245,6 @@ function MovieDetailView({
             )}
             <div className="detail-hero-meta-col">
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: movie.title }]} />
-              <Link to="/movies" className="text-link detail-back"><Icon name="back" size={16} />Movies</Link>
               <p className="kicker"><Icon name="film" size={16} />Movie · {effectiveGenres.join(' / ')}</p>
               <h1 className="title-xl">{movie.title}</h1>
               <p className="detail-tagline">{movie.tagline}</p>
@@ -236,8 +252,14 @@ function MovieDetailView({
                 <span>{movie.year}</span>
                 <span>{runtimeLabel(richMeta?.runtime || movie.runtime)}</span>
                 {richMeta?.director && <span>Dir. {richMeta.director}</span>}
-                <span className="badge-tech">4K HDR</span>
-                <span className="badge-tech">DOLBY VISION</span>
+                {deriveMediaBadges({
+                  title: movie.title,
+                  audio: movie.audio,
+                  subtitles: movie.subtitles,
+                  includeIndicators: true,
+                }).map((b) => (
+                  <TechnicalBadge key={b} format={b} compact />
+                ))}
                 <AgeRatingBadge rating={movie.certificate} system="bbfc" />
                 {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
                 {(movie as unknown as { trailerUrl?: string }).trailerUrl && (
@@ -316,7 +338,7 @@ function MovieDetailView({
         </button>
       </div>
 
-      {(activeDetailTab === 'overview' || activeDetailTab === 'related') && (
+      {activeDetailTab === 'overview' && (
         <div className="detail-body">
           <section className="detail-story" aria-labelledby="story-heading">
             <h2 id="story-heading" className="section-title">
@@ -363,39 +385,54 @@ function MovieDetailView({
           <section className="detail-story" style={{ width: '100%', gridColumn: '1 / -1' }}>
             <h2 className="section-title">
               <Icon name="user" size={18} />
-              Cast & Crew Information
+              Cast &amp; Crew
             </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16, width: '100%', marginTop: 8 }}>
-              {[
-                { name: 'Elena Rostova', role: 'Director & Screenplay' },
-                { name: 'Ines Calloway', role: 'Lead Role' },
-                { name: 'Arthur Pendelton', role: 'Cinematography' },
-                { name: 'Kinora Motion Pictures', role: 'Production Studio' },
-              ].map((person) => (
-                <Link
-                  key={person.name}
-                  to={`/search?q=${encodeURIComponent(person.name)}`}
-                  className="card"
-                  style={{
-                    background: 'var(--surface-2)',
-                    padding: '16px 18px',
-                    borderRadius: 'var(--r-m)',
-                    border: '1px solid var(--border-subtle)',
-                    textDecoration: 'none',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                  }}
-                  title={`Search for titles involving ${person.name}`}
-                >
-                  <strong style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-1)', fontSize: '1rem' }}>
-                    <span>{person.name}</span>
-                    <Icon name="search" size={14} style={{ opacity: 0.6 }} />
-                  </strong>
-                  <span className="faint" style={{ fontSize: '0.8125rem' }}>{person.role}</span>
-                </Link>
-              ))}
-            </div>
+            {(() => {
+              const credits: { name: string; role: string }[] = []
+              if (richMeta?.director) {
+                credits.push({ name: richMeta.director, role: 'Director' })
+              }
+              for (const actor of richMeta?.cast ?? []) {
+                if (actor && !credits.some((c) => c.name === actor)) {
+                  credits.push({ name: actor, role: 'Cast' })
+                }
+              }
+              if (credits.length === 0) {
+                return (
+                  <p className="faint" style={{ marginTop: 8 }}>
+                    Cast and crew credits are not available for this title yet.
+                  </p>
+                )
+              }
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16, width: '100%', marginTop: 8 }}>
+                  {credits.map((person) => (
+                    <Link
+                      key={`${person.role}-${person.name}`}
+                      to={`/search?q=${encodeURIComponent(person.name)}`}
+                      className="card"
+                      style={{
+                        background: 'var(--surface-2)',
+                        padding: '16px 18px',
+                        borderRadius: 'var(--r-m)',
+                        border: '1px solid var(--border-subtle)',
+                        textDecoration: 'none',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                      title={`Search for titles involving ${person.name}`}
+                    >
+                      <strong style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-1)', fontSize: '1rem' }}>
+                        <span>{person.name}</span>
+                        <Icon name="search" size={14} style={{ opacity: 0.6 }} />
+                      </strong>
+                      <span className="faint" style={{ fontSize: '0.8125rem' }}>{person.role}</span>
+                    </Link>
+                  ))}
+                </div>
+              )
+            })()}
           </section>
         </div>
       )}
@@ -405,41 +442,47 @@ function MovieDetailView({
           <section className="detail-story" style={{ width: '100%' }}>
             <h2 className="section-title">
               <Icon name="film" size={18} />
-              Official Theatrical Trailer
+              Trailer Preview
             </h2>
-            <div style={{ position: 'relative', width: '100%', maxWidth: 760, aspectRatio: '16 / 9', background: '#000', borderRadius: 'var(--r-l)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-subtle)', marginTop: 8 }}>
+            <div style={{ position: 'relative', isolation: 'isolate', width: '100%', maxWidth: 760, aspectRatio: '16 / 9', background: '#000', borderRadius: 'var(--r-l)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-subtle)', marginTop: 8 }}>
               <Art
-          src={movie.backdropUrl || movie.art}
-          alt={movie.title}
-          contentId={ref}
-          focus={movie.focus}
-          eager
-          className="detail-backdrop"
-          fallbackIcon="film"
-          fallbackYear={movie.year}
-        />
+                src={movie.backdropUrl || movie.art}
+                alt={movie.title}
+                contentId={ref}
+                focus={movie.focus}
+                eager
+                className="detail-backdrop"
+                fallbackIcon="film"
+                fallbackYear={movie.year}
+              />
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => setTrailerOpen(true)}
-                style={{ zIndex: 2, borderRadius: 9999, padding: '12px 28px', background: 'var(--accent, #e50914)' }}
+                style={{ position: 'relative', zIndex: 2, borderRadius: 9999, padding: '12px 28px' }}
               >
                 <Icon name="play" size={20} />
-                <span>Play Official Trailer</span>
+                <span>Play Trailer</span>
               </button>
             </div>
           </section>
         </div>
       )}
 
-      {(activeDetailTab === 'overview' || activeDetailTab === 'related') && similar.length > 0 && (
-        <div className="detail-more">
-          <Section icon="film" title="More Like This" viewAll={`/movies?genre=${encodeURIComponent(movie.genres[0] ?? '')}`} grid="grid-posters">
-            {similar.slice(0, 7).map((m) => (
-              <PosterCard key={m.id} to={`/movies/${m.id}`} title={m.title} art={m.art} focus={m.focus} line={`${m.year} · ${m.genres[0]}`} />
-            ))}
-          </Section>
-        </div>
+      {(activeDetailTab === 'overview' || activeDetailTab === 'related') && (
+        similar.length > 0 ? (
+          <div className="detail-more">
+            <Section icon="film" title="More Like This" viewAll={`/movies?genre=${encodeURIComponent(movie.genres[0] ?? '')}`} grid="grid-posters">
+              {similar.slice(0, 7).map((m) => (
+                <PosterCard key={m.id} to={`/movies/${m.id}`} title={m.title} art={m.art} focus={m.focus} line={`${m.year} · ${m.genres[0]}`} />
+              ))}
+            </Section>
+          </div>
+        ) : activeDetailTab === 'related' ? (
+          <div className="detail-body">
+            <p className="faint">No related titles found in this catalogue.</p>
+          </div>
+        ) : null
       )}
 
       {lightboxOpen && (
@@ -449,7 +492,7 @@ function MovieDetailView({
           imageUrl={movie.art}
           title={movie.title}
           dimensions="1920 x 1080 Cinema Backdrop"
-          format="JPEG 4K Master"
+          format="Backdrop Artwork"
         />
       )}
 
@@ -548,6 +591,12 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               </span>
             )}
             <span>{container}</span>
+            {deriveMediaBadges({
+              title: details?.name || movie.name,
+              extension: details?.containerExtension || movie.extension,
+            }).map((b) => (
+              <TechnicalBadge key={b} format={b} compact />
+            ))}
             <span>Provider catalogue</span>
             {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
           </div>
@@ -781,7 +830,6 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
         <PageHeader overlay />
         <div className="detail-hero-content">
           <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: resource.name }]} />
-          <Link to="/movies" className="text-link detail-back"><Icon name="back" size={16} />Movies</Link>
           <p className="kicker">
             <Icon name="archive" size={16} />
             Public Discovery Cinema · {resource.subcategory.replace(/-/g, ' ').toUpperCase()}

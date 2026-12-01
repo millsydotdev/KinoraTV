@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  IngestError, MAX_GUIDE_BYTES, loadCatalogue, parseCatalogue, refreshCatalogue, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, openStream,
+  IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, openStream,
   loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/core', async (importOriginal) => {
   return { ...actual, isTauri: () => shell.inside ?? actual.isTauri(), invoke: shell.invoke }
 })
 beforeEach(() => {
+  vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
 })
@@ -202,6 +203,25 @@ describe('stream session boundary', () => {
     })
   })
 
+  it('reconnects a saved Stalker portal when Rust returns a structured inactive-session error', async () => {
+    shell.inside = true
+    vi.stubGlobal('localStorage', {
+      getItem: () => JSON.stringify([
+        { portalUrl: 'https://portal.example/c', mac: '00:11:22:33:44:55' },
+      ]),
+    })
+    shell.invoke
+      .mockRejectedValueOnce({ code: 'network', message: 'No active Stalker session.' })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(ok)
+
+    await expect(openStream('stalker://create_link?cmd=live')).resolves.toEqual(ok)
+    expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual([
+      'open_stalker_stream', 'connect_stalker', 'open_stalker_stream',
+    ])
+    vi.unstubAllGlobals()
+  })
+
   it('sends stream commands one at a time, so the session Rust keeps is the last one asked for', async () => {
     shell.inside = true
     let finishFirst!: (v: unknown) => void
@@ -359,38 +379,38 @@ describe('guide boundary', () => {
   })
 })
 
-describe('catalogue boundary', () => {
-  const uk = { id: 'countries/uk', kind: 'country', code: 'uk', name: 'United Kingdom', flag: '🇬🇧', parent: null, channels: null, url: 'https://iptv-org.github.io/iptv/countries/uk.m3u' }
-  const good = { fetchedAt: 1000, entries: [uk], skipped: 2 }
+describe('source index boundary', () => {
+  const sampleReport = {
+    sourceUrl: 'https://github.com/example/playlists',
+    resolvedUrl: 'https://raw.githubusercontent.com/example/playlists/main/README.md',
+    title: 'Community Index',
+    fetchedAt: 1000,
+    skipped: 1,
+    entries: [
+      {
+        id: 'idx-0',
+        name: 'United Kingdom',
+        url: 'https://lists.example.com/uk.m3u',
+        kind: 'playlist',
+        category: 'Countries',
+        country: 'UK',
+        channels: 12,
+      },
+    ],
+  }
 
-  it('accepts only entries whose address, kind, code and id agree', () => {
-    expect(parseCatalogue(good)).toEqual(good)
-    for (const bad of [
-      { ...uk, url: 'https://evil.example/iptv/countries/uk.m3u' },
-      { ...uk, url: 'http://iptv-org.github.io/iptv/countries/uk.m3u' },
-      { ...uk, url: 'https://iptv-org.github.io/iptv/countries/uk.m3u?token=SECRET' },
-      { ...uk, url: 'https://user:pw@iptv-org.github.io/iptv/countries/uk.m3u' },
-      { ...uk, url: 'https://iptv-org.github.io/iptv/raw/uk.m3u' },
-      { ...uk, kind: 'language' }, { ...uk, code: 'gb' }, { ...uk, id: 'countries/gb' }, { ...uk, name: '' }, { ...uk, channels: -1 },
-    ]) expect(() => parseCatalogue({ ...good, entries: [bad] }), JSON.stringify(bad)).toThrow()
-    expect(() => parseCatalogue({ ...good, entries: Array(5001).fill(uk) })).toThrow()
-    expect(() => parseCatalogue(null)).toThrow()
-  })
-
-  it('loads the cache, refreshes through Rust and maps refusals', async () => {
+  it('fetches user-supplied source indexes through Rust and maps refusals', async () => {
     shell.inside = true
-    shell.invoke.mockResolvedValueOnce(null)
-    await expect(loadCatalogue()).resolves.toBeNull()
-    shell.invoke.mockResolvedValueOnce(good)
-    await expect(refreshCatalogue()).resolves.toEqual(good)
-    expect(shell.invoke.mock.calls.map((c) => c.slice(0, 2))).toEqual([['load_catalogue'], ['refresh_catalogue']])
-    shell.invoke.mockRejectedValueOnce({ code: 'not-catalogue', message: 'The catalogue could not be read. Its format may have changed; your sources are not affected.' })
-    await expect(refreshCatalogue()).rejects.toMatchObject({ code: 'not-catalogue' })
+    shell.invoke.mockResolvedValueOnce(sampleReport)
+    await expect(fetchSourceIndex('https://github.com/example/playlists')).resolves.toEqual(sampleReport)
+    expect(shell.invoke).toHaveBeenCalledWith('fetch_source_index', { url: 'https://github.com/example/playlists' })
+
+    shell.invoke.mockRejectedValueOnce({ code: 'not-catalogue', message: 'No valid .m3u, .m3u8, or XMLTV guide links were found at this index address.' })
+    await expect(fetchSourceIndex('https://example.com/empty.md')).rejects.toMatchObject({ code: 'not-catalogue' })
   })
 
   it('does nothing outside the native shell', async () => {
-    await expect(loadCatalogue()).resolves.toBeNull()
-    await expect(refreshCatalogue()).resolves.toBeNull()
+    await expect(fetchSourceIndex('https://github.com/example/playlists')).resolves.toBeNull()
     expect(shell.invoke).not.toHaveBeenCalled()
   })
 

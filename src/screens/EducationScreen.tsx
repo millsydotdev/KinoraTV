@@ -6,7 +6,7 @@ export function EducationScreen() {
     <div className="media-hero-banner edu-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">OPEN LEARNING & ACADEMIC REPOSITORIES</span>
-        <h1 className="media-hero-title">Educational Media & Lectures</h1>
+        <h2 className="media-hero-title">Educational Media & Lectures</h2>
         <p className="media-hero-subtitle">
           University lecture archives, open courseware video libraries, computer science curricula, and STEM tutorials
           from MIT, Yale, Khan Academy, and leading global academic institutions.

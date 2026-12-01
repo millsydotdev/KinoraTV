@@ -52,8 +52,8 @@
 
 .ds-rate-strong.is-active {
   background: rgb(var(--accent-rgb, 229 9 20) / 0.2);
-  border-color: var(--accent, #e50914);
-  color: var(--accent, #e50914);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .ds-rate-dislike.is-active {

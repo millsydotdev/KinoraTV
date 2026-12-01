@@ -6,7 +6,7 @@
 
 export interface ChannelBadge {
   label: string
-  kind: 'quality' | 'framerate' | 'country' | 'badge'
+  kind: 'quality' | 'hdr' | 'codec' | 'audio' | 'framerate' | 'country' | 'badge'
 }
 
 export interface ChannelMetadata {
@@ -14,6 +14,9 @@ export interface ChannelMetadata {
   rawTitle: string
   country?: string
   resolution?: string
+  hdr?: 'HDR' | 'HDR10' | 'HDR10+' | 'Dolby Vision' | 'HLG'
+  codec?: 'AV1' | 'HEVC' | 'AVC' | 'VP9'
+  audio?: 'Dolby Atmos' | '5.1' | '7.1'
   framerate?: string
   isBackup?: boolean
   badges: ChannelBadge[]
@@ -123,6 +126,9 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
 
   let country: string | undefined
   let resolution: string | undefined
+  let hdr: ChannelMetadata['hdr']
+  let codec: ChannelMetadata['codec']
+  let audio: ChannelMetadata['audio']
   let framerate: string | undefined
   let isBackup = false
   const badges: ChannelBadge[] = []
@@ -174,10 +180,14 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
     s = s.replace(/\s*[[/(]?(?:backup|alt|alternative)[\]/)]?/gi, '')
   }
 
-  // 5. Resolution token extraction
+  // 5. Resolution, HDR, codec, and surround audio token extraction
   if (!resolution) {
-    if (/\b(?:4k|uhd|2160p)\b/i.test(s)) {
+    if (/\b(?:8k|4320p)\b/i.test(s)) {
+      resolution = '8K'
+    } else if (/\b(?:4k|uhd|2160p)\b/i.test(s)) {
       resolution = '4K'
+    } else if (/\b(?:1440p|qhd)\b/i.test(s)) {
+      resolution = '1440p'
     } else if (/\b(?:fhd|1080p|1080i)\b/i.test(s)) {
       resolution = '1080p'
     } else if (/\b(?:720p|720i)\b/i.test(s)) {
@@ -189,6 +199,21 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
     }
   }
 
+  if (/\b(?:dolby\s*vision|dovi)\b/i.test(s)) hdr = 'Dolby Vision'
+  else if (/\bhdr10\+/i.test(s)) hdr = 'HDR10+'
+  else if (/\bhdr10\b/i.test(s)) hdr = 'HDR10'
+  else if (/\bhlg\b/i.test(s)) hdr = 'HLG'
+  else if (/\bhdr\b/i.test(s)) hdr = 'HDR'
+
+  if (/\b(?:av1|av01)\b/i.test(s)) codec = 'AV1'
+  else if (/\b(?:hevc|h\.?265|x265)\b/i.test(s)) codec = 'HEVC'
+  else if (/\bvp9\b/i.test(s)) codec = 'VP9'
+  else if (/\b(?:h\.?264|x264|avc)\b/i.test(s)) codec = 'AVC'
+
+  if (/\b(?:dolby\s*atmos|atmos)\b/i.test(s)) audio = 'Dolby Atmos'
+  else if (/\b7\.1\b/i.test(s)) audio = '7.1'
+  else if (/\b5\.1\b/i.test(s)) audio = '5.1'
+
   // 6. Strip trailing country in brackets e.g. "Sky News [UK]", "(UK)"
   const trailingCountry = s.match(/\s*\[([A-Za-z]{2,5})\]$/i) ?? s.match(/\s*\(([A-Za-z]{2,5})\)$/i)
   if (trailingCountry && KNOWN_REGIONS.has(trailingCountry[1]!.toUpperCase())) {
@@ -197,10 +222,10 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
   }
 
   // 7. Strip technical brackets and trailing quality labels
-  s = s.replace(/\s*\[(?:4k|uhd|fhd|hd|sd|1080p|1080i|720p|576p|480p|hevc|h\.?265|h\.?264)\]/gi, '')
-  s = s.replace(/\s*\((?:4k|uhd|fhd|hd|sd|1080p|1080i|720p|576p|480p|hevc|h\.?265|h\.?264)\)/gi, '')
-  s = s.replace(/\s+-\s+(?:4k|uhd|fhd|hd|sd|1080p|720p)$/i, '')
-  s = s.replace(/\s+\b(?:4k|uhd|fhd|hd|sd|1080p|1080i|720p|576p|480p)\b$/i, '')
+  s = s.replace(/\s*\[(?:8k|4k|uhd|1440p|fhd|hd|sd|1080p|1080i|720p|576p|480p|hdr10\+|hdr10|hdr|hlg|dolby\s*vision|hevc|h\.?265|h\.?264|av1|vp9|atmos|5\.1|7\.1)\]/gi, '')
+  s = s.replace(/\s*\((?:8k|4k|uhd|1440p|fhd|hd|sd|1080p|1080i|720p|576p|480p|hdr10\+|hdr10|hdr|hlg|dolby\s*vision|hevc|h\.?265|h\.?264|av1|vp9|atmos|5\.1|7\.1)\)/gi, '')
+  s = s.replace(/\s+-\s+(?:8k|4k|uhd|1440p|fhd|hd|sd|1080p|720p)$/i, '')
+  s = s.replace(/\s+\b(?:8k|4k|uhd|1440p|fhd|hd|sd|1080p|1080i|720p|576p|480p|hdr10\+|hdr10|hdr|hlg|hevc|h\.?265|h\.?264)\b$/i, '')
   s = s.replace(/\s*\[(?:geo-blocked|raw|direct|vip)\]/gi, '')
   s = s.replace(/\s*\((?:geo-blocked|raw|direct|vip)\)/gi, '')
 
@@ -214,7 +239,10 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
   // 10. Assemble ordered badges
   if (country) badges.push({ label: country, kind: 'country' })
   if (resolution) badges.push({ label: resolution, kind: 'quality' })
+  if (hdr) badges.push({ label: hdr, kind: 'hdr' })
   if (framerate) badges.push({ label: framerate, kind: 'framerate' })
+  if (codec) badges.push({ label: codec, kind: 'codec' })
+  if (audio) badges.push({ label: audio, kind: 'audio' })
   if (isBackup) badges.push({ label: 'Backup', kind: 'badge' })
 
   return {
@@ -222,6 +250,9 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
     rawTitle: rawName,
     country,
     resolution,
+    hdr,
+    codec,
+    audio,
     framerate,
     isBackup,
     badges,

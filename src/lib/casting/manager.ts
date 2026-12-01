@@ -132,7 +132,7 @@ class CastingManager {
 
     if (device.protocol === 'kinora' && media) {
       try {
-        const targetUrl = device.location || (device.ip && device.port ? `http://${device.ip}:${device.port}` : '')
+        const targetUrl = device.location || (device.ip && device.port ? `https://${device.ip}:${device.port}` : '')
         if (targetUrl) {
           await clientSyncManager.castMedia(targetUrl, {
             title: media.title,

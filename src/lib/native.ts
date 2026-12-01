@@ -645,6 +645,24 @@ export async function loadStalkerCatalogue(): Promise<StalkerCatalogue | null> {
   }
 }
 
+export interface StalkerCapabilities {
+  supportsItv: boolean
+  supportsVod: boolean
+  supportsEpg: boolean
+  supportsCatchup: boolean
+  serverVersion: string | null
+}
+
+export interface StalkerEpgProgramme {
+  id: string
+  channelId: string
+  name: string
+  time: string
+  timeTo: string
+  duration: number
+  desc: string | null
+}
+
 export async function openStalkerStream(cmd: string): Promise<OpenedStream | null> {
   if (!isTauri()) return null
   return queued(async () => {
@@ -656,6 +674,72 @@ export async function openStalkerStream(cmd: string): Promise<OpenedStream | nul
     }
     return parseOpenedStream(raw)
   })
+}
+
+export async function openStalkerVodStream(cmd: string): Promise<OpenedStream | null> {
+  if (!isTauri()) return null
+  return queued(async () => {
+    let raw: unknown
+    try {
+      raw = await invoke('open_stalker_vod_stream', { cmd })
+    } catch (e) {
+      throw toIngestError(e)
+    }
+    return parseOpenedStream(raw)
+  })
+}
+
+export async function openStalkerCatchup(
+  cmd: string,
+  startTimestamp: number,
+  durationSec: number,
+): Promise<OpenedStream | null> {
+  if (!isTauri()) return null
+  return queued(async () => {
+    let raw: unknown
+    try {
+      raw = await invoke('open_stalker_catchup', { cmd, startTimestamp, durationSec })
+    } catch (e) {
+      throw toIngestError(e)
+    }
+    return parseOpenedStream(raw)
+  })
+}
+
+export async function getStalkerCapabilities(): Promise<StalkerCapabilities | null> {
+  if (!isTauri()) return null
+  try {
+    const raw = (await invoke('get_stalker_capabilities')) as Record<string, unknown> | null
+    if (!raw || typeof raw !== 'object') return null
+    return {
+      supportsItv: Boolean(raw.supportsItv),
+      supportsVod: Boolean(raw.supportsVod),
+      supportsEpg: Boolean(raw.supportsEpg),
+      supportsCatchup: Boolean(raw.supportsCatchup),
+      serverVersion: typeof raw.serverVersion === 'string' ? raw.serverVersion : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function getStalkerEpg(channelId: string): Promise<StalkerEpgProgramme[]> {
+  if (!isTauri()) return []
+  try {
+    const raw = await invoke('get_stalker_epg', { channelId })
+    if (!Array.isArray(raw)) return []
+    return raw.map((item: Record<string, unknown>) => ({
+      id: String(item.id ?? ''),
+      channelId: String(item.channelId ?? channelId),
+      name: String(item.name ?? 'Untitled Programme'),
+      time: String(item.time ?? ''),
+      timeTo: String(item.timeTo ?? ''),
+      duration: typeof item.duration === 'number' ? item.duration : 3600,
+      desc: typeof item.desc === 'string' ? item.desc : null,
+    }))
+  } catch {
+    return []
+  }
 }
 
 export async function disconnectStalker(): Promise<void> {
@@ -1591,10 +1675,52 @@ export async function openStream(streamUrl: string, options?: StreamOptions): Pr
         const params = new URLSearchParams(search ?? '')
         const extension = params.get('ext') ?? undefined
         raw = await invoke('open_xtream_stream', { sourceId, streamType, itemId, extension })
-      } else if (streamUrl.startsWith('stalker://')) {
-        const withoutPrefix = streamUrl.slice('stalker://'.length)
-        const cmd = decodeURIComponent(withoutPrefix)
-        raw = await invoke('open_stalker_stream', { cmd })
+      } else if (
+        streamUrl.startsWith('stalker://') ||
+        streamUrl.startsWith('stalker-vod://') ||
+        streamUrl.startsWith('stalker-catchup://')
+      ) {
+        const invokeStalker = async () => {
+          if (streamUrl.startsWith('stalker-vod://')) {
+            const cmd = decodeURIComponent(streamUrl.slice('stalker-vod://'.length))
+            return invoke('open_stalker_vod_stream', { cmd })
+          }
+          if (streamUrl.startsWith('stalker-catchup://')) {
+            const parsed = new URL(streamUrl)
+            const cmd = parsed.searchParams.get('cmd') ?? ''
+            const startTimestamp = Number.parseInt(parsed.searchParams.get('start') ?? '0', 10) || 0
+            const durationSec = Number.parseInt(parsed.searchParams.get('dur') ?? '3600', 10) || 3600
+            return invoke('open_stalker_catchup', { cmd, startTimestamp, durationSec })
+          }
+          const cmd = decodeURIComponent(streamUrl.slice('stalker://'.length))
+          return invoke('open_stalker_stream', { cmd })
+        }
+
+        try {
+          raw = await invokeStalker()
+        } catch (err) {
+          // If the app restarted and Rust session was cleared, auto-reconnect saved portal once
+          const errMsg = toIngestError(err).message
+          if (errMsg.toLowerCase().includes('no active stalker')) {
+            try {
+              const savedRaw = typeof localStorage !== 'undefined'
+                ? localStorage.getItem('kinora.stalker.portals.v1')
+                : null
+              const portals = savedRaw ? (JSON.parse(savedRaw) as Array<{ portalUrl?: string; mac?: string }>) : []
+              const first = portals.find((p) => p?.portalUrl && p?.mac)
+              if (first?.portalUrl && first?.mac) {
+                await invoke('connect_stalker', { portalUrl: first.portalUrl, mac: first.mac })
+                raw = await invokeStalker()
+              } else {
+                throw err
+              }
+            } catch {
+              throw err
+            }
+          } else {
+            throw err
+          }
+        }
       } else {
         const payload: { url: string; options?: StreamOptions | null } = { url: streamUrl }
         if (options !== undefined) payload.options = options
@@ -1948,75 +2074,139 @@ export async function removeGuide(id: string): Promise<void> {
   }
 }
 
-/** Mirrors `Kind` in src-tauri/src/catalogue.rs: how a catalogue playlist groups its channels. */
-export type CatalogueKind = 'category' | 'language' | 'country' | 'region' | 'subdivision' | 'city'
-const CATALOGUE_FOLDERS: Record<string, CatalogueKind> = {
-  categories: 'category', languages: 'language', countries: 'country', regions: 'region', subdivisions: 'subdivision', cities: 'city',
-}
+export type SourceIndexEntryKind = 'playlist' | 'guide'
 
-/** Mirrors `Entry` in catalogue.rs. Provider-supplied facts only: nothing here has been checked by Kinora. */
-export interface CatalogueEntry {
-  /** `<folder>/<code>`: the entry's stable identity. */
+export interface SourceIndexEntry {
   id: string
-  kind: CatalogueKind
-  code: string
   name: string
-  flag: string | null
-  /** The entry this one is listed under, by id. */
-  parent: string | null
-  /** The channel count the provider prints; null where it gives none. */
-  channels: number | null
   url: string
+  kind: SourceIndexEntryKind
+  category: string
+  country: string | null
+  channels: number | null
 }
 
-/** Mirrors `Catalogue` in catalogue.rs. */
-export interface Catalogue {
-  /** When Kinora fetched it (UTC ms). */
+export interface SourceIndexReport {
+  sourceUrl: string
+  resolvedUrl: string
+  title: string
   fetchedAt: number
-  entries: CatalogueEntry[]
+  entries: SourceIndexEntry[]
   skipped: number
 }
 
-/** The only playlist addresses a catalogue entry may have; Rust applies the same rule. */
-const CATALOGUE_ADDRESS = /^https:\/\/iptv-org\.github\.io\/iptv\/([a-z]+)\/([a-z0-9-]{1,32})\.m3u$/
+export interface SavedSourceIndex extends SourceIndexReport {
+  id: string
+}
 
-function parseCatalogueEntry(raw: unknown): CatalogueEntry {
-  const v = raw as Record<string, unknown> | null
-  const m = typeof v?.url === 'string' ? CATALOGUE_ADDRESS.exec(v.url) : null
-  const kind = m ? CATALOGUE_FOLDERS[m[1] ?? ''] : undefined
-  if (typeof v !== 'object' || v === null || !m || !kind || v.kind !== kind || v.code !== m[2] || v.id !== `${m[1]}/${m[2]}` ||
-      typeof v.url !== 'string' || !isText(v.name, 200) || !isOptText(v.flag, 16) || !isOptText(v.parent, 64) ||
-      !(v.channels === null || isCount(v.channels, 10_000_000))) {
-    throw new Error('The native shell returned a catalogue entry in an unexpected shape.')
+function parseSavedSourceIndex(raw: unknown): SavedSourceIndex {
+  const value = raw as Record<string, unknown> | null
+  if (!value || typeof value.id !== 'string') {
+    throw new IngestError('not-catalogue', 'A saved source index arrived in an unexpected shape.')
   }
-  return { id: v.id, kind, code: m[2] ?? '', name: v.name, flag: v.flag, parent: v.parent, channels: v.channels, url: v.url }
-}
-
-export function parseCatalogue(raw: unknown): Catalogue {
-  const v = raw as Record<string, unknown> | null
-  if (typeof v !== 'object' || v === null || !isTime(v.fetchedAt) || !Array.isArray(v.entries) || v.entries.length > 5000 || !isCount(v.skipped, 2 ** 32)) {
-    throw new Error('The native shell returned a catalogue in an unexpected shape.')
+  const report = value as unknown as SourceIndexReport
+  if (typeof report.sourceUrl !== 'string' || typeof report.resolvedUrl !== 'string' ||
+      typeof report.title !== 'string' || typeof report.fetchedAt !== 'number' ||
+      !Number.isFinite(report.fetchedAt) || typeof report.skipped !== 'number' ||
+      !Number.isInteger(report.skipped) || !Array.isArray(report.entries) ||
+      report.entries.length > 5000) {
+    throw new IngestError('not-catalogue', 'A saved source index arrived in an unexpected shape.')
   }
-  return { fetchedAt: v.fetchedAt, entries: v.entries.map(parseCatalogueEntry), skipped: v.skipped }
+  for (const entry of report.entries) {
+    if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string' ||
+        typeof entry.url !== 'string' || (entry.kind !== 'playlist' && entry.kind !== 'guide') ||
+        typeof entry.category !== 'string' ||
+        !(entry.country === null || typeof entry.country === 'string') ||
+        !(entry.channels === null || (typeof entry.channels === 'number' && Number.isInteger(entry.channels)))) {
+      throw new IngestError('not-catalogue', 'A saved source index entry arrived in an unexpected shape.')
+    }
+  }
+  return { id: value.id, ...report }
 }
 
-/** The cached catalogue; `null` when there is none, or outside the native shell. */
-export async function loadCatalogue(): Promise<Catalogue | null> {
-  if (!isTauri()) return null
-  const raw: unknown = await invoke('load_catalogue')
-  return raw === null ? null : parseCatalogue(raw)
-}
-
-/** Fetches the catalogue in Rust from its one fixed address. `null` outside the native shell. */
-export async function refreshCatalogue(): Promise<Catalogue | null> {
+/**
+ * Fetches and parses a user-supplied public source index (GitHub repo, Markdown table,
+ * JSON manifest, or M3U/XMLTV URL list) through Rust's guarded fetcher.
+ */
+export async function fetchSourceIndex(url: string): Promise<SourceIndexReport | null> {
   if (!isTauri()) return null
   let raw: unknown
   try {
-    raw = await invoke('refresh_catalogue')
+    raw = await invoke('fetch_source_index', { url })
+  } catch (e) {
+    throw toIngestError(e, 'Kinora could not read this source index.')
+  }
+  const obj = raw as Record<string, unknown> | null
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.entries)) {
+    throw new IngestError('not-catalogue', 'The source index format was not recognised.')
+  }
+  return {
+    sourceUrl: String(obj.sourceUrl ?? url),
+    resolvedUrl: String(obj.resolvedUrl ?? url),
+    title: String(obj.title ?? 'Source Index'),
+    fetchedAt: typeof obj.fetchedAt === 'number' ? obj.fetchedAt : Date.now(),
+    skipped: typeof obj.skipped === 'number' ? obj.skipped : 0,
+    entries: (obj.entries as Array<Record<string, unknown>>).map((e, i) => ({
+      id: String(e.id ?? `idx-${i}`),
+      name: String(e.name ?? 'Untitled'),
+      url: String(e.url ?? ''),
+      kind: e.kind === 'guide' ? 'guide' : 'playlist',
+      category: String(e.category ?? 'General'),
+      country: typeof e.country === 'string' ? e.country : null,
+      channels: typeof e.channels === 'number' ? e.channels : null,
+    })),
+  }
+}
+
+export async function loadSourceIndexes(): Promise<SavedSourceIndex[] | null> {
+  if (!isTauri()) return null
+  let raw: unknown
+  try {
+    raw = await invoke('load_source_indexes')
   } catch (e) {
     throw toIngestError(e)
   }
-  return parseCatalogue(raw)
+  if (!Array.isArray(raw) || raw.length > 32) {
+    throw new IngestError('not-catalogue', 'Saved source indexes arrived in an unexpected shape.')
+  }
+  let indexes = raw.map(parseSavedSourceIndex)
+
+  const legacyKey = 'kinora.source_indexes.v1'
+  try {
+    const cached = localStorage.getItem(legacyKey)
+    if (cached) {
+      const legacy = JSON.parse(cached) as unknown
+      if (!Array.isArray(legacy)) throw new Error('Invalid saved index cache.')
+      const known = new Set(indexes.map((item) => item.sourceUrl.trim()))
+      const merged = [...indexes]
+      for (const item of legacy) {
+        const index = parseSavedSourceIndex(item)
+        if (!known.has(index.sourceUrl.trim())) {
+          known.add(index.sourceUrl.trim())
+          merged.push(index)
+        }
+      }
+      await saveSourceIndexes(merged)
+      indexes = merged
+      localStorage.removeItem(legacyKey)
+    }
+  } catch (e) {
+    throw e instanceof IngestError ? e : toIngestError(e)
+  }
+  return indexes
+}
+
+const sourceIndexSaves = serial()
+
+export async function saveSourceIndexes(indexes: SavedSourceIndex[]): Promise<void> {
+  if (!isTauri()) return
+  await sourceIndexSaves(async () => {
+    try {
+      await invoke('save_source_indexes', { indexes })
+    } catch (e) {
+      throw toIngestError(e)
+    }
+  })
 }
 
 export type ConnectionResultCategory =
@@ -2762,6 +2952,7 @@ export interface RemoteServerStatus {
   localIp: string
   pairingPin: string
   serverUrl: string
+  tlsFingerprint: string
   connectedClients: number
   mode?: PlatformMode
   trustedDevicesCount?: number
@@ -2842,7 +3033,8 @@ export async function startRemoteServer(port?: number, pin?: string): Promise<Re
       port: port || 5198,
       localIp: '127.0.0.1',
       pairingPin: pin || '7492',
-      serverUrl: `http://127.0.0.1:${port || 5198}`,
+      serverUrl: `https://127.0.0.1:${port || 5198}`,
+      tlsFingerprint: '',
       connectedClients: 0,
       mode: 'server',
       trustedDevicesCount: 0,
@@ -2873,7 +3065,8 @@ export async function getRemoteServerStatus(): Promise<RemoteServerStatus | null
       port: 5198,
       localIp: '127.0.0.1',
       pairingPin: '7492',
-      serverUrl: 'http://127.0.0.1:5198',
+      serverUrl: 'https://127.0.0.1:5198',
+      tlsFingerprint: '',
       connectedClients: 0,
       mode: 'standalone',
       trustedDevicesCount: 0,
@@ -3113,6 +3306,7 @@ export interface DlnaDevice {
 /** Opens a proxied channel or media stream on a paired LAN Kinora Server through the native kstream bridge. */
 export async function openClientServerStream(
   serverUrl: string,
+  fingerprint: string,
   authToken: string,
   target: string | { channelId?: string; mediaId?: string }
 ): Promise<OpenedStream | null> {
@@ -3121,7 +3315,7 @@ export async function openClientServerStream(
   const mediaId = typeof target === 'string' ? null : target.mediaId ?? null
   const raw = await invoke<{ url: string; session: number; format: 'hls' | 'dash' | 'direct' }>(
     'open_client_server_stream',
-    { serverUrl, authToken, channelId, mediaId }
+    { serverUrl, fingerprint, authToken, channelId, mediaId }
   )
   if (!raw || typeof raw.url !== 'string' || typeof raw.session !== 'number') return null
   return {
@@ -3134,6 +3328,7 @@ export async function openClientServerStream(
 /** Fetches a cached raster artwork asset from a paired LAN Kinora Server as a safe data URL. */
 export async function fetchClientServerArtwork(
   serverUrl: string,
+  fingerprint: string,
   authToken: string,
   artworkKey: string
 ): Promise<string | null> {
@@ -3141,7 +3336,7 @@ export async function fetchClientServerArtwork(
   try {
     const raw = await invoke<{ mimeType: string; bytes: number[] } | null>(
       'fetch_client_server_artwork',
-      { serverUrl, authToken, artworkKey }
+      { serverUrl, fingerprint, authToken, artworkKey }
     )
     if (!raw || !raw.mimeType || !Array.isArray(raw.bytes) || raw.bytes.length === 0) return null
     let binary = ''
@@ -3170,6 +3365,7 @@ export interface ClientServerResponse {
 /** Executes a CSP-safe LAN API request to a paired Kinora Server through Rust IPC. */
 export async function clientServerRequest(
   serverUrl: string,
+  fingerprint: string,
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
   authToken?: string | null,
@@ -3180,6 +3376,7 @@ export async function clientServerRequest(
   }
   return invoke<ClientServerResponse>('client_server_request', {
     serverUrl,
+    fingerprint,
     method,
     path,
     authToken: authToken ?? null,
@@ -3199,7 +3396,7 @@ export interface MediaServerNativeResponse {
  */
 export async function mediaServerRequest(
   url: string,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   headers: Record<string, string>,
   body?: string | null,
 ): Promise<MediaServerNativeResponse> {
@@ -3221,11 +3418,12 @@ export async function mediaServerRequest(
 /** Connects a CSP-safe background SSE stream from a paired Kinora Server via Rust IPC. */
 export async function connectClientServerSse(
   serverUrl: string,
+  fingerprint: string,
   authToken: string
 ): Promise<boolean> {
   if (!isTauri()) return false
   try {
-    return await invoke<boolean>('client_server_sse_connect', { serverUrl, authToken })
+    return await invoke<boolean>('client_server_sse_connect', { serverUrl, fingerprint, authToken })
   } catch {
     return false
   }

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { ToastProvider } from './components/Toast'
 import { NotificationProvider } from './components/Notifications'
 import { BackgroundTaskProvider } from './components/BackgroundTaskCenter'
@@ -51,6 +51,7 @@ import { RemoteHintBar } from './components/RemoteHintBar'
 import { TraktSettingsModal } from './components/TraktSettingsModal'
 import { DownloadsModal } from './components/DownloadsModal'
 import { channelRef, downloadRef } from './data/refs'
+import { useFeatureFlag } from './lib/featureFlags'
 import { loadTraktConfig, performTraktSync } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
@@ -62,18 +63,23 @@ import { applyThemeTokensToElement } from './lib/theme'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
 import { StoreProvider, useStore } from './state/store'
+import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
 import { UpdaterProvider, useUpdater } from './state/updater'
 
 function Shell() {
   const store = useStore()
+  const playbackCtx = useUniversalPlayback()
   const updater = useUpdater()
   const { prefs, setPref, setupDone, mediaLibrary } = store
   const navigate = useNavigate()
   useEffect(() => {
-    ;(window as unknown as { __kinora_navigate?: (to: string) => void }).__kinora_navigate = (to: string) => navigate(to)
+    ;(window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate = (to: string | number) => {
+      if (typeof to === 'number') navigate(to)
+      else navigate(to)
+    }
     return () => {
-      delete (window as unknown as { __kinora_navigate?: (to: string) => void }).__kinora_navigate
+      delete (window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate
     }
   }, [navigate])
 
@@ -215,18 +221,47 @@ function Shell() {
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false)
   const [screensaverActive, setScreensaverActive] = useState(false)
   const screensaverTimerRef = useRef<number | null>(null)
+  const isScreensaverEnabled = useFeatureFlag('ambientScreensaver')
+
+  const mediaActivelyPlaying =
+    inPlayer ||
+    playbackCtx.playbackState.status === 'playing' ||
+    playbackCtx.playbackState.status === 'buffering' ||
+    playbackCtx.playbackState.status === 'loading' ||
+    mediaLibrary.isAudioPlaying
+
+  const hasLiveDomMediaPlaying = useCallback(() => {
+    if (typeof document === 'undefined') return false
+    const mediaEls = document.querySelectorAll<HTMLMediaElement>('video, audio')
+    for (const el of mediaEls) {
+      if (!el.paused && !el.ended && el.readyState >= 2) return true
+    }
+    return false
+  }, [])
 
   const resetScreensaverTimer = useCallback(() => {
     if (screensaverTimerRef.current !== null) {
       window.clearTimeout(screensaverTimerRef.current)
+      screensaverTimerRef.current = null
     }
-    // 3 minutes (180,000 ms) idle on desktop/TV
+    if (!isScreensaverEnabled || mediaActivelyPlaying) return
+    // 3 minutes (180,000 ms) idle on desktop/TV when no media is playing
     screensaverTimerRef.current = window.setTimeout(() => {
-      setScreensaverActive(true)
+      if (!hasLiveDomMediaPlaying()) {
+        setScreensaverActive(true)
+      }
     }, 180000)
-  }, [])
+  }, [mediaActivelyPlaying, hasLiveDomMediaPlaying])
 
   useEffect(() => {
+    if (mediaActivelyPlaying) {
+      setScreensaverActive(false)
+      if (screensaverTimerRef.current !== null) {
+        window.clearTimeout(screensaverTimerRef.current)
+        screensaverTimerRef.current = null
+      }
+      return
+    }
     resetScreensaverTimer()
     const onActivity = () => {
       setScreensaverActive(false)
@@ -234,12 +269,16 @@ function Shell() {
     }
     window.addEventListener('mousemove', onActivity)
     window.addEventListener('keydown', onActivity)
+    window.addEventListener('pointerdown', onActivity)
+    window.addEventListener('wheel', onActivity, { passive: true })
     return () => {
       if (screensaverTimerRef.current !== null) window.clearTimeout(screensaverTimerRef.current)
       window.removeEventListener('mousemove', onActivity)
       window.removeEventListener('keydown', onActivity)
+      window.removeEventListener('pointerdown', onActivity)
+      window.removeEventListener('wheel', onActivity)
     }
-  }, [resetScreensaverTimer])
+  }, [mediaActivelyPlaying, resetScreensaverTimer])
   const closeNav = useCallback(() => setNavOpen(false), [])
   const openNav = useCallback(() => setNavOpen(true), [])
 
@@ -275,9 +314,35 @@ function Shell() {
     el.dataset.text = prefs.textSize
     el.dataset.layout = prefs.layoutMode || 'standard'
     el.dataset.mode = prefs.viewMode || (prefs.layoutMode === 'tv' ? 'tv' : 'desktop')
-    el.dataset.motion = prefs.reduceMotion ? 'reduce' : 'full'
+    el.dataset.motion = prefs.reduceMotion || !prefs.animatedTransitions ? 'reduce' : 'full'
+    el.dataset.artworkBg = prefs.showArtworkBackgrounds ? 'show' : 'hide'
+    el.dataset.ratings = prefs.showMediaRatings ? 'show' : 'hide'
     applyThemeTokensToElement(el, prefs.theme, prefs.accent, prefs.customAccent)
-  }, [prefs.theme, prefs.density, prefs.accent, prefs.customAccent, prefs.textSize, prefs.layoutMode, prefs.viewMode, prefs.reduceMotion])
+  }, [
+    prefs.theme,
+    prefs.density,
+    prefs.accent,
+    prefs.customAccent,
+    prefs.textSize,
+    prefs.layoutMode,
+    prefs.viewMode,
+    prefs.reduceMotion,
+    prefs.animatedTransitions,
+    prefs.showArtworkBackgrounds,
+    prefs.showMediaRatings,
+  ])
+
+  useEffect(() => {
+    if (prefs.themeMode !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => {
+      const next = mql.matches ? 'dark' : 'light'
+      if (prefs.theme !== next) store.setPref('theme', next)
+    }
+    sync()
+    mql.addEventListener?.('change', sync)
+    return () => mql.removeEventListener?.('change', sync)
+  }, [prefs.themeMode, prefs.theme, store])
 
   useEffect(() => {
     const unregRemote = initGlobalRemoteNav()
@@ -409,16 +474,46 @@ function Shell() {
     }
   }, [navigate, store])
 
+  // Scroll memory per route: back/forward (POP) returns to where the user was; new navigation
+  // starts at the top. Position is tracked live because by effect cleanup the next route has
+  // already rendered and the old scroll offset may have been clamped.
+  const navigationType = useNavigationType()
+  const scrollMemory = useRef(new Map<string, number>())
+  // Layout effect: the listener must switch routes before the browser clamps the old offset.
+  useLayoutEffect(() => {
+    const remember = () => { scrollMemory.current.set(pathname, window.scrollY) }
+    window.addEventListener('scroll', remember, { passive: true })
+    return () => window.removeEventListener('scroll', remember)
+  }, [pathname])
+
   useEffect(() => {
+    const saved = navigationType === 'POP' ? scrollMemory.current.get(pathname) : undefined
     window.scrollTo(0, 0)
+    let attempts = 0
+    let restoreFrame: number | null = null
+    // Lazy routes and artwork grow the page after mount; retry until the target fits (about 1s max).
+    const restoreScroll = () => {
+      restoreFrame = null
+      if (saved === undefined || saved <= 0) return
+      const reachable = document.documentElement.scrollHeight - window.innerHeight >= saved
+      if (reachable || attempts >= 60) {
+        window.scrollTo(0, saved)
+        return
+      }
+      attempts += 1
+      restoreFrame = window.requestAnimationFrame(restoreScroll)
+    }
+    restoreScroll()
     const timer = setTimeout(() => {
-      restoreRouteFocus(pathname)
+      // When a scroll position is being restored, a fallback focus must not jump the page.
+      restoreRouteFocus(pathname, { revealFallback: saved === undefined || saved <= 0 })
     }, 80)
     return () => {
       saveRouteFocus(pathname)
       clearTimeout(timer)
+      if (restoreFrame !== null) window.cancelAnimationFrame(restoreFrame)
     }
-  }, [pathname])
+  }, [pathname, navigationType])
 
   // A new profile opens on setup, once per launch; it can be skipped and run again from Settings › Data.
   const offeredSetup = useRef(false)
@@ -451,6 +546,27 @@ function Shell() {
     }
   }, [pathname])
 
+  const shortcutStateRef = useRef({
+    pathname,
+    paletteOpen,
+    shortcutsOpen,
+    whatsNewOpen,
+    remoteModalOpen,
+    traktModalOpen,
+    downloadsModalOpen,
+    screensaverActive,
+  })
+  shortcutStateRef.current = {
+    pathname,
+    paletteOpen,
+    shortcutsOpen,
+    whatsNewOpen,
+    remoteModalOpen,
+    traktModalOpen,
+    downloadsModalOpen,
+    screensaverActive,
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -478,10 +594,15 @@ function Shell() {
         return
       }
 
+      const cur = shortcutStateRef.current
       const hasOpenOverlay = Boolean(
-        paletteOpen ||
-        shortcutsOpen ||
-        whatsNewOpen ||
+        cur.paletteOpen ||
+        cur.shortcutsOpen ||
+        cur.whatsNewOpen ||
+        cur.remoteModalOpen ||
+        cur.traktModalOpen ||
+        cur.downloadsModalOpen ||
+        cur.screensaverActive ||
         document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop')
       )
 
@@ -494,8 +615,13 @@ function Shell() {
         return
       }
 
-      // Quick numbers navigation 1-8
-      if (!e.ctrlKey && !e.metaKey) {
+      const isZapOrFullRoute =
+        cur.pathname.startsWith('/live') ||
+        cur.pathname.startsWith('/watch/') ||
+        cur.pathname === '/setup'
+
+      // Quick numbers navigation 1-8 (disabled on Live TV, Player, and Setup so numeric channel zapping works)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !isZapOrFullRoute) {
         const numNav: Record<string, string> = {
           '1': '/',
           '2': '/live',
@@ -513,7 +639,7 @@ function Shell() {
         }
       }
 
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !cur.pathname.startsWith('/watch/') && cur.pathname !== '/setup') {
         e.preventDefault()
         window.dispatchEvent(new CustomEvent('kinora:quick-search'))
       }
@@ -573,6 +699,35 @@ function Shell() {
     traktModalOpen ||
     downloadsModalOpen ||
     screensaverActive
+
+  // Lock background scroll while any modal surface is open. Matches native open dialogs and
+  // aria-modal surfaces only (those are mounted solely while open). Checks are batched per frame.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    let frame: number | null = null
+    const updateModalOpen = () => {
+      frame = null
+      const hasOpenDialog = Boolean(document.querySelector('dialog[open], [aria-modal="true"]'))
+      if (anyOverlayOpen || hasOpenDialog) {
+        document.body.dataset.modalOpen = 'true'
+      } else {
+        delete document.body.dataset.modalOpen
+      }
+    }
+    const schedule = () => {
+      if (frame === null) frame = window.requestAnimationFrame(updateModalOpen)
+    }
+
+    updateModalOpen()
+    const observer = new MutationObserver(schedule)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'aria-modal'] })
+    return () => {
+      observer.disconnect()
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      delete document.body.dataset.modalOpen
+    }
+  }, [anyOverlayOpen])
+
   const showRemoteHint = prefs.viewMode === 'tv' && !inPlayer && !anyOverlayOpen
 
   return (
@@ -632,10 +787,10 @@ function Shell() {
         </ErrorBoundary>
         {showRemoteHint && (
           <RemoteHintBar
-            red="Live Guide"
-            green="Channels"
-            yellow="Audio"
-            blue="Settings"
+            red="Library"
+            green="Live TV"
+            yellow="Search"
+            blue="Sources"
             ok="Select"
             back="Back"
             className={mediaLibrary.currentAudio ? 'remote-hint-with-audio' : ''}
@@ -685,13 +840,15 @@ function Shell() {
           navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)
         }}
       />
-      <AmbientScreensaver
-        visible={screensaverActive}
-        onDismiss={() => {
-          setScreensaverActive(false)
-          resetScreensaverTimer()
-        }}
-      />
+      {isScreensaverEnabled && (
+        <AmbientScreensaver
+          visible={screensaverActive}
+          onDismiss={() => {
+            setScreensaverActive(false)
+            resetScreensaverTimer()
+          }}
+        />
+      )}
     </NavMenuContext.Provider>
   )
 }

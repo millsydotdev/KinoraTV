@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { genresOf, movies } from '../data/catalog'
 import { OPEN_MOVIES } from '../data/openCatalogue'
@@ -103,9 +103,38 @@ export function Movies() {
 
   const [activeTab, setActiveTab] = useState<string>('browse')
   const [selectedMovie, setSelectedMovie] = useState<any>(null)
-  const [selectedGenre, setSelectedGenre] = useState<string | null>(null)
+  const lastFocusedElementRef = useRef<HTMLElement | null>(null)
+  const [selectedGenre, setSelectedGenre] = useState<string | null>(() => params.get('genre'))
   const [selectedSubgenre, setSelectedSubgenre] = useState<string | null>(null)
   const [heroIndex, setHeroIndex] = useState(0)
+
+  useEffect(() => {
+    if (!selectedMovie) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setSelectedMovie(null)
+        lastFocusedElementRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
+  }, [selectedMovie])
+
+  const urlGenreParam = params.get('genre')
+  const urlMovieParam = params.get('movie')
+  useEffect(() => {
+    if (urlMovieParam) {
+      navigate(`/movies/${encodeURIComponent(urlMovieParam)}`, { replace: true })
+    }
+  }, [urlMovieParam, navigate])
+
+  useEffect(() => {
+    if (urlGenreParam) {
+      setSelectedGenre(urlGenreParam)
+      setSelectedSubgenre(null)
+    }
+  }, [urlGenreParam])
   const [trailerModal, setTrailerModal] = useState<{
     open: boolean
     title: string
@@ -176,7 +205,11 @@ export function Movies() {
 
   const activeParentGenre = useMemo(() => {
     if (!selectedGenre) return null
-    return getGenreById(selectedGenre)
+    return (
+      getGenreById(selectedGenre) ??
+      MOVIE_GENRE_DEFS.find((g) => g.name.toLowerCase() === selectedGenre.toLowerCase()) ??
+      null
+    )
   }, [selectedGenre])
 
   const subgenres = useMemo(() => {
@@ -395,9 +428,6 @@ export function Movies() {
   const popularDemo = useMemo(() => {
     return [...safeMovies].sort((a, b) => a.title.localeCompare(b.title)).slice(0, 8)
   }, [safeMovies])
-  const popularCatalogue = useMemo(() => {
-    return [...activeCinemaMovies].sort((a, b) => a.title.localeCompare(b.title)).slice(0, 8)
-  }, [activeCinemaMovies])
   const popularPublicDiscovery = useMemo(() => publicDiscoveryFilms.slice(8, 16), [publicDiscoveryFilms])
 
   const continueWatchingMovies = useMemo(() => {
@@ -444,60 +474,6 @@ export function Movies() {
 
   const sourceName = (id: string) => store.xtreamSources.find((s) => s.id === id)?.name ?? 'Provider'
 
-  const defaultSelectedMovie = useMemo(() => {
-    const firstMovie = safeMovies[0]
-    if (firstMovie) {
-      const hours = Math.floor(firstMovie.runtime / 60)
-      const mins = firstMovie.runtime % 60
-      return {
-        id: firstMovie.id,
-        title: firstMovie.title,
-        year: String(firstMovie.year),
-        genre: firstMovie.genres.join(', ') || 'Drama',
-        runtime: `${hours}h ${mins}m`,
-        ageRating: firstMovie.certificate || '12A',
-        rating: '8.5',
-        ratingCount: '500K',
-        tomatoRating: '92%',
-        synopsis: firstMovie.synopsis,
-        director: 'Director',
-        cast: 'Cast',
-        language: firstMovie.audio.join(', ') || 'English',
-        subtitles: firstMovie.subtitles.join(', ') || 'Multiple',
-        art: firstMovie.art,
-        playUrl: `/watch/${encodeURIComponent(movieRef(firstMovie.id))}`,
-        imdbId: 'tt1234567',
-        similar: safeMovies.slice(1, 5).map((sm) => ({
-          id: sm.id,
-          title: `${sm.title} (${sm.year})`,
-          year: sm.year,
-          art: sm.art,
-          to: `/movies/${sm.id}`,
-        })),
-      }
-    }
-    return {
-      id: 'demo-movie',
-      title: 'Featured Movie',
-      year: '2024',
-      genre: 'Drama',
-      runtime: '2h 00m',
-      ageRating: '12A',
-      rating: '8.0',
-      ratingCount: '100K',
-      tomatoRating: '90%',
-      synopsis: 'Featured cinema presentation on Kinora.',
-      director: 'Director',
-      cast: 'Cast',
-      language: 'English',
-      subtitles: 'Multiple',
-      art: '',
-      playUrl: '/movies',
-      imdbId: 'tt0000000',
-      similar: [],
-    }
-  }, [safeMovies])
-
   const [shareModalOpen, setShareModalOpen] = useState(false)
   const activeMovie = selectedMovie
 
@@ -513,7 +489,10 @@ export function Movies() {
             <button
               type="button"
               className="movies-side-close-btn"
-              onClick={() => setSelectedMovie(null)}
+              onClick={() => {
+                setSelectedMovie(null)
+                lastFocusedElementRef.current?.focus()
+              }}
               aria-label="Close movie details"
             >
               <Icon name="close" size={16} />
@@ -576,17 +555,24 @@ export function Movies() {
               <Icon name="play" size={16} />
               <span>Watch Now</span>
             </Link>
-            <button
-              type="button"
-              className="movies-side-icon-btn"
-              aria-label="Mark as watched or add to list"
-              onClick={() => {
-                store.toggleWatchlist(activeMovie.id)
-                toast('Updated watchlist')
-              }}
-            >
-              <Icon name="check" size={18} />
-            </button>
+            {(() => {
+              const targetRef = activeMovie.itemRef || movieRef(activeMovie.id)
+              const inWatchlist = store.library.watchlist.includes(targetRef)
+              return (
+                <button
+                  type="button"
+                  className={`movies-side-icon-btn${inWatchlist ? ' is-active' : ''}`}
+                  aria-label={inWatchlist ? `Remove ${activeMovie.title} from watchlist` : `Add ${activeMovie.title} to watchlist`}
+                  title={inWatchlist ? 'In your watchlist' : 'Add to watchlist'}
+                  onClick={() => {
+                    store.toggleWatchlist(targetRef)
+                    toast(inWatchlist ? `Removed ${activeMovie.title} from watchlist` : `Added ${activeMovie.title} to watchlist`)
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'bookmark'} size={18} />
+                </button>
+              )
+            })()}
             <button
               type="button"
               className="movies-side-icon-btn"
@@ -662,9 +648,9 @@ export function Movies() {
           )}
         </>
       ) : (
-        <div style={{ padding: '40px 16px', textAlign: 'center', color: 'rgba(255,255,255,0.6)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+        <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-2)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
           <Icon name="film" size={40} />
-          <h3 style={{ color: '#fff', fontSize: '1rem', fontWeight: 600 }}>No Film Selected</h3>
+          <h3 style={{ color: 'var(--text)', fontSize: '1rem', fontWeight: 600 }}>No Film Selected</h3>
           <p style={{ fontSize: '0.8125rem', lineHeight: 1.5, margin: 0 }}>
             Select a title to view synopsis, specifications and details.
           </p>
@@ -783,7 +769,7 @@ export function Movies() {
               }}
               title="Clear genre filter"
             >
-              <span>Genre: {selectedGenre}</span>
+              <span>Genre: {activeParentGenre?.name ?? selectedGenre}</span>
               <Icon name="close" size={14} />
             </button>
             {activeParentGenre && (
@@ -846,101 +832,30 @@ export function Movies() {
               }
             />
 
-            {/* Continue Watching Rail */}
-            {(continueWatchingMovies.length > 0 || hasDemo) && (
+            {/* Continue Watching Rail (real watch progress only) */}
+            {continueWatchingMovies.length > 0 && (
               <StreamingRail
                 title="Continue Watching"
                 iconName="history"
                 onSeeAll={() => navigate('/library?tab=history')}
               >
-                {continueWatchingMovies.length > 0 ? (
-                  continueWatchingMovies.map((movie) => {
-                    const ref = movieRef(movie.id)
-                    const progress = library.progress[ref]
-                    return (
-                      <StreamingCard
-                        key={movie.id}
-                        to={`/watch/${encodeURIComponent(ref)}`}
-                        title={movie.title}
-                        sub={`${movie.year} · ${movie.genres[0] || 'Film'}`}
-                        art={movie.art}
-                        progress={progress?.dur ? progress.pos / progress.dur : 0.65}
-                        itemRef={ref}
-                      />
-                    )
-                  })
-                ) : hasDemo ? (
-                  safeMovies.slice(0, 4).map((m, idx) => {
-                    const progress = [0.55, 0.65, 0.5, 0.72][idx] ?? 0.5
-                    const leftMins = Math.round(m.runtime * (1 - progress))
-                    const leftH = Math.floor(leftMins / 60)
-                    const leftM = leftMins % 60
-                    const sub = leftH > 0 ? `${leftH}h ${leftM}m left` : `${leftM}m left`
-                    return (
-                      <StreamingCard
-                        key={m.id}
-                        to={`/watch/${encodeURIComponent(movieRef(m.id))}`}
-                        title={m.title}
-                        sub={sub}
-                        art={m.art}
-                        progress={progress}
-                        itemRef={movieRef(m.id)}
-                      />
-                    )
-                  })
-                ) : null}
+                {continueWatchingMovies.map((movie) => {
+                  const ref = movieRef(movie.id)
+                  const progress = library.progress[ref]
+                  return (
+                    <StreamingCard
+                      key={movie.id}
+                      to={`/watch/${encodeURIComponent(ref)}`}
+                      title={movie.title}
+                      sub={`${movie.year} · ${movie.genres[0] || 'Film'}`}
+                      art={movie.art}
+                      progress={progress?.dur ? progress.pos / progress.dur : undefined}
+                      itemRef={ref}
+                    />
+                  )
+                })}
               </StreamingRail>
             )}
-
-            {/* Popular Movies Rail */}
-            <StreamingRail
-              title="Popular Movies"
-              iconName="flame"
-              iconColor="var(--accent)"
-              onSeeAll={() => setActiveTab('popular')}
-            >
-              {(hasXtream ? popularXtream : popularCatalogue).map((movie: any) => {
-                const isXt = Boolean(movie.sourceId)
-                const routeId = isXt ? `xt:${movie.sourceId}:${movie.id}` : movie.id
-                return (
-                  <div
-                    key={routeId}
-                    onClick={() =>
-                      setSelectedMovie({
-                        id: movie.id,
-                        title: movie.name || movie.title,
-                        year: movie.year,
-                        genre: movie.genres?.[0] || 'Film',
-                        runtime: movie.runtime ? `${Math.floor(movie.runtime / 60)}h ${movie.runtime % 60}m` : undefined,
-                        ageRating: movie.certificate || undefined,
-                        rating: movie.rating ? String(movie.rating) : undefined,
-                        ratingCount: movie.ratingCount ? String(movie.ratingCount) : undefined,
-                        tomatoRating: movie.tomatoRating ? String(movie.tomatoRating) : undefined,
-                        synopsis: movie.synopsis || movie.plot || 'Stream this feature film directly on Kinora.',
-                        director: movie.director || undefined,
-                        cast: Array.isArray(movie.cast) ? movie.cast.join(', ') : typeof movie.cast === 'string' ? movie.cast : undefined,
-                        language: movie.language || 'English',
-                        subtitles: movie.subtitles || 'Multiple',
-                        art: movie.art || movie.posterUrl,
-                        playUrl: `/watch/${encodeURIComponent(isXt ? `movie:${routeId}` : movieRef(movie.id))}`,
-                        similar: hasDemo ? defaultSelectedMovie.similar : [],
-                      })
-                    }
-                  >
-                    <StreamingCard
-                      to={`/movies/${encodeURIComponent(routeId)}`}
-                      title={movie.name || movie.title}
-                      sub={[movie.year, isXt ? sourceName(movie.sourceId) : movie.genres?.[0]].filter(Boolean).join(' · ')}
-                      art={movie.posterUrl || movie.art}
-                      artworkKey={movie.artworkKey}
-                      badges={getTechnicalBadges(movie)}
-                      itemRef={isXt ? `movie:${routeId}` : movieRef(movie.id)}
-                      layout="poster"
-                    />
-                  </div>
-                )
-              })}
-            </StreamingRail>
 
           <div className="streaming-body">
             {!hasXtream && <StreamingProviderPrompt kind="movies" />}
@@ -948,9 +863,11 @@ export function Movies() {
             {/* Browse by Genre Row */}
             <StreamingGenreRow
               genres={MOVIE_GENRES}
-              selectedGenre={selectedGenre}
+              selectedGenre={activeParentGenre?.name ?? selectedGenre}
               onSelectGenre={(genreName) => {
-                setSelectedGenre(genreName)
+                const match = MOVIE_GENRE_DEFS.find((g) => g.name.toLowerCase() === genreName.toLowerCase() || g.id === genreName)
+                setSelectedGenre(match?.id ?? genreName)
+                setSelectedSubgenre(null)
                 setActiveTab('browse')
               }}
               onViewAll={() => setActiveTab('genres')}
@@ -1115,32 +1032,6 @@ export function Movies() {
                   ))}
             </StreamingRail>
 
-            {/* Continue Watching Rail if progress exists */}
-            {continueWatchingMovies.length > 0 && (
-              <StreamingRail
-                title="Continue Watching"
-                iconName="clock"
-                onSeeAll={() => setActiveTab('browse')}
-              >
-                {continueWatchingMovies.map((movie) => {
-                  const ref = movieRef(movie.id)
-                  const prog = library.progress[ref]
-                  return (
-                    <StreamingCard
-                      key={`cw-${movie.id}`}
-                      to={`/watch/${encodeURIComponent(ref)}`}
-                      title={movie.title}
-                      sub={`${movie.year} · Resume`}
-                      art={movie.art}
-                      badges={getTechnicalBadges(movie)}
-                      itemRef={ref}
-                      progress={prog?.dur ? prog.pos / prog.dur : undefined}
-                    />
-                  )
-                })}
-              </StreamingRail>
-            )}
-
             {/* My List Rail if items saved */}
             {(myListXtream.length > 0 || myListDemo.length > 0 || myListPublicDiscovery.length > 0) && (
               <StreamingRail
@@ -1195,7 +1086,10 @@ export function Movies() {
           {activeMovie && (
             <div
               className="movies-side-backdrop"
-              onClick={() => setSelectedMovie(null)}
+              onClick={() => {
+                setSelectedMovie(null)
+                lastFocusedElementRef.current?.focus()
+              }}
               aria-hidden="true"
             />
           )}
@@ -1216,9 +1110,7 @@ export function Movies() {
             <button
               type="button"
               className="btn btn-ghost btn-small"
-              onClick={() => {
-                window.location.href = '/library?tab=collections'
-              }}
+              onClick={() => navigate('/library?tab=collections')}
             >
               <Icon name="folder" size={15} />
               <span>Manage in Library</span>
@@ -1250,13 +1142,11 @@ export function Movies() {
                   role="button"
                   tabIndex={0}
                   style={{ padding: 18, borderRadius: 8, cursor: 'pointer', background: 'var(--surface-1)', border: '1px solid var(--line)' }}
-                  onClick={() => {
-                    window.location.href = `/library?tab=collections&c=${encodeURIComponent(col.id)}`
-                  }}
+                  onClick={() => navigate(`/library?tab=collections&c=${encodeURIComponent(col.id)}`)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
-                      window.location.href = `/library?tab=collections&c=${encodeURIComponent(col.id)}`
+                      navigate(`/library?tab=collections&c=${encodeURIComponent(col.id)}`)
                     }
                   }}
                 >
@@ -1295,7 +1185,10 @@ export function Movies() {
                 key={g.id}
                 genre={g}
                 showSubgenres={false}
-                onClick={() => setSelectedGenre(g.name)}
+                onClick={() => {
+                  setSelectedGenre(g.id)
+                  setSelectedSubgenre(null)
+                }}
               />
             ))}
           </div>
@@ -1358,6 +1251,17 @@ export function Movies() {
                       />
                     )
                   })}
+                </div>
+              )}
+              {displayedXtream.length > providerLimit && (
+                <div style={{ display: 'flex', justifyContent: 'center', marginTop: 20 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setProviderLimit((n) => n + 100)}
+                  >
+                    Load {Math.min(100, displayedXtream.length - providerLimit)} more of {displayedXtream.length - providerLimit} movies
+                  </button>
                 </div>
               )}
             </div>

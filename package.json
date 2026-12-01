@@ -1,8 +1,12 @@
 {
   "name": "kinora",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -16,6 +20,10 @@
     "tauri:dev:staging": "tauri dev --config src-tauri/tauri.staging.conf.json",
     "tauri:build:staging": "tauri build --config src-tauri/tauri.staging.conf.json",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "prepare": "bash scripts/install-hooks.sh",
+    "hooks:install": "bash scripts/install-hooks.sh",
+    "guard": "node scripts/repo-guard.mjs --all",
+    "guard:staged": "node scripts/repo-guard.mjs --staged --check-untracked",
     "test:gate": "bash scripts/quality-gate.sh",
     "version:check": "node scripts/validate-version.cjs",
     "version:sync": "node scripts/sync-version.cjs",

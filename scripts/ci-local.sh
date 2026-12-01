@@ -2,6 +2,7 @@
 # The same checks as .github/workflows/ci.yml, for a machine with the prerequisites in README.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+node scripts/repo-guard.mjs --all
 npm run version:check
 npm run typecheck
 npm test

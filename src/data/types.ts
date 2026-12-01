@@ -132,7 +132,7 @@ export interface StreamVariant {
 
 export interface ChannelBadge {
   label: string
-  kind: 'quality' | 'framerate' | 'country' | 'badge'
+  kind: 'quality' | 'hdr' | 'codec' | 'audio' | 'framerate' | 'country' | 'badge'
 }
 
 /**

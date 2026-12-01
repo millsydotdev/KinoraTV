@@ -108,8 +108,8 @@ pub fn normalize_id(id: &str) -> String {
     id.trim().to_ascii_lowercase()
 }
 
-/// iptv-org playlists write `<channel>@<feed>` (`BBCNews.uk@UKHD`) where guides usually list only the
-/// channel (`BBCNews.uk`). Used only when the full id matches nothing: the channel part, if any.
+/// Many playlists write `<channel>@<feed>` (`ChannelOne.uk@HD`) where guides usually list only the
+/// channel (`ChannelOne.uk`). Used only when the full id matches nothing: the channel part, if any.
 pub fn without_feed(id: &str) -> Option<&str> {
     id.trim()
         .split_once('@')

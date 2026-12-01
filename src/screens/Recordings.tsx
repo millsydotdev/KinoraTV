@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -83,6 +83,20 @@ export function Recordings() {
 
   const recordings = store.recordings
   const rules = store.seriesRules
+
+  useEffect(() => {
+    if (!ruleModalOpen && !deleteTarget && !diagnosticTarget) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (diagnosticTarget) setDiagnosticTarget(null)
+      else if (deleteTarget) setDeleteTarget(null)
+      else if (ruleModalOpen) setRuleModalOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [ruleModalOpen, deleteTarget, diagnosticTarget])
 
   const executeDelete = async (rec: Recording) => {
     try {
@@ -219,21 +233,21 @@ export function Recordings() {
   const usagePct = Math.min(100, Math.max(0, Math.round((usedBytes / Math.max(1, maxCap)) * 100)))
 
   return (
-    <div className="screen recordings-screen">
+    <>
       <PageHeader
         title="Recordings & DVR"
         actions={
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             <button
               type="button"
-              className="btn primary"
+              className="btn btn-primary"
               onClick={() => setRuleModalOpen(true)}
             >
               <Icon name="plus" size={16} /> New Series Rule
             </button>
             <button
               type="button"
-              className="btn ghost"
+              className="btn btn-ghost"
               onClick={() => navigate('/live')}
             >
               <Icon name="guide" size={16} /> Open TV Guide
@@ -242,6 +256,7 @@ export function Recordings() {
         }
       />
 
+      <div className="page recordings-screen">
       {storage && (
         <div className={`dvr-storage-banner ${storage.isLowDisk ? 'is-low-disk' : ''}`} data-testid="dvr-storage-banner">
           <div className="dvr-storage-metrics">
@@ -256,19 +271,19 @@ export function Recordings() {
             <div className="dvr-storage-bar-track">
               <div
                 className={`dvr-storage-bar-fill ${storage.isLowDisk || usagePct > 85 ? 'is-warning' : ''}`}
-                style={{ width: `${Math.max(2, usagePct)}%` }}
+                style={{ width: `${usedBytes > 0 ? Math.max(2, usagePct) : 0}%` }}
               />
             </div>
             {storage.isLowDisk && (
-              <div style={{ color: '#f87171', fontSize: '0.8rem', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div className="recordings-low-disk-note">
                 <Icon name="warning" size={14} /> Low disk space detected. Unprotected recordings will be cleaned up automatically according to retention settings.
               </div>
             )}
           </div>
           <button
             type="button"
-            className="btn ghost sm"
-            onClick={() => navigate('/settings')}
+            className="btn btn-ghost btn-small"
+            onClick={() => navigate('/settings/dvr')}
           >
             <Icon name="cog" size={15} /> Storage Settings
           </button>
@@ -300,19 +315,11 @@ export function Recordings() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <input
             type="search"
+            className="recordings-search-input"
             placeholder="Filter recordings..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Filter recordings"
-            style={{
-              padding: '7px 12px',
-              borderRadius: '8px',
-              border: '1px solid var(--line)',
-              background: 'var(--bg-elevated)',
-              color: 'var(--fg)',
-              fontSize: '0.875rem',
-              minWidth: '220px',
-            }}
           />
         </div>
       </div>
@@ -324,7 +331,7 @@ export function Recordings() {
             title="No series rules configured"
             body="Create a series rule to automatically record future episodes of a programme when they appear in the TV guide."
             action={
-              <button type="button" className="btn primary" onClick={() => setRuleModalOpen(true)}>
+              <button type="button" className="btn btn-primary" onClick={() => setRuleModalOpen(true)}>
                 <Icon name="plus" size={16} /> Create Series Rule
               </button>
             }
@@ -358,7 +365,7 @@ export function Recordings() {
                   <div className="recording-actions">
                     <button
                       type="button"
-                      className="btn ghost sm"
+                      className="btn btn-ghost btn-small"
                       onClick={() => handleToggleRule(rule)}
                     >
                       <Icon name={rule.isActive ? 'pause' : 'play'} size={14} />
@@ -366,7 +373,7 @@ export function Recordings() {
                     </button>
                     <button
                       type="button"
-                      className="btn ghost sm"
+                      className="btn btn-ghost btn-small"
                       onClick={() => handleDeleteRule(rule)}
                     >
                       <Icon name="trash" size={14} /> Delete Rule
@@ -383,7 +390,7 @@ export function Recordings() {
           title={searchQuery ? 'No matching recordings' : 'No recordings in this view'}
           body="Start recording directly from any live channel player, or schedule upcoming broadcasts from the Live TV guide."
           action={
-            <button type="button" className="btn primary" onClick={() => navigate('/live')}>
+            <button type="button" className="btn btn-primary" onClick={() => navigate('/live')}>
               <Icon name="live" size={16} /> Browse Live TV Guide
             </button>
           }
@@ -398,8 +405,7 @@ export function Recordings() {
                     {rec.status === 'failed' ? (
                       <button
                         type="button"
-                        className="rec-badge status-failed"
-                        style={{ cursor: 'pointer', border: 'none', background: '#ef4444', color: '#ffffff', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        className="rec-badge status-failed rec-badge-action"
                         onClick={() => setDiagnosticTarget(rec)}
                         title="Click to view failure diagnostics"
                       >
@@ -417,7 +423,7 @@ export function Recordings() {
                       </span>
                     )}
                   </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--fg-muted)' }}>
+                  <span className="recording-duration">
                     {formatDuration(rec.durationSecs)}
                   </span>
                 </div>
@@ -438,7 +444,7 @@ export function Recordings() {
                 </div>
 
                 {rec.errorMessage && (
-                  <div style={{ color: '#f87171', fontSize: '0.8rem', marginTop: '8px' }}>
+                  <div className="recording-error-text">
                     {rec.errorMessage}
                   </div>
                 )}
@@ -448,7 +454,7 @@ export function Recordings() {
                 {(rec.status === 'completed' || rec.status === 'recording') && (
                   <button
                     type="button"
-                    className="btn primary sm"
+                    className="btn btn-primary btn-small"
                     onClick={() => handlePlay(rec)}
                   >
                     <Icon name="play" size={14} /> Watch
@@ -458,7 +464,7 @@ export function Recordings() {
                 {rec.status === 'recording' && (
                   <button
                     type="button"
-                    className="btn ghost sm"
+                    className="btn btn-ghost btn-small"
                     onClick={() => handleStop(rec)}
                   >
                     <Icon name="close" size={14} /> Stop
@@ -468,7 +474,7 @@ export function Recordings() {
                 {rec.status === 'scheduled' && (
                   <button
                     type="button"
-                    className="btn ghost sm"
+                    className="btn btn-ghost btn-small"
                     onClick={() => handleCancel(rec)}
                   >
                     <Icon name="close" size={14} /> Cancel
@@ -478,7 +484,7 @@ export function Recordings() {
                 {rec.status === 'completed' && (
                   <button
                     type="button"
-                    className="btn ghost sm"
+                    className="btn btn-ghost btn-small"
                     onClick={() => handleProtect(rec)}
                   >
                     <Icon name="lock" size={14} /> {rec.isProtected ? 'Unprotect' : 'Protect'}
@@ -487,7 +493,7 @@ export function Recordings() {
 
                 <button
                   type="button"
-                  className="btn ghost sm"
+                  className="btn btn-ghost btn-small"
                   onClick={() => handleDelete(rec)}
                   aria-label={`Delete ${rec.title}`}
                 >
@@ -500,11 +506,24 @@ export function Recordings() {
       )}
 
       {ruleModalOpen && (
-        <div className="series-rule-modal-backdrop" role="dialog" aria-modal="true" aria-label="New Series Recording Rule">
+        <div
+          className="series-rule-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="New Series Recording Rule"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRuleModalOpen(false)
+          }}
+        >
           <form className="series-rule-modal" onSubmit={handleSaveRule}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0, fontSize: '1.2rem' }}>New Series Recording Rule</h2>
-              <button type="button" className="btn ghost sm" onClick={() => setRuleModalOpen(false)}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() => setRuleModalOpen(false)}
+                aria-label="Close series rule modal"
+              >
                 <Icon name="close" size={16} />
               </button>
             </div>
@@ -536,7 +555,7 @@ export function Recordings() {
             </div>
 
             {ruleChannelId !== 'all' && rules.some((r) => r.isActive && r.channelId === ruleChannelId) && (
-              <div style={{ padding: '8px 12px', background: 'rgba(234, 179, 8, 0.12)', border: '1px solid rgba(234, 179, 8, 0.35)', borderRadius: 'var(--r-s)', fontSize: '0.8125rem', color: '#facc15' }}>
+              <div className="series-rule-overlap-notice">
                 <span style={{ fontWeight: 600 }}>Tuner overlap notice:</span> An active series rule already records from this channel. Overlapping broadcasts share available tuner capacity.
               </div>
             )}
@@ -591,10 +610,10 @@ export function Recordings() {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-              <button type="button" className="btn ghost" onClick={() => setRuleModalOpen(false)}>
+              <button type="button" className="btn btn-ghost" onClick={() => setRuleModalOpen(false)}>
                 Cancel
               </button>
-              <button type="submit" className="btn primary">
+              <button type="submit" className="btn btn-primary">
                 Save Series Rule
               </button>
             </div>
@@ -603,18 +622,24 @@ export function Recordings() {
       )}
 
       {deleteTarget && (
-        <div className="lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Delete Recording" onClick={() => setDeleteTarget(null)}>
-          <div className="lightbox-content" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+        <div
+          className="series-rule-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Delete Recording"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div className="series-rule-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Icon name="trash" size={20} />
               <h3 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700 }}>
                 Delete Recording
               </h3>
             </div>
-            <p style={{ margin: '8px 0', fontSize: '0.875rem', color: 'var(--text-1)' }}>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text)' }}>
               Are you sure you want to permanently delete <strong>{deleteTarget.title}</strong> from disk?
             </p>
-            <p className="faint" style={{ margin: '4px 0 16px', fontSize: '0.8125rem' }}>
+            <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
               This will remove the file from your local storage. This action cannot be undone.
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -634,9 +659,15 @@ export function Recordings() {
       )}
 
       {diagnosticTarget && (
-        <div className="lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Recording Failure Diagnostics" onClick={() => setDiagnosticTarget(null)}>
-          <div className="lightbox-content" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div
+          className="series-rule-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Recording Failure Diagnostics"
+          onClick={() => setDiagnosticTarget(null)}
+        >
+          <div className="series-rule-modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Icon name="warning" size={20} /> Recording Diagnostics
               </h3>
@@ -644,27 +675,29 @@ export function Recordings() {
                 <Icon name="close" size={16} />
               </button>
             </div>
-            <p style={{ margin: '6px 0', fontSize: '0.875rem' }}>
-              <strong>Title:</strong> {diagnosticTarget.title}
-            </p>
-            <p style={{ margin: '6px 0', fontSize: '0.875rem' }}>
-              <strong>Channel:</strong> {diagnosticTarget.channelName}
-            </p>
-            <p style={{ margin: '6px 0', fontSize: '0.875rem' }}>
-              <strong>Recorded:</strong> {formatDateTime(diagnosticTarget.startTime)}
-            </p>
-            <div style={{ marginTop: 12, padding: 12, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: 'var(--r-s)' }}>
-              <strong style={{ display: 'block', fontSize: '0.8125rem', color: '#f87171', marginBottom: 4 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.875rem' }}>
+              <p style={{ margin: 0 }}>
+                <strong>Title:</strong> {diagnosticTarget.title}
+              </p>
+              <p style={{ margin: 0 }}>
+                <strong>Channel:</strong> {diagnosticTarget.channelName}
+              </p>
+              <p style={{ margin: 0 }}>
+                <strong>Recorded:</strong> {formatDateTime(diagnosticTarget.startTime)}
+              </p>
+            </div>
+            <div className="recording-diagnostic-box">
+              <strong className="recording-diagnostic-heading">
                 Diagnostic Failure Reason:
               </strong>
-              <span style={{ fontSize: '0.875rem', color: 'var(--text-1)' }}>
+              <span style={{ fontSize: '0.875rem', color: 'var(--text)' }}>
                 {diagnosticTarget.errorMessage || 'No specific error message was recorded by the recording backend.'}
               </span>
             </div>
-            <p className="faint" style={{ marginTop: 12, fontSize: '0.8125rem' }}>
+            <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
               Recommended Recovery: Test upstream source connectivity in Sources, ensure storage limit is not reached, and verify concurrent tuner limits.
             </p>
-            <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn btn-secondary" onClick={() => setDiagnosticTarget(null)}>
                 Close
               </button>
@@ -672,6 +705,7 @@ export function Recordings() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   )
 }

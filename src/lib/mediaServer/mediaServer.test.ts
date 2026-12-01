@@ -460,3 +460,78 @@ describe('Native guarded transport routing', () => {
     ipcSpy.mockRestore()
   })
 })
+
+describe('Server-Side Transcoding Session Control & AccessToken Persistence', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  it('returns AccessToken on Jellyfin and Emby username/password authentication', async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ServerName: 'JF', Version: '10.9' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ User: { Id: 'u1', Name: 'bob' }, AccessToken: 'jf-live-token' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ServerName: 'Emby', Version: '4.8' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ User: { Id: 'u2', Name: 'bob' }, AccessToken: 'emby-live-token' }) } as Response)
+
+    const jf = new JellyfinAdapter({ url: 'http://192.168.1.50:8096' })
+    const jfRes = await jf.testConnection('bob', 'secret')
+    expect(jfRes.accessToken).toBe('jf-live-token')
+
+    const emby = new EmbyAdapter({ url: 'http://192.168.1.51:8096' })
+    const embyRes = await emby.testConnection('bob', 'secret')
+    expect(embyRes.accessToken).toBe('emby-live-token')
+  })
+
+  it('negotiates Jellyfin HLS transcoding session and sends DELETE ActiveEncodings on stop', async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          PlaySessionId: 'ps-jf-99',
+          MediaSources: [
+            {
+              Id: 'ms-1',
+              SupportsDirectPlay: false,
+              TranscodingUrl: '/videos/item-1/master.m3u8?PlaySessionId=ps-jf-99&api_key=tok',
+            },
+          ],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({ ok: true } as Response)
+      .mockResolvedValueOnce({ ok: true } as Response)
+      .mockResolvedValueOnce({ ok: true } as Response)
+    global.fetch = fetchSpy
+
+    const jf = new JellyfinAdapter({ url: 'http://192.168.1.50:8096', authToken: 'tok', userId: 'u1' })
+    const session = await jf.startPlaybackSession('srv-1', 'item-1', { maxBitrate: 4_000_000 })
+    expect(session.playMethod).toBe('transcode')
+    expect(session.playSessionId).toBe('ps-jf-99')
+    expect(session.streamUrl).toContain('/videos/item-1/master.m3u8')
+
+    await jf.stopPlaybackSession(session, 120_000)
+    const calls = fetchSpy.mock.calls.map(([u, init]) => ({ url: String(u), method: (init as RequestInit)?.method ?? 'GET' }))
+    expect(calls.some((c) => c.url.includes('/Sessions/Playing/Stopped') && c.method === 'POST')).toBe(true)
+    expect(calls.some((c) => c.url.includes('/Videos/ActiveEncodings') && c.url.includes('ps-jf-99') && c.method === 'DELETE')).toBe(true)
+  })
+
+  it('starts Plex Universal HLS Transcoder session and stops it via DELETE universal/stop', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true } as Response)
+    global.fetch = fetchSpy
+
+    const plex = new PlexAdapter({ url: 'http://192.168.1.52:32400', authToken: 'px-tok' })
+    const session = await plex.startPlaybackSession('srv-px', '42', { maxBitrate: 4_000_000, preferHlsTranscode: true })
+    expect(session.playMethod).toBe('transcode')
+    expect(session.playSessionId).toMatch(/^kinora-plex-\d+-[a-f0-9]{12}$/)
+    expect(session.streamUrl).toContain('/video/:/transcode/universal/start.m3u8')
+    expect(session.streamUrl).toContain('maxVideoBitrate=4000')
+    expect(session.streamUrl).toContain('videoResolution=1280x720')
+
+    await plex.stopPlaybackSession(session, 60_000)
+    const calls = fetchSpy.mock.calls.map(([u, init]) => ({ url: String(u), method: (init as RequestInit)?.method ?? 'GET' }))
+    expect(calls.some((c) => c.url.includes('/:/timeline') && c.url.includes('state=stopped'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('/video/:/transcode/universal/stop') && c.method === 'DELETE')).toBe(true)
+  })
+})

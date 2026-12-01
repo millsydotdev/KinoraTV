@@ -8,7 +8,8 @@ import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLab
 import { ContentRail } from '../components/ContentRail'
 import { useToast } from '../components/Toast'
 import { ChannelMark, Art } from '../components/ui'
-import { type TechnicalFormat } from '../components/TechnicalBadges'
+import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
+import { deriveChannelBadges, deriveMediaBadges } from '../lib/qualityBadges'
 import { useNow, clock } from '../lib/time'
 import { NOT_TESTED } from '../state/playlists'
 import { useProfiles } from '../state/profiles'
@@ -122,11 +123,11 @@ function HomeHero({
                 <div className="home-hero-stage-radar" />
                 {currentSlide.channel && <ChannelMark channel={currentSlide.channel} size={96} />}
                 <div className="home-hero-stage-status">
-                  <span className="home-hero-stage-live-dot" />
-                  <span>LIVE BROADCAST</span>
+                  {currentSlide.kind === 'live' && <span className="home-hero-stage-live-dot" />}
+                  <span>{currentSlide.kind === 'live' ? 'LIVE BROADCAST' : 'FEATURED TITLE'}</span>
                 </div>
                 <span className="home-hero-stage-caption">
-                  {currentSlide.channel?.name || 'Kinora Direct Feed'}
+                  {currentSlide.channel?.name || currentSlide.title || 'Kinora'}
                 </span>
               </div>
             </div>
@@ -174,6 +175,9 @@ function HomeHero({
           {currentSlide?.isLive && (
             <span className="badge-live">LIVE</span>
           )}
+          {currentSlide && deriveMediaBadges({ title: currentSlide.title }).slice(0, 3).map((b) => (
+            <TechnicalBadge key={b} format={b} compact />
+          ))}
           {currentSlide?.genres && currentSlide.genres.length > 0 && (
             <div className="home-hero-genre-tags" aria-label="Genres">
               {currentSlide.genres.slice(0, 3).map((g: string) => (
@@ -201,17 +205,29 @@ function HomeHero({
           <button
             type="button"
             className={`home-btn-bookmark${inLibrary ? ' is-active' : ''}`}
-            title={inLibrary ? 'Remove from watchlist' : 'Add to Library'}
-            aria-label={inLibrary ? 'Remove from watchlist' : 'Add to Library'}
+            title={
+              currentSlide?.kind === 'live'
+                ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
+                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
+            }
+            aria-label={
+              currentSlide?.kind === 'live'
+                ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
+                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
+            }
             onClick={() => {
-              if (currentSlide) {
+              if (!currentSlide) return
+              if (currentSlide.kind === 'live') {
+                store.toggleFavourite(currentSlide.ref)
+                toast(inLibrary ? 'Removed from favourites' : 'Added to favourites')
+              } else {
                 store.toggleWatchlist(currentSlide.ref)
                 toast(inLibrary ? 'Removed from watchlist' : 'Added to watchlist')
               }
             }}
           >
             <Icon name={inLibrary ? 'check' : 'plus'} size={18} />
-            <span className="sr-only">Add to Library</span>
+            <span className="sr-only">{currentSlide?.kind === 'live' ? 'Toggle Favourite' : 'Add to Library'}</span>
           </button>
         </div>
       </div>
@@ -298,8 +314,6 @@ function HomeSideHub({
     <aside
       id="home-side-hub"
       className={`home-side-hub${collapsed ? ' is-collapsed' : ''}`}
-      role="dialog"
-      aria-modal={!collapsed}
       aria-hidden={collapsed}
       aria-label="Live TV and Library"
     >
@@ -329,12 +343,19 @@ function HomeSideHub({
           ) : previewChannel ? (
             <div className="home-mini-live-stage">
               <div className="home-mini-live-stage-crt" />
-              <span className="home-mini-live-corner-tag">HD 1080p</span>
+              {(() => {
+                const miniBadges = deriveChannelBadges(previewChannel, previewProg).filter((b) => b !== 'Live')
+                return miniBadges.length > 0 ? (
+                  <span className="home-mini-live-corner-tag">
+                    <TechnicalBadge format={miniBadges[0]!} compact />
+                  </span>
+                ) : null
+              })()}
               <div className="home-mini-live-center">
                 <ChannelMark channel={previewChannel} size={54} />
                 <div className="home-mini-live-status-pill">
                   <span className="home-mini-live-dot" />
-                  <span>BROADCAST ON AIR</span>
+                  <span>On Air</span>
                 </div>
                 <div className="home-mini-signal-bars" aria-hidden="true">
                   <span className="bar b1" /><span className="bar b2" /><span className="bar b3" /><span className="bar b4" />
@@ -454,7 +475,7 @@ function HomeSideHub({
           <Icon name="bell" size={18} />
           <span>Reminders</span>
         </Link>
-        <Link to="/library?tab=watchlist" className="home-quick-act-btn">
+        <Link to="/library?tab=favourites" className="home-quick-act-btn">
           <Icon name="star" size={18} />
           <span>Favourites</span>
         </Link>
@@ -781,7 +802,18 @@ export function Home() {
         )
       }
       if (!demoTitles) {
-        return <HomeLiveTvSetupBanner key="live-tv-setup" onLookAround={() => setPref('demoMode', true)} />
+        return (
+          <HomeLiveTvSetupBanner
+            key="live-tv-setup"
+            onLookAround={() => {
+              setPref('demoMode', true)
+              toast('Sample mode enabled: exploring with fictional channels, films and series')
+              if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }
+            }}
+          />
+        )
       }
       return null
     },
@@ -1158,18 +1190,20 @@ export function Home() {
     <div className="home-smarttv-wrapper">
       <PageHeader
         actions={
-          <button
-            type="button"
-            ref={hubToggleRef}
-            className={`header-hub-toggle-btn${hubCollapsed ? '' : ' is-active'}`}
-            aria-label={hubCollapsed ? 'Open Live & Library panel' : 'Close Live & Library panel'}
-            aria-expanded={!hubCollapsed}
-            aria-controls="home-side-hub"
-            onClick={toggleHub}
-          >
-            <Icon name="live" size={18} />
-            <span className="header-hub-btn-label">Live &amp; Library</span>
-          </button>
+          isTvMode ? undefined : (
+            <button
+              type="button"
+              ref={hubToggleRef}
+              className={`header-hub-toggle-btn${hubCollapsed ? '' : ' is-active'}`}
+              aria-label={hubCollapsed ? 'Open Live & Library panel' : 'Close Live & Library panel'}
+              aria-expanded={!hubCollapsed}
+              aria-controls="home-side-hub"
+              onClick={toggleHub}
+            >
+              <Icon name="live" size={18} />
+              <span className="header-hub-btn-label">Live &amp; Library</span>
+            </button>
+          )
         }
       />
       <div className="home-layout-container">
@@ -1200,7 +1234,9 @@ export function Home() {
             <p className="footer-note faint">
               {channelMode === 'playlists'
                 ? `Channels come from your imported playlists (${NOT_TESTED.toLowerCase()}). ${xtreamSources.length > 0 ? 'Films and series come from your provider.' : 'Kinora has no source for films and series yet.'}`
-                : 'Sample mode: movies, series, channels and the guide are fictional, and nothing is streamed. Add a source, or turn sample mode off in Settings › Data.'}
+                : demoTitles
+                  ? 'Sample mode: movies, series, channels and the guide are fictional, and nothing is streamed. Add a source, or turn sample mode off in Settings › Data.'
+                  : 'Open catalogue: browsing public domain classics and curated archives. Connect a playlist or tuner in Sources for live television.'}
             </p>
 
             <HomeCustomizeModal open={customizeOpen} onClose={() => setCustomizeOpen(false)} />

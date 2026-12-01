@@ -171,10 +171,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(loadSavedSectionState)
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
-  const collapsed = prefs.sidebarCollapsed ?? initialCollapsed
+  const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
+  const collapsed = desktopCollapsed && !open
 
   const setCollapsed = (val: boolean | ((c: boolean) => boolean)) => {
-    const next = typeof val === 'function' ? val(collapsed) : val
+    const next = typeof val === 'function' ? val(desktopCollapsed) : val
     setPref('sidebarCollapsed', next)
   }
 
@@ -288,6 +289,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           >
             <Icon name="layoutSidebar" size={18} />
           </button>
+          <button
+            type="button"
+            className="sidebar-mobile-close"
+            onClick={onClose}
+            aria-label="Close navigation menu"
+          >
+            <Icon name="close" size={18} />
+          </button>
         </div>
 
         {/* Separated Navigation Sections */}
@@ -315,6 +324,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                       <div key={section.id} className="sidebar-item-wrap">
                         <NavLink
                           to={section.to ?? '/'}
+                          end={section.to === '/'}
                           className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active' : ''}`}
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
                         >
@@ -348,7 +358,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             }
                           }}
                           title={section.label}
-                          aria-expanded={isExpanded}
+                          aria-expanded={collapsed ? undefined : isExpanded}
                         >
                           <span className="sidebar-icon-box">
                             <Icon name={section.icon} size={20} className="sidebar-icon" />

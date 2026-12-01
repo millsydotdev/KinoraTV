@@ -48,6 +48,7 @@ import { TraktSettingsModal } from '../components/TraktSettingsModal'
 import { useCasting } from '../lib/casting/manager'
 import { loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
 import { WhatsNewModal } from '../components/WhatsNewModal'
+import { useAllFeatureFlags, type FlagCategory } from '../lib/featureFlags'
 import { KPlayMark } from '../components/KPlayMark'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import './Settings.css'
@@ -63,6 +64,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'epg', label: 'TV Guide & EPG', icon: 'calendar', blurb: 'Guide settings, time format, timezone' },
   { id: 'dvr', label: 'DVR & Recording', icon: 'record', blurb: 'Recording storage, retention, padding and live timeshift' },
   { id: 'sources', label: 'Sources & Providers', icon: 'sources', blurb: 'How playlists are imported and refreshed' },
+  { id: 'library', label: 'Library & History', icon: 'bookmark', blurb: 'Film layout, watched filter and viewing history' },
   { id: 'storage', label: 'Local Media Library', icon: 'library', blurb: 'Physical storage volumes, connected local folders, media indexing' },
   { id: 'metadata', label: 'Metadata & Art', icon: 'sparkles', blurb: 'TMDb and TVMaze enrichment providers, artwork and posters' },
   { id: 'genres', label: 'Genres & Discovery Art', icon: 'tag', blurb: 'Canonical genre taxonomy, artwork library, provenance, and provider category mappings' },
@@ -71,6 +73,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'profiles', label: 'User Profile', icon: 'user', blurb: 'Household profiles, Kids mode, avatar, parental lock' },
   { id: 'privacy', label: 'Privacy & Security', icon: 'shield', blurb: 'Telemetry, permissions, security policies' },
   { id: 'data', label: 'Advanced', icon: 'adjustments', blurb: 'Data backup, export, reset, performance' },
+  { id: 'labs', label: 'Labs & Feature Flags', icon: 'sparkles', blurb: 'Configure experimental features, modular extensions, and progressive rollouts' },
   { id: 'about', label: 'About Kinora', icon: 'info', blurb: 'Version, licences, documentation' },
 ]
 
@@ -78,12 +81,15 @@ type BoolPref = { [K in keyof Prefs]: Prefs[K] extends boolean ? K : never }[key
 
 const PENDING = 'Applies to films and series'
 
-function Row({ title, hint, pending, children, htmlFor, id }: { title: string; hint?: string; pending?: boolean; children: ReactNode; htmlFor?: string; id?: string }) {
+function Row({ title, hint, pending, badge, children, htmlFor, id }: { title: string; hint?: string; pending?: boolean; badge?: ReactNode; children: ReactNode; htmlFor?: string; id?: string }) {
   const rowId = id ?? `set-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
   return (
     <div className="set-row" id={rowId}>
       <div className="set-text">
-        {htmlFor ? <label htmlFor={htmlFor} className="set-title">{title}</label> : <span className="set-title">{title}</span>}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          {htmlFor ? <label htmlFor={htmlFor} className="set-title">{title}</label> : <span className="set-title">{title}</span>}
+          {badge}
+        </div>
         {hint && <span className="faint">{hint}</span>}
         {pending && <span className="pending-tag">{PENDING}</span>}
       </div>
@@ -210,13 +216,13 @@ function CastingSettings() {
 
       <Group title="Discovery Protocols">
         <Row title="Google Cast (Chromecast)" hint="Discover Chromecast built-in TVs, Nest Hubs, and Android TV receivers via mDNS / SSDP.">
-          <Switch label="Google Cast" checked={true} onChange={() => {}} />
+          <span className="muted">Supported (mDNS / SSDP)</span>
         </Row>
         <Row title="Apple AirPlay" hint="Discover Apple TV, HomePod, and AirPlay 2-compatible smart TVs via Bonjour.">
-          <Switch label="Apple AirPlay" checked={true} onChange={() => {}} />
+          <span className="muted">Supported (Bonjour)</span>
         </Row>
         <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers.">
-          <Switch label="DLNA / UPnP" checked={true} onChange={() => {}} />
+          <span className="muted">Supported (UPnP AV)</span>
         </Row>
       </Group>
     </div>
@@ -235,6 +241,7 @@ const SETTING_DIRECT_LINKS = [
   { label: 'Audio Language Preference', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech' },
   { label: 'Video Quality & Buffering', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream' },
   { label: 'DVR & Timeshift Buffer', section: 'dvr', rowId: 'set-recording-storage-directory', keywords: 'dvr record schedule recording storage' },
+  { label: 'Library Layout & Viewing History', section: 'library', rowId: 'set-keep-viewing-history', keywords: 'library history watched films layout' },
   { label: 'Metadata & Enrichment Providers', section: 'metadata', rowId: 'set-metadata-enrichment', keywords: 'tmdb tvmaze metadata artwork posters' },
 ]
 
@@ -259,17 +266,19 @@ export function Settings() {
     }
   }, [routeSection, querySection, highlight, navigate])
 
+  const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
+
   return (
     <>
       <PageHeader title="Settings" />
       <div className="page settings-page">
         <div className="settings-header-banner">
           <div className="settings-header-icon-box">
-            <Icon name="cog" size={24} />
+            <Icon name={activeSectionMeta?.icon ?? 'cog'} size={24} />
           </div>
           <div>
-            <h1 className="settings-header-title">Settings</h1>
-            <p className="settings-header-desc">Customise Kinora, manage your media, sources and playback preferences.</p>
+            <h2 className="settings-header-title">{activeSectionMeta?.label ?? 'Preferences'}</h2>
+            <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Customise Kinora, manage your media, sources and playback preferences.'}</p>
           </div>
         </div>
 
@@ -309,9 +318,9 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
   const [previewPopoutOpen, setPreviewPopoutOpen] = useState(false)
 
   const densityOptions = [
-    { label: 'Comfortable', value: 'spacious' as const },
-    { label: 'Standard', value: 'comfortable' as const },
     { label: 'Compact', value: 'compact' as const },
+    { label: 'Comfortable', value: 'comfortable' as const },
+    { label: 'Spacious', value: 'spacious' as const },
   ]
 
   return (
@@ -396,7 +405,10 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
         <h4 className="settings-aside-card-title">Theme Presets</h4>
         <div className="settings-presets-grid" role="group" aria-label="Theme Presets">
           {THEME_PRESETS.map((p) => {
-            const isPresetActive = prefs.accent === p.accent
+            const isPresetActive =
+              prefs.theme === p.theme &&
+              prefs.accent === p.accent &&
+              (p.accent !== 'custom' || (prefs.customAccent ?? '').toLowerCase() === p.accentHex.toLowerCase())
             return (
               <button
                 key={p.id}
@@ -447,29 +459,20 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
       {/* Interface Density Card */}
       <div className="settings-aside-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Icon name="layers" size={18} style={{ color: '#ffffff' }} />
+          <Icon name="layers" size={18} style={{ color: 'var(--text)' }} />
           <h4 className="settings-aside-card-title">Interface Density</h4>
         </div>
-        <div className="settings-density-segmented" role="radiogroup" aria-label="Interface Density">
-          {densityOptions.map((opt) => {
-            const isActive = prefs.density === opt.value
-            return (
-              <button
-                key={opt.label}
-                type="button"
-                className={`settings-density-btn ${isActive ? 'is-active' : ''}`}
-                onClick={() => {
-                  setPref('density', opt.value)
-                  toast(`Density: ${opt.label}`)
-                }}
-                role="radio"
-                aria-checked={isActive}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
+        <Segmented
+          label="Interface Density"
+          className="segmented-fill"
+          value={prefs.density}
+          options={densityOptions}
+          onChange={(v) => {
+            setPref('density', v)
+            const opt = densityOptions.find((o) => o.value === v)
+            if (opt) toast(`Density: ${opt.label}`)
+          }}
+        />
       </div>
     </>
   )
@@ -1338,6 +1341,8 @@ function Section({ id }: { id: string }) {
       return <ProfilesSection />
     case 'data':
       return <DataSection />
+    case 'labs':
+      return <LabsSection />
     default:
       return <About />
   }
@@ -1523,15 +1528,20 @@ function formatBytesHelper(bytes: number | null | undefined): string {
 function StorageSettingsSection() {
   const { storageSummary, libraries, scanAllLibraries, scanning } = useLocalMedia()
   const isScanningAny = Object.values(scanning).some(Boolean)
-  const totalFree = storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : '4.2 TB'
-  const totalDisk = storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : '8 TB'
-  const pctUsed = storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : '47.5'
+  const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
+  const totalFree = hasSummary && storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : null
+  const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
+  const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
 
   return (
     <>
       <Group title="Storage Capacity & Hardware Volumes">
         <Row title="Total Capacity" hint="Aggregate of all physical filesystems hosting Kinora libraries.">
-          <span className="muted">{totalFree} free of {totalDisk} ({pctUsed}% used)</span>
+          <span className="muted">
+            {hasSummary && totalFree && totalDisk && pctUsed
+              ? `${totalFree} free of ${totalDisk} (${pctUsed}% used)`
+              : 'Unavailable outside desktop shell'}
+          </span>
         </Row>
         <Row title="Media Indexed by Kinora" hint="Total bytes of personal movies and episodes currently indexed.">
           <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
@@ -2412,6 +2422,7 @@ function DataSection() {
   const clientSync = useClientSync()
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
   const [serverTargetPin, setServerTargetPin] = useState('')
+  const [serverTargetFingerprint, setServerTargetFingerprint] = useState(clientSync.tlsFingerprint || '')
   const voiceControl = useVoiceAndAgentControl()
   const [testAgentCommand, setTestAgentCommand] = useState('')
 
@@ -2637,16 +2648,19 @@ function DataSection() {
             hint={
               clientSync.status === 'connected'
                 ? `Connected to ${clientSync.serverUrl} (${clientSync.sources.length} sources, ${clientSync.channels.length} channels synced)`
-                : 'Enter the network address and pairing PIN of your central Kinora Server.'
+                : 'Use HTTPS. Copy the SHA-256 fingerprint from the server screen and verify it before pairing.'
             }
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', maxWidth: '440px' }}>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
                   type="text"
-                  placeholder="http://192.168.1.50:5198"
+                  placeholder="https://192.168.1.50:5198"
                   value={serverTargetUrl}
-                  onChange={(e) => setServerTargetUrl(e.target.value)}
+                  onChange={(e) => {
+                    setServerTargetUrl(e.target.value)
+                    setServerTargetFingerprint('')
+                  }}
                   className="input-text"
                   style={{ flex: 1, padding: '6px 10px', fontSize: '13px' }}
                 />
@@ -2662,10 +2676,10 @@ function DataSection() {
                 <button
                   type="button"
                   className="btn btn-primary btn-small"
-                  disabled={!serverTargetUrl || !serverTargetPin || clientSync.status === 'connecting'}
+                  disabled={!serverTargetUrl || !serverTargetPin || !serverTargetFingerprint || clientSync.status === 'connecting'}
                   onClick={async () => {
                     const cleanUrl = serverTargetUrl.trim().replace(/\/+$/, '')
-                    const ok = await clientSync.pairWithServer(cleanUrl, serverTargetPin)
+                    const ok = await clientSync.pairWithServer(cleanUrl, serverTargetPin, serverTargetFingerprint)
                     if (ok) {
                       await setPlatformMode('client', cleanUrl)
                       toast('Connected to Kinora Server')
@@ -2677,6 +2691,17 @@ function DataSection() {
                   {clientSync.status === 'connecting' ? 'Connecting...' : 'Connect'}
                 </button>
               </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                Server TLS SHA-256 fingerprint
+                <input
+                  type="text"
+                  value={serverTargetFingerprint}
+                  onChange={(e) => setServerTargetFingerprint(e.target.value)}
+                  className="input-text"
+                  placeholder="Copy from the Kinora Server screen"
+                  style={{ width: '100%', padding: '6px 10px', fontSize: '13px' }}
+                />
+              </label>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   type="button"
@@ -2686,7 +2711,8 @@ function DataSection() {
                     const found = await discoverKinoraServers(2)
                     if (found.length > 0 && found[0]) {
                       const srv = found[0]
-                      setServerTargetUrl(`http://${srv.ip}:${srv.port}`)
+                      setServerTargetUrl(`https://${srv.ip}:${srv.port}`)
+                      setServerTargetFingerprint('')
                       toast(`Found ${srv.name} at ${srv.ip}:${srv.port}`)
                     } else {
                       toast('No Kinora servers detected on local network')
@@ -3485,6 +3511,76 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           </span>
         </Row>
       )}
+    </>
+  )
+}
+
+function LabsSection() {
+  const { flags, definitions, setFlag, resetFlags } = useAllFeatureFlags()
+  const toast = useToast()
+
+  const categories: { key: FlagCategory; title: string; hint: string }[] = [
+    { key: 'playback', title: 'Playback & Audio DSP', hint: 'Core player capabilities and timeshift systems' },
+    { key: 'integrations', title: 'Integrations & Protocols', hint: 'External servers, middleware, and casting targets' },
+    { key: 'discovery', title: 'Discovery & Media Organisation', hint: 'Multi-screen grids, taxonomy, and directory browsing' },
+    { key: 'system', title: 'System & Automation', hint: 'Screensavers, voice input, and health telemetry' },
+  ]
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p className="faint" style={{ margin: 0, fontSize: '0.875rem' }}>
+          Enable or disable modular subsystems and experimental features. Changes take effect immediately.
+        </p>
+        <button
+          type="button"
+          className="btn btn-secondary btn-small"
+          onClick={() => {
+            resetFlags()
+            toast('Reset all feature flags to defaults')
+          }}
+        >
+          <Icon name="refresh" size={14} />
+          Reset All Defaults
+        </button>
+      </div>
+
+      {categories.map((cat) => {
+        const catFlags = definitions.filter((f) => f.category === cat.key)
+        if (catFlags.length === 0) return null
+        return (
+          <Group key={cat.key} title={cat.title}>
+            {catFlags.map((meta) => {
+              const enabled = flags[meta.key] ?? meta.defaultValue
+              return (
+                <Row
+                  key={meta.key}
+                  id={`flag-${meta.key}`}
+                  title={meta.name}
+                  badge={
+                    <span
+                      className={`badge ${meta.stability === 'stable' ? 'badge-accent' : meta.stability === 'beta' ? 'badge-warn' : 'badge-bad'}`}
+                      style={{ fontSize: '0.625rem', padding: '1px 6px', textTransform: 'uppercase' }}
+                    >
+                      {meta.stability}
+                    </span>
+                  }
+                  hint={meta.description}
+                >
+                  <Switch
+                    checked={enabled}
+                    onChange={(v) => {
+                      setFlag(meta.key, v)
+                      toast(v ? `Enabled ${meta.name}` : `Disabled ${meta.name}`)
+                    }}
+                    label={meta.name}
+                  />
+                </Row>
+              )
+            })}
+          </Group>
+        )
+      })}
     </>
   )
 }

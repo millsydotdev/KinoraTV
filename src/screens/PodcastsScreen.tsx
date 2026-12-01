@@ -65,7 +65,7 @@ export function PodcastsScreen() {
     <div className="media-hero-banner podcasts-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">SPOKEN AUDIO &amp; FEEDS</span>
-        <h1 className="media-hero-title">Podcasts &amp; Audio Series</h1>
+        <h2 className="media-hero-title">Podcasts &amp; Audio Series</h2>
         <p className="media-hero-subtitle">
           Subscribe to standard RSS and Atom podcast feeds directly through Kinora's guarded feed fetcher, track played episodes, and queue audio across sessions.
         </p>

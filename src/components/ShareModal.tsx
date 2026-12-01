@@ -74,6 +74,19 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
   }, [open])
 
   useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
+
+  useEffect(() => {
     if (!copiedType) return
     const t = setTimeout(() => setCopiedType(null), 2500)
     return () => clearTimeout(t)

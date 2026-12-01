@@ -41,9 +41,9 @@
 }
 
 .art-diag-role-badge {
-  background: color-mix(in oklab, var(--accent, #e50914) 20%, transparent);
+  background: color-mix(in oklab, var(--accent) 20%, transparent);
   color: var(--accent, #ff4d4d);
-  border: 1px solid color-mix(in oklab, var(--accent, #e50914) 30%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .art-diag-active-section {

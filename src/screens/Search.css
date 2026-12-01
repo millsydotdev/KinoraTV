@@ -73,10 +73,10 @@
 
 .search-filters { margin-bottom: 24px; display: flex; flex-wrap: wrap; gap: 8px; }
 .search-filters .chip[aria-pressed='true'] {
-  background: var(--accent, #e50914) !important;
+  background: var(--accent) !important;
   color: var(--accent-ink, #ffffff) !important;
-  border-color: var(--accent, #e50914) !important;
-  box-shadow: 0 0 12px var(--accent-glow, rgba(229, 9, 20, 0.5)) !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 12px var(--accent-glow, color-mix(in oklab, var(--accent) 50%, transparent)) !important;
 }
 .search-filters .chip[aria-pressed='true'] .count {
   background: rgba(0, 0, 0, 0.3) !important;
@@ -91,8 +91,8 @@
 .card.result:hover,
 .card.result:focus-visible {
   transform: scale(1.02);
-  border-color: var(--accent, #e50914);
-  box-shadow: 0 0 14px var(--accent-glow, rgba(229, 9, 20, 0.45));
+  border-color: var(--accent);
+  box-shadow: 0 0 14px var(--accent-glow, color-mix(in oklab, var(--accent) 45%, transparent));
 }
 .recent-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 

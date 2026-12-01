@@ -192,7 +192,7 @@ export function mapStalkerVodToItems(catalogue: StalkerCatalogue): Array<{
       poster: item.poster,
       year,
       categoryId: item.categoryId,
-      streamUrl: `stalker://${encodeURIComponent(item.cmd)}`,
+      streamUrl: `stalker-vod://${encodeURIComponent(item.cmd)}`,
     }
   })
 }
@@ -236,4 +236,19 @@ export function buildStalkerCatchupRequest(
     start: startTimestampSec,
     duration: Math.max(60, durationSec),
   }
+}
+
+/** Builds a routed stalker-catchup:// URL handled directly by native.ts openStream(). */
+export function buildStalkerCatchupUrl(
+  cmd: string,
+  startTimestampSec: number,
+  durationSec: number,
+): string {
+  const req = buildStalkerCatchupRequest(cmd, startTimestampSec, durationSec)
+  const params = new URLSearchParams({
+    cmd: req.cmd,
+    start: String(req.start),
+    dur: String(req.duration),
+  })
+  return `stalker-catchup://archive?${params.toString()}`
 }

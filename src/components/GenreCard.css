@@ -18,7 +18,7 @@
 .genre-card:hover,
 .genre-card:focus-visible {
   transform: translateY(-2px);
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
   box-shadow: var(--card-shadow, 0 12px 28px rgba(0, 0, 0, 0.65));
 }
 
@@ -161,7 +161,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--accent, #e50914);
+  color: var(--accent);
   margin-bottom: 8px;
 }
 
@@ -186,4 +186,14 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.genre-hero-banner a,
+.genre-hero-banner .faint,
+.genre-hero-banner-overlay span {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.genre-hero-banner a:hover {
+  color: #ffffff;
 }

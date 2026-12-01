@@ -11,6 +11,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
 import type {
   MediaServerConnectionTest,
@@ -18,8 +19,28 @@ import type {
   MediaServerItem,
   MediaServerSeason,
   MediaServerEpisode,
+  MediaServerPlaybackSession,
   PlaybackProgressUpdate,
+  PlaybackSessionOptions,
 } from './types'
+
+function extractEmbyStreamSpecs(it: Record<string, unknown>) {
+  const sources = Array.isArray(it.MediaSources) ? (it.MediaSources as Array<Record<string, unknown>>) : []
+  const firstSource = sources[0]
+  const streams = Array.isArray(firstSource?.MediaStreams)
+    ? (firstSource.MediaStreams as Array<Record<string, unknown>>)
+    : []
+  const video = streams.find((s) => s.Type === 'Video')
+  const audio = streams.find((s) => s.Type === 'Audio' && s.IsDefault) ?? streams.find((s) => s.Type === 'Audio')
+  return {
+    width: typeof video?.Width === 'number' ? video.Width : null,
+    height: typeof video?.Height === 'number' ? video.Height : null,
+    videoCodec: typeof video?.Codec === 'string' ? video.Codec : null,
+    audioCodec: typeof audio?.Codec === 'string' ? audio.Codec : null,
+    videoRange: typeof video?.VideoRange === 'string' ? video.VideoRange : null,
+    container: typeof firstSource?.Container === 'string' ? firstSource.Container : null,
+  }
+}
 
 export class EmbyAdapter {
   private baseUrl: string
@@ -28,7 +49,7 @@ export class EmbyAdapter {
   private clientName = 'Kinora'
   private deviceName = 'Desktop'
   private deviceId = 'kinora-desktop-emby'
-  private version = '0.6.0'
+  private version = APP_VERSION
 
   constructor(config: { url: string; authToken?: string; userId?: string }) {
     this.baseUrl = config.url.replace(/\/+$/, '')
@@ -90,12 +111,14 @@ export class EmbyAdapter {
         }
 
         const authData = await authRes.json()
+        const accessToken = typeof authData.AccessToken === 'string' ? authData.AccessToken : undefined
         return {
           success: true,
           serverName,
           version,
           userId: authData.User?.Id,
           userName: authData.User?.Name || username,
+          accessToken,
           message: `Connected successfully to ${serverName} (${version}).`,
         }
       }
@@ -178,6 +201,7 @@ export class EmbyAdapter {
 
       const durationMs = typeof it.RunTimeTicks === 'number' ? Math.round(it.RunTimeTicks / 10000) : null
       const playbackTicks = typeof userData.PlaybackPositionTicks === 'number' ? userData.PlaybackPositionTicks : 0
+      const specs = extractEmbyStreamSpecs(it)
 
       return {
         id,
@@ -195,6 +219,7 @@ export class EmbyAdapter {
         streamUrl,
         playbackPositionTicks: playbackTicks,
         isPlayed: Boolean(userData.Played),
+        ...specs,
       }
     })
   }
@@ -265,6 +290,147 @@ export class EmbyAdapter {
   }
 
   /**
+   * Negotiates PlaybackInfo and starts a tracked Direct Play or HLS Transcoding session on Emby.
+   */
+  async startPlaybackSession(
+    serverId: string,
+    itemId: string,
+    opts: PlaybackSessionOptions = {},
+  ): Promise<MediaServerPlaybackSession> {
+    const query = new URLSearchParams({ UserId: this.userId })
+    if (opts.maxBitrate) query.set('MaxStreamingBitrate', String(opts.maxBitrate))
+
+    let playSessionId = `kinora-emby-${Date.now()}`
+    let mediaSourceId = itemId
+    let streamUrl = `${this.baseUrl}/Videos/${itemId}/stream?static=true&api_key=${encodeURIComponent(this.token)}`
+    let playMethod: 'direct' | 'transcode' = 'direct'
+
+    const res = await mediaServerFetch(`${this.baseUrl}/Items/${itemId}/PlaybackInfo?${query.toString()}`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        UserId: this.userId,
+        MaxStreamingBitrate: opts.maxBitrate ?? 40_000_000,
+        StartTimeTicks: opts.startPositionMs ? Math.round(opts.startPositionMs * 10_000) : 0,
+        AudioStreamIndex: opts.audioStreamIndex,
+        SubtitleStreamIndex: opts.subtitleStreamIndex,
+        EnableDirectPlay: !opts.preferHlsTranscode && !opts.maxBitrate,
+        EnableDirectStream: true,
+        EnableTranscoding: true,
+        DeviceProfile: {
+          Name: 'Kinora Desktop',
+          MaxStreamingBitrate: opts.maxBitrate ?? 40_000_000,
+          DirectPlayProfiles: [
+            { Container: 'mp4,m4v', Type: 'Video', VideoCodec: 'h264,hevc,av1', AudioCodec: 'aac,mp3,opus' },
+          ],
+          TranscodingProfiles: [
+            { Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming' },
+          ],
+        },
+      }),
+    })
+
+    if (res.ok) {
+      const data = await res.json()
+      if (typeof data.PlaySessionId === 'string' && data.PlaySessionId) {
+        playSessionId = data.PlaySessionId
+      }
+      const source = Array.isArray(data.MediaSources) ? data.MediaSources[0] : null
+      if (source) {
+        if (typeof source.Id === 'string' && source.Id) {
+          mediaSourceId = source.Id
+        }
+        const useTranscode =
+          Boolean(opts.preferHlsTranscode || opts.maxBitrate) ||
+          (!source.SupportsDirectPlay && Boolean(source.TranscodingUrl))
+
+        if (useTranscode && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl) {
+          streamUrl = source.TranscodingUrl.startsWith('http')
+            ? source.TranscodingUrl
+            : `${this.baseUrl}${source.TranscodingUrl}`
+          playMethod = 'transcode'
+        } else if (useTranscode) {
+          const hlsParams = new URLSearchParams({
+            MediaSourceId: mediaSourceId,
+            PlaySessionId: playSessionId,
+            DeviceId: this.deviceId,
+            VideoCodec: 'h264',
+            AudioCodec: 'aac',
+            api_key: this.token,
+          })
+          if (opts.maxBitrate) hlsParams.set('VideoBitrate', String(opts.maxBitrate))
+          streamUrl = `${this.baseUrl}/videos/${itemId}/master.m3u8?${hlsParams.toString()}`
+          playMethod = 'transcode'
+        }
+      }
+    }
+
+    try {
+      await mediaServerFetch(`${this.baseUrl}/Sessions/Playing`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          ItemId: itemId,
+          MediaSourceId: mediaSourceId,
+          PlaySessionId: playSessionId,
+          PlayMethod: playMethod === 'transcode' ? 'Transcode' : 'DirectPlay',
+          PositionTicks: opts.startPositionMs ? Math.round(opts.startPositionMs * 10_000) : 0,
+        }),
+      })
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      serverId,
+      serverType: 'emby',
+      itemId,
+      playSessionId,
+      mediaSourceId,
+      streamUrl,
+      playMethod,
+      audioStreamIndex: opts.audioStreamIndex,
+      subtitleStreamIndex: opts.subtitleStreamIndex,
+      maxBitrate: opts.maxBitrate,
+    }
+  }
+
+  /**
+   * Reports playback stopped and terminates any active Emby server-side transcode.
+   */
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0): Promise<void> {
+    try {
+      await mediaServerFetch(`${this.baseUrl}/Sessions/Playing/Stopped`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          ItemId: session.itemId,
+          MediaSourceId: session.mediaSourceId ?? session.itemId,
+          PlaySessionId: session.playSessionId,
+          PositionTicks: Math.round(positionMs * 10_000),
+        }),
+      })
+    } catch {
+      // Non-fatal
+    }
+
+    if (session.playMethod === 'transcode') {
+      try {
+        const params = new URLSearchParams({
+          deviceId: this.deviceId,
+          playSessionId: session.playSessionId,
+        })
+        await mediaServerFetch(`${this.baseUrl}/Videos/ActiveEncodings?${params.toString()}`, {
+          method: 'DELETE',
+          headers: this.headers(),
+        })
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
+  /**
    * Reports playback progress back to the Emby server.
    */
   async reportProgress(update: PlaybackProgressUpdate): Promise<void> {
@@ -283,6 +449,8 @@ export class EmbyAdapter {
         headers: this.headers(),
         body: JSON.stringify({
           ItemId: update.itemId,
+          MediaSourceId: update.mediaSourceId ?? update.itemId,
+          PlaySessionId: update.playSessionId,
           PositionTicks: ticks,
           IsPaused: update.isPaused,
         }),

@@ -184,4 +184,23 @@ describe('PlayerGestureManager lifecycle', () => {
     expect(wasGesture).toBe(true)
     expect(finalZone).toBe('right')
   })
+
+  it('ignores pointer moves when pointer is not pressed down', () => {
+    const manager = new PlayerGestureManager()
+    const hoverState = manager.onPointerMove({ clientX: 500, clientY: 300 }, { width: 1000, height: 600 })
+    expect(hoverState).toBeNull()
+    expect(manager.onPointerUp().wasGesture).toBe(false)
+
+    // Also ignores moves after pointer release
+    manager.onPointerDown(
+      { clientX: 500, clientY: 300 },
+      { left: 0, top: 0, width: 1000, height: 600 },
+      0.5,
+      1.0,
+      45
+    )
+    manager.onPointerUp()
+    const afterUp = manager.onPointerMove({ clientX: 700, clientY: 300 }, { width: 1000, height: 600 })
+    expect(afterUp).toBeNull()
+  })
 })

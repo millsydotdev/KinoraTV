@@ -9,15 +9,15 @@ import { DemoNote, Segmented, StateBlock, Switch } from '../components/ui'
 import { clock, dayLabel, relative, useNow } from '../lib/time'
 import {
   connectXtream, disconnectXtream, fetchGuide, fetchPlaylist, guideChannels, guideProgrammes, readGuideFile, readPlaylistFile, removeGuide, testSourceConnection, testXtreamConnection,
-  type Catalogue, type CatalogueEntry, type ConnectionTestResult, type GuideChannel, type GuideSummary, type PlaylistReport, type StorageNotice, type XtreamConnectionReport,
+  type ConnectionTestResult, type GuideChannel, type GuideSummary, type PlaylistReport, type StorageNotice, type XtreamConnectionReport,
 } from '../lib/native'
-import { FILTERS, KIND_LABEL, PAGE_SIZE, PROVIDER, PROVIDER_URL, filterEntries, importedAs, isStale, placeOf, uniqueName, type CatalogueFilter } from '../state/catalogue'
 import { GUIDE_ACCEPT, checkGuideUrl, guideFileName, guideStatusText, guideStatusTone, readGuideForPreview, type GuideSource } from '../state/guides'
 import {
   NOT_TESTED, UNCATEGORISED, addressLabel, channelGroups, checkPlaylistUrl, defaultName, fileLabel, readForPreview, statusText, statusTone, toChannels, unavailableReason,
   type PlaylistSource,
 } from '../state/playlists'
 import { useStore, type XtreamSource } from '../state/store'
+import { useFeatureFlag } from '../lib/featureFlags'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { StalkerServerModal } from '../components/StalkerServerModal'
@@ -35,6 +35,7 @@ import {
 import { SourcesPersonalTab } from './SourcesPersonalTab'
 import { SourcesTechnicalTab } from './SourcesTechnicalTab'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
+import { SourceIndexDiscovery } from '../components/SourceIndexDiscovery'
 import { MEDIA_TAXONOMY, getCategory } from '../data/mediaTaxonomy'
 import type { MediaResource } from '../data/personalLibrary'
 import './Sources.css'
@@ -66,6 +67,10 @@ export function Sources() {
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
   const [stalkerModalOpen, setStalkerModalOpen] = useState(false)
 
+  const isStalkerEnabled = useFeatureFlag('stalkerPortal')
+  const isDeadStreamTrackerEnabled = useFeatureFlag('deadStreamTracker')
+  const isSourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
+
   const detail = store.sources.find((s) => s.id === detailId)
   const playlistDetail = store.playlists.find((s) => s.id === detailId)
   const guideDetail = store.guides.find((g) => g.id === detailId)
@@ -94,7 +99,7 @@ export function Sources() {
     setRemoveId(null)
   }
 
-  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + (store.demoTitles ? store.sources.length : 0)
+  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length
   const tabs = (
     <div className="tabs" role="tablist" aria-label="Sources">
       <button type="button" role="tab" className="tab" aria-selected={tab === 'active'} onClick={() => setParams({}, { replace: true })}>
@@ -103,7 +108,9 @@ export function Sources() {
       <button type="button" role="tab" className="tab" aria-selected={tab === 'my-sources'} onClick={() => setParams({ tab: 'my-sources' }, { replace: true })}>
         My Sources ({store.mediaLibrary.mySources.length})
       </button>
-      <button type="button" role="tab" className="tab" aria-selected={tab === 'discovery'} onClick={() => setParams({ tab: 'discovery' }, { replace: true })}>Discovery</button>
+      {isSourceDiscoveryEnabled && (
+        <button type="button" role="tab" className="tab" aria-selected={tab === 'discovery'} onClick={() => setParams({ tab: 'discovery' }, { replace: true })}>Discovery</button>
+      )}
       <button type="button" role="tab" className="tab" aria-selected={tab === 'technical'} onClick={() => setParams({ tab: 'technical' }, { replace: true })}>Technical & EPG</button>
     </div>
   )
@@ -116,7 +123,7 @@ export function Sources() {
         search={false}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {store.channels.length > 0 && (
+            {isDeadStreamTrackerEnabled && store.channels.length > 0 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
@@ -126,14 +133,16 @@ export function Sources() {
                 Check Stream Health
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-small"
-              onClick={() => setStalkerModalOpen(true)}
-            >
-              <Icon name="sources" size={16} />
-              Stalker / MAG
-            </button>
+            {isStalkerEnabled && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setStalkerModalOpen(true)}
+              >
+                <Icon name="sources" size={16} />
+                Stalker / MAG
+              </button>
+            )}
             <Link to="/sources/add" className="btn btn-primary btn-small">
               <Icon name="plus" size={16} />
               Add Source
@@ -861,33 +870,20 @@ function SourceDetail({ source: s, onRefresh, onRemove }: { source: Source; onRe
   )
 }
 
-const channelCount = (n: number) => `${n} ${n === 1 ? 'channel' : 'channels'}`
 
-/** The public catalogue: iptv-org's playlists, listed for browsing. Nothing is fetched from a playlist until one is chosen. */
+/** User-supplied Source Index Discovery: zero hardcoded third-party playlists. */
 function Discovery() {
-  const store = useStore()
-  const now = useNow()
-  const { openCatalogue } = store
-  const [filter, setFilter] = useState<CatalogueFilter>('country')
-  const [query, setQuery] = useState('')
-  const [shown, setShown] = useState(PAGE_SIZE)
-  const [openId, setOpenId] = useState<string | null>(null)
-  const [discoveryMode, setDiscoveryMode] = useState<'playlists' | 'all-media'>('playlists')
-  useEffect(() => { void openCatalogue() }, [openCatalogue])
-  const { status, catalogue: c, error } = store.catalogue
-  const results = c ? filterEntries(c.entries, filter, query) : []
-  const open = c?.entries.find((e) => e.id === openId)
-  const changeFilter = (f: CatalogueFilter) => { setFilter(f); setShown(PAGE_SIZE) }
+  const [discoveryMode, setDiscoveryMode] = useState<'indexes' | 'all-media'>('indexes')
 
   return (
     <div className="discovery">
       <div className="catalogue-mode-bar" style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
         <button
           type="button"
-          className={`btn btn-small ${discoveryMode === 'playlists' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setDiscoveryMode('playlists')}
+          className={`btn btn-small ${discoveryMode === 'indexes' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setDiscoveryMode('indexes')}
         >
-          <Icon name="live" size={16} /> Public IPTV Playlists ({c?.entries.length ?? 0})
+          <Icon name="live" size={16} /> Source Indexes (GitHub / M3U / JSON)
         </button>
         <button
           type="button"
@@ -901,175 +897,7 @@ function Discovery() {
       {discoveryMode === 'all-media' ? (
         <SourcesMasterDiscovery />
       ) : (
-        <>
-          <DemoNote>
-            These playlists come from the {PROVIDER} project ({PROVIDER_URL.replace('https://', '')}),
-            which collects links to publicly available streams and puts its lists in the public domain. Kinora does not run, check or endorse
-            them or the streams they list, and cannot tell you whether they are legal to watch where you live. A playlist is only downloaded
-            when you choose to read it, and streams only when you play a channel.
-          </DemoNote>
-
-          <div className="catalogue-bar" role="status">
-            <span className="faint">
-              {status === 'loading' ? (c ? 'Checking for an updated catalogue…' : 'Loading the catalogue…')
-                : c ? `${c.entries.length} playlists · catalogue fetched ${relative(c.fetchedAt, now)}${isStale(c, now) ? ', so it may be out of date' : ''}` : ''}
-            </span>
-            {(c || status === 'failed') && (
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void store.refreshCatalogue()} disabled={status === 'loading'}>
-                <Icon name="refresh" size={16} />{c ? 'Check for updates' : 'Try again'}
-              </button>
-            )}
-          </div>
-          {status === 'failed' && error && c && <p className="field-error" role="alert">{error} The copy fetched {relative(c.fetchedAt, now)} is shown.</p>}
-
-          {!c ? (
-            status === 'failed'
-              ? <StateBlock icon="warning" title="The catalogue is not available">{error} Your sources, guides and favourites are not affected.</StateBlock>
-              : <StateBlock icon="radar" title="Loading the catalogue" />
-          ) : (
-            <>
-              <div className="catalogue-filters">
-                <Segmented label="Show" value={filter} onChange={changeFilter} options={FILTERS} />
-                <label className="field catalogue-search">
-                  <span className="sr-only">Search the catalogue</span>
-                  <input className="input" type="search" value={query} placeholder="Search by name or code" onChange={(e) => { setQuery(e.target.value); setShown(PAGE_SIZE) }} />
-                </label>
-              </div>
-              {results.length === 0 ? (
-                <p className="muted" role="status">{query.trim() ? `No ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} match “${query.trim()}”.` : 'The catalogue lists none of these.'}</p>
-              ) : (
-                <>
-                  <p className="faint" role="status">{results.length} {results.length === 1 ? 'playlist' : 'playlists'}</p>
-                  <ul className="source-list">
-                    {results.slice(0, shown).map((e) => {
-                      const added = importedAs(e, store.playlists)
-                      const place = placeOf(e, c.entries)
-                      return (
-                        <li key={e.id} className="source-row">
-                          <button type="button" className="source-main" onClick={() => setOpenId(e.id)} aria-label={`${e.name}, ${KIND_LABEL[e.kind]}${added ? ', added' : ''}. Open details`}>
-                            <span className="source-icon" aria-hidden="true">{e.flag ?? <Icon name="live" />}</span>
-                            <span className="source-id">
-                              <strong>{e.name}</strong>
-                              <span className="faint">{[KIND_LABEL[e.kind], place, e.channels !== null ? `${channelCount(e.channels)} listed by ${PROVIDER}` : null].filter(Boolean).join(' · ')}</span>
-                            </span>
-                            {added && <span className="pill pill-healthy">Added</span>}
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                  {results.length > shown && (
-                    <button type="button" className="btn btn-secondary catalogue-more" onClick={() => setShown((n) => n + PAGE_SIZE)}>
-                      Show {Math.min(PAGE_SIZE, results.length - shown)} more of {results.length - shown}
-                    </button>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          <Dialog open={!!open} onClose={() => setOpenId(null)} title={open?.name ?? ''} variant="sheet">
-            {open && c && <CatalogueDetail key={open.id} entry={open} catalogue={c} />}
-          </Dialog>
-        </>
-      )}
-    </div>
-  )
-}
-
-/** One catalogue playlist: the provider's facts, then an explicit read and add through the guarded import. Exported for tests. */
-export function CatalogueDetail({ entry, catalogue }: { entry: CatalogueEntry; catalogue: Catalogue }) {
-  const store = useStore()
-  const toast = useToast()
-  const now = useNow()
-  const [state, setState] = useState<{ phase: 'idle' | 'reading' } | { phase: 'preview'; report: PlaylistReport } | { phase: 'error'; error: string }>({ phase: 'idle' })
-  const [name, setName] = useState('')
-  const [nameError, setNameError] = useState<string | null>(null)
-  const attempt = useRef(0)
-  const added = importedAs(entry, store.playlists)
-  const place = placeOf(entry, catalogue.entries)
-  const taken = () => [...store.playlists, ...store.sources, ...store.guides].map((x) => x.name)
-
-  const read = async () => {
-    const token = ++attempt.current
-    setState({ phase: 'reading' })
-    const result = await readForPreview(() => fetchPlaylist(entry.url))
-    if (token !== attempt.current) return // cancelled, or a newer read started
-    if ('error' in result) return setState({ phase: 'error', error: result.error })
-    setName(uniqueName(entry, taken()))
-    setState({ phase: 'preview', report: result.report })
-  }
-  const cancel = () => { attempt.current++; setState({ phase: 'idle' }); setNameError(null) }
-  const add = () => {
-    if (state.phase !== 'preview' || importedAs(entry, store.playlists)) return
-    const n = name.trim()
-    if (!n) return setNameError('Give the source a name you will recognise.')
-    if (taken().some((t) => t.toLowerCase() === n.toLowerCase())) return setNameError('You already have a source with this name.')
-    store.addPlaylist({ name: n, origin: 'url', url: entry.url, label: addressLabel(entry.url) }, state.report)
-    toast(`Added ${n}: ${channelCount(state.report.channels.length)}. Streams have not been playback-tested.`)
-    setState({ phase: 'idle' })
-  }
-  const groups = state.phase === 'preview' ? channelGroups(toChannels('preview', state.report.channels)).length : 0
-
-  return (
-    <div className="source-detail">
-      <dl className="detail-facts">
-        <div><dt>Type</dt><dd>{KIND_LABEL[entry.kind]}</dd></div>
-        {place && <div><dt>Part of</dt><dd>{place}</dd></div>}
-        <div><dt>Channels</dt><dd className="tnum">{entry.channels !== null ? `${entry.channels}, as listed by ${PROVIDER}` : `Not stated by ${PROVIDER}`}</dd></div>
-        <div><dt>Provider</dt><dd>{PROVIDER}, public domain (Unlicense). Not checked or endorsed by Kinora.</dd></div>
-        <div><dt>Address</dt><dd className="source-url-full">{entry.url}</dd></div>
-        <div><dt>Catalogue</dt><dd>Fetched {relative(catalogue.fetchedAt, now)}. The provider does not publish when it last changed.</dd></div>
-      </dl>
-
-      {added ? (
-        <div className="validate-box">
-          <p className="validate-status is-ok"><Icon name="check" size={18} />Added as {added.name}</p>
-          <p className="muted">It is one of your sources now. Open Live TV to see its channels, or Sources to refresh or remove it.</p>
-          <div className="title-actions">
-            <Link to={`/sources?highlight=${encodeURIComponent(added.id)}`} className="btn btn-secondary btn-small">
-              <Icon name="sources" size={16} />View in Active Sources
-            </Link>
-            <Link to="/live?view=channels" className="btn btn-ghost btn-small">
-              <Icon name="live" size={16} />Open Live TV
-            </Link>
-          </div>
-        </div>
-      ) : state.phase === 'preview' ? (
-        <form className="validate-box" onSubmit={(e) => { e.preventDefault(); add() }}>
-          <p className="validate-status is-ok"><Icon name="check" size={18} />Kinora read the playlist: {channelCount(state.report.channels.length)}</p>
-          <ul className="check-list">
-            <li><Icon name="check" size={16} />{groups} {groups === 1 ? 'group' : 'groups'}</li>
-            {state.report.skipped > 0 && <li><Icon name="warning" size={16} />{state.report.skipped} malformed {state.report.skipped === 1 ? 'entry was' : 'entries were'} skipped</li>}
-            <li><Icon name="info" size={16} />Streams have not been playback-tested.</li>
-          </ul>
-          <label className="field">
-            <span>Name</span>
-            <input className="input" value={name} maxLength={48} onChange={(e) => { setName(e.target.value); setNameError(null) }} aria-invalid={nameError ? true : undefined} />
-            {nameError && <span className="field-error">{nameError}</span>}
-          </label>
-          <div className="add-actions">
-            <button type="button" className="btn btn-secondary" onClick={cancel}>Cancel</button>
-            <button type="submit" className="btn btn-primary"><Icon name="plus" size={18} />Add to my sources</button>
-          </div>
-        </form>
-      ) : (
-        <div className="validate-box">
-          {state.phase === 'error' && <p className="field-error" role="alert">{state.error}</p>}
-          <p className="muted">Kinora downloads the playlist through its guarded fetcher and lists its channels, so you can check it before adding it. No stream is opened.</p>
-          <div className="title-actions">
-            {state.phase === 'reading' ? (
-              <>
-                <span className="faint" role="status">Reading playlist…</span>
-                <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel</button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-primary btn-small" onClick={() => void read()}>
-                <Icon name="download" size={16} />{state.phase === 'error' ? 'Try again' : 'Read this playlist'}
-              </button>
-            )}
-          </div>
-        </div>
+        <SourceIndexDiscovery />
       )}
     </div>
   )
@@ -1102,7 +930,13 @@ export function AddSource() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<ExtendedSourceKind>(sourceParam || searchParams.get('kind') === 'xtream' ? 'xtream' : 'm3u')
+  const kindParam = searchParams.get('kind')
+  const initialKind: ExtendedSourceKind = sourceParam
+    ? 'xtream'
+    : typeOptions.some((o) => o.value === kindParam)
+      ? (kindParam as ExtendedSourceKind)
+      : 'm3u'
+  const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
   const [category, setCategory] = useState('radio')
   const [subcategory, setSubcategory] = useState('')
   const [provider, setProvider] = useState('')
@@ -1278,8 +1112,8 @@ export function AddSource() {
         provider: provider.trim() || 'Personal Source',
         discoveryUrl: trimmedUrl,
         dateDiscovered: new Date().toISOString().slice(0, 10),
-        lastVerified: new Date().toISOString().slice(0, 10),
-        verificationStatus: 'verified',
+        lastVerified: '',
+        verificationStatus: 'discovered',
         provides: kind === 'radio' ? 'Live audio stream' : kind === 'podcast' ? 'Podcast audio feed' : kind === 'api' ? 'Metadata endpoint' : 'Web media resource',
         supportedByKinora: true,
         playbackUrl: isAudio ? trimmedUrl : undefined,
@@ -1453,6 +1287,12 @@ export function AddSource() {
 
         {step === 1 && isXtream && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
+            {!sourceToReconnect && (
+              <div className="field">
+                <span>Source Type</span>
+                <Segmented label="Source type" value={kind} onChange={(next) => { setKind(next); setErrors({}) }} options={typeOptions} className="type-picker" />
+              </div>
+            )}
             <label className="field">
               <span>Provider server address</span>
               <input className="input input-lg" type="url" inputMode="url" autoComplete="url" value={url} onChange={(e) => { setUrl(e.target.value); setXtreamTestResult(null) }} placeholder="https://provider.example:8080" aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
@@ -1754,7 +1594,7 @@ export function AddSource() {
         {step === 2 && customPreview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />Resource verified & configured</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />Resource configured (not yet connectivity-tested)</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>

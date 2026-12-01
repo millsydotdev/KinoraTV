@@ -1,25 +1,25 @@
-/* Kinora Modern Floating Sidebar: Distinct Navigation Groups and Refined Contrast Palette */
+/* Kinora Floating Sidebar: Theme-aware navigation groups with clean collapsed & mobile spacing */
 .sidebar {
   position: sticky;
   top: 12px;
-  height: calc(100vh - 24px);
-  height: calc(100dvh - 24px);
-  max-height: calc(100vh - 24px);
-  max-height: calc(100dvh - 24px);
+  height: calc(100vh - 24px - var(--audio-bar-height, 0px));
+  height: calc(100dvh - 24px - var(--audio-bar-height, 0px));
+  max-height: calc(100vh - 24px - var(--audio-bar-height, 0px));
+  max-height: calc(100dvh - 24px - var(--audio-bar-height, 0px));
   margin: 12px 6px 12px 12px;
   width: calc(var(--side-w, 256px) - 18px);
   border-radius: 20px;
-  background: linear-gradient(180deg, #12151d 0%, #0a0c11 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: var(--sidebar-bg, var(--nav));
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
   box-sizing: border-box;
   overflow: hidden;
-  z-index: 40;
+  z-index: var(--z-sidebar, 40);
   display: flex;
   flex-direction: column;
   gap: 0;
   padding: 10px;
-  transition: width 220ms cubic-bezier(0.2, 0, 0, 1), margin 220ms ease, padding 220ms ease;
+  transition: width 220ms cubic-bezier(0.2, 0, 0, 1), margin 220ms ease, padding 220ms ease, height 180ms var(--ease);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
 }
@@ -29,9 +29,9 @@
 }
 
 .sidebar.is-collapsed {
-  width: calc(var(--side-w, 80px) - 14px);
-  margin: 12px 4px 12px 10px;
-  padding: 10px 6px;
+  width: calc(var(--side-w, 76px) - 10px);
+  margin: 12px 4px 12px 6px;
+  padding: 10px 4px;
 }
 
 /* 1. Dedicated Rounded Branding and Header Area */
@@ -43,9 +43,9 @@
   padding: 6px 6px 6px 10px;
   margin-bottom: 8px;
   border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.02) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--elevation-1);
   flex: none;
   min-width: 0;
 }
@@ -53,7 +53,7 @@
 .sidebar.is-collapsed .sidebar-top {
   flex-direction: column;
   gap: 10px;
-  padding: 8px 4px 12px;
+  padding: 8px 4px 10px;
   border-radius: 14px;
 }
 
@@ -79,13 +79,13 @@
   width: 24px;
   height: 24px;
   flex: none;
-  filter: drop-shadow(0 2px 8px var(--accent-glow, rgba(229, 9, 20, 0.35)));
+  filter: drop-shadow(0 2px 8px var(--accent-glow, color-mix(in oklab, var(--accent) 35%, transparent)));
   transition: transform 180ms ease, filter 180ms ease;
 }
 
 .sidebar-brand:hover .logo-mark {
   transform: scale(1.05);
-  filter: drop-shadow(0 4px 14px var(--accent-glow, rgba(229, 9, 20, 0.6)));
+  filter: drop-shadow(0 4px 14px var(--accent-glow, color-mix(in oklab, var(--accent) 60%, transparent)));
 }
 
 .logo-text {
@@ -100,7 +100,7 @@
   font-weight: 800;
   font-size: 1.05rem;
   letter-spacing: 0.04em;
-  color: #ffffff;
+  color: var(--text);
   white-space: nowrap;
   line-height: 1;
 }
@@ -110,7 +110,7 @@
   font-size: 0.68rem;
   font-weight: 850;
   letter-spacing: 0.04em;
-  color: var(--accent, #e50914);
+  color: var(--accent);
   background: transparent;
   border: none;
   padding: 0;
@@ -131,11 +131,11 @@
   width: 30px;
   height: 30px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #a1a7b5;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
   cursor: pointer;
-  transition: all 140ms var(--ease);
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
   flex: none;
 }
 
@@ -147,9 +147,27 @@
 }
 
 .sidebar-collapse-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.16);
+  color: var(--text);
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+}
+
+.sidebar-mobile-close {
+  display: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  cursor: pointer;
+  flex: none;
+}
+
+.sidebar-mobile-close:hover {
+  color: var(--text);
+  background: var(--surface-3);
 }
 
 .sidebar.is-collapsed .sidebar-collapse-btn {
@@ -164,10 +182,11 @@
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  scrollbar-color: var(--line-strong) transparent;
   flex: 1 1 0%;
   min-height: 0;
   padding-right: 1px;
+  padding-bottom: 10px;
 }
 
 .sidebar-scrollable::-webkit-scrollbar {
@@ -175,7 +194,7 @@
 }
 
 .sidebar-scrollable::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--line-strong);
   border-radius: 999px;
 }
 
@@ -188,14 +207,14 @@
 .sidebar-section-divider {
   height: 1px;
   margin: 8px 6px;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.08) 20%, rgba(255, 255, 255, 0.08) 80%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, var(--line-strong) 20%, var(--line-strong) 80%, transparent 100%);
   flex: none;
 }
 
 .sidebar.is-collapsed .sidebar-section-divider {
   width: 28px;
   margin: 8px auto;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.12) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, var(--line-strong) 50%, transparent 100%);
 }
 
 .sidebar-group-header {
@@ -208,26 +227,26 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #9ca3af;
+  color: var(--text-3);
 }
 
 /* Distinct Rounded Surface for Each Group */
 .sidebar-group-surface {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0.015) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 16px;
   padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: var(--elevation-1);
 }
 
 .sidebar.is-collapsed .sidebar-group-surface {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0.015) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 14px;
-  padding: 4px 2px;
+  padding: 4px 3px;
   gap: 3px;
 }
 
@@ -251,12 +270,12 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 40px;
+  min-height: 36px;
   padding: 0 10px;
   border-radius: 10px;
   background: transparent;
   border: 1px solid transparent;
-  color: #e5e7eb;
+  color: var(--text-2);
   font-weight: 500;
   white-space: nowrap;
   font-size: 0.88rem;
@@ -268,14 +287,14 @@
 }
 
 .sidebar-root-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  background: var(--state-hover);
+  border-color: var(--line);
   transform: translateX(2px);
 }
 
 .sidebar-root-btn:hover .sidebar-icon {
-  color: #ffffff;
+  color: var(--text);
 }
 
 .sidebar-icon-box {
@@ -290,7 +309,7 @@
   width: 20px;
   height: 20px;
   flex: none;
-  color: #a1a7b5;
+  color: var(--text-3);
   transition: color 140ms var(--ease), filter 140ms var(--ease);
 }
 
@@ -304,7 +323,7 @@
 
 .sidebar-chevron {
   flex: none;
-  color: #8b92a0;
+  color: var(--text-3);
   transition: transform 200ms cubic-bezier(0.2, 0, 0, 1), color 140ms var(--ease);
 }
 
@@ -313,16 +332,16 @@
 }
 
 .sidebar-root-btn:hover .sidebar-chevron {
-  color: #ffffff;
+  color: var(--text);
 }
 
-/* 5. Active Navigation Item: Restrained Kinora Red with Left Accent Bar */
+/* 5. Active Navigation Item: Restrained Accent Tint with Left Accent Bar */
 .sidebar-root-btn.is-active {
-  color: #ffffff;
+  color: var(--text);
   font-weight: 600;
-  background: linear-gradient(90deg, rgba(229, 9, 20, 0.18) 0%, rgba(229, 9, 20, 0.04) 100%);
-  border-color: rgba(229, 9, 20, 0.32);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  background: linear-gradient(90deg, var(--accent-soft) 0%, transparent 100%);
+  border-color: color-mix(in oklab, var(--accent) 34%, transparent);
+  box-shadow: var(--elevation-1);
 }
 
 .sidebar-root-btn.is-active::before {
@@ -333,18 +352,18 @@
   bottom: 9px;
   width: 3.5px;
   border-radius: 999px;
-  background: var(--accent, #e50914);
+  background: var(--accent);
 }
 
 .sidebar-root-btn.is-active .sidebar-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .sidebar-root-btn.is-active .sidebar-chevron {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
-/* 6. Collapsed Navigation Item Styling */
+/* 6. Collapsed Navigation Item Styling (44px button inside 48px inner slot, zero clipping) */
 .sidebar.is-collapsed .sidebar-root-btn {
   justify-content: center;
   padding: 0;
@@ -356,12 +375,12 @@
 }
 
 .sidebar.is-collapsed .sidebar-root-btn:hover {
-  transform: scale(1.05);
+  transform: scale(1.04);
 }
 
 .sidebar.is-collapsed .sidebar-root-btn.is-active {
-  background: var(--accent-soft, rgba(229, 9, 20, 0.16));
-  border-color: color-mix(in oklab, var(--accent, #e50914) 40%, transparent);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent));
+  border-color: color-mix(in oklab, var(--accent) 40%, transparent);
 }
 
 .sidebar.is-collapsed .sidebar-root-btn.is-active::before {
@@ -378,25 +397,25 @@
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #d1d5db;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
   line-height: 1.2;
 }
 
 .sidebar-root-btn.is-active .sidebar-badge {
-  background: var(--accent-soft, rgba(229, 9, 20, 0.2));
-  color: var(--accent, #e50914);
-  border-color: color-mix(in oklab, var(--accent, #e50914) 30%, transparent);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 20%, transparent));
+  color: var(--accent-text);
+  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .sidebar-badge.is-rec {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: rgba(239, 68, 68, 0.16);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: var(--bad-bg);
+  color: var(--bad);
+  border: 1px solid color-mix(in oklab, var(--bad) 35%, transparent);
   font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -410,7 +429,7 @@
   flex: none;
 }
 
-/* 8. Nested Child Links (No red dot on active sub-items) */
+/* 8. Nested Child Links */
 .sidebar-children-list {
   display: flex;
   flex-direction: column;
@@ -429,7 +448,7 @@
   top: 4px;
   bottom: 6px;
   width: 1px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--line);
 }
 
 .sidebar-child-link {
@@ -437,10 +456,10 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 34px;
+  min-height: 32px;
   padding: 0 10px 0 14px;
   border-radius: 8px;
-  color: #cbd2dc;
+  color: var(--text-2);
   font-size: 0.85rem;
   font-weight: 500;
   text-decoration: none;
@@ -449,20 +468,20 @@
 }
 
 .sidebar-child-link:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  background: var(--state-hover);
+  border-color: var(--line);
   transform: translateX(2px);
 }
 
 .sidebar-child-icon {
   flex: none;
-  color: #8b92a0;
+  color: var(--text-3);
   transition: color 140ms var(--ease);
 }
 
 .sidebar-child-link:hover .sidebar-child-icon {
-  color: #ffffff;
+  color: var(--text);
 }
 
 .sidebar-child-label {
@@ -473,14 +492,14 @@
 }
 
 .sidebar-child-link.is-active {
-  color: #ffffff;
+  color: var(--text);
   font-weight: 600;
-  background: var(--accent-soft, rgba(229, 9, 20, 0.14));
-  border-color: rgba(229, 9, 20, 0.28);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 14%, transparent));
+  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .sidebar-child-link.is-active .sidebar-child-icon {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 /* 9. Visually Separate Settings Area Anchored at Bottom */
@@ -495,38 +514,38 @@
 }
 
 .sidebar-settings-card {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.02) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 3px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: var(--elevation-1);
 }
 
 .sidebar.is-collapsed .sidebar-settings-card {
-  padding: 3px 2px;
+  padding: 4px 3px;
 }
 
 /* Mobile Drawer Backdrop */
 .sidebar-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.75);
-  z-index: 35;
+  background: rgb(var(--scrim) / 0.65);
+  z-index: var(--z-sidebar-backdrop, 35);
   backdrop-filter: blur(6px);
 }
 
-/* Responsive auto-collapse between 761px and 1100px */
+/* Responsive auto-collapse between 761px and 1100px: mirrors explicit collapsed rail geometry */
 @media (max-width: 1100px) and (min-width: 761px) {
   .sidebar {
-    width: calc(var(--side-w, 76px) - 14px) !important;
-    margin: 12px 4px 12px 10px !important;
-    padding: 10px 6px !important;
+    width: calc(var(--side-w, 76px) - 10px) !important;
+    margin: 12px 4px 12px 6px !important;
+    padding: 10px 4px !important;
   }
 
   .sidebar .sidebar-top {
     flex-direction: column !important;
     gap: 10px !important;
-    padding: 8px 4px 12px !important;
+    padding: 8px 4px 10px !important;
     border-radius: 14px !important;
   }
 
@@ -539,23 +558,29 @@
   }
 
   .sidebar .sidebar-section-divider {
-    display: none !important;
+    width: 28px !important;
+    margin: 8px auto !important;
   }
 
   .sidebar .sidebar-group-surface {
-    padding: 4px 0 !important;
-    gap: 6px !important;
+    padding: 4px 3px !important;
+    gap: 3px !important;
   }
 
+  .sidebar .sidebar-group-header,
   .sidebar .sidebar-group-label {
     display: none !important;
   }
 
   .sidebar .sidebar-root-btn {
     justify-content: center !important;
-    padding: 10px 0 !important;
+    padding: 0 !important;
+    width: 44px !important;
+    height: 44px !important;
     min-height: 44px !important;
+    margin: 0 auto !important;
     gap: 0 !important;
+    border-radius: 12px !important;
   }
 
   .sidebar .sidebar-label,
@@ -570,31 +595,30 @@
   }
 
   .sidebar .sidebar-root-btn:hover {
-    background: rgba(255, 255, 255, 0.08) !important;
+    background: var(--state-hover) !important;
+    transform: scale(1.04) !important;
   }
 
   .sidebar .sidebar-root-btn.is-active {
-    background: rgba(229, 9, 20, 0.16) !important;
-    border-color: rgba(229, 9, 20, 0.3) !important;
+    background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent)) !important;
+    border-color: color-mix(in oklab, var(--accent) 40%, transparent) !important;
   }
 
   .sidebar .sidebar-root-btn.is-active::before {
-    top: 50% !important;
-    transform: translateY(-50%) !important;
-    bottom: auto !important;
-    height: 18px !important;
-    left: 2px !important;
-    width: 3.5px !important;
-    border-radius: 2px !important;
+    left: 3px !important;
+    top: 10px !important;
+    bottom: 10px !important;
+    width: 3px !important;
   }
 
   .sidebar .sidebar-settings-card {
-    padding: 3px 2px !important;
+    padding: 4px 3px !important;
   }
 }
 
 @media (max-width: 760px) {
-  .sidebar {
+  .sidebar,
+  .sidebar.is-collapsed {
     position: fixed;
     top: 0;
     bottom: 0;
@@ -604,17 +628,28 @@
     max-height: 100vh;
     max-height: 100dvh;
     margin: 0;
+    padding: 10px;
     width: 280px;
     max-width: 85vw;
+    padding-bottom: calc(12px + var(--audio-bar-height, 0px));
     border-radius: 0 20px 20px 0;
     border-left: none;
     transform: translateX(-100%);
     transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
-    box-shadow: 4px 0 28px rgba(0, 0, 0, 0.85);
-    z-index: 50;
+    box-shadow: var(--shadow);
+    z-index: var(--z-sidebar-mobile, 50);
   }
 
-  .sidebar.is-open {
+  .sidebar.is-open,
+  .sidebar.is-collapsed.is-open {
     transform: translateX(0);
+  }
+
+  .sidebar .sidebar-collapse-btn {
+    display: none;
+  }
+
+  .sidebar .sidebar-mobile-close {
+    display: inline-grid;
   }
 }

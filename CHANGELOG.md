@@ -5,6 +5,49 @@ All notable changes to Kinora are maintained in `src/data/changelog.json` and re
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-11-28 (Universal Discovery, Media Integrations & Full-App Reliability)
+
+Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emby/Plex and Stalker/MAG integration; upgrades the Cinema Player, Live TV dock, and media quality badges; adds Labs feature flags and CSP-safe PDF canvas rendering; and improves updater reliability, backup recovery, artwork loading, privacy, and accessibility.
+
+### New Features
+- **Universal User-Supplied Source Index Discovery (Zero Hardcoded Providers):** Replaced all hardcoded third-party IPTV/EPG catalogues with a universal Source Index engine that parses user-supplied GitHub repositories, Markdown tables, JSON manifests, or M3U/XMLTV lists through Kinora's guarded Rust fetcher.
+- **Jellyfin/Emby/Plex HLS Transcoding & Stalker/MAG Portal Engine:** Completed native HLS transcoding session management for Jellyfin, Emby, and Plex media servers alongside full Stalker/MAG portal authentication, catalogue browsing, and guarded playback.
+- **Labs Feature Flags and Subsystem Controls:** Added a Settings Labs area for enabling or disabling experimental features and UI subsystems through a single feature-flag system.
+
+### UI Upgrades
+- **Unified Real Media & Stream Quality Badge Engine:** Added consistent, data-driven resolution, HDR, and audio format badges derived strictly from verified metadata and active stream telemetry rather than placeholder labels.
+- **Global Z-Index Scale, Sidebar Layout Polish & Portaled Header Overlays:** Introduced a shared CSS z-index layering scale and bottom-chrome clearance offset, fixed collapsed Sidebar clipping and Light theme contrast, and portaled PageHeader search, profile, cast, PIN, and keyboard overlays to document.body.
+
+### Playback Improvements
+- **Cinema Player HUD Redesign, Persistent Dock Controls & Playback Engine Stability:** Split high-frequency playback time updates into a dedicated context to prevent app-wide re-renders, redesigned the Cinema Player HUD with a tabbed context drawer, upgraded the Persistent Player Dock with transport controls and persistent loading/error overlays, and fixed Web Audio EQ/visualiser mounting and video/audio mutual exclusion.
+
+### Live TV and EPG
+- **Streamlined Two-Row Live TV Toolbar & Unified Single-Dock Playback:** Collapsed stacked Live TV bars into a clean two-row utility header (Date/Time/Filters/Tools + Category Rail) and routed all channel clicks, numeric zapping, and deep links directly into the single Persistent Player Dock.
+
+### Books and Reading
+- **CSP-Safe PDF Canvas Reader:** Added a PDF.js canvas reader for local PDF books, with page controls and saved reading progress without weakening Kinora's Content Security Policy.
+
+### Security and Privacy
+- **Repository Guardrails, Pre-Commit Hooks & Channel Logo Hygiene:** Added automated repo-guard checks for secrets, CSP, Rust SSRF/no_proxy invariants, 3-way IPC parity, and untracked files, and ensured Genre Browse live cards render exclusively through the guarded ChannelMark path without exposing raw channel URLs.
+- **DLNA Discovery and Pairing Hardening:** Restricted DLNA device requests to safe local network addresses, disabled redirects, bounded device-description reads, and made remote pairing fail closed when secure randomness is unavailable.
+- **Pinned HTTPS Remote Access and Credential-Safe Source Indexes:** Encrypted LAN remote control and client sync with HTTPS and a persisted server certificate. Native clients verify its SHA-256 fingerprint before sending credentials; the server displays the fingerprint for browser users to verify manually.
+- **Catalogue and Licence Disclosure Cleanup:** Removed bundled stream references, broadcaster logos, and UK-copyrighted catalogue titles, and corrected licence disclosures across the app and project documentation.
+
+### Performance Improvements
+- **Faster Startup and Artwork Cache Coverage:** Improved catalogue startup and artwork caching, including source-provided artwork, to reduce repeated loading across browsing screens.
+
+### Reliability Improvements
+- **Signed Updater Discovery and Installation Controls:** Added cached GitHub release discovery with rate-limit handling, stable and prerelease channel controls, signed update installation, and visible update progress in the UI.
+- **Transactional Backup Restore and Schema Guard:** Hardened encrypted backup restore with schema validation and native rollback so a failed restore does not leave app data partially changed.
+
+### Bug Fixes
+- **Cross-Screen Reliability, Kids Mode, Light Theme & Accessibility Fixes:** Fixed Search library-scope ref matching, Newest sorting, and Kids Mode autocomplete filtering; fixed Library Collections hooks and drag reordering; restored the unreachable Library & History Settings section and live OS theme syncing; fixed Recordings modal dismissal and styling; and eliminated duplicate h1 headings and raw channel logo img elements in Genre Browse.
+
+### Developer and Infrastructure Improvements
+- **Verified Atomic Release Publishing:** Added staged GitHub release publishing that validates signed platform assets and reachability before publishing the updater manifest, plus build revision metadata, Docker separation, and tighter CI and protected-PR promotion gates. Updated project documentation and README screenshots for the 0.6.1 platform changes.
+
+---
+
 ## [0.6.0] - 2026-11-26 (Complete Media Platform, Central Server & Multi-Device Experience)
 
 Kinora 0.6.0 expands the standalone desktop app into a complete multi-device media platform with an optional headless Kinora Server, a touch-optimised mobile web remote, a virtualised Live TV guide, a CSP-safe EPUB/PDF canvas reader, guarded Jellyfin/Emby/Plex transport, full native transactional encrypted backups, opt-in prerelease update discovery, and a structured in-app release history.
@@ -101,7 +144,7 @@ Delivered multi-platform packaging, unified notifications, macOS hardened runtim
 Introduced a skippable first-run setup flow with country playlist selection and clear separation between real sources and optional sample data.
 
 ### New Features
-- **Guided First-Run Setup & Sample Mode Separation:** Added step-by-step country playlist onboarding via iptv-org discovery and ensured demo content is opt-in only and clearly labelled.
+- **Guided First-Run Setup & Sample Mode Separation:** Added step-by-step playlist and guide onboarding and ensured demo content is opt-in only and clearly labelled.
 
 ---
 
@@ -116,10 +159,10 @@ Hardened guide schedule handling across daylight saving transitions and expanded
 
 ## [0.0.7] - 2026-10-29 (Public Playlist Discovery Catalogue)
 
-Added Discovery browsing of the public iptv-org directory with explicit user confirmation before importing any playlist.
+Added Discovery browsing for public playlist directories with explicit user confirmation before importing any playlist.
 
 ### Source Integrations
-- **iptv-org Public Playlist Discovery:** Browse curated public country and category playlists and import chosen sources through Kinora's standard guarded M3U pipeline.
+- **Public Playlist Discovery:** Browse curated public country and category playlists and import chosen sources through Kinora's standard guarded M3U pipeline.
 
 ---
 

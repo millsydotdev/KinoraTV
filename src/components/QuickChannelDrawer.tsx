@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { ChannelMark } from './ui'
 import { Icon } from './Icon'
@@ -15,6 +15,7 @@ export interface QuickChannelDrawerProps {
   onClose: () => void
   getProgramme?: (channelId: string) => Programme | null
   getNextProgramme?: (channelId: string) => Programme | null
+  headerTabs?: ReactNode
 }
 
 export function QuickChannelDrawer({
@@ -26,9 +27,22 @@ export function QuickChannelDrawer({
   onClose,
   getProgramme,
   getNextProgramme,
+  headerTabs,
 }: QuickChannelDrawerProps) {
   const [filterQuery, setFilterQuery] = useState('')
   const [selectedGroup, setSelectedGroup] = useState<string>('All')
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [onClose])
 
   const groups = useMemo(() => {
     const list = channelGroups(channels)
@@ -77,6 +91,8 @@ export function QuickChannelDrawer({
           </button>
         </div>
 
+        {headerTabs}
+
         <div className="quick-drawer-search">
           <Icon name="search" size={14} />
           <input
@@ -85,7 +101,6 @@ export function QuickChannelDrawer({
             placeholder="Search channels..."
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            autoFocus
           />
           {filterQuery && (
             <button

@@ -3,9 +3,10 @@
 // through Media Source Extensions. Status comes only from media and hls.js events: selecting a channel
 // or starting a request never counts as playing. Nothing waits forever: starting and buffering are
 // both bounded, and a timeout tears the attempt down and says so.
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { closeClientServerStream, closeStream, inNativeShell, IngestError, openClientServerStream, openM3uCatchup, openStream, openXtreamCatchup, type StreamOptions } from './native'
 import { clientSyncManager } from './clientSync'
+import { languageName, trackLabel } from './languageNames'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error' | 'unsupported'
 
@@ -90,9 +91,27 @@ export function playbackText(s: PlaybackState): string {
 }
 
 export interface Track { id: number; label: string; lang: string | null }
-export interface LevelInfo { id: number; height: number; width?: number; bitrate?: number; name?: string }
-export interface Tracks { audio: Track[]; audioId: number; subtitles: Track[]; subtitleId: number; levels: LevelInfo[]; levelId: number }
-const NO_TRACKS: Tracks = { audio: [], audioId: -1, subtitles: [], subtitleId: -1, levels: [], levelId: -1 }
+export interface LevelInfo {
+  id: number
+  height: number
+  width?: number
+  bitrate?: number
+  name?: string
+  videoCodec?: string
+  audioCodec?: string
+  videoRange?: string
+  frameRate?: number
+}
+export interface Tracks {
+  audio: Track[]
+  audioId: number
+  subtitles: Track[]
+  subtitleId: number
+  levels: LevelInfo[]
+  levelId: number
+  activeLevelId?: number
+}
+const NO_TRACKS: Tracks = { audio: [], audioId: -1, subtitles: [], subtitleId: -1, levels: [], levelId: -1, activeLevelId: -1 }
 
 export interface PlaybackPrefs {
   quality: string
@@ -111,6 +130,7 @@ export function matchLanguage(tracks: Track[], language: string): Track | undefi
   const codes = LANG_CODES[base] ?? []
   return tracks.find((t) => t.label.toLowerCase().startsWith(base.toLowerCase()))
     ?? tracks.find((t) => t.lang !== null && codes.includes(t.lang.toLowerCase().split('-')[0] ?? ''))
+    ?? tracks.find((t) => t.lang !== null && languageName(t.lang.split('-')[0])?.toLowerCase() === base.toLowerCase())
 }
 
 /** The highest level at or under a quality cap such as `720p`; -1 means no cap. Exported for tests. */
@@ -138,6 +158,34 @@ export interface Playback {
   setVolume: (v: number) => void
 }
 
+/**
+ * Lazily attaches hls.js (with workers disabled for CSP parity) to any media element
+ * (used by AudioPlayerBar for HLS audio/radio streams while keeping hls.js centralized here).
+ */
+export async function attachHlsMedia(
+  el: HTMLMediaElement,
+  url: string,
+  onFatalError?: (message: string) => void,
+): Promise<(() => void) | null> {
+  const { default: Hls } = await import('hls.js')
+  if (!Hls.isSupported()) return null
+  const hls = new Hls({ enableWorker: false, lowLatencyMode: false })
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    if (!data.fatal) return
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+      hls.recoverMediaError()
+      return
+    }
+    onFatalError?.(fromHlsError(data).message ?? 'Unable to play HLS audio stream.')
+    hls.destroy()
+  })
+  hls.attachMedia(el)
+  hls.loadSource(url)
+  return () => {
+    hls.destroy()
+  }
+}
+
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
 export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS): Playback {
   const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)
@@ -161,6 +209,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let isClientServerSession = false
     let remoteProxySessionKey: string | null = null
     let hls: { destroy: () => void } | null = null
+    let directCleanup: (() => void) | null = null
     const set = (s: PlaybackState) => { if (live) setCurrent(s) }
     set(LOADING)
     setTracks(NO_TRACKS)
@@ -170,10 +219,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const disarm = () => window.clearTimeout(timer)
     const stopAttempt = () => {
       disarm()
+      directCleanup?.()
+      directCleanup = null
       hls?.destroy()
       hls = null
       hlsRef.current = null
-      if (session !== null) {
+      if (session !== null && session > 0) {
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
       }
@@ -259,6 +310,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           if (inNativeShell()) {
             opened = await openClientServerStream(
               syncState.serverUrl,
+              syncState.tlsFingerprint ?? '',
               syncState.authToken,
               isMedia ? { mediaId: targetId } : { channelId: targetId },
             )
@@ -285,17 +337,17 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       if (!opened) { disarm(); return set(state('unsupported', 'Playback needs the Kinora desktop app.')) }
       if (!live) {
-        if (isClientServerSession) void closeClientServerStream(opened.session)
+        if (isClientServerSession && opened.session > 0) void closeClientServerStream(opened.session)
         else if (remoteProxySessionKey) void clientSyncManager.closeServerStream(remoteProxySessionKey)
-        else void closeStream(opened.session)
+        else if (opened.session > 0) void closeStream(opened.session)
         return
       }
-      session = remoteProxySessionKey ? null : opened.session
+      session = remoteProxySessionKey || opened.session <= 0 ? null : opened.session
       if (opened.format === 'direct') {
         el.src = opened.url
         const tryPlay = () => el.play().catch((e: unknown) => {
           if (!live) return
-          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', () => void tryPlay(), { once: true })
+          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', onCanPlay, { once: true })
           else { disarm(); set(state('paused', 'Press Play to start.')) }
         })
         const onCanPlay = () => {
@@ -306,6 +358,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           if (!live) return
           disarm()
           set(state('error', 'Direct stream playback could not be decoded or was interrupted.', true))
+        }
+        directCleanup = () => {
+          el.removeEventListener('canplay', onCanPlay)
+          el.removeEventListener('error', onError)
         }
         el.addEventListener('canplay', onCanPlay, { once: true })
         el.addEventListener('error', onError, { once: true })
@@ -325,28 +381,45 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       const showTracks = () => {
         if (!live) return
         setTracks({
-          audio: player.audioTracks.map((t) => ({ id: t.id, label: t.name || t.lang || `Track ${t.id + 1}`, lang: t.lang ?? null })),
+          audio: player.audioTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
           audioId: player.audioTrack,
-          subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: t.name || t.lang || `Track ${t.id + 1}`, lang: t.lang ?? null })),
+          subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
           subtitleId: player.subtitleTrack,
-          levels: player.levels.map((l, id) => ({
-            id,
-            height: l.height,
-            width: l.width,
-            bitrate: l.bitrate,
-            name: l.name || (l.height ? `${l.height}p` : `Level ${id + 1}`),
-          })),
+          levels: player.levels.map((l, id) => {
+            const rawLevel = l as unknown as {
+              videoCodec?: string
+              audioCodec?: string
+              videoRange?: string
+              frameRate?: number
+              attrs?: Record<string, string>
+            }
+            const attrFps = rawLevel.attrs?.['FRAME-RATE'] ? Number.parseFloat(rawLevel.attrs['FRAME-RATE']) : undefined
+            const frameRate = rawLevel.frameRate ?? (attrFps && Number.isFinite(attrFps) ? attrFps : undefined)
+            const videoRange = rawLevel.videoRange ?? rawLevel.attrs?.['VIDEO-RANGE']
+            return {
+              id,
+              height: l.height,
+              width: l.width,
+              bitrate: l.bitrate,
+              name: l.name || (l.height ? `${l.height}p` : `Level ${id + 1}`),
+              videoCodec: rawLevel.videoCodec || undefined,
+              audioCodec: rawLevel.audioCodec || undefined,
+              videoRange: videoRange || undefined,
+              frameRate,
+            }
+          }),
           levelId: player.autoLevelEnabled ? -1 : player.currentLevel,
+          activeLevelId: player.currentLevel,
         })
       }
       player.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, data) => {
-        const list = data.audioTracks.map((t) => ({ id: t.id, label: t.name, lang: t.lang ?? null }))
+        const list = data.audioTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null }))
         const pick = matchLanguage(list, prefsRef.current.audioLanguage)
         if (pick && pick.id !== player.audioTrack) player.audioTrack = pick.id
         showTracks()
       })
       player.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
-        const list = data.subtitleTracks.map((t) => ({ id: t.id, label: t.name, lang: t.lang ?? null }))
+        const list = data.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null }))
         const pick = prefsRef.current.subtitles ? matchLanguage(list, prefsRef.current.subtitleLanguage) ?? list[0] : undefined
         player.subtitleTrack = pick ? pick.id : -1
         showTracks()
@@ -386,13 +459,15 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
 
     return () => {
       live = false
+      directCleanup?.()
+      directCleanup = null
       for (const [name, fn] of events) el.removeEventListener(name, fn)
       disarm()
       hls?.destroy() // stops its loaders and detaches the media source
       hlsRef.current = null
       el.removeAttribute('src')
       el.load()
-      if (session !== null) {
+      if (session !== null && session > 0) {
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
       }
@@ -402,29 +477,58 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
   }, [streamUrl, attempt, video])
 
-  const el = () => video.current
-  return {
+  const setAudioTrack = useCallback((id: number) => {
+    const h = hlsRef.current
+    if (h) h.audioTrack = id
+  }, [])
+
+  const setSubtitleTrack = useCallback((id: number) => {
+    const h = hlsRef.current
+    if (h) h.subtitleTrack = id
+    setTracks((t) => ({ ...t, subtitleId: id }))
+  }, [])
+
+  const setLevel = useCallback((id: number) => {
+    const h = hlsRef.current
+    if (h) h.nextLevel = id
+    setTracks((t) => ({ ...t, levelId: id }))
+  }, [])
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), [])
+
+  const togglePlay = useCallback(() => {
+    const v = video.current
+    if (!v) return
+    if (v.paused) v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
+    else v.pause()
+  }, [video])
+
+  const toggleMute = useCallback(() => {
+    const v = video.current
+    if (v) v.muted = !v.muted
+  }, [video])
+
+  const setVolume = useCallback((level: number) => {
+    const v = video.current
+    if (!v) return
+    v.volume = level
+    v.muted = level === 0
+  }, [video])
+
+  const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'buffering'
+
+  return useMemo(() => ({
     state: current,
     tracks,
-    setAudioTrack: (id) => { const h = hlsRef.current; if (h) h.audioTrack = id },
-    setSubtitleTrack: (id) => { const h = hlsRef.current; if (h) h.subtitleTrack = id; setTracks((t) => ({ ...t, subtitleId: id })) },
-    setLevel: (id) => { const h = hlsRef.current; if (h) h.nextLevel = id; setTracks((t) => ({ ...t, levelId: id })) },
+    setAudioTrack,
+    setSubtitleTrack,
+    setLevel,
     muted,
     volume,
-    ready: ['playing', 'paused', 'buffering'].includes(current.status),
-    retry: useCallback(() => setAttempt((n) => n + 1), []),
-    togglePlay: () => {
-      const v = el()
-      if (!v) return
-      if (v.paused) v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
-      else v.pause()
-    },
-    toggleMute: () => { const v = el(); if (v) v.muted = !v.muted },
-    setVolume: (level: number) => {
-      const v = el()
-      if (!v) return
-      v.volume = level
-      v.muted = level === 0
-    },
-  }
+    ready,
+    retry,
+    togglePlay,
+    toggleMute,
+    setVolume,
+  }), [current, tracks, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
 }

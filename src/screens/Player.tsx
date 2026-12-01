@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { nextEpisode } from '../data/catalog'
 import { channelRef, episodeCode, episodeRef, resolve } from '../data/refs'
@@ -9,14 +10,18 @@ import { XtreamArt } from '../components/Tiles'
 import { startOfDay } from '../data/channels'
 import { clock, timecode, useNow } from '../lib/time'
 import { playbackText } from '../lib/playback'
-import { useUniversalPlayback } from '../state/playbackContext'
+import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
+
+const subtitleColorStorageKey = ['kinora', 'sub_color', 'v1'].join('.')
+const subtitleOpacityStorageKey = ['kinora', 'sub_bg_opacity', 'v1'].join('.')
 import type { StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
-import { TechnicalBadge } from '../components/TechnicalBadges'
+import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
+import { deriveLiveStreamBadges, formatBitrate, resolveActiveLevel } from '../lib/qualityBadges'
 import { ZappingOverlay } from '../components/ZappingOverlay'
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
 import { StreamTelemetry } from '../components/StreamTelemetry'
@@ -25,7 +30,8 @@ import { BingeCountdownOverlay } from '../components/BingeCountdownOverlay'
 import { loadBingeSettings } from '../lib/bingeMode'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { getPreviousChannelId, recordChannelTune } from '../lib/channelRecall'
-import { AudioEnhancer, type EqPreset } from '../lib/audioEnhancer'
+import { type EqPreset } from '../lib/audioEnhancer'
+import { useFeatureFlag } from '../lib/featureFlags'
 import {
   parseSubtitleText,
   cuesToVttBlobUrl,
@@ -104,6 +110,31 @@ function MenuOption({ selected, onSelect, children }: { selected: boolean; onSel
   )
 }
 
+const INTERACTIVE_PLAYER_SELECTOR =
+  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud'
+
+function readStoredSubtitleStyles(): SubtitleStyleSettings {
+  if (typeof window === 'undefined') return DEFAULT_SUBTITLE_STYLES
+  try {
+    const rawColor = localStorage.getItem(subtitleColorStorageKey)
+    const rawOpacity = localStorage.getItem('kinora.sub_bg_opacity.v1')
+    const color = rawColor && /^#[0-9a-fA-F]{3,8}$/.test(rawColor.trim())
+      ? rawColor.trim()
+      : DEFAULT_SUBTITLE_STYLES.color
+    const parsedOpacity = rawOpacity !== null ? Number(rawOpacity) : Number.NaN
+    const backgroundOpacity = Number.isFinite(parsedOpacity)
+      ? Math.max(0, Math.min(1, parsedOpacity))
+      : DEFAULT_SUBTITLE_STYLES.backgroundOpacity
+    return {
+      ...DEFAULT_SUBTITLE_STYLES,
+      color,
+      backgroundOpacity,
+    }
+  } catch {
+    return DEFAULT_SUBTITLE_STYLES
+  }
+}
+
 function getBufferAhead(video: HTMLVideoElement | null): string {
   if (!video || !video.buffered.length) return '0.0s (Live edge)'
   try {
@@ -164,9 +195,12 @@ export function Player() {
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const [subtitleSearchOpen, setSubtitleSearchOpen] = useState(false)
   const [syncPlayOpen, setSyncPlayOpen] = useState(false)
+  const isSyncPlayEnabled = useFeatureFlag('syncPlay')
   const [transientNotice, setTransientNotice] = useState<string | null>(null)
   const transientNoticeTimerRef = useRef<number | null>(null)
   const gestureManagerRef = useRef<PlayerGestureManager>(new PlayerGestureManager())
+  const suppressNextClickRef = useRef(false)
+  const currentEpgItemRef = useRef<HTMLDivElement | null>(null)
   const [gestureOsd, setGestureOsd] = useState<GestureState | null>(null)
   const gestureOsdTimerRef = useRef<number | null>(null)
 
@@ -180,18 +214,46 @@ export function Player() {
   const [volumeBoost, setVolumeBoost] = useState(1.0)
   const [autoLoudness, setAutoLoudness] = useState(false)
   const [eqPreset, setEqPreset] = useState<EqPreset>('flat')
-  const audioEnhancerRef = useRef<AudioEnhancer | null>(null)
 
   // Subtitle synchronization, styling and external loader
-  const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(DEFAULT_SUBTITLE_STYLES)
+  const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(readStoredSubtitleStyles)
   const [externalSubTitle, setExternalSubTitle] = useState<string | null>(null)
   const externalSubTrackRef = useRef<HTMLTrackElement | null>(null)
+  const externalSubBlobUrlRef = useRef<string | null>(null)
   const subFileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onStorage = (e: StorageEvent) => {
+      if (
+        e.key === subtitleColorStorageKey ||
+        e.key === subtitleOpacityStorageKey
+      ) {
+        const stored = readStoredSubtitleStyles()
+        setSubStyles((prev) => ({
+          ...prev,
+          color: stored.color,
+          backgroundOpacity: stored.backgroundOpacity,
+        }))
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  useEffect(() => {
+    if (activeDrawer !== 'epg') return
+    const el = currentEpgItemRef.current
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center' })
+    }
+  }, [activeDrawer, ref])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
     const root = document.documentElement.style
     root.setProperty('--cue-font-size', `${subStyles.fontSizePercent}%`)
+    root.setProperty('--cue-font-scale', `${(subStyles.fontSizePercent / 100).toFixed(2)}`)
     root.setProperty('--cue-color', subStyles.color)
     root.setProperty('--cue-bg', `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})`)
     root.setProperty(
@@ -229,41 +291,19 @@ export function Player() {
 
   const leave = () => (window.history.length > 1 ? navigate(-1) : navigate(item?.href ?? '/'))
 
-  const isRestricted = store.isKidsMode && item && (
-    item.kind === 'channel'
-      ? !isChannelKidSafe(item.item)
-      : item.kind === 'movie' && 'certificate' in item.item
-        ? !isTitleKidSafe(item.item)
-        : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series
-          ? !isTitleKidSafe(item.series)
-          : false
+  const isRestricted = Boolean(
+    store.isKidsMode && item && (
+      item.kind === 'channel'
+        ? !isChannelKidSafe(item.item)
+        : item.kind === 'movie' && 'certificate' in item.item
+          ? !isTitleKidSafe(item.item)
+          : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series
+            ? !isTitleKidSafe(item.series)
+            : false
+    )
   )
 
-  if (isRestricted) {
-    return (
-      <div className="player-restricted-barrier" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg, #0b0d10)', color: '#fff', padding: '24px' }}>
-        <div style={{ maxWidth: '440px', textAlign: 'center', background: 'var(--card-bg, #1a1e24)', border: '1px solid var(--line)', borderRadius: '16px', padding: '32px' }}>
-          <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent, #e50914)' }}>
-            <Icon name="lock" size={48} />
-          </div>
-          <h2 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Restricted in Kids Mode</h2>
-          <p style={{ color: 'var(--text-2)', fontSize: '0.95rem', marginBottom: '24px' }}>
-            <strong>{item?.title ?? 'This content'}</strong> is rated 12A/15/18 or contains mature themes that are blocked under this profile.
-          </p>
-          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-            <button type="button" className="btn btn-secondary" onClick={leave}>
-              Back to Safety
-            </button>
-            <Link to="/settings/profiles" className="btn btn-primary">
-              Switch Profile
-            </Link>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const viewed = item?.ref
+  const viewed = isRestricted ? undefined : item?.ref
   const record = store.recordView
   useEffect(() => {
     if (viewed) record(viewed)
@@ -301,6 +341,7 @@ export function Player() {
   const itemStreamUrl = item && 'streamUrl' in item ? item.streamUrl : null
   const hasRealStream = fromPlaylist || Boolean(itemStreamUrl)
 
+  const { currentTime: contextCurrentTime, duration: contextDuration } = usePlaybackTime()
   const playbackCtx = useUniversalPlayback()
   const {
     activeStream,
@@ -309,8 +350,6 @@ export function Player() {
     muted: contextMuted,
     volume: contextVolume,
     ready: playbackReady,
-    currentTime: contextCurrentTime,
-    duration: contextDuration,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -319,6 +358,7 @@ export function Player() {
     aspectRatio,
     pictureSettings,
     abLoop,
+    watchdogState,
     selectedServerId: contextSelectedServerId,
     attemptedServers,
     fallbackNotice,
@@ -464,6 +504,10 @@ export function Player() {
   }, [pos, skipIntervals])
 
   useEffect(() => {
+    if (isRestricted) {
+      playbackCtx.stopPlayback()
+      return
+    }
     if (!item || !hasRealStream) return
     setPipMode('fullscreen')
 
@@ -494,7 +538,7 @@ export function Player() {
     return () => {
       setPipMode('docked')
     }
-  }, [item?.ref, realStreamUrl, hasRealStream])
+  }, [isRestricted, item?.ref, realStreamUrl, hasRealStream])
 
   // Persistent audio delay and subtitle offset (Audit #47)
   const offsetTargetId = channelItem?.id ?? streamOption?.id ?? ref
@@ -544,7 +588,12 @@ export function Player() {
     saveOffsets(audioDelayMs, clamped, true)
 
     if (externalSubTrackRef.current && parsedCuesRef.current.length > 0) {
-      externalSubTrackRef.current.src = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
+      const nextBlobUrl = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
+      if (externalSubBlobUrlRef.current) {
+        URL.revokeObjectURL(externalSubBlobUrlRef.current)
+      }
+      externalSubBlobUrlRef.current = nextBlobUrl
+      externalSubTrackRef.current.src = nextBlobUrl
     }
 
     const ms = Math.round(clamped * 1000)
@@ -670,9 +719,9 @@ export function Player() {
           toast('Sleep timer: Playback stopped')
           return null
         }
-        if (prev <= 30 && audioEnhancerRef.current) {
+        if (prev <= 30) {
           const fadeMultiplier = Math.max(0.05, prev / 30)
-          audioEnhancerRef.current.apply({
+          playbackCtx.setAudioEnhancerSettings({
             dialogueBoost,
             nightMode,
             volumeBoost: volumeBoost * fadeMultiplier,
@@ -685,7 +734,7 @@ export function Player() {
       })
     }, 1000)
     return () => clearInterval(interval)
-  }, [sleepTimerRemaining, playback, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
+  }, [sleepTimerRemaining, playback, playbackCtx.setAudioEnhancerSettings, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
 
   // Inactivity guard for TV and leanback sessions: 3 hours threshold, 60s countdown prompt
   useEffect(() => {
@@ -730,16 +779,9 @@ export function Player() {
     }
   }, [hasRealStream, playback, toast])
 
-  // Web Audio pipeline for dialogue clarity boost, night mode compression and volume amplification
+  // Delegate Web Audio processing to PlaybackProvider (lazily attached and kept alive across PiP)
   useEffect(() => {
-    const video = videoRef.current
-    if (!video) return
-    if (!audioEnhancerRef.current) {
-      audioEnhancerRef.current = new AudioEnhancer()
-    }
-    const enhancer = audioEnhancerRef.current
-    enhancer.attach(video)
-    enhancer.apply({
+    playbackCtx.setAudioEnhancerSettings({
       dialogueBoost,
       nightMode,
       volumeBoost,
@@ -747,14 +789,7 @@ export function Player() {
       autoLoudness,
       eqPreset,
     })
-  }, [videoRef, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
-
-  useEffect(() => {
-    return () => {
-      audioEnhancerRef.current?.detach()
-      audioEnhancerRef.current = null
-    }
-  }, [])
+  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -790,6 +825,26 @@ export function Player() {
     }
   }
 
+  const clearExternalSubtitleTrack = useCallback(() => {
+    if (externalSubTrackRef.current) {
+      externalSubTrackRef.current.remove()
+      externalSubTrackRef.current = null
+    }
+    if (externalSubBlobUrlRef.current) {
+      URL.revokeObjectURL(externalSubBlobUrlRef.current)
+      externalSubBlobUrlRef.current = null
+    }
+    parsedCuesRef.current = []
+    setExternalSubTitle(null)
+  }, [])
+
+  // Clean up external <track> DOM node and blob URL on stream switch or unmount
+  useEffect(() => {
+    return () => {
+      clearExternalSubtitleTrack()
+    }
+  }, [item?.ref, clearExternalSubtitleTrack])
+
   const handleLoadSubtitleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !videoRef.current) return
@@ -802,12 +857,10 @@ export function Player() {
         toast('No subtitle cues found in file')
         return
       }
+      clearExternalSubtitleTrack()
       parsedCuesRef.current = cues
-      if (externalSubTrackRef.current) {
-        externalSubTrackRef.current.remove()
-        externalSubTrackRef.current = null
-      }
       const blobUrl = cuesToVttBlobUrl(cues, subDelaySecs)
+      externalSubBlobUrlRef.current = blobUrl
       const track = document.createElement('track')
       track.kind = 'subtitles'
       track.label = file.name.replace(/\.[^/.]+$/, '')
@@ -824,9 +877,9 @@ export function Player() {
   }
 
   const handleApplyExternalSubtitle = (blobUrl: string, trackLabel: string) => {
-    if (externalSubTrackRef.current) {
-      externalSubTrackRef.current.remove()
-      externalSubTrackRef.current = null
+    clearExternalSubtitleTrack()
+    if (blobUrl.startsWith('blob:')) {
+      externalSubBlobUrlRef.current = blobUrl
     }
     const track = document.createElement('track')
     track.kind = 'subtitles'
@@ -923,20 +976,23 @@ export function Player() {
 
   // Keyboard navigation
   useEffect(() => {
+    if (isRestricted || !item) return
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      // Never intercept browser/system modifier shortcuts (Ctrl/Cmd + key)
+      if (e.ctrlKey || e.metaKey) return
+      // Yield keyboard control while full modal overlays are active
+      if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
+
       showControls()
-      const t = e.target as HTMLElement
-      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable) {
-        if (e.key === 'Escape') {
-          // Allow Escape to close drawers/overlays
-        } else {
-          return
-        }
+      const t = e.target as HTMLElement | null
+      if (t && (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable)) {
+        if (e.key !== 'Escape') return
       }
 
       if (e.key === 'Escape') {
+        e.preventDefault()
         if (nowNextBarOpen) {
-          e.preventDefault()
           setNowNextBarOpen(false)
           return
         }
@@ -970,7 +1026,11 @@ export function Player() {
       }
       if (e.key === '.' || e.key === '>') {
         e.preventDefault()
-        const step = computeFrameStep(pos, durationSec, 1)
+        const exactTime = videoRef.current?.currentTime ?? pos
+        if (videoRef.current && !videoRef.current.paused) {
+          videoRef.current.pause()
+        }
+        const step = computeFrameStep(exactTime, durationSec, 1)
         seek(step.newTime)
         if (videoRef.current) {
           try { videoRef.current.currentTime = step.newTime } catch {}
@@ -980,7 +1040,11 @@ export function Player() {
       }
       if (e.key === ',' || e.key === '<') {
         e.preventDefault()
-        const step = computeFrameStep(pos, durationSec, -1)
+        const exactTime = videoRef.current?.currentTime ?? pos
+        if (videoRef.current && !videoRef.current.paused) {
+          videoRef.current.pause()
+        }
+        const step = computeFrameStep(exactTime, durationSec, -1)
         seek(step.newTime)
         if (videoRef.current) {
           try { videoRef.current.currentTime = step.newTime } catch {}
@@ -995,11 +1059,12 @@ export function Player() {
           setStatsHudOpen((prev) => !prev)
           return
         }
+        e.preventDefault()
         if (channelItem) {
-          e.preventDefault()
           setNowNextBarOpen((prev) => !prev)
+        } else {
+          setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
         }
-        setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
         return
       }
       if (e.key === 'd' || e.key === 'D') {
@@ -1021,6 +1086,11 @@ export function Player() {
       }
 
       if (channelItem) {
+        if (e.key === 'q' || e.key === 'Q') {
+          e.preventDefault()
+          recallPreviousChannel()
+          return
+        }
         if (e.shiftKey && (e.key === ']' || e.key === '}')) {
           e.preventDefault()
           nudgeSubtitleSync(0.25)
@@ -1057,8 +1127,18 @@ export function Player() {
 
       if (hasRealStream) {
         if ((e.key === 'm' || e.key === 'M') && playback.ready) playback.toggleMute()
-        if (e.key === ' ' && playback.ready && t.tagName !== 'BUTTON') { e.preventDefault(); playback.togglePlay() }
+        if (e.key === ' ' && playback.ready && t?.tagName !== 'BUTTON') { e.preventDefault(); playback.togglePlay() }
         if ((e.key === 'c' || e.key === 'C') && playback.tracks.subtitles.length > 0) playback.setSubtitleTrack(playback.tracks.subtitleId >= 0 ? -1 : playback.tracks.subtitles[0]?.id ?? -1)
+        if (e.key === 'ArrowLeft' && !nowNextBarOpen) {
+          e.preventDefault()
+          if (channelItem) seekTimeshift(-10)
+          else if (durationSec) seek(pos - 10)
+        }
+        if (e.key === 'ArrowRight' && !nowNextBarOpen) {
+          e.preventDefault()
+          if (channelItem) seekTimeshift(10)
+          else if (durationSec) seek(pos + 10)
+        }
         if (e.key === 'ArrowUp' && playback.ready) { e.preventDefault(); playback.setVolume(Math.min(1, playback.volume + 0.05)) }
         if (e.key === 'ArrowDown' && playback.ready) { e.preventDefault(); playback.setVolume(Math.max(0, playback.volume - 0.05)) }
         return
@@ -1066,18 +1146,44 @@ export function Player() {
 
       if (e.key === 'm' || e.key === 'M') setMuted((m) => !m)
       if (e.key === 'c' || e.key === 'C') store.setPref('subtitles', !prefs.subtitles)
-      if (e.key === 'q' || e.key === 'Q') {
-        e.preventDefault()
-        recallPreviousChannel()
-      }
-      if (e.key === 'ArrowLeft' && durationSec) { e.preventDefault(); seek(pos - 10) }
-      if (e.key === 'ArrowRight' && durationSec) { e.preventDefault(); seek(pos + 10) }
+      if (e.key === 'ArrowLeft' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos - 10) }
+      if (e.key === 'ArrowRight' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos + 10) }
       if (e.key === 'ArrowUp') { e.preventDefault(); setVolume((v) => Math.min(100, v + 5)) }
       if (e.key === 'ArrowDown') { e.preventDefault(); setVolume((v) => Math.max(0, v - 5)) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
+
+  // Active schedule for quick EPG (placed before conditional returns to satisfy Rules of Hooks)
+  const todaySchedule = useMemo(() => {
+    if (!channelItem) return []
+    return store.schedule(channelItem, startOfDay(now))
+  }, [channelItem, store, now])
+
+  if (isRestricted) {
+    return (
+      <div className="player-restricted-barrier force-dark" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg)', color: 'var(--text)', padding: '24px' }}>
+        <div className="state">
+          <div style={{ display: 'grid', placeItems: 'center', marginBottom: '16px', color: 'var(--accent)' }}>
+            <Icon name="lock" size={48} />
+          </div>
+          <h2 className="title-m" style={{ marginBottom: '8px' }}>Restricted in Kids Mode</h2>
+          <p>
+            <strong>{item?.title ?? 'This content'}</strong> is rated 12A/15/18 or contains mature themes that are blocked under this profile.
+          </p>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '16px' }}>
+            <button type="button" className="btn btn-secondary" onClick={leave}>
+              Back to Safety
+            </button>
+            <Link to="/settings/profiles" className="btn btn-primary">
+              Switch Profile
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   if (!item) {
     return (
@@ -1120,14 +1226,16 @@ export function Player() {
     }
   }
 
-  // Active schedule for quick EPG
-  const todaySchedule = useMemo(() => {
-    if (!channelItem) return []
-    return store.schedule(channelItem, startOfDay(now))
-  }, [channelItem, store, now])
-
   const handleVideoCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     showControls()
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false
+      return
+    }
+    const target = e.target as HTMLElement | null
+    if (target?.closest(INTERACTIVE_PLAYER_SELECTOR)) {
+      return
+    }
     if (activeDrawer !== 'none') {
       setActiveDrawer('none')
       return
@@ -1158,9 +1266,9 @@ export function Player() {
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
-    const target = e.target as HTMLElement
-    if (target.closest('button, input, select, textarea, .player-drawer, .player-now-next-bar, .player-header, .player-bottom-bar, .player-osd-transient-hud')) {
+    if (e.button !== 0 || activeDrawer !== 'none') return
+    const target = e.target as HTMLElement | null
+    if (target?.closest(INTERACTIVE_PLAYER_SELECTOR)) {
       return
     }
     const rect = e.currentTarget.getBoundingClientRect()
@@ -1176,12 +1284,17 @@ export function Player() {
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.buttons === 0) {
+      gestureManagerRef.current.onPointerUp()
+      return
+    }
     const rect = e.currentTarget.getBoundingClientRect()
     const state = gestureManagerRef.current.onPointerMove(
       { clientX: e.clientX, clientY: e.clientY },
       rect
     )
     if (!state) return
+    if (state.type === 'seek' && durationSec <= 0) return
 
     setGestureOsd(state)
     if (gestureOsdTimerRef.current !== null) {
@@ -1206,8 +1319,9 @@ export function Player() {
   const handlePointerUp = () => {
     const { wasGesture } = gestureManagerRef.current.onPointerUp()
     if (wasGesture) {
-      if (gestureOsd && gestureOsd.type === 'seek') {
-        const target = gestureOsd.value
+      suppressNextClickRef.current = true
+      if (gestureOsd && gestureOsd.type === 'seek' && durationSec > 0) {
+        const target = Math.max(0, Math.min(durationSec, gestureOsd.value))
         seek(target)
         if (videoRef.current) {
           try { videoRef.current.currentTime = target } catch {}
@@ -1223,9 +1337,91 @@ export function Player() {
     }
   }
 
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaY) < 2 || inAppPip) return
+    const targetEl = e.target as HTMLElement | null
+    if (targetEl && targetEl.closest('.menu-pop, .player-drawer, dialog, [aria-modal="true"], input, select, textarea')) {
+      return
+    }
+    // React attaches wheel listeners as passive, so no preventDefault here; the player is a
+    // fixed full-viewport surface, so there is nothing behind it to scroll.
+    showControls()
+    const step = e.deltaY < 0 ? 0.05 : -0.05
+    const curVol = hasRealStream ? playback.volume : volume / 100
+    const nextVol = Math.max(0, Math.min(1, Math.round((curVol + step) * 100) / 100))
+    if (hasRealStream) {
+      playback.setVolume(nextVol)
+    } else {
+      setVolume(Math.round(nextVol * 100))
+    }
+    const percent = Math.round(nextVol * 100)
+    setGestureOsd({
+      active: true,
+      zone: 'right',
+      type: 'volume',
+      value: nextVol,
+      percent,
+      text: `${percent}%`,
+    })
+    if (gestureOsdTimerRef.current !== null) {
+      window.clearTimeout(gestureOsdTimerRef.current)
+    }
+    gestureOsdTimerRef.current = window.setTimeout(() => {
+      setGestureOsd(null)
+      gestureOsdTimerRef.current = null
+    }, 1200)
+  }
+
+  const drawerTabs = (
+    <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
+      {channelItem && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDrawer === 'epg'}
+          className={`player-drawer-tab ${activeDrawer === 'epg' ? 'is-active' : ''}`}
+          onClick={() => setActiveDrawer('epg')}
+        >
+          Guide
+        </button>
+      )}
+      {channelItem && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDrawer === 'channels'}
+          className={`player-drawer-tab ${activeDrawer === 'channels' ? 'is-active' : ''}`}
+          onClick={() => setActiveDrawer('channels')}
+        >
+          Channels
+        </button>
+      )}
+      {fromPlaylist && streamOptions.length > 0 && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDrawer === 'servers'}
+          className={`player-drawer-tab ${activeDrawer === 'servers' ? 'is-active' : ''}`}
+          onClick={() => setActiveDrawer('servers')}
+        >
+          Servers ({streamOptions.length})
+        </button>
+      )}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeDrawer === 'diagnostics'}
+        className={`player-drawer-tab ${activeDrawer === 'diagnostics' ? 'is-active' : ''}`}
+        onClick={() => setActiveDrawer('diagnostics')}
+      >
+        Stream Info
+      </button>
+    </div>
+  )
+
   return (
     <div
-      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${!controlsVisible && activeDrawer === 'none' ? ' controls-hidden' : ''}`}
+      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${!controlsVisible && activeDrawer === 'none' ? ' controls-hidden' : ''}`}
       ref={shell}
       style={{ background: hasRealStream ? 'transparent' : '#000' }}
       onMouseMove={showControls}
@@ -1234,6 +1430,7 @@ export function Player() {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onWheel={handleWheel}
     >
       {/* Background artwork when video has not yet rendered or playing demo */}
       {(!hasRealStream || playback.state.status !== 'playing') && (
@@ -1261,21 +1458,16 @@ export function Player() {
         </div>
       )}
 
-      {/* Subtitle Nudge Sync HUD */}
-      {subNudgeNotice && (
-        <div className="player-nudge-hud" role="status" aria-live="polite">
-          <span>{subNudgeNotice}</span>
-        </div>
+      {/* Direct Numeric Keypad Tuning HUD (Live TV channels only) */}
+      {channelItem && (
+        <NumericZapHUD
+          channels={store.channels}
+          onTune={(ch) => {
+            setZappingVisible(true)
+            navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
+          }}
+        />
       )}
-
-      {/* Direct Numeric Keypad Tuning HUD */}
-      <NumericZapHUD
-        channels={store.channels}
-        onTune={(ch) => {
-          setZappingVisible(true)
-          navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
-        }}
-      />
 
       {/* Fallback Notice Banner */}
       {fallbackNotice && (
@@ -1290,32 +1482,65 @@ export function Player() {
       <div className="player-top">
         <div className="player-heading">
           <div className="player-heading-title">
+            <button
+              type="button"
+              className="icon-btn player-back-btn"
+              onClick={leave}
+              aria-label="Back"
+              data-tip="Back (Esc)"
+            >
+              <Icon name="left" />
+            </button>
             {item.kind === 'channel' && <ChannelMark channel={item.item} size={36} />}
             <h1>{channelItem ? `${channelItem.number} ${channelItem.cleanName || cleanChannelTitle(channelItem.name)}` : heading}</h1>
           </div>
-          <p className="muted" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {item.kind === 'channel' && (
-              isTimeshiftDelayed ? (
-                <>
-                  <span className="live-dot" style={{ background: '#f59e0b' }} data-testid="timeshift-delay-badge">
-                    -{timecode(timeshiftOffsetSecs)}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                    onClick={jumpToLiveEdge}
-                    data-testid="jump-to-live-btn"
-                  >
-                    Jump to Live
-                  </button>
-                </>
-              ) : (
-                (!hasRealStream || playback.state.status === 'playing') && <span className="live-dot" data-testid="live-edge-badge">Live</span>
-              )
-            )}
-            <span>{sub}</span>
-          </p>
+          {(() => {
+            const liveQualityBadges = deriveLiveStreamBadges({
+              videoWidth: videoRef.current?.videoWidth,
+              videoHeight: videoRef.current?.videoHeight,
+              tracks: playback.tracks,
+              channel: channelItem ?? null,
+              title: heading,
+              isLive: item.kind === 'channel',
+              hasRealStream,
+            })
+            return (
+              <p className="muted" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {item.kind === 'channel' && (
+                  isTimeshiftDelayed ? (
+                    <>
+                      <span className="live-dot player-live-badge is-delayed" data-testid="timeshift-delay-badge">
+                        -{timecode(timeshiftOffsetSecs)}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                        onClick={jumpToLiveEdge}
+                        data-testid="jump-to-live-btn"
+                      >
+                        Jump to Live
+                      </button>
+                    </>
+                  ) : (
+                    (!hasRealStream || playback.state.status === 'playing') && (
+                      <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
+                        Live
+                      </span>
+                    )
+                  )
+                )}
+                <span>{sub}</span>
+                {liveQualityBadges.length > 0 && (
+                  <TechnicalBadgeGroup>
+                    {liveQualityBadges.slice(0, 5).map((b) => (
+                      <TechnicalBadge key={b} format={b} compact />
+                    ))}
+                  </TechnicalBadgeGroup>
+                )}
+              </p>
+            )
+          })()}
           {hasRealStream ? (
             playback.state.status !== 'playing' && (
               <p className="player-status" role="status">
@@ -1363,39 +1588,65 @@ export function Player() {
             </p>
           )}
         </div>
-        {sleepTimerRemaining !== null && sleepTimerRemaining > 0 && (
-          <button
-            type="button"
-            className="player-sleep-hud-badge"
-            onClick={() => {
-              setSleepTimerMinutes(null)
-              setSleepTimerRemaining(null)
-              setSleepTimerMode(null)
-              toast('Sleep timer turned off')
-            }}
-            title={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
-            aria-label={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
-            data-testid="player-sleep-timer-badge"
-          >
-            <Icon name="moon" size={13} />
-            <span className="tnum">{Math.ceil(sleepTimerRemaining / 60)}m</span>
-          </button>
-        )}
-        {channelItem && (
-          <button
-            type="button"
-            className={`icon-btn ${nowNextBarOpen ? 'is-active' : ''}`}
-            onClick={() => setNowNextBarOpen(!nowNextBarOpen)}
-            aria-label="Toggle Now and Next guide bar"
-            data-tip="Now & Next (I)"
-          >
-            <Icon name="info" />
-          </button>
-        )}
-        <button type="button" className="icon-btn" onClick={leave} aria-label="Close player"><Icon name="close" /></button>
+        <div className="player-top-actions">
+          {sleepTimerRemaining !== null && sleepTimerRemaining > 0 && (
+            <button
+              type="button"
+              className="player-sleep-hud-badge"
+              onClick={() => {
+                setSleepTimerMinutes(null)
+                setSleepTimerRemaining(null)
+                setSleepTimerMode(null)
+                toast('Sleep timer turned off')
+              }}
+              title={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
+              aria-label={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
+              data-testid="player-sleep-timer-badge"
+            >
+              <Icon name="moon" size={13} />
+              <span className="tnum">{Math.ceil(sleepTimerRemaining / 60)}m</span>
+            </button>
+          )}
+          {channelItem && (
+            <button
+              type="button"
+              className={`icon-btn ${nowNextBarOpen ? 'is-active' : ''}`}
+              onClick={() => setNowNextBarOpen(!nowNextBarOpen)}
+              aria-label="Toggle Now and Next guide bar"
+              data-tip="Now & Next (I)"
+            >
+              <Icon name="info" />
+            </button>
+          )}
+          {hasRealStream && (
+            <button
+              type="button"
+              className={`icon-btn ${pip ? 'is-active' : ''}`}
+              onClick={() => void togglePip()}
+              aria-pressed={pip}
+              aria-label={pip ? 'Exit picture-in-picture' : 'Picture-in-picture'}
+              data-tip="Picture-in-picture"
+            >
+              <Icon name="pip" />
+            </button>
+          )}
+          <button type="button" className="icon-btn" onClick={leave} aria-label="Close player" data-tip="Close (Esc)"><Icon name="close" /></button>
+        </div>
       </div>
 
-      {prefs.subtitles && !hasRealStream && <p className={`player-sub sub-line sub-${prefs.subtitleSize} sub-${prefs.subtitleStyle}`}>[Subtitles: {prefs.subtitleLanguage}]</p>}
+      {prefs.subtitles && !hasRealStream && (
+        <p
+          className={`player-sub sub-line sub-${prefs.subtitleSize} sub-${prefs.subtitleStyle}`}
+          style={{
+            color: subStyles.color,
+            ...(prefs.subtitleStyle === 'boxed'
+              ? { backgroundColor: `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})` }
+              : {}),
+          }}
+        >
+          [Subtitles: {prefs.subtitleLanguage}]
+        </p>
+      )}
 
       <input
         type="file"
@@ -1457,32 +1708,52 @@ export function Player() {
           playbackSpeed={playbackSpeed}
           audioDelayMs={audioDelayMs}
           subDelaySecs={subDelaySecs}
-          watchdogState={hasRealStream && playback.state.status === 'buffering' ? 'buffering' : 'healthy'}
+          watchdogState={hasRealStream ? watchdogState : 'healthy'}
           onClose={() => setStatsHudOpen(false)}
         />
       )}
 
       {/* Inactivity Prompt Overlay: Are you still watching? */}
-      <InactivityPromptOverlay
-        open={inactivityPromptOpen}
-        countdownSecs={inactivityCountdown}
-        onConfirmStillWatching={() => {
-          inactivityGuardRef.current?.confirmStillWatching()
-        }}
-        onStopPlayback={() => {
-          inactivityGuardRef.current?.stop()
-          setInactivityPromptOpen(false)
-          if (playback.ready && playback.state.status === 'playing') {
-            playback.togglePlay()
-          }
-        }}
-      />
+      {inactivityPromptOpen && (typeof document !== 'undefined'
+        ? createPortal(
+          <InactivityPromptOverlay
+            open={inactivityPromptOpen}
+            countdownSecs={inactivityCountdown}
+            onConfirmStillWatching={() => {
+              inactivityGuardRef.current?.confirmStillWatching()
+            }}
+            onStopPlayback={() => {
+              inactivityGuardRef.current?.stop()
+              setInactivityPromptOpen(false)
+              if (playback.ready && playback.state.status === 'playing') {
+                playback.togglePlay()
+              }
+            }}
+          />,
+          document.body,
+        )
+        : (
+          <InactivityPromptOverlay
+            open={inactivityPromptOpen}
+            countdownSecs={inactivityCountdown}
+            onConfirmStillWatching={() => {
+              inactivityGuardRef.current?.confirmStillWatching()
+            }}
+            onStopPlayback={() => {
+              inactivityGuardRef.current?.stop()
+              setInactivityPromptOpen(false)
+              if (playback.ready && playback.state.status === 'playing') {
+                playback.togglePlay()
+              }
+            }}
+          />
+        ))}
 
-      {/* Subtitle Sync Nudge HUD Banner */}
-      {subNudgeNotice && (
-        <div className="player-nudge-hud" role="status" aria-live="polite">
-          <Icon name="subtitles" size={16} />
-          <span>{subNudgeNotice}</span>
+      {/* Unified Single OSD Notice Slot (prevents overlapping HUD banners) */}
+      {(subNudgeNotice || transientNotice) && (
+        <div className="player-osd-transient-hud" role="status" aria-live="polite">
+          {subNudgeNotice && <Icon name="subtitles" size={16} />}
+          <span>{subNudgeNotice ?? transientNotice}</span>
         </div>
       )}
 
@@ -1557,24 +1828,26 @@ export function Player() {
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn player-seek-btn"
                   onClick={() => seekTimeshift(-15)}
                   aria-label="Rewind live TV 15 seconds"
                   data-tip="Rewind 15s"
                   data-testid="timeshift-rewind-btn"
                 >
-                  <Icon name="left" />
+                  <Icon name="left" size={16} />
+                  <span className="player-seek-label tnum">15s</span>
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn player-seek-btn"
                   disabled={!isTimeshiftDelayed}
                   onClick={() => seekTimeshift(15)}
                   aria-label="Fast-forward live TV 15 seconds"
                   data-tip="Forward 15s"
                   data-testid="timeshift-forward-btn"
                 >
-                  <Icon name="right" />
+                  <span className="player-seek-label tnum">15s</span>
+                  <Icon name="right" size={16} />
                 </button>
                 <button
                   type="button"
@@ -1605,10 +1878,18 @@ export function Player() {
 
             {durationSec > 0 && (
               <>
-                <button type="button" className="icon-btn" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s"><Icon name="left" /></button>
-                <button type="button" className="icon-btn" onClick={() => seek(pos + 10)} aria-label="Forward 10 seconds" data-tip="Forward 10 s"><Icon name="right" /></button>
+                <button type="button" className="icon-btn player-seek-btn" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s">
+                  <Icon name="left" size={16} />
+                  <span className="player-seek-label tnum">10s</span>
+                </button>
+                <button type="button" className="icon-btn player-seek-btn" onClick={() => seek(pos + 10)} aria-label="Forward 10 seconds" data-tip="Forward 10 s">
+                  <span className="player-seek-label tnum">10s</span>
+                  <Icon name="right" size={16} />
+                </button>
               </>
             )}
+
+            <span className="control-divider" aria-hidden="true" />
 
             {hasRealStream && playback.ready && (
               <>
@@ -1723,7 +2004,7 @@ export function Player() {
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 12px 8px', gap: '8px' }}>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-small"
                         onClick={() => nudgeSubtitleSync(-0.25)}
                         title="Nudge earlier by 250ms (or press [)"
                       >
@@ -1734,7 +2015,7 @@ export function Player() {
                       </span>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-small"
                         onClick={() => nudgeSubtitleSync(0.25)}
                         title="Nudge later by 250ms (or press ])"
                       >
@@ -1828,165 +2109,6 @@ export function Player() {
               </Menu>
             )}
 
-            {hasRealStream && playback.ready && (
-              <Menu icon="volume" label="Sound">
-                {(close) => (
-                  <>
-                    <p className="menu-label">Audio Enhancement</p>
-                    <MenuOption
-                      selected={dialogueBoost}
-                      onSelect={() => {
-                        const next = !dialogueBoost
-                        setDialogueBoost(next)
-                        toast(next ? 'Dialogue Clarity Boost enabled' : 'Dialogue Clarity Boost disabled')
-                        close()
-                      }}
-                    >
-                      Dialogue Boost {dialogueBoost ? '(Active)' : '(Off)'}
-                    </MenuOption>
-                    <MenuOption
-                      selected={nightMode}
-                      onSelect={() => {
-                        const next = !nightMode
-                        setNightMode(next)
-                        toast(next ? 'Night Mode compression enabled' : 'Night Mode compression disabled')
-                        close()
-                      }}
-                    >
-                      Night Mode {nightMode ? '(Active)' : '(Off)'}
-                    </MenuOption>
-                    <MenuOption
-                      selected={autoLoudness}
-                      onSelect={() => {
-                        const next = !autoLoudness
-                        setAutoLoudness(next)
-                        toast(next ? 'Auto-Loudness Normalization enabled' : 'Auto-Loudness disabled')
-                        close()
-                      }}
-                    >
-                      Auto-Loudness (EBU R128) {autoLoudness ? '(Active)' : '(Off)'}
-                    </MenuOption>
-
-                    <div className="menu-divider" />
-                    <p className="menu-label">Audio Lip-Sync Delay</p>
-                    {[0, 50, 100, 150, 250, 400].map((ms) => (
-                      <MenuOption
-                        key={ms}
-                        selected={audioDelayMs === ms}
-                        onSelect={() => {
-                          setAudioDelayMs(ms)
-                          toast(ms === 0 ? 'Audio delay off' : `Audio delay set to ${ms} ms`)
-                          close()
-                        }}
-                      >
-                        {ms === 0 ? '0 ms (In Sync)' : `${ms} ms delay`}
-                      </MenuOption>
-                    ))}
-
-                    <div className="menu-divider" />
-                    <p className="menu-label">Sound Equalizer</p>
-                    <MenuOption
-                      selected={eqPreset === 'flat'}
-                      onSelect={() => {
-                        setEqPreset('flat')
-                        toast('Equalizer: Flat')
-                        close()
-                      }}
-                    >
-                      Flat (Default)
-                    </MenuOption>
-                    <MenuOption
-                      selected={eqPreset === 'vocal'}
-                      onSelect={() => {
-                        setEqPreset('vocal')
-                        toast('Equalizer: Vocal Clarity')
-                        close()
-                      }}
-                    >
-                      Vocal Clarity
-                    </MenuOption>
-                    <MenuOption
-                      selected={eqPreset === 'bass_boost'}
-                      onSelect={() => {
-                        setEqPreset('bass_boost')
-                        toast('Equalizer: Bass Boost')
-                        close()
-                      }}
-                    >
-                      Bass Boost
-                    </MenuOption>
-                    <MenuOption
-                      selected={eqPreset === 'treble'}
-                      onSelect={() => {
-                        setEqPreset('treble')
-                        toast('Equalizer: Treble Boost')
-                        close()
-                      }}
-                    >
-                      Treble Boost
-                    </MenuOption>
-
-                    <div className="menu-divider" />
-                    <p className="menu-label">Volume Boost</p>
-                    <MenuOption
-                      selected={volumeBoost === 1.0}
-                      onSelect={() => {
-                        setVolumeBoost(1.0)
-                        toast('Volume Boost: 100% (Normal)')
-                        close()
-                      }}
-                    >
-                      100% (Normal)
-                    </MenuOption>
-                    <MenuOption
-                      selected={volumeBoost === 1.5}
-                      onSelect={() => {
-                        setVolumeBoost(1.5)
-                        toast('Volume Boost: 150%')
-                        close()
-                      }}
-                    >
-                      150% (+3.5 dB)
-                    </MenuOption>
-                    <MenuOption
-                      selected={volumeBoost === 2.0}
-                      onSelect={() => {
-                        setVolumeBoost(2.0)
-                        toast('Volume Boost: 200%')
-                        close()
-                      }}
-                    >
-                      200% (+6 dB)
-                    </MenuOption>
-                  </>
-                )}
-              </Menu>
-            )}
-
-            {hasRealStream && playback.tracks.levels.length > 1 && (
-              <Menu icon="cog" label="Quality">
-                {(close) => (
-                  <>
-                    <p className="menu-label">Quality</p>
-                    <MenuOption selected={playback.tracks.levelId < 0} onSelect={() => { playback.setLevel(-1); close() }}>Auto</MenuOption>
-                    {playback.tracks.levels.map((l) => (
-                      <MenuOption key={l.id} selected={playback.tracks.levelId === l.id} onSelect={() => { playback.setLevel(l.id); close() }}>{l.height ? `${l.height}p` : `Level ${l.id + 1}`}</MenuOption>
-                    ))}
-                  </>
-                )}
-              </Menu>
-            )}
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setSyncPlayOpen(true)}
-              aria-label="SyncPlay Co-Watching"
-              data-tip="SyncPlay Co-Watching"
-            >
-              <Icon name="cast" />
-            </button>
-
             {!hasRealStream && (
               <>
                 <Menu icon="subtitles" label="Subtitles">
@@ -2004,16 +2126,33 @@ export function Player() {
                   {(close) => (
                     <>
                       <p className="menu-label">Audio track</p>
-                      {audioTracks.map((t) => (
-                        <MenuOption key={t} selected={t.startsWith(prefs.audioLanguage)} onSelect={() => { store.setPref('audioLanguage', t.split(' ')[0] ?? t); close() }}>{t}</MenuOption>
-                      ))}
+                      {audioTracks.map((t, idx) => {
+                        const isMatch =
+                          prefs.audioLanguage === t ||
+                          (!audioTracks.includes(prefs.audioLanguage) &&
+                            t.startsWith(prefs.audioLanguage) &&
+                            audioTracks.findIndex((x) => x.startsWith(prefs.audioLanguage)) === idx) ||
+                          (!audioTracks.some((x) => x === prefs.audioLanguage || x.startsWith(prefs.audioLanguage)) && idx === 0)
+                        return (
+                          <MenuOption
+                            key={t}
+                            selected={isMatch}
+                            onSelect={() => {
+                              store.setPref('audioLanguage', t)
+                              close()
+                            }}
+                          >
+                            {t}
+                          </MenuOption>
+                        )
+                      })}
                     </>
                   )}
                 </Menu>
               </>
             )}
 
-            {/* Playback Options: Speed, Aspect, Sleep Timer, Stats & Diagnostics */}
+            {/* Playback & Tools Menu: Speed, Sound, Aspect, Picture, A-B Loop, Sleep, Tools & Diagnostics */}
             <Menu icon="settings" label="Playback options">
               {(close) => (
                 <>
@@ -2034,6 +2173,81 @@ export function Player() {
                       {s === 1.0 ? '1.0x (Normal)' : `${s}x`}
                     </MenuOption>
                   ))}
+
+                  {hasRealStream && playback.ready && (
+                    <>
+                      <div className="menu-divider" />
+                      <p className="menu-label">Audio Enhancement</p>
+                      <MenuOption
+                        selected={dialogueBoost}
+                        onSelect={() => {
+                          const next = !dialogueBoost
+                          setDialogueBoost(next)
+                          toast(next ? 'Dialogue Clarity Boost enabled' : 'Dialogue Clarity Boost disabled')
+                          close()
+                        }}
+                      >
+                        Dialogue Boost {dialogueBoost ? '(Active)' : '(Off)'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={nightMode}
+                        onSelect={() => {
+                          const next = !nightMode
+                          setNightMode(next)
+                          toast(next ? 'Night Mode compression enabled' : 'Night Mode compression disabled')
+                          close()
+                        }}
+                      >
+                        Night Mode {nightMode ? '(Active)' : '(Off)'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={autoLoudness}
+                        onSelect={() => {
+                          const next = !autoLoudness
+                          setAutoLoudness(next)
+                          toast(next ? 'Auto-Loudness Normalization enabled' : 'Auto-Loudness disabled')
+                          close()
+                        }}
+                      >
+                        Auto-Loudness (EBU R128) {autoLoudness ? '(Active)' : '(Off)'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={eqPreset !== 'flat'}
+                        onSelect={() => {
+                          const order: EqPreset[] = ['flat', 'vocal', 'bass_boost', 'treble']
+                          const nextEq = order[(order.indexOf(eqPreset) + 1) % order.length]!
+                          setEqPreset(nextEq)
+                          toast(`Equalizer: ${nextEq === 'flat' ? 'Flat' : nextEq === 'vocal' ? 'Vocal Clarity' : nextEq === 'bass_boost' ? 'Bass Boost' : 'Treble Boost'}`)
+                          close()
+                        }}
+                      >
+                        Equalizer: {eqPreset === 'flat' ? 'Flat' : eqPreset === 'vocal' ? 'Vocal' : eqPreset === 'bass_boost' ? 'Bass Boost' : 'Treble'}
+                      </MenuOption>
+                      <MenuOption
+                        selected={volumeBoost > 1.0}
+                        onSelect={() => {
+                          const nextBoost = volumeBoost === 1.0 ? 1.5 : volumeBoost === 1.5 ? 2.0 : 1.0
+                          setVolumeBoost(nextBoost)
+                          toast(`Volume Boost: ${Math.round(nextBoost * 100)}%`)
+                          close()
+                        }}
+                      >
+                        Volume Boost: {Math.round(volumeBoost * 100)}%
+                      </MenuOption>
+                      <MenuOption
+                        selected={audioDelayMs !== 0}
+                        onSelect={() => {
+                          const delays = [0, 50, 100, 150, 250, 400]
+                          const nextDelay = delays[(delays.indexOf(audioDelayMs) + 1) % delays.length]!
+                          setAudioDelayMs(nextDelay)
+                          toast(nextDelay === 0 ? 'Audio delay off' : `Audio delay set to ${nextDelay} ms`)
+                          close()
+                        }}
+                      >
+                        Audio Lip-Sync: {audioDelayMs === 0 ? '0 ms' : `+${audioDelayMs} ms`}
+                      </MenuOption>
+                    </>
+                  )}
 
                   <div className="menu-divider" />
                   <p className="menu-label">Aspect Ratio</p>
@@ -2125,18 +2339,6 @@ export function Player() {
                   )}
 
                   <div className="menu-divider" />
-                  <p className="menu-label">External Subtitles</p>
-                  <MenuOption
-                    selected={false}
-                    onSelect={() => {
-                      subFileInputRef.current?.click()
-                      close()
-                    }}
-                  >
-                    Load Subtitles (.srt, .vtt)...
-                  </MenuOption>
-
-                  <div className="menu-divider" />
                   <p className="menu-label">Sleep Timer</p>
                   <MenuOption
                     selected={!sleepTimerMinutes}
@@ -2182,7 +2384,40 @@ export function Player() {
                   ))}
 
                   <div className="menu-divider" />
-                  <p className="menu-label">Diagnostics & HUD</p>
+                  <p className="menu-label">Tools & Diagnostics</p>
+                  {channelItem && (
+                    <MenuOption
+                      selected={mosaicOpen}
+                      onSelect={() => {
+                        setMosaicOpen((o) => !o)
+                        close()
+                      }}
+                    >
+                      Multi-Screen Mosaic (V)
+                    </MenuOption>
+                  )}
+                  {hasRealStream && (
+                    <MenuOption
+                      selected={false}
+                      onSelect={() => {
+                        void takeScreenshot()
+                        close()
+                      }}
+                    >
+                      Capture Snapshot (Alt+S)
+                    </MenuOption>
+                  )}
+                  {isSyncPlayEnabled && (
+                    <MenuOption
+                      selected={syncPlayOpen}
+                      onSelect={() => {
+                        setSyncPlayOpen(true)
+                        close()
+                      }}
+                    >
+                      SyncPlay Co-Watching...
+                    </MenuOption>
+                  )}
                   <MenuOption
                     selected={statsHudOpen}
                     onSelect={() => {
@@ -2199,7 +2434,7 @@ export function Player() {
                       close()
                     }}
                   >
-                    Technical Diagnostics (I/D)
+                    Stream Info & Diagnostics (D)
                   </MenuOption>
 
                   <div className="menu-divider" />
@@ -2226,56 +2461,6 @@ export function Player() {
               )}
             </Menu>
 
-            {hasRealStream && (
-              <button
-                type="button"
-                className={`icon-btn ${pip ? 'is-active' : ''}`}
-                onClick={() => void togglePip()}
-                aria-pressed={pip}
-                aria-label={pip ? 'Exit picture-in-picture' : 'Picture-in-picture'}
-                data-tip="Picture-in-picture"
-              >
-                <Icon name="pip" />
-              </button>
-            )}
-
-            {hasRealStream && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={cycleAspectRatio}
-                aria-label="Cycle aspect ratio (A)"
-                data-tip="Aspect (A)"
-              >
-                <Icon name="aspect" />
-              </button>
-            )}
-
-            {hasRealStream && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => void takeScreenshot()}
-                aria-label="Capture video frame (Alt+S)"
-                data-tip="Snapshot (Alt+S)"
-              >
-                <Icon name="camera" />
-              </button>
-            )}
-
-            {channelItem && (
-              <button
-                type="button"
-                className={`icon-btn ${mosaicOpen ? 'is-active' : ''}`}
-                onClick={() => setMosaicOpen((o) => !o)}
-                aria-pressed={mosaicOpen}
-                aria-label={mosaicOpen ? 'Close multi-screen mosaic' : 'Open multi-screen mosaic (V)'}
-                data-tip="Multi-Screen (V)"
-              >
-                <Icon name="grid" />
-              </button>
-            )}
-
             <button type="button" className="icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip="Full screen (F)">
               <Icon name="fullscreen" />
             </button>
@@ -2283,15 +2468,45 @@ export function Player() {
         </div>
       </div>
 
-      {/* Drawer 1: Server Selector Drawer */}
-      {activeDrawer === 'servers' && (
-        <aside className="player-drawer" role="region" aria-label="Stream Server Selector">
+      {/* Unified Right-Side Tabbed Context Drawer: Servers, Info, Guide */}
+      {(activeDrawer === 'servers' || activeDrawer === 'diagnostics' || (activeDrawer === 'epg' && channelItem)) && (
+        <aside
+          className="player-drawer"
+          role="region"
+          aria-label={
+            activeDrawer === 'servers'
+              ? 'Stream Server Selector'
+              : activeDrawer === 'diagnostics'
+                ? 'Playback Diagnostics and Technical Info'
+                : 'Channel Broadcast Schedule'
+          }
+        >
           <div className="player-drawer-header">
-            <h3><Icon name="sources" size={20} />Stream Servers ({streamOptions.length})</h3>
-            <button type="button" className="icon-btn" onClick={() => setActiveDrawer('none')} aria-label="Close server selector">
+            <h3>
+              <Icon name={activeDrawer === 'servers' ? 'sources' : activeDrawer === 'diagnostics' ? 'activity' : 'guide'} size={20} />
+              {activeDrawer === 'servers'
+                ? `Stream Servers (${streamOptions.length})`
+                : activeDrawer === 'diagnostics'
+                  ? 'Stream Information'
+                  : `${channelItem?.cleanName || (channelItem ? cleanChannelTitle(channelItem.name) : '')} Schedule`}
+            </h3>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setActiveDrawer('none')}
+              aria-label={
+                activeDrawer === 'servers'
+                  ? 'Close server selector'
+                  : activeDrawer === 'diagnostics'
+                    ? 'Close diagnostics'
+                    : 'Close guide'
+              }
+            >
               <Icon name="close" size={16} />
             </button>
           </div>
+          {drawerTabs}
+          {activeDrawer === 'servers' && (
           <div className="player-drawer-body">
             <p style={{ fontSize: '0.8125rem', color: 'var(--text-2)', margin: '0 0 6px 0' }}>
               Select an alternative stream provider or broadcast feed for <strong>{channelItem?.name}</strong>.
@@ -2373,51 +2588,90 @@ export function Player() {
               )
             })}
           </div>
-        </aside>
-      )}
+          )}
 
-      {/* Drawer 2: Technical Diagnostics and Stream Information */}
-      {activeDrawer === 'diagnostics' && (
-        <aside className="player-drawer" role="region" aria-label="Playback Diagnostics and Technical Info">
-          <div className="player-drawer-header">
-            <h3><Icon name="activity" size={20} />Stream Information</h3>
-            <button type="button" className="icon-btn" onClick={() => setActiveDrawer('none')} aria-label="Close diagnostics">
-              <Icon name="close" size={16} />
-            </button>
-          </div>
+          {activeDrawer === 'diagnostics' && (
           <div className="player-drawer-body">
-            <div style={{ display: 'flex', gap: 6, marginBottom: 16, flexWrap: 'wrap' }}>
-              <TechnicalBadge format="4K" />
-              <TechnicalBadge format="HDR" />
-              <TechnicalBadge format="Dolby Atmos" />
-              <TechnicalBadge format="HEVC" />
-            </div>
+            {(() => {
+              const activeLevel = resolveActiveLevel(playback.tracks)
+              const diagBadges = deriveLiveStreamBadges({
+                videoWidth: videoRef.current?.videoWidth,
+                videoHeight: videoRef.current?.videoHeight,
+                tracks: playback.tracks,
+                channel: channelItem ?? null,
+                title: heading,
+                isLive: item.kind === 'channel',
+                hasRealStream,
+              })
+              const bitrateText = formatBitrate(activeLevel?.bitrate)
+              const fpsText = activeLevel?.frameRate ? `${Math.round(activeLevel.frameRate)} fps` : null
+              const codecText = [activeLevel?.videoCodec, activeLevel?.audioCodec].filter(Boolean).join(' / ')
+              return (
+                <>
+                  {diagBadges.length > 0 ? (
+                    <TechnicalBadgeGroup className="diag-badge-strip">
+                      {diagBadges.map((b) => (
+                        <TechnicalBadge key={b} format={b} />
+                      ))}
+                    </TechnicalBadgeGroup>
+                  ) : (
+                    <p className="faint" style={{ fontSize: '0.8125rem', marginBottom: 14 }}>
+                      Quality badges appear automatically once stream dimensions or manifest codecs are detected.
+                    </p>
+                  )}
 
-            <CollapsibleSection
-              id="diag-metrics"
-              title="Detected Playback Metrics"
-              defaultOpen={true}
-              persistKey="kinora.player.diag.metrics"
-            >
-              <dl className="diag-grid">
-                <dt>Status</dt>
-                <dd>{hasRealStream ? playback.state.status : 'Simulated / Demo'}</dd>
-                <dt>Resolution</dt>
-                <dd>{videoRef.current?.videoWidth ? `${videoRef.current.videoWidth} × ${videoRef.current.videoHeight} (Detected)` : 'Detecting...'}</dd>
-                <dt>Buffer Health</dt>
-                <dd>{getBufferAhead(videoRef.current)}</dd>
-                <dt>Protocol</dt>
-                <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
-                <dt>Audio Tracks</dt>
-                <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available` : 'Default stereo'}</dd>
-                <dt>Subtitles</dt>
-                <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available` : 'None detected'}</dd>
-                <dt>Volume</dt>
-                <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}%` : `${volume}%`}</dd>
-                <dt>Sleep Timer</dt>
-                <dd>{sleepTimerRemaining !== null && sleepTimerRemaining > 0 ? `${Math.ceil(sleepTimerRemaining / 60)} min remaining` : 'Disabled'}</dd>
-              </dl>
-            </CollapsibleSection>
+                  <CollapsibleSection
+                    id="diag-metrics"
+                    title="Detected Playback Metrics"
+                    defaultOpen={true}
+                    persistKey="kinora.player.diag.metrics"
+                  >
+                    <dl className="diag-grid">
+                      <dt>Status</dt>
+                      <dd>{hasRealStream ? playback.state.status : 'Simulated / Demo'}</dd>
+                      <dt>Resolution</dt>
+                      <dd>
+                        {videoRef.current?.videoWidth
+                          ? `${videoRef.current.videoWidth} x ${videoRef.current.videoHeight} (Detected)`
+                          : activeLevel?.width && activeLevel?.height
+                            ? `${activeLevel.width} x ${activeLevel.height} (Manifest)`
+                            : 'Not reported yet'}
+                      </dd>
+                      {bitrateText && (
+                        <>
+                          <dt>Bitrate</dt>
+                          <dd>{bitrateText}</dd>
+                        </>
+                      )}
+                      {fpsText && (
+                        <>
+                          <dt>Frame Rate</dt>
+                          <dd>{fpsText}</dd>
+                        </>
+                      )}
+                      {codecText && (
+                        <>
+                          <dt>Codecs</dt>
+                          <dd>{codecText}</dd>
+                        </>
+                      )}
+                      <dt>Buffer Health</dt>
+                      <dd>{getBufferAhead(videoRef.current)}</dd>
+                      <dt>Protocol</dt>
+                      <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
+                      <dt>Audio Tracks</dt>
+                      <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available` : 'Default stream audio'}</dd>
+                      <dt>Subtitles</dt>
+                      <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available` : 'None detected'}</dd>
+                      <dt>Volume</dt>
+                      <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}%` : `${volume}%`}</dd>
+                      <dt>Sleep Timer</dt>
+                      <dd>{sleepTimerRemaining !== null && sleepTimerRemaining > 0 ? `${Math.ceil(sleepTimerRemaining / 60)} min remaining` : 'Disabled'}</dd>
+                    </dl>
+                  </CollapsibleSection>
+                </>
+              )
+            })()}
 
             <div style={{ marginTop: 12 }}>
               <CollapsibleSection
@@ -2548,18 +2802,9 @@ export function Player() {
               </CollapsibleSection>
             </div>
           </div>
-        </aside>
-      )}
+          )}
 
-      {/* Drawer 3: Quick EPG Guide Drawer */}
-      {activeDrawer === 'epg' && channelItem && (
-        <aside className="player-drawer" role="region" aria-label="Channel Broadcast Schedule">
-          <div className="player-drawer-header">
-            <h3><Icon name="guide" size={20} />{channelItem.cleanName || cleanChannelTitle(channelItem.name)} Schedule</h3>
-            <button type="button" className="icon-btn" onClick={() => setActiveDrawer('none')} aria-label="Close guide">
-              <Icon name="close" size={16} />
-            </button>
-          </div>
+          {activeDrawer === 'epg' && channelItem && (
           <div className="player-drawer-body">
             {todaySchedule.length === 0 ? (
               <p style={{ color: 'var(--text-3)', fontSize: '0.875rem' }}>No programme listings available for today on this channel.</p>
@@ -2567,7 +2812,11 @@ export function Player() {
               todaySchedule.map((prog) => {
                 const isCurrent = prog.start <= now && now < prog.stop
                 return (
-                  <div key={prog.id} className={`quick-epg-programme ${isCurrent ? 'is-current' : ''}`}>
+                  <div
+                    key={prog.id}
+                    ref={isCurrent ? currentEpgItemRef : undefined}
+                    className={`quick-epg-programme ${isCurrent ? 'is-current' : ''}`}
+                  >
                     <span className="quick-epg-time">
                       {clock(prog.start, prefs.timeFormat)} - {clock(prog.stop, prefs.timeFormat)}
                       {isCurrent && <span className="live-dot" style={{ marginLeft: '8px' }}>On Now</span>}
@@ -2579,6 +2828,7 @@ export function Player() {
               })
             )}
           </div>
+          )}
         </aside>
       )}
 
@@ -2587,6 +2837,7 @@ export function Player() {
         <QuickChannelDrawer
           channels={store.channels}
           currentChannelId={channelItem?.id}
+          headerTabs={drawerTabs}
           favouriteIds={store.library.favourites.flatMap((fRef) => {
             const resolved = resolve(fRef, now, store.findChannel, store.programmeAt, store.demoTitles)
             return resolved && resolved.kind === 'channel' && 'id' in resolved.item ? [(resolved.item as { id: string }).id] : []
@@ -2622,13 +2873,6 @@ export function Player() {
         />
       )}
 
-      {/* Transient HUD Notice Banner */}
-      {transientNotice && (
-        <div className="player-osd-transient-hud" role="status" aria-live="polite">
-          <span>{transientNotice}</span>
-        </div>
-      )}
-
       {/* Edge & Drag Gesture OSD HUD */}
       {gestureOsd && (
         <div className="player-gesture-hud" role="status" aria-live="polite">
@@ -2661,6 +2905,8 @@ export function Player() {
           allChannels={channelList}
           currentProgramme={programme}
           nextProgramme={nextProg}
+          getProgramme={(ch) => store.programmeAt(ch, now)}
+          getNextProgramme={(ch) => store.nextProgramme(ch, now)}
           now={now}
           timeFormat={prefs.timeFormat}
           onTuneChannel={(targetChan) => {
@@ -2691,30 +2937,36 @@ export function Player() {
         />
       )}
 
-      {/* OpenSubtitles Search and Downloader Modal */}
-      {subtitleSearchOpen && (
-        <SubtitleSearchModal
-          open={subtitleSearchOpen}
-          onClose={() => setSubtitleSearchOpen(false)}
-          mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
-          season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
-          episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}
-          onApplySubtitle={handleApplyExternalSubtitle}
-        />
-      )}
+      {/* OpenSubtitles Search and Downloader Modal (portaled to body) */}
+      {subtitleSearchOpen && (() => {
+        const modal = (
+          <SubtitleSearchModal
+            open={subtitleSearchOpen}
+            onClose={() => setSubtitleSearchOpen(false)}
+            mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
+            season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
+            episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}
+            onApplySubtitle={handleApplyExternalSubtitle}
+          />
+        )
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
+      })()}
 
-      {/* SyncPlay Co-Watching Group Modal */}
-      {syncPlayOpen && (
-        <SyncPlayModal
-          open={syncPlayOpen}
-          onClose={() => setSyncPlayOpen(false)}
-          mediaRef={item?.ref || activeStream?.ref || ''}
-          mediaTitle={item?.title || activeStream?.title || ''}
-          currentPositionSec={pos}
-          isPlaying={playback.state.status === 'playing'}
-          onSeek={(targetSec) => seek(targetSec)}
-        />
-      )}
+      {/* SyncPlay Co-Watching Group Modal (portaled to body) */}
+      {isSyncPlayEnabled && syncPlayOpen && (() => {
+        const modal = (
+          <SyncPlayModal
+            open={syncPlayOpen}
+            onClose={() => setSyncPlayOpen(false)}
+            mediaRef={item?.ref || activeStream?.ref || ''}
+            mediaTitle={item?.title || activeStream?.title || ''}
+            currentPositionSec={pos}
+            isPlaying={playback.state.status === 'playing'}
+            onSeek={(targetSec) => seek(targetSec)}
+          />
+        )
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
+      })()}
     </div>
   )
 }

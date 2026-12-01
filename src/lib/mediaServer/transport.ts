@@ -17,7 +17,7 @@ export interface MediaServerHttpResponse {
 
 export async function mediaServerFetch(
   url: string,
-  init: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string } = {},
+  init: { method?: 'GET' | 'POST' | 'DELETE'; headers?: Record<string, string>; body?: string } = {},
 ): Promise<MediaServerHttpResponse> {
   const method = init.method ?? 'GET'
   const headers = init.headers ?? {}

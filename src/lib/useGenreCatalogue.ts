@@ -23,6 +23,12 @@ import {
   classifyAudioResource,
 } from './genreClassifier'
 import { useGenreCustomizations } from '../state/genreCustomizations'
+import {
+  filterKidSafeChannels,
+  filterKidSafeResources,
+  filterKidSafeTitles,
+  filterKidSafeXtreamTitles,
+} from './kidsMode'
 
 export interface GenreMediaEntry {
   id: string
@@ -32,13 +38,14 @@ export interface GenreMediaEntry {
   year?: number | string
   posterUrl?: string | null
   backdropUrl?: string | null
+  artworkKey?: string | null
   overview?: string
   genres: string[]
   canonicalGenreIds: string[]
   subgenreIds: string[]
   rating?: string | number | null
   channelId?: string
-  streamUrl?: string | null
+  resourceCategory?: string
   itemRef: string
 }
 
@@ -73,10 +80,10 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
     }
 
     // 1. Process Movie Titles (Demo, Open Catalogue, and Xtream VOD)
-    const standardMovies = [
-      ...(store.demoTitles ? movies : []),
-      ...OPEN_MOVIES,
-    ]
+    const standardMovies = filterKidSafeTitles(
+      [...(store.demoTitles ? movies : []), ...OPEN_MOVIES],
+      store.isKidsMode,
+    )
 
     for (const m of standardMovies) {
       const classified = classifyMovie(m, customProviderMappings)
@@ -106,7 +113,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    for (const m of (store.xtreamCatalogue?.movies || [])) {
+    for (const m of filterKidSafeXtreamTitles(store.xtreamCatalogue?.movies || [], store.isKidsMode)) {
       const classified = classifyMovie(
         {
           title: m.name,
@@ -117,18 +124,20 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       )
       const canonicalIds = classified.canonicalGenres.map((g) => g.id)
       const subIds = classified.subgenres.map((g) => g.id)
+      const routeId = `xt:${m.sourceId}:${m.id}`
       const entry: GenreMediaEntry = {
-        id: m.id,
-        ref: `xtream:movie:${m.id}`,
+        id: routeId,
+        ref: `movie:${routeId}`,
         title: m.name,
         mediaType: 'movies',
         year: m.year ?? undefined,
+        artworkKey: m.artworkKey ?? null,
         overview: m.plot ?? undefined,
         genres: classified.canonicalGenres.map((g) => g.name),
         canonicalGenreIds: canonicalIds,
         subgenreIds: subIds,
         rating: m.rating ?? undefined,
-        itemRef: `xtream:movie:${m.id}`,
+        itemRef: `movie:${routeId}`,
       }
       allEntries.push(entry)
 
@@ -141,10 +150,10 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
     }
 
     // 2. Process TV Series
-    const standardSeries = [
-      ...(store.demoTitles ? series : []),
-      ...OPEN_SERIES,
-    ]
+    const standardSeries = filterKidSafeTitles(
+      [...(store.demoTitles ? series : []), ...OPEN_SERIES],
+      store.isKidsMode,
+    )
 
     for (const s of standardSeries) {
       const classified = classifySeries(s, customProviderMappings)
@@ -174,7 +183,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    for (const s of (store.xtreamCatalogue?.series || [])) {
+    for (const s of filterKidSafeXtreamTitles(store.xtreamCatalogue?.series || [], store.isKidsMode)) {
       const classified = classifySeries(
         {
           title: s.name,
@@ -185,18 +194,20 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       )
       const canonicalIds = classified.canonicalGenres.map((g) => g.id)
       const subIds = classified.subgenres.map((g) => g.id)
+      const routeId = `xt:${s.sourceId}:${s.id}`
       const entry: GenreMediaEntry = {
-        id: s.id,
-        ref: `xtream:series:${s.id}`,
+        id: routeId,
+        ref: `series:${routeId}`,
         title: s.name,
         mediaType: 'series',
         year: s.year ?? undefined,
+        artworkKey: s.artworkKey ?? null,
         overview: s.plot ?? undefined,
         genres: classified.canonicalGenres.map((g) => g.name),
         canonicalGenreIds: canonicalIds,
         subgenreIds: subIds,
         rating: s.rating ?? undefined,
-        itemRef: `xtream:series:${s.id}`,
+        itemRef: `series:${routeId}`,
       }
       allEntries.push(entry)
 
@@ -208,8 +219,8 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    // 3. Process Live TV Channels
-    for (const ch of store.channels) {
+    // 3. Process Live TV Channels (never expose raw logoUrl or streamUrl here; UI uses ChannelMark)
+    for (const ch of filterKidSafeChannels(store.channels, store.isKidsMode)) {
       const classified = classifyChannel(ch, customProviderMappings)
       const canonicalIds = classified.canonicalGenres.map((g) => g.id)
       const subIds = classified.subgenres.map((g) => g.id)
@@ -218,13 +229,12 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
         ref: `channel:${ch.id}`,
         title: ch.name,
         mediaType: 'live',
-        posterUrl: ch.logoUrl,
-        backdropUrl: ch.logoUrl,
+        posterUrl: null,
+        backdropUrl: null,
         genres: classified.canonicalGenres.map((g) => g.name),
         canonicalGenreIds: canonicalIds,
         subgenreIds: subIds,
         channelId: ch.id,
-        streamUrl: ch.streamUrl,
         itemRef: `channel:${ch.id}`,
       }
       allEntries.push(entry)
@@ -237,8 +247,8 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    // 4. Process Personal Audio Resources
-    for (const r of store.mediaLibrary.allResources) {
+    // 4. Process Personal Audio & Book Resources
+    for (const r of filterKidSafeResources(store.mediaLibrary.allResources, store.isKidsMode)) {
       const classified = classifyAudioResource(r, customProviderMappings)
       const canonicalIds = classified.canonicalGenres.map((g) => g.id)
       const subIds = classified.subgenres.map((g) => g.id)
@@ -246,12 +256,13 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
         id: r.id,
         ref: `res:${r.id}`,
         title: r.name,
-        mediaType: 'audio',
+        mediaType: r.category === 'books' ? 'books' : 'audio',
         posterUrl: r.artworkUrl,
         backdropUrl: r.artworkUrl,
         genres: classified.canonicalGenres.map((g) => g.name),
         canonicalGenreIds: canonicalIds,
         subgenreIds: subIds,
+        resourceCategory: r.category,
         itemRef: `res:${r.id}`,
       }
       allEntries.push(entry)
@@ -309,5 +320,26 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       allEntries,
       getEntriesForGenre,
     }
-  }, [store.demoTitles, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.channels, store.mediaLibrary.allResources, customProviderMappings])
+  }, [store.demoTitles, store.isKidsMode, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.channels, store.mediaLibrary.allResources, customProviderMappings])
+}
+
+export function genreEntryHref(entry: GenreMediaEntry): string {
+  if (entry.mediaType === 'movies') return `/movies/${encodeURIComponent(entry.id)}`
+  if (entry.mediaType === 'series') return `/series/${encodeURIComponent(entry.id)}`
+  if (entry.mediaType === 'live') return `/live?channel=${encodeURIComponent(entry.channelId ?? entry.id)}`
+  if (entry.mediaType === 'books') return '/books'
+  const cat = entry.resourceCategory
+  if (cat === 'radio') return '/radio'
+  if (cat === 'podcasts') return '/podcasts'
+  if (cat === 'music') return '/music'
+  if (cat === 'audiobooks') return '/audiobooks'
+  if (cat === 'documentaries') return '/documentaries'
+  if (cat === 'news') return '/news'
+  if (cat === 'sports') return '/sports'
+  if (cat === 'education') return '/education'
+  if (cat === 'gaming') return '/gaming'
+  if (cat === 'nature-science') return '/nature-science'
+  if (cat === 'archives') return '/archives'
+  if (cat === 'culture') return '/culture'
+  return `/sources?tab=my-sources&select=${encodeURIComponent(entry.id)}`
 }

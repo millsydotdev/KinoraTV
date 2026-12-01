@@ -53,9 +53,9 @@
 }
 
 .opds-chip.active {
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #fff;
-  border-color: var(--accent, #e50914);
+  border-color: var(--accent);
 }
 
 .opds-search-form {
@@ -70,7 +70,7 @@
 
 .opds-search-form:focus-within {
   border-color: var(--focus, #ff6b73);
-  box-shadow: 0 0 0 2px var(--accent-soft, rgba(229, 9, 20, 0.25));
+  box-shadow: 0 0 0 2px var(--accent-soft, color-mix(in oklab, var(--accent) 25%, transparent));
 }
 
 .opds-search-input {

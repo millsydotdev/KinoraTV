@@ -5,7 +5,7 @@
 }
 
 .ds-task-btn.is-active {
-  color: var(--accent, #e50914);
+  color: var(--accent);
 }
 
 .ds-task-spin {
@@ -21,7 +21,7 @@
   position: absolute;
   top: 2px;
   right: 2px;
-  background: var(--accent, #e50914);
+  background: var(--accent);
   color: #fff;
   font-size: 10px;
   font-weight: 700;
@@ -44,7 +44,7 @@
   border: 1px solid rgb(255 255 255 / 0.14);
   border-radius: var(--radius-md, 8px);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.6);
-  z-index: 9999;
+  z-index: var(--z-toast, 260);
   display: flex;
   flex-direction: column;
   overflow: hidden;

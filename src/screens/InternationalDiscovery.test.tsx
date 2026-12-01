@@ -18,8 +18,6 @@ const native = vi.hoisted(() => ({
   loadGuide: vi.fn(),
   fetchGuide: vi.fn(),
   guideProgrammes: vi.fn(),
-  loadCatalogue: vi.fn(),
-  refreshCatalogue: vi.fn(),
   loadProgrammeArtwork: vi.fn(() => Promise.resolve(null)),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({
@@ -68,10 +66,10 @@ describe('International Discovery & Expanded Master Catalogue', () => {
       sources: [
         {
           id: 'pl-existing-uk',
-          name: 'iptv-org · United Kingdom',
+          name: 'My UK Lineup',
           origin: 'url',
-          url: 'https://iptv-org.github.io/iptv/countries/uk.m3u',
-          label: 'https://iptv-org.github.io/…',
+          url: 'https://playlists.example.com/uk.m3u',
+          label: 'https://playlists.example.com/...',
           addedAt: 1000,
           lastSuccess: 1000,
           skipped: 0,
@@ -84,22 +82,6 @@ describe('International Discovery & Expanded Master Catalogue', () => {
       notice: null,
     })
     native.saveSources.mockResolvedValue(undefined)
-    native.loadCatalogue.mockResolvedValue({
-      fetchedAt: Date.now(),
-      entries: [
-        {
-          id: 'countries/fr',
-          kind: 'country',
-          code: 'fr',
-          name: 'France',
-          flag: '🇫🇷',
-          parent: null,
-          channels: 203,
-          url: 'https://iptv-org.github.io/iptv/countries/fr.m3u',
-        },
-      ],
-      skipped: 0,
-    })
   })
 
   afterEach(async () => {
@@ -123,11 +105,21 @@ describe('International Discovery & Expanded Master Catalogue', () => {
     expect(regions.has('Southeast Asia')).toBe(true)
     expect(regions.has('Oceania')).toBe(true)
 
-    // Check expanded scale threshold and category completeness
-    expect(DISCOVERED_RESOURCES.length).toBeGreaterThanOrEqual(500)
+    // Check pruned non-stream reference directory scale, regions, and compliance
+    expect(DISCOVERED_RESOURCES.length).toBeGreaterThanOrEqual(300)
 
     const categories = new Set(DISCOVERED_RESOURCES.map((r) => r.category))
-    expect(categories.size).toBe(20)
+    expect(categories.size).toBeGreaterThanOrEqual(19)
+
+    // Ensure no bundled live streams, M3U playlists, raw IPs, third-party IPTV/EPG providers, broadcaster logo packs, or API keys remain
+    for (const r of DISCOVERED_RESOURCES) {
+      expect(r.resourceType).not.toBe('stream')
+      expect(r.resourceType).not.toBe('m3u')
+      expect(r.url).not.toMatch(/^https?:\/\/\d+\.\d+\.\d+\.\d+/)
+      expect(r.url).not.toMatch(/amagi\.tv|delivery\.roku\.com|akamaized\.net|iptv-org|epgshare01/i)
+      expect(r.artworkUrl ?? '').not.toContain('tv-logo/tv-logos')
+      expect(`${r.url} ${r.playbackUrl ?? ''}`).not.toMatch(/(?:client_id|api_key|wskey|apikey)=/i)
+    }
 
     // Verify zero em-dashes and en-dashes across all resources
     const serialized = JSON.stringify(DISCOVERED_RESOURCES)
@@ -149,7 +141,7 @@ describe('International Discovery & Expanded Master Catalogue', () => {
     const formatSelect = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by format"]')!
     expect(formatSelect).toBeDefined()
     await act(async () => {
-      formatSelect.value = 'm3u'
+      formatSelect.value = 'archive'
       formatSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
@@ -221,19 +213,8 @@ describe('International Discovery & Expanded Master Catalogue', () => {
     const allMediaBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('All Media Directory'))!
     await click(allMediaBtn)
 
-    // Verify existing UK source has 'Added' or 'Imported to Live TV' disabled when opened
-    const ukResource = DISCOVERED_RESOURCES.find((r) => r.url === 'https://iptv-org.github.io/iptv/countries/uk.m3u')
-    if (ukResource) {
-      // Find card
-      const cards = [...document.querySelectorAll('.res-card')]
-      const ukCard = cards.find((c) => c.textContent?.includes(ukResource.name))
-      if (ukCard) {
-        const detailsBtn = ukCard.querySelector('.res-details-btn')!
-        await click(detailsBtn)
-        const importBtn = [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent?.includes('Imported to Live TV'))
-        expect(importBtn).toBeDefined()
-        expect((importBtn as HTMLButtonElement).disabled).toBe(true)
-      }
-    }
+    // Verify no third-party IPTV M3U playlists are bundled in the reference directory
+    const bundledM3u = DISCOVERED_RESOURCES.filter((r) => /\.m3u8?($|\?)/i.test(r.url))
+    expect(bundledM3u).toHaveLength(0)
   })
 })

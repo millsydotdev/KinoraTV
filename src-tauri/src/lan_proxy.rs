@@ -48,6 +48,8 @@ const LOCAL_FILE_MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const DIRECT_MEDIA: &[&str] = &[
     ".ts", ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".flv", ".mp3", ".aac", ".m4a",
 ];
+static PINNED_TLS_CERTIFICATES: std::sync::OnceLock<Mutex<HashMap<String, Vec<u8>>>> =
+    std::sync::OnceLock::new();
 
 /// Verifies that `file_path` resolves to an existing regular file strictly contained within
 /// at least one directory in `allowed_roots` (canonicalizing symlinks and `..` segments).
@@ -706,8 +708,8 @@ pub fn validate_lan_server_url(raw_url: &str) -> Result<Url, String> {
     let parsed =
         Url::parse(raw_url.trim()).map_err(|_| "Invalid Kinora Server URL.".to_string())?;
     let scheme = parsed.scheme();
-    if scheme != "http" && scheme != "https" {
-        return Err("Kinora Server URL must use http or https.".to_string());
+    if scheme != "https" && !(cfg!(test) && scheme == "http") {
+        return Err("Kinora Server URL must use HTTPS.".to_string());
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("Kinora Server URL must not embed credentials.".to_string());
@@ -727,6 +729,90 @@ pub fn validate_lan_server_url(raw_url: &str) -> Result<Url, String> {
     }
 
     Ok(parsed)
+}
+
+async fn pinned_client(server_url: &str, fingerprint: &str) -> Result<reqwest::Client, String> {
+    let parsed = validate_lan_server_url(server_url)?;
+    if parsed.scheme() == "http" && cfg!(test) {
+        return reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| "Failed to initialize LAN client.".to_string());
+    }
+    let expected = fingerprint
+        .chars()
+        .filter(|c| *c != ':')
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Enter the server's 64-digit SHA-256 certificate fingerprint.".to_string());
+    }
+    let base = format!(
+        "https://{}{}",
+        parsed.host_str().unwrap_or_default(),
+        parsed.port().map(|p| format!(":{p}")).unwrap_or_default()
+    );
+    let cache_key = format!("{base}:{expected}");
+    if let Some(cert) = PINNED_TLS_CERTIFICATES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&cache_key)
+        .cloned()
+    {
+        return client_trusting_certificate(&cert);
+    }
+    let probe = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .tls_info(true)
+        .tls_danger_accept_invalid_certs(true)
+        .tls_danger_accept_invalid_hostnames(true)
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|_| "Failed to initialize TLS fingerprint check.".to_string())?;
+    let response = probe
+        .get(format!("{base}/api/info"))
+        .send()
+        .await
+        .map_err(|_| "Unable to inspect Kinora Server certificate.".to_string())?;
+    if !response.status().is_success() {
+        return Err("Unable to inspect Kinora Server certificate.".to_string());
+    }
+    let cert = response
+        .extensions()
+        .get::<reqwest::tls::TlsInfo>()
+        .and_then(reqwest::tls::TlsInfo::peer_certificate)
+        .ok_or_else(|| "Kinora Server did not provide a TLS certificate.".to_string())?;
+    let actual = openssl::sha::sha256(cert)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<String>();
+    if actual != expected {
+        return Err("Kinora Server certificate fingerprint does not match. Check it on the server before pairing.".to_string());
+    }
+    PINNED_TLS_CERTIFICATES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(cache_key, cert.to_vec());
+    client_trusting_certificate(cert)
+}
+
+fn client_trusting_certificate(cert: &[u8]) -> Result<reqwest::Client, String> {
+    let root = reqwest::Certificate::from_der(cert)
+        .map_err(|_| "Kinora Server certificate is invalid.".to_string())?;
+    reqwest::Client::builder()
+        .no_proxy()
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .tls_danger_accept_invalid_hostnames(true)
+        .add_root_certificate(root)
+        .build()
+        .map_err(|_| "Failed to initialize pinned LAN TLS client.".to_string())
 }
 
 struct ActiveClientLanSession {
@@ -762,22 +848,12 @@ impl ClientLanStreamBridge {
         }
     }
 
-    fn build_lan_client() -> Result<reqwest::Client, String> {
-        reqwest::Client::builder()
-            .no_proxy()
-            .referer(false)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(SEGMENT_TIMEOUT)
-            .build()
-            .map_err(|_| "Failed to initialize LAN stream client.".to_string())
-    }
-
     /// Calls `POST <server_url>/api/stream/open` on the paired Kinora Server and binds a local
     /// `kstream://localhost/server-stream/<session_key>/<root_handle>` address for playback.
     pub async fn open_from_server(
         &self,
         server_url: &str,
+        fingerprint: &str,
         auth_token: &str,
         channel_id: Option<&str>,
         media_id: Option<&str>,
@@ -798,10 +874,11 @@ impl ClientLanStreamBridge {
             return Err("Either channelId or mediaId is required.".to_string());
         };
 
-        let client = Self::build_lan_client()?;
+        let client = pinned_client(server_url, fingerprint).await?;
         let open_endpoint = format!("{server_base}/api/stream/open");
         let resp = client
             .post(&open_endpoint)
+            .timeout(Duration::from_secs(12))
             .header("Authorization", format!("Bearer {}", auth_token.trim()))
             .header("Content-Type", "application/json")
             .body(payload.to_string())
@@ -978,6 +1055,7 @@ impl ClientLanStreamBridge {
 
         let target = format!("{server_base}/api/stream/h/{session_key}/{handle}");
         let mut req = client.get(&target);
+        req = req.timeout(SEGMENT_TIMEOUT);
         if let Some(range) = ranges.first() {
             req = req.header("Range", *range);
         }
@@ -1051,6 +1129,7 @@ impl ClientLanStreamBridge {
 /// with strict LAN IP validation, no redirects, 4 MiB cap, and raster magic-byte verification.
 pub async fn fetch_server_artwork(
     server_url: &str,
+    fingerprint: &str,
     auth_token: &str,
     artwork_key: &str,
 ) -> Result<Option<crate::artwork::Artwork>, String> {
@@ -1071,17 +1150,11 @@ pub async fn fetch_server_artwork(
         .map_err(|_| "Invalid artwork endpoint.".to_string())?;
     url.query_pairs_mut().append_pair("key", trimmed_key);
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .referer(false)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| "Failed to initialize artwork client.".to_string())?;
+    let client = pinned_client(server_url, fingerprint).await?;
 
     let resp = client
         .get(url)
+        .timeout(Duration::from_secs(10))
         .header("Authorization", format!("Bearer {}", auth_token.trim()))
         .send()
         .await
@@ -1152,6 +1225,7 @@ pub fn validate_api_path(path: &str) -> Result<&str, String> {
 /// Keeps `tauri.conf.json` CSP and `fetch.rs` completely locked down.
 pub async fn client_server_request(
     server_url: &str,
+    fingerprint: &str,
     method: &str,
     path: &str,
     auth_token: Option<&str>,
@@ -1167,14 +1241,7 @@ pub async fn client_server_request(
     );
     let target = format!("{server_base}{safe_path}");
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .referer(false)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|_| "Failed to initialize LAN API client.".to_string())?;
+    let client = pinned_client(server_url, fingerprint).await?;
 
     let mut req = match method.trim().to_ascii_uppercase().as_str() {
         "GET" => client.get(&target),
@@ -1182,6 +1249,7 @@ pub async fn client_server_request(
         "DELETE" => client.delete(&target),
         _ => return Err("Unsupported HTTP method for Kinora Server request.".to_string()),
     };
+    req = req.timeout(Duration::from_secs(12));
 
     if let Some(tok) = auth_token.map(str::trim).filter(|t| !t.is_empty()) {
         req = req.header("Authorization", format!("Bearer {tok}"));
@@ -1241,6 +1309,7 @@ impl ClientSseBridge {
     pub async fn connect<F>(
         &self,
         server_url: &str,
+        fingerprint: &str,
         auth_token: &str,
         on_event: F,
     ) -> Result<bool, String>
@@ -1262,13 +1331,7 @@ impl ClientSseBridge {
         // Cancel any previous SSE stream before opening a new one.
         self.disconnect();
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .referer(false)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|_| "Failed to initialize LAN SSE client.".to_string())?;
+        let client = pinned_client(server_url, fingerprint).await?;
 
         let target = format!("{server_base}/api/events");
         let mut resp = client
@@ -1529,16 +1592,29 @@ mod tests {
             }])
             .await;
 
-        let _status = server
+        let status = server
             .start(Some(free_port), Some("4321".to_string()), |_| {})
             .await
             .expect("test server starts");
 
-        let server_url = format!("http://127.0.0.1:{free_port}");
+        let server_url = format!("https://127.0.0.1:{free_port}");
+
+        let untrusted = client_server_request(
+            &server_url,
+            &"00".repeat(32),
+            "POST",
+            "/pair",
+            None,
+            Some(r#"{"pin":"4321","deviceName":"Untrusted Client","deviceType":"desktopclient"}"#),
+        )
+        .await
+        .unwrap_err();
+        assert!(untrusted.contains("fingerprint does not match"));
 
         // 1. Pair through the CSP-safe Rust bridge.
         let pair_resp = client_server_request(
             &server_url,
+            &status.tls_fingerprint,
             "POST",
             "/pair",
             None,
@@ -1554,10 +1630,16 @@ mod tests {
             .to_string();
 
         // 2. Fetch channels through the CSP-safe bridge and confirm streamUrl is stripped.
-        let ch_resp =
-            client_server_request(&server_url, "GET", "/api/channels", Some(&token), None)
-                .await
-                .expect("channels request succeeds");
+        let ch_resp = client_server_request(
+            &server_url,
+            &status.tls_fingerprint,
+            "GET",
+            "/api/channels",
+            Some(&token),
+            None,
+        )
+        .await
+        .expect("channels request succeeds");
         assert!(ch_resp.ok);
         assert!(ch_resp.body.contains("BBC One"));
         assert!(!ch_resp.body.contains("secret.example"));
@@ -1567,7 +1649,7 @@ mod tests {
         let sse = ClientSseBridge::new();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
         let connected = sse
-            .connect(&server_url, &token, move |val| {
+            .connect(&server_url, &status.tls_fingerprint, &token, move |val| {
                 let _ = tx.send(val);
             })
             .await
@@ -1578,6 +1660,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(60)).await;
         let prog_resp = client_server_request(
             &server_url,
+            &status.tls_fingerprint,
             "POST",
             "/api/sync/progress",
             Some(&token),
@@ -1643,7 +1726,7 @@ mod tests {
 
         let bridge = ClientLanStreamBridge::new("tauri://localhost".to_string());
         let opened = bridge
-            .open_from_server(&server_url, "tok-test", Some("ch-1"), None)
+            .open_from_server(&server_url, "", "tok-test", Some("ch-1"), None)
             .await
             .expect("bridge opens channel");
         assert_eq!(opened.format, "hls");

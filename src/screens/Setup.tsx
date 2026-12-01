@@ -1,13 +1,24 @@
-// First-run setup: explains what Kinora is, then gets a new user to real channels without knowing what
-// M3U or XMLTV are. Every step can be skipped, and Settings › Data opens it again. Nothing is fetched
-// until the user moves past the first screen.
+// First-run setup: explains what Kinora is and lets a new user connect their own playlist,
+// source index (GitHub repo, Markdown list, or JSON manifest), and XMLTV guide.
+// Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
+// the user explicitly submits an address.
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { Logo } from '../components/Sidebar'
 import { StateBlock, Switch } from '../components/ui'
-import { fetchGuide, fetchPlaylist, getAppInfo, inNativeShell, type AppInfo, type CatalogueEntry, APP_VERSION } from '../lib/native'
-import { filterEntries, importedAs, suggestedEntries, uniqueName, PROVIDER } from '../state/catalogue'
+import {
+  fetchGuide,
+  fetchPlaylist,
+  fetchSourceIndex,
+  getAppInfo,
+  inNativeShell,
+  type AppInfo,
+  type SourceIndexEntry,
+  type SourceIndexReport,
+  APP_VERSION,
+} from '../lib/native'
+import { uniqueImportName } from '../lib/sourceIndex'
 import { readGuideForPreview } from '../state/guides'
 import { addressLabel, readForPreview } from '../state/playlists'
 import { useStore } from '../state/store'
@@ -28,7 +39,6 @@ export function Setup() {
   const store = useStore()
   const navigate = useNavigate()
   const [step, setStep] = useState<Step>('welcome')
-  const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null)
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const leave = (to: string) => { store.finishSetup(); navigate(to, { replace: true }) }
 
@@ -53,27 +63,23 @@ export function Setup() {
               <span className="muted">{appInfo ? `v${appInfo.version} (${appInfo.os} ${appInfo.arch})` : `v${APP_VERSION}`}</span>
             </div>
             <h1 id="setup-title" className="title-xl">Your TV, from sources you choose</h1>
-            <p className="muted">Kinora has no channels or films of its own. It plays TV playlists you add, shows their schedule, and keeps your favourites on this device.</p>
+            <p className="muted">Kinora has no channels or films of its own. It plays TV playlists, guides, and media servers you add, and keeps your favourites on this device.</p>
             <p className="muted">Kinora collects nothing about you and has no account. The hosts you add do see your IP address when Kinora contacts them.</p>
             <p className="muted" style={{ fontSize: '0.8125rem', borderLeft: '2px solid var(--line-strong)', paddingLeft: '10px' }}>
               Playback requirement: Kinora uses direct HTTP Live Streaming (HLS). DRM is refused. Stream tokens remain in memory and are never persisted in logs or analytics.
             </p>
             <div className="setup-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setStep('channels')}>Find channels<Icon name="right" size={18} /></button>
-              <button type="button" className="btn btn-secondary" onClick={() => leave('/sources/add')}>I have my own playlist</button>
+              <button type="button" className="btn btn-primary" onClick={() => setStep('channels')}>Add channels<Icon name="right" size={18} /></button>
+              <button type="button" className="btn btn-secondary" onClick={() => leave('/sources/add')}>Open full Add Source</button>
               <button type="button" className="btn btn-ghost" onClick={() => { store.setPref('demoMode', true); leave('/') }}>Look around with sample data</button>
             </div>
           </section>
         )}
         {step === 'channels' && (
-          <ChannelsStep
-            onNext={() => setStep('guide')}
-            onSelectCountry={(code) => setSelectedCountryCode(code)}
-          />
+          <ChannelsStep onNext={() => setStep('guide')} />
         )}
         {step === 'guide' && (
           <GuideStep
-            lastCountryCode={selectedCountryCode}
             onNext={() => setStep('artwork')}
             onBack={() => setStep('channels')}
           />
@@ -120,93 +126,216 @@ export function Setup() {
   )
 }
 
-function ChannelsStep({
-  onNext,
-  onSelectCountry,
-}: {
-  onNext: () => void
-  onSelectCountry: (code: string) => void
-}) {
+function ChannelsStep({ onNext }: { onNext: () => void }) {
   const store = useStore()
+  const [playlistUrl, setPlaylistUrl] = useState('')
+  const [playlistName, setPlaylistName] = useState('')
+  const [indexUrl, setIndexUrl] = useState('')
+  const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const { openCatalogue, catalogue } = store
-  useEffect(() => { void openCatalogue() }, [openCatalogue])
-  const entries = catalogue.catalogue?.entries
-  const region = useMemo(() => { try { return new Intl.Locale(navigator.language).region ?? null } catch { return null } }, [])
-  const results = useMemo(() => {
-    if (!entries) return []
-    return query.trim() ? filterEntries(entries, 'country', query).slice(0, 12) : suggestedEntries(entries, region)
-  }, [entries, query, region])
 
-  const add = async (entry: CatalogueEntry) => {
+  const playlistEntries = useMemo(() => {
+    if (!indexReport) return []
+    const playlists = indexReport.entries.filter((e) => e.kind === 'playlist')
+    const q = query.trim().toLowerCase()
+    if (!q) return playlists.slice(0, 12)
+    return playlists
+      .filter((e) => e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
+      .slice(0, 12)
+  }, [indexReport, query])
+
+  const addDirectPlaylist = async () => {
+    const trimmed = playlistUrl.trim()
+    if (!trimmed) return
+    setBusy('direct')
+    setError(null)
+    const result = await readForPreview(() => fetchPlaylist(trimmed))
+    setBusy(null)
+    if ('error' in result) return setError(result.error)
+    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+    const desired = playlistName.trim() || addressLabel(trimmed)
+    const finalName = uniqueImportName(desired, 'Playlist', taken)
+    store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
+    setPlaylistUrl('')
+    setPlaylistName('')
+  }
+
+  const loadIndex = async () => {
+    const trimmed = indexUrl.trim()
+    if (!trimmed) return
+    setBusy('index')
+    setError(null)
+    try {
+      const report = await fetchSourceIndex(trimmed)
+      if (!report) {
+        setError('Loading remote source indexes requires the Kinora desktop app.')
+      } else {
+        setIndexReport(report)
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Kinora could not read this source index.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const addFromIndex = async (entry: SourceIndexEntry) => {
     setBusy(entry.id)
     setError(null)
     const result = await readForPreview(() => fetchPlaylist(entry.url))
     setBusy(null)
     if ('error' in result) return setError(result.error)
     const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    store.addPlaylist({ name: uniqueName(entry, taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) }, result.report)
-    onSelectCountry(entry.code)
+    store.addPlaylist(
+      { name: uniqueImportName(entry.name, indexReport?.title ?? 'Index', taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
+      result.report,
+    )
   }
 
   return (
     <section className="setup-card setup-wide" aria-labelledby="setup-title">
-      <h1 id="setup-title" className="title-l">Choose a country</h1>
+      <h1 id="setup-title" className="title-l">Add your channel source</h1>
       <p className="muted">
-        These are public lists from the {PROVIDER} project. Kinora does not run, check or endorse them and cannot tell you whether a stream is legal to watch where you live.
-        Only add what you are allowed to use.
+        Kinora ships with no built-in TV providers or playlists. Paste any M3U/M3U8 playlist address, or load a
+        GitHub repository, Markdown index, or JSON manifest of your choice. Only add sources you are allowed to use.
       </p>
+
       {!inNativeShell() ? (
-        <StateBlock icon="warning" title="This needs the desktop app">Channel lists are read by the Kinora desktop app.</StateBlock>
-      ) : !entries ? (
-        catalogue.status === 'failed'
-          ? (
-            <StateBlock icon="warning" title="The list could not be loaded" action={<button type="button" className="btn btn-secondary" onClick={() => void store.refreshCatalogue()}>Try again</button>}>
-              {catalogue.error} You can skip this and add a playlist later.
-            </StateBlock>
-          )
-          : <StateBlock icon="radar" title="Loading the list of countries" />
+        <StateBlock icon="warning" title="This needs the desktop app">
+          Channel playlists and source indexes are read by the Kinora desktop app.
+        </StateBlock>
       ) : (
         <>
-          <label className="setup-search">
-            <span className="sr-only">Search countries</span>
-            <Icon name="search" size={18} />
-            <input className="input" type="search" placeholder="Search countries" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
+          {store.playlists.length > 0 && (
+            <div className="setup-card-box">
+              <strong>Added Sources ({store.playlists.length})</strong>
+              <ul style={{ margin: 0, paddingLeft: '20px' }}>
+                {store.playlists.map((p) => (
+                  <li key={p.id}>
+                    {p.name} ({p.channels.length} channels)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="setup-card-box">
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <strong>M3U / M3U8 Playlist URL</strong>
+              <input
+                className="input"
+                type="url"
+                placeholder="https://example.com/channels.m3u"
+                value={playlistUrl}
+                onChange={(e) => setPlaylistUrl(e.target.value)}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span className="faint">Name (optional)</span>
+              <input
+                className="input"
+                type="text"
+                placeholder="My Live TV"
+                value={playlistName}
+                onChange={(e) => setPlaylistName(e.target.value)}
+              />
+            </label>
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy !== null || !playlistUrl.trim()}
+                onClick={() => void addDirectPlaylist()}
+              >
+                {busy === 'direct' ? 'Reading playlist...' : 'Add Playlist'}
+              </button>
+            </div>
+          </div>
+
+          <div className="setup-card-box">
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <strong>Or browse a Source Index (GitHub repo, Markdown list, or JSON manifest)</strong>
+              <input
+                className="input"
+                type="url"
+                placeholder="https://github.com/owner/repo or https://example.com/index.json"
+                value={indexUrl}
+                onChange={(e) => setIndexUrl(e.target.value)}
+              />
+            </label>
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy !== null || !indexUrl.trim()}
+                onClick={() => void loadIndex()}
+              >
+                {busy === 'index' ? 'Reading index...' : 'Load Source Index'}
+              </button>
+            </div>
+
+            {indexReport && (
+              <>
+                <label className="setup-search">
+                  <span className="sr-only">Filter playlists in index</span>
+                  <Icon name="search" size={18} />
+                  <input
+                    className="input"
+                    type="search"
+                    placeholder={`Filter ${indexReport.title}`}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+                <ul className="setup-list">
+                  {playlistEntries.map((e) => {
+                    const added = store.playlists.some((p) => p.url === e.url)
+                    return (
+                      <li key={e.id}>
+                        <button
+                          type="button"
+                          className="setup-row"
+                          disabled={added || busy !== null}
+                          onClick={() => void addFromIndex(e)}
+                        >
+                          <span aria-hidden="true" className="setup-flag"><Icon name="live" /></span>
+                          <strong>{e.name}</strong>
+                          <span className="faint">
+                            {added ? 'Added' : busy === e.id ? 'Reading...' : e.channels !== null ? `${e.channels} listed` : 'Add'}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+                {playlistEntries.length === 0 && <p className="muted">No playlist matches that filter.</p>}
+              </>
+            )}
+          </div>
+
           {error && <p className="field-error" role="alert">{error}</p>}
-          <ul className="setup-list">
-            {results.map((e) => {
-              const added = !!importedAs(e, store.playlists)
-              return (
-                <li key={e.id}>
-                  <button type="button" className="setup-row" disabled={added || busy !== null} onClick={() => void add(e)}>
-                    <span aria-hidden="true" className="setup-flag">{e.flag ?? <Icon name="live" />}</span>
-                    <strong>{e.name}</strong>
-                    <span className="faint">{added ? 'Added' : busy === e.id ? 'Reading…' : e.channels !== null ? `${e.channels} listed` : 'Add'}</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-          {results.length === 0 && <p className="muted">No country matches that search.</p>}
         </>
       )}
+
       <div className="setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onNext}>{store.playlists.length > 0 ? 'Continue' : 'Skip this step'}<Icon name="right" size={18} /></button>
-        <Link to="/sources?tab=discovery" className="text-link" onClick={() => store.finishSetup()}>Browse languages, categories and regions in Discovery</Link>
+        <button type="button" className="btn btn-primary" onClick={onNext}>
+          {store.playlists.length > 0 ? 'Continue' : 'Skip this step'}
+          <Icon name="right" size={18} />
+        </button>
+        <Link to="/sources?tab=discovery" className="text-link" onClick={() => store.finishSetup()}>
+          Manage source indexes in Discovery
+        </Link>
       </div>
     </section>
   )
 }
 
 function GuideStep({
-  lastCountryCode,
   onNext,
   onBack,
 }: {
-  lastCountryCode: string | null
   onNext: () => void
   onBack: () => void
 }) {
@@ -214,10 +343,6 @@ function GuideStep({
   const [guideUrl, setGuideUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  const detectedCode = lastCountryCode?.toLowerCase() ?? null
-  const suggestedUrl = detectedCode ? `https://iptv-org.github.io/epg/guides/${detectedCode}.xml.gz` : null
-  const suggestedName = detectedCode ? `${detectedCode.toUpperCase()} Guide (iptv-org)` : null
 
   const add = async (url: string, name: string) => {
     if (!url.trim()) return
@@ -256,7 +381,7 @@ function GuideStep({
       <h1 id="setup-title" className="title-l">Electronic Programme Guide (EPG)</h1>
       <p className="muted">
         An XMLTV guide supplies broadcast schedules, programme titles, and start/stop times for your Live TV channels.
-        Like playlists, guides are retrieved directly by Kinora without intermediate tracking.
+        Paste any `.xml` or `.xml.gz` guide address you have; Kinora retrieves it directly without intermediate tracking.
       </p>
 
       {existingGuides.length > 0 && (
@@ -269,25 +394,6 @@ function GuideStep({
               </li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {suggestedUrl && suggestedName && !existingGuides.some((g) => g.url === suggestedUrl) && (
-        <div className="setup-card-box">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-            <div>
-              <strong>Suggested for your channels</strong>
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.8125rem' }}>{suggestedName}</p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={() => void add(suggestedUrl, suggestedName)}
-            >
-              {busy ? 'Reading guide...' : 'Add Suggested Guide'}
-            </button>
-          </div>
         </div>
       )}
 

@@ -1,7 +1,7 @@
 .catchup-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-modal, 200);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -88,7 +88,7 @@
 }
 
 .catchup-day-tab.is-active {
-  background-color: var(--accent, #e50914);
+  background-color: var(--accent);
   color: #ffffff;
 }
 

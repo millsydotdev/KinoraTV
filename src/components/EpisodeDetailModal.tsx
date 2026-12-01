@@ -6,6 +6,8 @@ import { XtreamArt } from './Tiles'
 import { progressOf, useStore } from '../state/store'
 import { useToast } from './Toast'
 import { AgeRatingBadge } from './AgeRatingBadge'
+import { TechnicalBadge } from './TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { artworkEngine } from '../data/artworkEngine'
 import './EpisodeDetailModal.css'
 
@@ -200,8 +202,9 @@ export function EpisodeDetailModal({
             {episode.airDate && <span className="episode-meta-tag">{episode.airDate}</span>}
             {episode.runtime != null && <span className="episode-meta-tag">{episode.runtime} min</span>}
             {seriesCertificate && <AgeRatingBadge rating={seriesCertificate} system="bbfc" />}
-            <span className="badge-tech">HD 1080p</span>
-            <span className="badge-tech">Stereo</span>
+            {deriveMediaBadges({ title: episode.title }).map((b) => (
+              <TechnicalBadge key={b} format={b} compact />
+            ))}
             {watched && <span className="episode-meta-tag is-watched-tag"><Icon name="check" size={12} /> Watched</span>}
           </div>
 

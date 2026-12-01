@@ -5,7 +5,7 @@
   position: fixed;
   left: var(--content-inset-left, var(--side-w, 0px));
   right: 0;
-  bottom: calc(14px + var(--audio-bar-height, 0px));
+  bottom: calc(14px + var(--safe-bottom, 0px) + var(--bottom-chrome-offset, var(--audio-bar-height, 0px)));
   z-index: 30;
   padding: 0 var(--gutter, 24px);
   display: flex;
@@ -42,7 +42,7 @@
   border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
   border-radius: var(--r-l, 12px);
   padding: 7px 14px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--elevation-2);
 }
 
 .remote-hint-group {

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Kinora pre-commit hook (installed via core.hooksPath=.githooks)
+# Catches untracked source files, secrets, security/CSP/IPC drift, em-dashes,
+# TypeScript errors, formatting issues, and targeted unit test regressions before commit.
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+STAGED="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+echo "==> [pre-commit] Running Kinora Repo Guard (staged + untracked check)..."
+node scripts/repo-guard.mjs --staged --check-untracked
+
+# Version consistency when manifests or changelog change
+if echo "$STAGED" | grep -qE '^(package\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|CHANGELOG\.md|changelog/|src/lib/changelog\.ts)'; then
+  echo "==> [pre-commit] Checking version and changelog sync..."
+  npm run version:check
+  npm run changelog:validate
+fi
+
+# Frontend TypeScript check and targeted Vitest tests
+if echo "$STAGED" | grep -qE '^src/.*\.(ts|tsx)$'; then
+  echo "==> [pre-commit] Running TypeScript typecheck..."
+  npm run typecheck
+
+  STAGED_TS_FILES=()
+  while IFS= read -r file; do
+    [ -n "$file" ] && STAGED_TS_FILES+=("$file")
+  done < <(echo "$STAGED" | grep -E '^src/.*\.(ts|tsx)$' || true)
+
+  if [ ${#STAGED_TS_FILES[@]} -gt 0 ]; then
+    echo "==> [pre-commit] Running related Vitest tests..."
+    npx vitest related --run "${STAGED_TS_FILES[@]}" --passWithNoTests --reporter=dot
+  fi
+fi
+
+# Rust formatting check when Rust sources change
+if echo "$STAGED" | grep -qE '^src-tauri/.*\.rs$'; then
+  if command -v cargo >/dev/null 2>&1; then
+    echo "==> [pre-commit] Checking Rust formatting (cargo fmt --check)..."
+    (cd src-tauri && cargo fmt --check)
+  else
+    echo "WARN: cargo not found on PATH; skipping rustfmt check."
+  fi
+fi
+
+echo "==> [pre-commit] All checks passed."

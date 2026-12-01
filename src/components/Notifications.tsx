@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
+import { APP_VERSION } from '../lib/native'
 import './Notifications.css'
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error'
@@ -50,7 +51,15 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) return JSON.parse(saved) as AppNotification[]
+      if (saved) {
+        const parsed = JSON.parse(saved) as AppNotification[]
+        if (Array.isArray(parsed)) {
+          return parsed.filter((n) => {
+            const match = typeof n?.message === 'string' && n.message.match(/up to date \(v([^)]+)\)/i)
+            return !match || match[1] === APP_VERSION
+          })
+        }
+      }
     } catch {
       // Storage unavailable
     }

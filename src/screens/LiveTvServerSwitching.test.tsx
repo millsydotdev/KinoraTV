@@ -97,7 +97,7 @@ const report = (channels: PlaylistChannel[], host = 'cdn.example'): PlaylistRepo
 
 const sourceUkMain = createSource(
   'pl-uk-main',
-  { name: 'Free-TV UK', origin: 'url', url: 'https://example.com/uk1.m3u', label: 'https://example.com/...' },
+  { name: 'Primary UK', origin: 'url', url: 'https://example.com/uk1.m3u', label: 'https://example.com/...' },
   report([
     entry('tvg:bbc1', 'BBCOne.uk', 'BBC One HD', 'Entertainment', 'https://uk1.example/bbc1_secret_token.m3u8', 'UK'),
     entry('tvg:bbc1scot', 'BBCOne.uk@Scotland', 'BBC One Scotland HD', 'Regional', 'https://uk1.example/bbc1scot.m3u8', 'UK'),
@@ -108,7 +108,7 @@ const sourceUkMain = createSource(
 
 const sourceUkBackup = createSource(
   'pl-uk-backup',
-  { name: 'iptv-org UK', origin: 'url', url: 'https://example.com/uk2.m3u', label: 'https://example.com/...' },
+  { name: 'Backup UK', origin: 'url', url: 'https://example.com/uk2.m3u', label: 'https://example.com/...' },
   report([
     entry('tvg:bbc1-alt', 'BBCOne.uk', 'BBC One (720p)', 'General', 'https://uk2.example/bbc1_backup_secret.m3u8', 'UK'),
     entry('tvg:skynews-alt', 'SkyNews.uk', 'Sky News HD', 'News', 'https://uk2.example/skynews_backup.m3u8', 'UK'),
@@ -198,6 +198,11 @@ describe('Live TV multi-server organisation and category filtering', () => {
   it('supports switching between provider groups and standard categories, plus country and provider filters', async () => {
     await mountApp('/live?view=channels')
 
+    // Open consolidated Filters popover
+    const filtersTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Open channel filters"]')!
+    expect(filtersTrigger).toBeTruthy()
+    await act(async () => { filtersTrigger.click() })
+
     // Toggle to Standard Categories
     const modeBtn = [...document.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Provider Groups') || b.textContent?.includes('Standard Categories'),
@@ -243,8 +248,8 @@ describe('Full-screen Player multi-server switching, preferred server persistenc
 
     const drawer = document.querySelector('[aria-label="Stream Server Selector"]')
     expect(drawer).not.toBeNull()
-    expect(drawer?.textContent).toContain('Server 1 - Free-TV UK - United Kingdom - HD')
-    expect(drawer?.textContent).toContain('Server 2 - iptv-org UK - United Kingdom - 720p')
+    expect(drawer?.textContent).toContain('Server 1 - Primary UK - United Kingdom - HD')
+    expect(drawer?.textContent).toContain('Server 2 - Backup UK - United Kingdom - 720p')
     expect(drawer?.textContent).toContain('Server 3 - Global News Feed - United Kingdom - SD')
 
     // Select Server 2 by clicking its server card
@@ -257,9 +262,16 @@ describe('Full-screen Player multi-server switching, preferred server persistenc
 
     expect(native.openStream).toHaveBeenLastCalledWith('https://uk2.example/bbc1_backup_secret.m3u8')
 
-    // Open Stream Information & Diagnostics drawer ('I')
+    // Open Now & Next guide bar ('I') without colliding with Diagnostics drawer
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+    })
+    expect(document.querySelector('[aria-label="Now and Next Programme Mini Guide"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Playback Diagnostics and Technical Info"]')).toBeNull()
+
+    // Open Stream Information & Diagnostics drawer ('D')
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true }))
     })
     const diagDrawer = document.querySelector('[aria-label="Playback Diagnostics and Technical Info"]')
     expect(diagDrawer).not.toBeNull()

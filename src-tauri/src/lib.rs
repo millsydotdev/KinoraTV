@@ -3,15 +3,14 @@
 //! playlist ingestion
 //! (`fetch_playlist`, `parse_playlist_text`), guarded HLS playback
 //! (`open_stream`, `close_stream` and the `kstream` protocol, see `stream.rs`), saved sources
-//! (`load_sources`, `save_sources`, see `sources.rs`) and XMLTV guides (`fetch_guide`,
+//! (`load_sources`, `save_sources`, see `sources.rs`), XMLTV guides (`fetch_guide`,
 //! `import_guide_file`, `load_guide`, `guide_channels`, `guide_programmes`, `remove_guide`, see
-//! `guides.rs` and `xmltv.rs`) and the public source catalogue (`load_catalogue`,
-//! `refresh_catalogue`, see `catalogue.rs`).
+//! `guides.rs` and `xmltv.rs`), and user-supplied source indexes (`fetch_source_index`, see
+//! `source_index.rs`).
 
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod artwork;
-mod catalogue;
 #[cfg(feature = "desktop")]
 mod dash;
 mod dlna;
@@ -35,6 +34,8 @@ pub mod parking;
 #[cfg(feature = "desktop")]
 mod pin;
 mod remote_server;
+mod source_index;
+mod source_index_store;
 mod sources;
 #[cfg(feature = "desktop")]
 mod stalker;
@@ -546,6 +547,45 @@ mod desktop {
     }
 
     #[tauri::command]
+    async fn open_stalker_vod_stream(
+        cmd: String,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+        streams: tauri::State<'_, stream::Streams>,
+    ) -> Result<stream::Opened, ingest::IngestError> {
+        let url = stalker.create_playback_link_typed(&cmd, "vod").await?;
+        streams.open(url.as_str())
+    }
+
+    #[tauri::command]
+    async fn open_stalker_catchup(
+        cmd: String,
+        start_timestamp: u64,
+        duration_sec: u32,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+        streams: tauri::State<'_, stream::Streams>,
+    ) -> Result<stream::Opened, ingest::IngestError> {
+        let url = stalker
+            .create_catchup_link(&cmd, start_timestamp, duration_sec)
+            .await?;
+        streams.open(url.as_str())
+    }
+
+    #[tauri::command]
+    async fn get_stalker_capabilities(
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+    ) -> Result<stalker::StalkerCapabilities, ingest::IngestError> {
+        stalker.get_capabilities().await
+    }
+
+    #[tauri::command]
+    async fn get_stalker_epg(
+        channel_id: String,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
+    ) -> Result<Vec<stalker::StalkerEpgProgramme>, ingest::IngestError> {
+        stalker.get_short_epg(&channel_id).await
+    }
+
+    #[tauri::command]
     fn disconnect_stalker(stalker: tauri::State<'_, stalker::StalkerEngine>) {
         stalker.disconnect();
     }
@@ -963,6 +1003,7 @@ mod desktop {
     #[tauri::command]
     async fn open_client_server_stream(
         server_url: String,
+        fingerprint: String,
         auth_token: String,
         channel_id: Option<String>,
         media_id: Option<String>,
@@ -971,6 +1012,7 @@ mod desktop {
         bridge
             .open_from_server(
                 &server_url,
+                &fingerprint,
                 &auth_token,
                 channel_id.as_deref(),
                 media_id.as_deref(),
@@ -982,10 +1024,13 @@ mod desktop {
     #[tauri::command]
     async fn fetch_client_server_artwork(
         server_url: String,
+        fingerprint: String,
         auth_token: String,
         artwork_key: String,
     ) -> Result<Option<ChannelLogo>, String> {
-        let res = lan_proxy::fetch_server_artwork(&server_url, &auth_token, &artwork_key).await?;
+        let res =
+            lan_proxy::fetch_server_artwork(&server_url, &fingerprint, &auth_token, &artwork_key)
+                .await?;
         Ok(res.map(|a| ChannelLogo {
             mime_type: a.mime_type,
             bytes: a.bytes,
@@ -996,6 +1041,7 @@ mod desktop {
     #[tauri::command]
     async fn client_server_request(
         server_url: String,
+        fingerprint: String,
         method: String,
         path: String,
         auth_token: Option<String>,
@@ -1003,6 +1049,7 @@ mod desktop {
     ) -> Result<lan_proxy::ClientServerResponse, String> {
         lan_proxy::client_server_request(
             &server_url,
+            &fingerprint,
             &method,
             &path,
             auth_token.as_deref(),
@@ -1017,12 +1064,13 @@ mod desktop {
     async fn client_server_sse_connect(
         app: tauri::AppHandle,
         server_url: String,
+        fingerprint: String,
         auth_token: String,
         sse: tauri::State<'_, lan_proxy::ClientSseBridge>,
     ) -> Result<bool, String> {
         use tauri::Emitter;
         let handle = app.clone();
-        sse.connect(&server_url, &auth_token, move |payload| {
+        sse.connect(&server_url, &fingerprint, &auth_token, move |payload| {
             let _ = handle.emit("kinora:client_sync_event", payload);
         })
         .await
@@ -1197,23 +1245,29 @@ mod desktop {
         guides.remove(&id)
     }
 
-    /// The cached public source catalogue, if there is a usable one. Reads only Kinora's own cache.
+    /// Fetches and parses a user-supplied source index (GitHub repo, Markdown index, or JSON manifest).
     #[tauri::command]
-    async fn load_catalogue(
-        catalogue: tauri::State<'_, catalogue::CatalogueStore>,
-    ) -> Result<Option<catalogue::Catalogue>, ingest::IngestError> {
-        Ok(catalogue.load())
+    async fn fetch_source_index(
+        url: String,
+    ) -> Result<source_index::SourceIndexReport, ingest::IngestError> {
+        source_index::fetch_source_index(&url, now_ms()).await
     }
 
-    /// Fetches the public source catalogue from its one fixed address (no input from the page) and
-    /// caches it. Importing an entry is a separate, ordinary `fetch_playlist`.
+    /// Loads user-supplied source index reports from the private native store.
     #[tauri::command]
-    async fn refresh_catalogue(
-        catalogue: tauri::State<'_, catalogue::CatalogueStore>,
-    ) -> Result<catalogue::Catalogue, ingest::IngestError> {
-        catalogue
-            .refresh(&fetch::Policy::catalogue(), now_ms())
-            .await
+    fn load_source_indexes(
+        store: tauri::State<'_, source_index_store::Store>,
+    ) -> Result<Vec<source_index_store::SavedSourceIndex>, ingest::IngestError> {
+        store.load()
+    }
+
+    /// Saves user-supplied source index reports in the private native store.
+    #[tauri::command]
+    fn save_source_indexes(
+        indexes: Vec<source_index_store::SavedSourceIndex>,
+        store: tauri::State<'_, source_index_store::Store>,
+    ) -> Result<(), ingest::IngestError> {
+        store.save(&indexes)
     }
 
     /// Hashes a 4-digit parental PIN using PKCS#5 PBKDF2-HMAC-SHA256 (100,000 iterations).
@@ -1573,8 +1627,8 @@ mod desktop {
                 app.manage(dvr::DvrEngine::new(app_data.clone()));
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
                 app.manage(guides::GuideStore::new(dir.clone()));
-                app.manage(catalogue::CatalogueStore::new(dir.clone()));
                 app.manage(sources::Store::new(dir.clone()));
+                app.manage(source_index_store::Store::new(dir.clone()));
                 app.manage(artwork::ArtworkStore::new(dir.clone()));
                 app.manage(xtream::Providers::new(dir));
                 app.manage(stalker::StalkerEngine::new(app_data.clone()));
@@ -1803,8 +1857,9 @@ mod desktop {
                 guide_channels,
                 guide_programmes,
                 remove_guide,
-                load_catalogue,
-                refresh_catalogue,
+                fetch_source_index,
+                load_source_indexes,
+                save_source_indexes,
                 test_source_connection,
                 hash_parental_pin,
                 verify_parental_pin,
@@ -1832,6 +1887,10 @@ mod desktop {
                 connect_stalker,
                 load_stalker_catalogue,
                 open_stalker_stream,
+                open_stalker_vod_stream,
+                open_stalker_catchup,
+                get_stalker_capabilities,
+                get_stalker_epg,
                 disconnect_stalker,
                 is_stalker_connected,
                 start_download,

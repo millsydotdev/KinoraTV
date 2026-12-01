@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,11 +27,16 @@ use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
 use crate::sources;
 
-static REQUESTS: Semaphore = Semaphore::const_new(20);
-const MAX_CACHE_BYTES: u64 = 150 * 1024 * 1024;
-const PRUNE_TARGET_BYTES: u64 = 100 * 1024 * 1024;
-const MAX_CACHE_FILES: usize = 3000;
+static REQUESTS: Semaphore = Semaphore::const_new(24);
+const MAX_CACHE_BYTES: u64 = 250 * 1024 * 1024;
+const PRUNE_TARGET_BYTES: u64 = 180 * 1024 * 1024;
+const MAX_CACHE_FILES: usize = 5000;
+const PRUNE_EVERY_N_WRITES: usize = 64;
+const MAX_MEM_CACHE_ENTRIES: usize = 256;
+const MAX_MEM_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const FAILED_RETRY_TTL: Duration = Duration::from_secs(30);
+const IMAGE_ACCEPT_HEADER: &str =
+    "image/avif,image/webp,image/png,image/jpeg,image/gif,image/bmp,image/x-icon,image/svg+xml,*/*;q=0.8";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +63,15 @@ pub fn detect_raster_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/gif")
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis" || &bytes[8..12] == b"mif1")
+    {
+        Some("image/avif")
+    } else if bytes.len() >= 2 && &bytes[..2] == b"BM" {
+        Some("image/bmp")
+    } else if bytes.len() >= 4 && &bytes[..4] == b"\x00\x00\x01\x00" {
+        Some("image/x-icon")
     } else {
         None
     }
@@ -179,8 +194,8 @@ pub fn is_svg(bytes: &[u8]) -> bool {
 /// - Entity expansions (XXE / DTD attacks).
 /// - Malformed XML or deeply nested trees (>2,000 elements).
 pub fn sanitize_and_validate_svg(bytes: &[u8]) -> Result<&str, &'static str> {
-    if bytes.len() > 256 * 1024 {
-        return Err("SVG is larger than 256 KB limit");
+    if bytes.len() > 512 * 1024 {
+        return Err("SVG is larger than 512 KB limit");
     }
     let s = std::str::from_utf8(bytes).map_err(|_| "SVG is not valid UTF-8")?;
     let lower = s.to_ascii_lowercase();
@@ -332,9 +347,16 @@ pub fn cache_filename(key: &str) -> String {
     format!("{h1:016x}{h2:016x}.bin")
 }
 
+struct MemCache {
+    entries: HashMap<String, Artwork>,
+    total_bytes: usize,
+}
+
 pub struct ArtworkStore {
     dir: Option<PathBuf>,
     pruning: Mutex<()>,
+    writes_since_prune: AtomicUsize,
+    mem_cache: Mutex<MemCache>,
     failed: Mutex<HashMap<String, Instant>>,
 }
 
@@ -349,6 +371,11 @@ impl ArtworkStore {
         Self {
             dir,
             pruning: Mutex::new(()),
+            writes_since_prune: AtomicUsize::new(0),
+            mem_cache: Mutex::new(MemCache {
+                entries: HashMap::new(),
+                total_bytes: 0,
+            }),
             failed: Mutex::new(HashMap::new()),
         }
     }
@@ -413,6 +440,11 @@ impl ArtworkStore {
 
     pub fn clear_cache(&self) -> u64 {
         self.clear_failed();
+        {
+            let mut mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
+            mem.entries.clear();
+            mem.total_bytes = 0;
+        }
         let Some(ref dir) = self.dir else { return 0 };
         let _lock = self.pruning.lock().unwrap_or_else(|p| p.into_inner());
         let Ok(entries) = fs::read_dir(dir) else {
@@ -431,19 +463,58 @@ impl ArtworkStore {
         freed
     }
 
+    fn put_mem_cache(&self, key: &str, art: Artwork) {
+        let size = art.bytes.len();
+        if size > MAX_MEM_CACHE_BYTES / 4 {
+            return;
+        }
+        let mut mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = mem.entries.remove(key) {
+            mem.total_bytes = mem.total_bytes.saturating_sub(old.bytes.len());
+        }
+        if mem.entries.len() >= MAX_MEM_CACHE_ENTRIES
+            || mem.total_bytes.saturating_add(size) > MAX_MEM_CACHE_BYTES
+        {
+            mem.entries.clear();
+            mem.total_bytes = 0;
+        }
+        mem.total_bytes = mem.total_bytes.saturating_add(size);
+        mem.entries.insert(key.to_string(), art);
+    }
+
     pub fn read_cached(&self, key: &str) -> Option<Artwork> {
+        {
+            let mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(hit) = mem.entries.get(key) {
+                return Some(hit.clone());
+            }
+        }
         let dir = self.dir.as_ref()?;
         let path = dir.join(cache_filename(key));
         let bytes = fs::read(&path).ok()?;
         let mime_type = detect_raster_mime(&bytes)?;
-        Some(Artwork { mime_type, bytes })
+        let art = Artwork { mime_type, bytes };
+        self.put_mem_cache(key, art.clone());
+        Some(art)
     }
 
     pub fn write_cached(&self, key: &str, bytes: &[u8]) {
+        if let Some(mime_type) = detect_raster_mime(bytes) {
+            self.put_mem_cache(
+                key,
+                Artwork {
+                    mime_type,
+                    bytes: bytes.to_vec(),
+                },
+            );
+        }
         let Some(dir) = self.dir.as_ref() else { return };
         let filename = cache_filename(key);
         let _ = sources::write_atomically(dir, &filename, bytes);
-        self.prune_if_needed();
+        let count = self.writes_since_prune.fetch_add(1, Ordering::Relaxed) + 1;
+        if count.is_multiple_of(PRUNE_EVERY_N_WRITES) {
+            self.prune_if_needed();
+        }
     }
 
     fn prune_if_needed(&self) {
@@ -515,12 +586,8 @@ impl ArtworkStore {
                     let _permit = REQUESTS.acquire().await.map_err(|_| {
                         IngestError::new(ErrorCode::Busy, "Logo loading is busy. Try again later.")
                     })?;
-                    if let Ok((raw_bytes, _)) = fetch::download_bytes(
-                        checked.as_str(),
-                        &policy,
-                        "image/png,image/jpeg,image/webp,image/gif,image/svg+xml;q=0.9",
-                    )
-                    .await
+                    if let Ok((raw_bytes, _)) =
+                        fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await
                     {
                         if !is_region_block(checked.host_str(), &raw_bytes) {
                             let decoded = if let Some(raster_mime) = detect_raster_mime(&raw_bytes)
@@ -553,44 +620,9 @@ impl ArtworkStore {
         }
 
         if let Some(id) = tvg_id {
-            if let Some(fallback_url) = tv_logo_url_for_id(id) {
-                let cache_key = format!("tvg:{id}");
-                if let Some(cached) = self.read_cached(&cache_key) {
-                    return Ok(Some(cached));
-                }
-                let fb_key = format!("fb:{fallback_url}");
-                if !self.is_failed(&fb_key) {
-                    let policy = Policy::logo();
-                    if let Ok(checked) = fetch::check_url(fallback_url, &policy) {
-                        let _permit = REQUESTS.acquire().await.map_err(|_| {
-                            IngestError::new(
-                                ErrorCode::Busy,
-                                "Logo loading is busy. Try again later.",
-                            )
-                        })?;
-                        if let Ok((raw_bytes, _)) = fetch::download_bytes(
-                            checked.as_str(),
-                            &policy,
-                            "image/png,image/jpeg,image/webp,image/gif",
-                        )
-                        .await
-                        {
-                            if !is_region_block(checked.host_str(), &raw_bytes) {
-                                if let Some(mime_type) = detect_raster_mime(&raw_bytes) {
-                                    self.write_cached(&cache_key, &raw_bytes);
-                                    if let Some(key) = channel_key {
-                                        self.write_cached(&format!("channel:{key}"), &raw_bytes);
-                                    }
-                                    return Ok(Some(Artwork {
-                                        mime_type,
-                                        bytes: raw_bytes,
-                                    }));
-                                }
-                            }
-                        }
-                    }
-                    self.mark_failed(fb_key);
-                }
+            let cache_key = format!("tvg:{id}");
+            if let Some(cached) = self.read_cached(&cache_key) {
+                return Ok(Some(cached));
             }
             if let Some(matched) = conservative_logo_for_id(id) {
                 return Ok(Some(matched));
@@ -660,12 +692,8 @@ impl ArtworkStore {
         let _permit = REQUESTS.acquire().await.map_err(|_| {
             IngestError::new(ErrorCode::Busy, "Artwork loading is busy. Try again later.")
         })?;
-        let download_result = fetch::download_bytes(
-            checked.as_str(),
-            &policy,
-            "image/png,image/jpeg,image/webp,image/gif,image/svg+xml;q=0.9",
-        )
-        .await;
+        let download_result =
+            fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await;
         let (raw_bytes, _) = match download_result {
             Ok(res) => res,
             Err(_) => {
@@ -713,134 +741,9 @@ impl ArtworkStore {
     }
 }
 
-/// Verified fallback channel logos from the public tv-logo project for public broadcasters
-/// whose playlists link to region-blocked hosts like i.imgur.com in the UK.
-pub fn tv_logo_url_for_id(id: &str) -> Option<&'static str> {
-    let lower = id.trim().to_ascii_lowercase();
-    let raw_stem = lower.split('@').next().unwrap_or(&lower);
-    let normalized = if let Some(dot) = raw_stem.rfind('.') {
-        let (left, right) = raw_stem.split_at(dot);
-        let clean_left: String = left.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-        format!("{clean_left}{right}")
-    } else {
-        raw_stem.to_string()
-    };
-    let stem = normalized.as_str();
-    match stem {
-        "bbcone.uk" | "bbconehd.uk" | "bbconelondon.uk" | "bbconescotland.uk" | "bbconewales.uk" | "bbconeni.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-one-uk.png"),
-        "bbctwo.uk" | "bbctwohd.uk" | "bbctwowales.uk" | "bbctwoni.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-two-uk.png"),
-        "bbcthree.uk" | "bbcthreehd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-three-uk.png"),
-        "bbcfour.uk" | "bbcfourhd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-four-uk.png"),
-        "bbcfourcbeebies.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-four-cbeebies-uk.png"),
-        "bbcalba.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-alba-uk.png"),
-        "bbcscotland.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-scotland-uk.png"),
-        "bbcnews.uk" | "bbcnewshd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-news-uk.png"),
-        "bbcparliament.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-parliament-uk.png"),
-        "cbeebies.uk" | "cbeebieshd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-cbeebies-uk.png"),
-        "cbbc.uk" | "cbbchd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-cbbc-uk.png"),
-        "itv1.uk" | "itv1hd.uk" | "itv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/itv-1-uk.png"),
-        "itv2.uk" | "itv2hd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/itv-2-uk.png"),
-        "itv3.uk" | "itv3hd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/itv-3-uk.png"),
-        "itv4.uk" | "itv4hd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/itv-4-uk.png"),
-        "itvbe.uk" | "itvquiz.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/itv-be-uk.png"),
-        "channel4.uk" | "channel4hd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/channel-4-uk.png"),
-        "channel5.uk" | "channel5hd.uk" | "5.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/channel-5-uk.png"),
-        "film4.uk" | "film4hd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/film-4-uk.png"),
-        "e4.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/e-4-uk.png"),
-        "e4extra.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/e-4-extra-uk.png"),
-        "more4.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/4-more-uk.png"),
-        "4seven.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/4-seven-uk.png"),
-        "5usa.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/5-usa-uk.png"),
-        "5action.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/5-action-uk.png"),
-        "5select.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/5-select-uk.png"),
-        "5star.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/5-star-uk.png"),
-        "dave.uk" | "u&dave.uk" | "udave.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/u-and-dave-uk.png"),
-        "yesterday.uk" | "u&yesterday.uk" | "uyesterday.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/u-and-yesterday-uk.png"),
-        "drama.uk" | "u&drama.uk" | "udrama.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/u-and-drama-uk.png"),
-        "ualibi.uk" | "alibi.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/u-and-alibi-uk.png"),
-        "uw.uk" | "w.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/u-and-w-uk.png"),
-        "skynews.uk" | "skynewshd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-news-uk.png"),
-        "gbnews.uk" | "gbnewshd.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/gb-news-uk.png"),
-        "talktv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/talk-tv-uk.png"),
-        "blaze.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/blaze-uk.png"),
-        "s4c.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/s4c-uk.png"),
-        "stv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/stv-uk.png"),
-        "really.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/really-uk.png"),
-        "quest.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/quest-uk.png"),
-        "questred.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/quest-red-uk.png"),
-        "dmax.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/dmax-uk.png"),
-        "hgtv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/hgtv-uk.png"),
-        "foodnetwork.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/food-network-uk.png"),
-        "talkingpicturestv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/talking-pictures-tv-uk.png"),
-        "togethertv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/together-tv-uk.png"),
-        "truecrime.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/true-crime-uk.png"),
-        "pop.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/pop-uk.png"),
-        "tinypop.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tiny-pop-uk.png"),
-        "qvc.uk" | "qvcuk.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/qvc-uk.png"),
-        "qvcbeauty.uk" | "qvcbeautyuk.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/qvc-beauty-uk.png"),
-        "qvcextra.uk" | "qvcextrauk.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/qvc-extra-uk.png"),
-        "qvcstyle.uk" | "qvcstyleuk.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/qvc-style-uk.png"),
-        "tjc.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tjc-the-jewellery-channel-uk.png"),
-        "jewellerymaker.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/jewellery-maker-uk.png"),
-        "greatmovies.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/great-movies-uk.png"),
-        "greatromance.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/great-romance-uk.png"),
-        "now70s.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/now-70s-uk.png"),
-        "now80s.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/now-80s-uk.png"),
-        "nowrock.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/now-rock-uk.png"),
-        "thats70s.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/thats-70s-uk.png"),
-        "thatstv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/thats-tv-uk.png"),
-        "tbnuk.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tbn-uk.png"),
-        "islamchannel.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/islam-channel-uk.png"),
-        "loveworlduk.ng" | "loveworld.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/loveworld-uk.png"),
-        "horsecountrytv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/horse-and-country-uk.png"),
-        "utsavplus.uk" | "starplus.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/utsav-plus-uk.png"),
-        "utsavbharat.uk" | "starbharat.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/utsav-bharat-uk.png"),
-        "tvwarehouse.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tv-warehouse-uk.png"),
-        "faithuk.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/faith-uk-uk.png"),
-        "goodnewstv.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/good-news-tv-uk.png"),
-        "foodxp.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/food-xp-uk.png"),
-        "pbsamerica.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/pbs-america-uk.png"),
-        "nickelodeon.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/nickelodeon-uk.png"),
-        "nbcnewsnow.us" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/nbc-news-now-uk.png"),
-        "bbcpersian.uk" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/bbc-news-persian-int.png"),
-        "france24english.fr" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/france-24-english-int.png"),
-        "dwenglish.de" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/dw-english-int.png"),
-        "cgtn.cn" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/cgtn-int.png"),
-        "cgtndocumentary.cn" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/cgtn-documentary-int.png"),
-        "cbcnewsnetwork.ca" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/cbc-news-network-ca.png"),
-        "abcnews.au" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/abc-news-au.png"),
-        "wion.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/wion-in.png"),
-        "ddindia.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/dd-india-in.png"),
-        "indiatoday.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/india-today-in.png"),
-        "ndtv24x7.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/ndtv-24x7-in.png"),
-        "aastha.in" | "aasthauk.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/aastha-in.png"),
-        "sanskar.in" | "sanskaruk.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/sanskar-in.png"),
-        "starvijay.in" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/star-vijay-in.png"),
-        "rteone.ie" | "rte1.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/rte-one-ie.png"),
-        "rte2.ie" | "rtetwo.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/rte-2-ie.png"),
-        "rtejr.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/rte-jr-ie.png"),
-        "rtenews.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/rte-news-ie.png"),
-        "virginmediaone.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/virgin-media-one-ie.png"),
-        "virginmediatwo.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/virgin-media-two-ie.png"),
-        "virginmediathree.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/virgin-media-three-ie.png"),
-        "tg4.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/tg4-ie.png"),
-        "oireachtastv.ie" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/ireland/oireachtas-tv-ie.png"),
-        "euronewsenglish.fr" | "euronews.fr" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/euronews-int.png"),
-        "nhkworldjapan.jp" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/nhk-world-japan-int.png"),
-        "aljazeeraenglish.qa" | "aljazeera.qa" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/al-jazeera-english-int.png"),
-        "trtworld.tr" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/trt-world-int.png"),
-        "cbsnews.us" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/cbs-news-us.png"),
-        "nasa.us" | "nasatv.us" => Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/nasa-tv-us.png"),
-        c if c.starts_with("bbcredbutton") && c.ends_with(".uk") => {
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-red-button-uk.png")
-        }
-        _ => None,
-    }
-}
-
 /// Conservative matching against known verified broadcasters by tvg-id.
-/// Returns None when no trusted bundled asset exists, allowing the designed
-/// initials badge fallback to render rather than an empty 1x1 placeholder.
+/// Kinora never hardcodes third-party broadcaster trademark/logo URLs; logos come
+/// only from a user's own playlist or local cache, falling back to typographic initials.
 pub fn conservative_logo_for_id(_id: &str) -> Option<Artwork> {
     None
 }
@@ -881,6 +784,15 @@ mod tests {
         assert_eq!(detect_raster_mime(b"GIF89arest"), Some("image/gif"));
         assert_eq!(detect_raster_mime(b"GIF87arest"), Some("image/gif"));
         assert_eq!(detect_raster_mime(b"RIFF0000WEBPrest"), Some("image/webp"));
+        assert_eq!(
+            detect_raster_mime(b"\x00\x00\x00\x1cftypavifrest"),
+            Some("image/avif")
+        );
+        assert_eq!(detect_raster_mime(b"BM\x00\x00"), Some("image/bmp"));
+        assert_eq!(
+            detect_raster_mime(b"\x00\x00\x01\x00\x01\x00"),
+            Some("image/x-icon")
+        );
         assert_eq!(
             detect_raster_mime(b"<svg xmlns='http://www.w3.org/2000/svg'>"),
             None
@@ -1008,44 +920,25 @@ mod tests {
             sanitize_and_validate_svg(b"<!doctype html><html><body>not svg</body></html>").is_err()
         );
 
-        // Oversized SVG (>256KB)
+        // Oversized SVG (>512KB)
         let mut big = Vec::from(&b"<svg xmlns='http://www.w3.org/2000/svg'><!-- "[..]);
-        big.resize(300 * 1024, b'x');
+        big.resize(540 * 1024, b'x');
         big.extend_from_slice(b" --></svg>");
         assert!(sanitize_and_validate_svg(&big).is_err());
     }
 
     #[test]
-    fn tv_logo_fallback_resolves_region_blocked_uk_broadcasters() {
-        assert_eq!(
-            tv_logo_url_for_id("5USA.uk@SD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/5-usa-uk.png")
-        );
-        assert_eq!(
-            tv_logo_url_for_id("E4.uk@SD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/e-4-uk.png")
-        );
-        assert_eq!(
-            tv_logo_url_for_id("More4.uk@SD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/4-more-uk.png")
-        );
-        assert_eq!(
-            tv_logo_url_for_id("BBCAlba.uk@SD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-alba-uk.png")
-        );
-        assert_eq!(
-            tv_logo_url_for_id("BBCRedButton12.uk@SD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-red-button-uk.png")
-        );
-        assert_eq!(
-            tv_logo_url_for_id("CBBC.uk@HD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-cbbc-uk.png")
-        );
-        assert_eq!(
-            tv_logo_url_for_id("Film4.uk@HD"),
-            Some("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/film-4-uk.png")
-        );
-        assert_eq!(tv_logo_url_for_id("UnknownChannel.xx@SD"), None);
+    fn uncached_logo_with_no_valid_primary_url_returns_none_without_hardcoded_broadcaster_fallback()
+    {
+        let tmp = TempDir::new("no-hardcoded-fallback");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+            Some("http://127.0.0.1:9/blocked.png"),
+            Some("pl-1~bbc1"),
+            Some("BBCOne.uk@HD"),
+        ))
+        .expect("should not error");
+        assert!(result.is_none());
     }
 
     #[test]

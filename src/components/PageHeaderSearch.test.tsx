@@ -2,11 +2,16 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { PageHeader } from './PageHeader'
 import { StoreProvider } from '../state/store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+function LocationEcho() {
+  const loc = useLocation()
+  return <output data-testid="loc">{`${loc.pathname}${loc.search}`}</output>
+}
 
 describe('PageHeader Interactive Search Suite', () => {
   let container: HTMLDivElement
@@ -24,6 +29,7 @@ describe('PageHeader Interactive Search Suite', () => {
       root.unmount()
     })
     container.remove()
+    document.body.replaceChildren()
   })
 
   const mount = async () => {
@@ -32,6 +38,7 @@ describe('PageHeader Interactive Search Suite', () => {
         <StoreProvider>
           <MemoryRouter initialEntries={['/']}>
             <PageHeader title="Test Page" search={true} />
+            <LocationEcho />
           </MemoryRouter>
         </StoreProvider>
       )
@@ -58,7 +65,7 @@ describe('PageHeader Interactive Search Suite', () => {
     expect(input.placeholder).toContain('Search')
   })
 
-  it('displays instant suggestions popover when typing a query', async () => {
+  it('displays instant suggestions popover portaled to document.body and navigates directly to /movies/:id', async () => {
     await mount()
     const input = container.querySelector('#header-search-input') as HTMLInputElement
     expect(input).not.toBeNull()
@@ -68,14 +75,20 @@ describe('PageHeader Interactive Search Suite', () => {
       typeIn(input, 'Harbour')
     })
 
-    const dropdown = container.querySelector('#header-search-dropdown')
+    const dropdown = document.querySelector('#header-search-dropdown')
     expect(dropdown).not.toBeNull()
+    expect(dropdown?.parentElement).toBe(document.body)
 
     // Harbour Lights is a curated movie in catalog
-    const suggestions = container.querySelectorAll('.header-search-item')
+    const suggestions = document.querySelectorAll('.header-search-item')
     expect(suggestions.length).toBeGreaterThan(0)
     expect(dropdown?.textContent).toContain('Harbour Lights')
     expect(dropdown?.textContent).toContain('Movie')
+
+    await act(async () => {
+      ;(suggestions[0] as HTMLElement).click()
+    })
+    expect(container.querySelector('[data-testid="loc"]')?.textContent).toMatch(/^\/movies\/[^?]+$/)
   })
 
   it('navigates suggestions with ArrowDown and ArrowUp', async () => {
@@ -86,7 +99,7 @@ describe('PageHeader Interactive Search Suite', () => {
       typeIn(input, 'a')
     })
 
-    const suggestions = container.querySelectorAll('.header-search-item')
+    const suggestions = document.querySelectorAll('.header-search-item')
     expect(suggestions.length).toBeGreaterThan(0)
 
     // Press ArrowDown
@@ -94,7 +107,7 @@ describe('PageHeader Interactive Search Suite', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     })
 
-    const firstItem = container.querySelector('.header-search-item')
+    const firstItem = document.querySelector('.header-search-item')
     expect(firstItem?.classList.contains('is-selected')).toBe(true)
 
     // Press ArrowUp
@@ -114,14 +127,14 @@ describe('PageHeader Interactive Search Suite', () => {
       typeIn(input, 'test')
     })
 
-    expect(container.querySelector('#header-search-dropdown')).not.toBeNull()
+    expect(document.querySelector('#header-search-dropdown')).not.toBeNull()
 
     // Press Escape
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
 
-    expect(container.querySelector('#header-search-dropdown')).toBeNull()
+    expect(document.querySelector('#header-search-dropdown')).toBeNull()
   })
 
   it('clears query when clicking the clear button', async () => {
@@ -140,7 +153,7 @@ describe('PageHeader Interactive Search Suite', () => {
     })
 
     expect(input.value).toBe('')
-    expect(container.querySelector('#header-search-dropdown')).toBeNull()
+    expect(document.querySelector('#header-search-dropdown')).toBeNull()
   })
 
   it('submits search query to full search page on Enter when no item is selected', async () => {
@@ -159,6 +172,6 @@ describe('PageHeader Interactive Search Suite', () => {
     })
 
     // Dropdown closes upon submission
-    expect(container.querySelector('#header-search-dropdown')).toBeNull()
+    expect(document.querySelector('#header-search-dropdown')).toBeNull()
   })
 })

@@ -55,6 +55,19 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
     }
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
+
   // Stop polling on unmount
   useEffect(() => {
     return () => {
@@ -154,7 +167,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
       setSyncSummary(summary)
       setConfig(loadTraktConfig())
     } catch (e: any) {
-      alert(`Sync failed: ${e?.message || e}`)
+      setPairingStatus(`Sync failed: ${e?.message || e}`)
     } finally {
       setSyncing(false)
     }

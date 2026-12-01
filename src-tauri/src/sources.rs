@@ -1167,7 +1167,7 @@ mod tests {
         // Safe URLs
         assert!(is_credential_safe_logo_url("https://example.com/logo.png"));
         assert!(is_credential_safe_logo_url(
-            "http://cdn.iptv-org.github.io/logos/bbc.svg"
+            "http://cdn.example.org/logos/channel.svg"
         ));
         assert!(is_credential_safe_logo_url(
             "https://example.com/path/to/icon.png?v=2"

@@ -6,7 +6,7 @@ export function SportsScreen() {
     <div className="media-hero-banner sports-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">ATHLETIC ARCHIVES & FREE STREAMS</span>
-        <h1 className="media-hero-title">Sports Media & Competitions</h1>
+        <h2 className="media-hero-title">Sports Media & Competitions</h2>
         <p className="media-hero-subtitle">
           Publicly accessible sports events, Olympic heritage replays, Formula E racing highlights,
           and action sports from Red Bull Media House and international athletic federations.

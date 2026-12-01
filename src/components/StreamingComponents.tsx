@@ -5,6 +5,8 @@ import { useStore } from '../state/store'
 import { useToast } from './Toast'
 import { useCardContextMenu, XtreamArt } from './Tiles'
 import { Art } from './ui'
+import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { useArtwork } from '../lib/useArtwork'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import type { ArtworkType } from '../data/artworkEngine'
@@ -168,14 +170,9 @@ export function StreamingHero({
           {current.ageRating && (
             <span className="streaming-badge-gold">{current.ageRating}</span>
           )}
-          {current.badges?.filter((b) => b !== 'Dolby Atmos').map((b) => (
-            <span key={b} className="streaming-badge-gold">{b}</span>
+          {current.badges?.map((b) => (
+            <TechnicalBadge key={b} format={b as TechnicalFormat} />
           ))}
-          {current.badges?.includes('Dolby Atmos') && (
-            <span className="streaming-badge-atmos">
-              <Icon name="volume" size={14} /> Dolby Atmos
-            </span>
-          )}
           {current.year && (
             <>
               <span className="streaming-meta-sep">•</span>
@@ -538,17 +535,16 @@ export function StreamingCard({
     />
   )
 
+  const cardQualityBadges = (badges ?? []).slice(0, 2) as TechnicalFormat[]
+
   const topBadgesElement = (
     <div className="streaming-card-top-badges">
       {episodeBadge && (
         <span className="streaming-card-badge is-episode">{episodeBadge}</span>
       )}
-      {badges?.includes('4K') && (
-        <span className="streaming-card-badge">4K</span>
-      )}
-      {badges?.includes('HDR') && (
-        <span className="streaming-card-badge is-hdr">HDR</span>
-      )}
+      {cardQualityBadges.map((b) => (
+        <TechnicalBadge key={b} format={b} compact />
+      ))}
       {watched && (
         <span className="streaming-card-badge" title="Watched">
           <Icon name="check" size={11} />
@@ -680,25 +676,17 @@ export function getTechnicalBadges(item: {
   extension?: string
   year?: number | string | null
 }): string[] {
-  const text = `${item.title ?? ''} ${item.name ?? ''}`
-  const badges: string[] = []
-
-  if (/\b(4k|2160p|uhd)\b/i.test(text)) {
-    badges.push('4K')
-  } else if (/\b(1080p|fhd|hd)\b/i.test(text)) {
-    badges.push('HD')
+  const derived = deriveMediaBadges({
+    title: item.title,
+    name: item.name,
+    audio: item.audio,
+    extension: item.extension,
+  })
+  const result: string[] = [...derived]
+  // Preserve HDR tag alongside Dolby Vision for consumers checking HDR support.
+  if (result.includes('Dolby Vision') && !result.includes('HDR')) {
+    result.push('HDR')
   }
-
-  if (/\b(hdr|hdr10|dv|dolby\s*vision)\b/i.test(text)) {
-    badges.push('HDR')
-  }
-
-  if (item.audio?.some((a) => /atmos/i.test(a)) || /\batmos\b/i.test(text)) {
-    badges.push('Dolby Atmos')
-  } else if (item.audio?.some((a) => /5\.1/i.test(a)) || /\b5\.1\b/i.test(text)) {
-    badges.push('5.1')
-  }
-
-  return badges
+  return result
 }
 

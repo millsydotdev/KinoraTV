@@ -324,9 +324,9 @@ export const SOURCE_CAPABILITY_MATRIX: Record<SourceType, SourceCapability> = {
   },
   'discovery-catalogue': {
     id: 'discovery-catalogue',
-    displayName: 'Public Discovery Repositories',
+    displayName: 'User Source Indexes & Open Directories',
     icon: 'rows',
-    description: 'Public curated directories including iptv-org and vetted public cultural catalogues.',
+    description: 'User-supplied source indexes (GitHub repositories, Markdown tables, JSON manifests) and open cultural catalogues.',
     implementationStatus: 'fully-implemented',
     supportedMediaKinds: ['channel', 'radio', 'resource'],
     supportedArtworkRoles: ['channel-logo', 'channel-icon', 'radio-station-artwork'],

@@ -16,6 +16,7 @@ import {
   type MediaServerConfig,
   type MediaServerConnectionTest,
   type MediaServerType,
+  type TranscodeQualityPreset,
 } from '../lib/mediaServer'
 import './MediaServerModal.css'
 
@@ -26,8 +27,6 @@ export interface MediaServerModalProps {
 }
 
 export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServerModalProps) {
-  if (!open) return null
-
   const toast = useToast()
   const [servers, setServers] = useState<MediaServerConfig[]>(() => mediaServerManager.loadServers())
   const [serverType, setServerType] = useState<MediaServerType>('jellyfin')
@@ -36,9 +35,12 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const [authToken, setAuthToken] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [transcodeQuality, setTranscodeQuality] = useState<TranscodeQualityPreset>('original')
   const [isTesting, setIsTesting] = useState(false)
   const [isSyncing, setIsSyncing] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<MediaServerConnectionTest | null>(null)
+
+  if (!open) return null
 
   const handleTest = async () => {
     if (!url.trim()) {
@@ -83,14 +85,17 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
     const serverId = `srv-${serverType}-${Date.now()}`
     const serverName = name.trim() || testResult?.serverName || `${serverType.toUpperCase()} Server`
 
+    const effectiveToken = authToken.trim() || testResult?.accessToken || ''
+
     const newConfig: MediaServerConfig = {
       id: serverId,
       serverType,
       name: serverName,
       url: url.trim(),
-      authToken: authToken.trim(),
+      authToken: effectiveToken,
       userId: testResult?.userId,
       username: username.trim() || undefined,
+      transcodeQuality,
       lastConnected: new Date().toISOString(),
     }
 
@@ -169,9 +174,31 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                     <span className="ms-card-url tnum">{srv.url}</span>
                     {srv.lastConnected && (
                       <span className="ms-card-meta muted">
-                        Last synced: {new Date(srv.lastConnected).toLocaleDateString()}
+                        Last synced: {new Date(srv.lastConnected).toLocaleDateString()} · {mediaServerManager.getCachedItems(srv.id).length} items
                       </span>
                     )}
+                    <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <label className="ms-card-meta muted" htmlFor={`ms-quality-${srv.id}`}>Playback:</label>
+                      <select
+                        id={`ms-quality-${srv.id}`}
+                        className="input"
+                        style={{ padding: '2px 8px', fontSize: '0.75rem', width: 'auto' }}
+                        value={srv.transcodeQuality ?? 'original'}
+                        onChange={(e) => {
+                          mediaServerManager.updateServerSettings(srv.id, {
+                            transcodeQuality: e.target.value as TranscodeQualityPreset,
+                          })
+                          setServers(mediaServerManager.loadServers())
+                          toast(`Updated playback profile for ${srv.name}`)
+                          onServerUpdated?.()
+                        }}
+                      >
+                        <option value="original">Direct Play / Auto</option>
+                        <option value="1080p">HLS Transcode 1080p (12 Mbps)</option>
+                        <option value="720p">HLS Transcode 720p (4 Mbps)</option>
+                        <option value="480p">HLS Transcode 480p (1.5 Mbps)</option>
+                      </select>
+                    </div>
                   </div>
                   <div className="ms-card-actions">
                     <button
@@ -309,6 +336,21 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                 </div>
               </div>
             )}
+
+            <div className="ms-field">
+              <label className="ms-label" htmlFor="ms-transcode-quality">Default Playback / Transcoding Profile</label>
+              <select
+                id="ms-transcode-quality"
+                className="input"
+                value={transcodeQuality}
+                onChange={(e) => setTranscodeQuality(e.target.value as TranscodeQualityPreset)}
+              >
+                <option value="original">Direct Play / Auto (Original Quality)</option>
+                <option value="1080p">Server HLS Transcode - 1080p (12 Mbps)</option>
+                <option value="720p">Server HLS Transcode - 720p (4 Mbps)</option>
+                <option value="480p">Server HLS Transcode - 480p (1.5 Mbps)</option>
+              </select>
+            </div>
 
             {testResult && (
               <div className={`ms-test-result ${testResult.success ? 'success' : 'error'}`}>

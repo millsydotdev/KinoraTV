@@ -24,7 +24,7 @@ const ARTWORK_TYPES: { id: CustomArtworkType; label: string; ratio: CustomArtwor
   { id: 'epg-programme-artwork', label: 'EPG Programme Artwork', ratio: '16:9' },
 ]
 
-export function ArtworkLibraryScreen() {
+export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const toast = useToast()
   const store = useStore()
   const [artworks, setArtworks] = useState<CustomArtworkRecord[]>(listCustomArtworks)
@@ -81,36 +81,54 @@ export function ArtworkLibraryScreen() {
     setUploadModalOpen(true)
   }
 
+  const openUploadModal = () => {
+    setReplacingTarget(null)
+    setUploadModalOpen(true)
+  }
+
   return (
-    <div className="artwork-library-page">
-      <PageHeader
-        title={
+    <div className={`artwork-library-page${embedded ? ' is-embedded' : ''}`}>
+      {embedded ? (
+        <div className="artwork-embedded-head">
           <div className="artwork-lib-header-title">
             <div className="artwork-lib-header-icon" aria-hidden="true">
               <Icon name="palette" size={20} />
             </div>
             <div>
-              <span className="artwork-lib-title">Personal Artwork Library</span>
-              <span className="artwork-lib-subtitle">
+              <h2 className="artwork-lib-title">Personal Artwork Library</h2>
+              <p className="artwork-lib-subtitle">
                 Manage user-assigned custom channel logos, posters, and backdrops with absolute priority.
-              </span>
+              </p>
             </div>
           </div>
-        }
-        actions={
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setReplacingTarget(null)
-              setUploadModalOpen(true)
-            }}
-          >
+          <button type="button" className="btn btn-primary" onClick={openUploadModal}>
             <Icon name="plus" size={16} />
             <span>Upload & Assign Artwork</span>
           </button>
-        }
-      />
+        </div>
+      ) : (
+        <PageHeader
+          title={
+            <div className="artwork-lib-header-title">
+              <div className="artwork-lib-header-icon" aria-hidden="true">
+                <Icon name="palette" size={20} />
+              </div>
+              <div>
+                <span className="artwork-lib-title">Personal Artwork Library</span>
+                <span className="artwork-lib-subtitle">
+                  Manage user-assigned custom channel logos, posters, and backdrops with absolute priority.
+                </span>
+              </div>
+            </div>
+          }
+          actions={
+            <button type="button" className="btn btn-primary" onClick={openUploadModal}>
+              <Icon name="plus" size={16} />
+              <span>Upload & Assign Artwork</span>
+            </button>
+          }
+        />
+      )}
 
       {/* Metrics HUD */}
       <div className="artwork-lib-hud">

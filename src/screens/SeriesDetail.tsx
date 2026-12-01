@@ -11,9 +11,11 @@ import { useToast } from '../components/Toast'
 import { Art, ProgressBar, StateBlock } from '../components/ui'
 import { seriesNextUp } from '../lib/library'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
-import { isTitleKidSafe } from '../lib/kidsMode'
+import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
 import type { XtreamSeriesDetails as ProviderSeriesDetails } from '../lib/native'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { TechnicalBadge } from '../components/TechnicalBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { CollectionDialog } from '../components/CollectionDialog'
 import { RatingControls } from '../components/RatingControls'
@@ -30,11 +32,8 @@ import './Detail.css'
 
 export function SeriesDetail() {
   const { id = '', epId } = useParams()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
   const store = useStore()
-  const toast = useToast()
-  const tabs = useRef<(HTMLButtonElement | null)[]>([])
-  const [trailerOpen, setTrailerOpen] = useState(false)
   const s = seriesById(id)
 
   if (s && store.isKidsMode && !isTitleKidSafe(s)) {
@@ -53,7 +52,22 @@ export function SeriesDetail() {
 
   const imported = store.xtreamCatalogue.series.find((item) => `xt:${item.sourceId}:${item.id}` === id || String(item.id) === id)
 
-  if (imported) return <XtreamSeriesDetail key={`${imported.sourceId}:${imported.id}`} show={imported} initialEpisodeId={epId || params.get('episode') || null} />
+  if (imported) {
+    if (store.isKidsMode && !isXtreamTitleKidSafe(imported)) {
+      return (
+        <div className="page" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <StateBlock
+            icon="lock"
+            title="Restricted in Kids Mode"
+            action={<Link to="/series" className="btn btn-primary">Browse Family Shows</Link>}
+          >
+            {imported.name} is restricted for child profiles.
+          </StateBlock>
+        </div>
+      )
+    }
+    return <XtreamSeriesDetail key={`${imported.sourceId}:${imported.id}`} show={imported} initialEpisodeId={epId || params.get('episode') || null} />
+  }
 
   const cleanResId = id.replace(/^res:/, '')
   const publicRes = store.mediaLibrary.allResources.find((r) => r.id === cleanResId || r.id === id)
@@ -114,10 +128,38 @@ export function SeriesDetail() {
     )
   }
 
+  return <CatalogSeriesDetailView key={s.id} seriesItem={s} initialEpisodeId={epId || params.get('episode') || null} />
+}
+
+function CatalogSeriesDetailView({
+  seriesItem: s,
+  initialEpisodeId,
+}: {
+  seriesItem: NonNullable<ReturnType<typeof seriesById>>
+  initialEpisodeId: string | null
+}) {
+  const [params, setParams] = useSearchParams()
+  const store = useStore()
+  const toast = useToast()
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  const [trailerOpen, setTrailerOpen] = useState(false)
+
   const up = seriesNextUp(store.library, s)
-  const seasonNo = Math.min(s.seasons.length, Math.max(1, Number(params.get('season')) || up.episode.season))
+  const matchedEpisodeSeason = useMemo(() => {
+    if (!initialEpisodeId) return null
+    for (let idx = 0; idx < s.seasons.length; idx++) {
+      if (s.seasons[idx]?.some((e) => e.id === initialEpisodeId)) {
+        return idx + 1
+      }
+    }
+    return null
+  }, [s.seasons, initialEpisodeId])
+  const seasonNo = Math.min(s.seasons.length, Math.max(1, Number(params.get('season')) || matchedEpisodeSeason || up.episode.season))
   const episodes = s.seasons[seasonNo - 1] ?? []
-  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(params.get('episode') || null)
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(initialEpisodeId)
+  useEffect(() => {
+    if (initialEpisodeId) setSelectedEpisodeId(initialEpisodeId)
+  }, [initialEpisodeId])
   const seasonRefs = episodes.map((e) => episodeRef(s.id, e.id))
   const seasonWatched = seasonRefs.every((r) => store.library.watched.includes(r))
   const totalEps = s.seasons.flat().length
@@ -127,14 +169,20 @@ export function SeriesDetail() {
     return series.filter((item) => item.id !== s.id && item.genres.some((g) => s.genres.includes(g)))
   }, [s.id, s.genres])
 
+  const seriesContentId = `series:${s.id}`
+  const firstYear = Number.parseInt(String(s.years || '').slice(0, 4), 10) || undefined
+  const [richSeriesMeta, setRichSeriesMeta] = useState<SeriesMetadataDetails | null>(() => {
+    const cached = artworkEngine.getMetadataDetails(seriesContentId)
+    return cached && 'seasons' in cached ? cached : null
+  })
+
   const seriesCast = useMemo(() => {
-    if (s.id === 'ninth-ward') return ['Ines Calloway', 'Elena Rostova', 'Arthur Pendelton']
-    if (s.id === 'fathom') return ['Marcus Vance', 'Dr. Lena Chen', 'Jonas Ray']
+    if (richSeriesMeta?.cast && richSeriesMeta.cast.length > 0) return richSeriesMeta.cast
     if (s.id === 'beverly-hillbillies') return ['Buddy Ebsen', 'Irene Ryan', 'Donna Douglas', 'Max Baer Jr.']
     if (s.id === 'dragnet-1951') return ['Jack Webb', 'Ben Alexander', 'Harry Morgan']
     if (s.id === 'one-step-beyond') return ['John Newland']
-    return ['Elena Rostova', 'Ines Calloway']
-  }, [s.id])
+    return []
+  }, [s.id, richSeriesMeta?.cast])
 
   const pickSeason = (n: number) => setParams({ season: String(n) }, { replace: true })
   const onTabKey = (e: KeyboardEvent) => {
@@ -145,13 +193,6 @@ export function SeriesDetail() {
     pickSeason(n)
     tabs.current[n - 1]?.focus()
   }
-
-  const seriesContentId = `series:${s.id}`
-  const firstYear = Number.parseInt(String(s.years || '').slice(0, 4), 10) || undefined
-  const [richSeriesMeta, setRichSeriesMeta] = useState<SeriesMetadataDetails | null>(() => {
-    const cached = artworkEngine.getMetadataDetails(seriesContentId)
-    return cached && 'seasons' in cached ? cached : null
-  })
 
   useEffect(() => {
     let active = true
@@ -233,7 +274,6 @@ export function SeriesDetail() {
             )}
             <div className="detail-hero-meta-col">
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'TV Shows', to: '/series' }, { label: s.title }]} />
-              <Link to="/series" className="text-link detail-back"><Icon name="back" size={16} />TV Shows</Link>
               <p className="kicker"><Icon name="series" size={16} />TV Show · {effectiveSeriesGenres.join(' / ')}</p>
               <h1 className="title-xl">{s.title}</h1>
               <p className="detail-tagline">{s.tagline}</p>
@@ -242,7 +282,9 @@ export function SeriesDetail() {
                 <span>{s.seasons.length} season{s.seasons.length > 1 ? 's' : ''}</span>
                 <span>{totalEps} episodes</span>
                 {richSeriesMeta?.network && <span>{richSeriesMeta.network}</span>}
-                <span className="badge-tech">4K HDR</span>
+                {deriveMediaBadges({ title: s.title }).map((b) => (
+                  <TechnicalBadge key={b} format={b} compact />
+                ))}
                 <AgeRatingBadge rating={s.certificate} system="bbfc" />
                 {s.trailerUrl && (
                   <button
@@ -514,6 +556,9 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
             {show.year !== null && <span>{show.year}</span>}
             {seasons.length > 0 && <span>{seasons.length} season{seasons.length > 1 ? 's' : ''}</span>}
             {totalEps > 0 && <span>{totalEps} episodes</span>}
+            {deriveMediaBadges({ title: show.name }).map((b) => (
+              <TechnicalBadge key={b} format={b} compact />
+            ))}
             <span>Provider catalogue</span>
             <button
               type="button"

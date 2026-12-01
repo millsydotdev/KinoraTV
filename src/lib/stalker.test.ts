@@ -11,6 +11,7 @@ import {
   stalkerToPlaylistReport,
   mapStalkerEpgToProgrammes,
   buildStalkerCatchupRequest,
+  buildStalkerCatchupUrl,
   type SavedStalkerPortal,
   type StalkerEpgProgramme,
 } from './stalker'
@@ -194,7 +195,7 @@ describe('stalker library', () => {
       expect(inception?.id).toBe('stalker-vod-501')
       expect(inception?.name).toBe('Inception')
       expect(inception?.year).toBe(2010)
-      expect(inception?.streamUrl).toBe('stalker://ffrt%20http%3A%2F%2Fstream.example.com%2Fvod%2Finception.mp4')
+      expect(inception?.streamUrl).toBe('stalker-vod://ffrt%20http%3A%2F%2Fstream.example.com%2Fvod%2Finception.mp4')
       expect(inception?.poster).toBe('http://posters.example.com/inception.jpg')
     })
 
@@ -220,11 +221,16 @@ describe('stalker library', () => {
       expect(progs[0]?.stop).toBe(1795554000000)
     })
 
-    it('builds catchup request descriptors accurately', () => {
+    it('builds catchup request descriptors and routed stalker-catchup URLs accurately', () => {
       const req = buildStalkerCatchupRequest('ffmpeg http://stream.example/live.m3u8', 1732478400, 3600)
       expect(req.cmd).toBe('ffmpeg http://stream.example/live.m3u8')
       expect(req.start).toBe(1732478400)
       expect(req.duration).toBe(3600)
+
+      const url = buildStalkerCatchupUrl('ffmpeg http://stream.example/live.m3u8', 1732478400, 3600)
+      expect(url.startsWith('stalker-catchup://archive?')).toBe(true)
+      expect(url).toContain('start=1732478400')
+      expect(url).toContain('dur=3600')
     })
   })
 })

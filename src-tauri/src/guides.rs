@@ -388,7 +388,7 @@ impl GuideStore {
                     q.ids
                         .iter()
                         .map(|id| {
-                            // Tier 1: exact normalized id; Tier 2: iptv-org `channel@feed` id by its channel part,
+                            // Tier 1: exact normalized id; Tier 2: feed-suffixed `channel@feed` id by its channel part,
                             // loose_keys, and conservative alias_keys; Tier 3: unambiguous display_name_key in same country.
                             let index = held
                                 .index
@@ -580,8 +580,8 @@ mod tests {
     }
 
     #[test]
-    fn iptv_org_feed_ids_fall_back_to_the_channel_id_but_exact_ids_win() {
-        // iptv-org playlists write `<channel>@<feed>`; guides usually list only `<channel>`.
+    fn feed_suffixed_ids_fall_back_to_the_channel_id_but_exact_ids_win() {
+        // Many public playlists write `<channel>@<feed>`; guides usually list only `<channel>`.
         let store = GuideStore::new(None);
         let guide = br#"<tv><channel id="BBCNews.uk"/><channel id="ITV2.uk"/><channel id="ITV2.uk@HD"/>
             <programme start="20260329120000" stop="20260329130000" channel="BBCNews.uk"><title>News</title></programme>

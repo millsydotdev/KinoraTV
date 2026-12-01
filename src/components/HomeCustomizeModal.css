@@ -46,7 +46,7 @@
   color: inherit;
   cursor: pointer;
   text-align: left;
-  transition: all 0.15s ease;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
 }
 
 .density-btn:hover {
@@ -55,8 +55,8 @@
 }
 
 .density-btn.is-active {
-  background: rgba(229, 9, 20, 0.12);
-  border-color: var(--accent, #e50914);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .density-desc {

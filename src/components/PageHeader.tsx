@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { startOfDay } from '../data/channels'
@@ -89,29 +90,63 @@ function HeaderProfileMenu() {
   const [enteredPin, setEnteredPin] = useState('')
   const [pinError, setPinError] = useState<string | null>(null)
   const [pinVkOpen, setPinVkOpen] = useState(false)
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 64, right: 20 })
   const menuRef = useRef<HTMLDivElement>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
+    const updatePosition = () => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      setMenuPos({
+        top: Math.round(rect.bottom + 8),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+      })
+    }
+    updatePosition()
     const onDown = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (!menuRef.current?.contains(target) && !dropdownRef.current?.contains(target)) {
         setOpen(false)
       }
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         setOpen(false)
         triggerRef.current?.focus()
       }
     }
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
     }
   }, [open])
+
+  useEffect(() => {
+    if (!pinTargetId) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setPinTargetId(null)
+        setPinError(null)
+        setPinVkOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [pinTargetId])
 
   const handleSelectProfile = (p: UserProfile) => {
     if (p.id === activeProfile.id) {
@@ -175,7 +210,7 @@ function HeaderProfileMenu() {
             style={{
               fontSize: '8px',
               fontWeight: 800,
-              background: 'var(--accent, #e50914)',
+              background: 'var(--accent)',
               color: 'var(--accent-ink, #ffffff)',
               padding: '1px 4px',
               borderRadius: '3px',
@@ -187,15 +222,16 @@ function HeaderProfileMenu() {
         )}
       </button>
 
-      {open && (
+      {open && typeof document !== 'undefined' && createPortal(
         <div
-          className="ds-context-menu"
+          ref={dropdownRef}
+          className="ds-context-menu header-profile-dropdown"
           style={{
-            position: 'absolute',
-            top: '46px',
-            right: 0,
+            position: 'fixed',
+            top: `${menuPos.top}px`,
+            right: `${menuPos.right}px`,
             width: '220px',
-            zIndex: 1000,
+            zIndex: 'var(--z-popover, 120)',
           }}
           role="menu"
           aria-label="Profile Switcher"
@@ -217,7 +253,7 @@ function HeaderProfileMenu() {
                   gap: '8px',
                   width: '100%',
                   padding: '8px 12px',
-                  background: p.id === activeProfile.id ? 'rgb(255 255 255 / 0.08)' : 'transparent',
+                  background: p.id === activeProfile.id ? 'var(--state-hover)' : 'transparent',
                 }}
                 onClick={() => handleSelectProfile(p)}
               >
@@ -257,10 +293,11 @@ function HeaderProfileMenu() {
               <span>Manage Profiles</span>
             </Link>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {pinTargetId && (
+      {pinTargetId && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
           aria-modal="true"
@@ -268,27 +305,27 @@ function HeaderProfileMenu() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgb(0 0 0 / 0.75)',
+            background: 'rgb(var(--scrim) / 0.72)',
             backdropFilter: 'blur(4px)',
             display: 'grid',
             placeItems: 'center',
-            zIndex: 9999,
+            zIndex: 'var(--z-modal, 200)',
           }}
         >
           <div
             style={{
-              background: 'var(--card-bg, #1a1e24)',
-              border: '1px solid var(--line)',
+              background: 'var(--surface-modal, var(--surface))',
+              border: '1px solid var(--line-strong)',
               borderRadius: '12px',
               padding: '24px',
               maxWidth: '360px',
               width: '90%',
-              boxShadow: '0 8px 32px rgb(0 0 0 / 0.5)',
+              boxShadow: 'var(--shadow-modal)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
               <Icon name="lock" size={20} />
-              <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Parental PIN Required</h3>
+              <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text)' }}>Parental PIN Required</h3>
             </div>
             <p style={{ fontSize: '0.875rem', color: 'var(--text-2)', marginBottom: '16px' }}>
               Switching from Kids Mode to <strong>{targetProfile?.name ?? 'profile'}</strong> requires the parental lock PIN.
@@ -310,9 +347,9 @@ function HeaderProfileMenu() {
                   width: '100%',
                   padding: '10px 14px',
                   borderRadius: '6px',
-                  border: '1px solid var(--line)',
-                  background: 'var(--bg, #0f1216)',
-                  color: '#fff',
+                  border: '1px solid var(--line-strong)',
+                  background: 'var(--surface-input)',
+                  color: 'var(--text)',
                   fontSize: '1.2rem',
                   letterSpacing: '4px',
                   textAlign: 'center',
@@ -320,7 +357,7 @@ function HeaderProfileMenu() {
                 }}
               />
               {pinError && (
-                <div style={{ color: '#ef4444', fontSize: '0.8rem', marginBottom: '12px', textAlign: 'center' }}>
+                <div style={{ color: 'var(--bad)', fontSize: '0.8rem', marginBottom: '12px', textAlign: 'center' }}>
                   {pinError}
                 </div>
               )}
@@ -350,10 +387,11 @@ function HeaderProfileMenu() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {pinVkOpen && (
+      {pinVkOpen && typeof document !== 'undefined' && createPortal(
         <VirtualKeyboard
           open={pinVkOpen}
           value={enteredPin}
@@ -378,7 +416,8 @@ function HeaderProfileMenu() {
           title="Enter Parental PIN"
           placeholder="Enter 4-digit PIN..."
           urlMode={false}
-        />
+        />,
+        document.body,
       )}
     </div>
   )
@@ -400,7 +439,9 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
+  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({ top: 64, right: 24 })
   const containerRef = useRef<HTMLDivElement>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const suggestions = useMemo(() => {
@@ -434,7 +475,7 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
           title: m.title,
           subtitle: `${m.year} - ${m.genres?.slice(0, 2).join(', ') || 'Movie'}`,
           type: 'movie',
-          to: `/movies?movie=${encodeURIComponent(m.id)}`,
+          to: `/movies/${encodeURIComponent(m.id)}`,
           badge: 'Movie',
         })
       }
@@ -447,9 +488,9 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
         results.push({
           id: `series-${s.id}`,
           title: s.title,
-          subtitle: `${s.seasons?.length || 1} Seasons - ${s.genres?.slice(0, 2).join(', ') || 'Series'}`,
+          subtitle: `${s.seasons?.length || 1} ${(s.seasons?.length || 1) === 1 ? 'Season' : 'Seasons'} - ${s.genres?.slice(0, 2).join(', ') || 'Series'}`,
           type: 'series',
-          to: `/series?series=${encodeURIComponent(s.id)}`,
+          to: `/series/${encodeURIComponent(s.id)}`,
           badge: 'Series',
         })
       }
@@ -475,14 +516,34 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
   }, [query, store, now])
 
   useEffect(() => {
+    if (!isOpen || !query.trim()) return
+    const updatePosition = () => {
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      setPopoverPos({
+        top: Math.round(rect.bottom + 8),
+        right: Math.max(16, Math.round(window.innerWidth - rect.right)),
+      })
+    }
+    updatePosition()
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        containerRef.current && !containerRef.current.contains(target) &&
+        (!dropdownRef.current || !dropdownRef.current.contains(target))
+      ) {
         setIsOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [isOpen, query])
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault()
@@ -576,8 +637,17 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
         )}
       </form>
 
-      {isOpen && query.trim() && (
-        <div id="header-search-dropdown" className="header-search-popover" role="listbox">
+      {isOpen && query.trim() && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={dropdownRef}
+          id="header-search-dropdown"
+          className="header-search-popover"
+          style={{
+            top: `${popoverPos.top}px`,
+            right: `${popoverPos.right}px`,
+          }}
+          role="listbox"
+        >
           {suggestions.length > 0 ? (
             <div className="header-search-suggestions">
               {suggestions.map((item, idx) => {
@@ -629,7 +699,8 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
             <span>Press Enter to search catalog for &ldquo;{query.trim()}&rdquo;</span>
             <Icon name="right" size={14} />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )
@@ -640,7 +711,7 @@ export function PageHeader({
   title,
   tabs,
   search = true,
-  searchPlaceholder = 'Search movies, series, channels, programmes and more...',
+  searchPlaceholder = 'Search Kinora...',
   overlay = false,
   actions,
 }: {
@@ -668,25 +739,16 @@ export function PageHeader({
   }
 
   useEffect(() => {
-    const handleGlobalKey = (e: globalThis.KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-      if (!isInput && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault()
-        setQuickSearchOpen(true)
-      }
-    }
     const handleOpenQuickSearch = () => setQuickSearchOpen(true)
-    window.addEventListener('keydown', handleGlobalKey)
     window.addEventListener('kinora:quick-search', handleOpenQuickSearch)
     return () => {
-      window.removeEventListener('keydown', handleGlobalKey)
       window.removeEventListener('kinora:quick-search', handleOpenQuickSearch)
     }
   }, [])
 
   return (
-    <header className={`page-header${overlay ? ' is-overlay' : ''}`}>
+    <header className={`page-header${overlay ? ' is-overlay' : ''}${tabs ? ' has-tabs' : ''}`}>
+      <div className="page-header-main-row">
       <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={openNav}><Icon name="menu" /></button>
       
       <div className="header-history-nav">
@@ -712,7 +774,6 @@ export function PageHeader({
 
       <div className="page-header-left">
         {title && <h1 className="page-title">{title}</h1>}
-        {tabs}
       </div>
 
       <div className="page-header-right">
@@ -764,8 +825,16 @@ export function PageHeader({
         <HeaderProfileMenu />
         <time className="header-clock tnum" dateTime={new Date(now).toISOString()}>{clock(now, prefs.timeFormat)}</time>
       </div>
-      <CastModal open={castOpen} onClose={() => setCastOpen(false)} />
-      <QuickSearchModal open={quickSearchOpen} onClose={() => setQuickSearchOpen(false)} />
+      </div>
+      {tabs && <div className="page-header-tabs-row">{tabs}</div>}
+      {castOpen && typeof document !== 'undefined' && createPortal(
+        <CastModal open={castOpen} onClose={() => setCastOpen(false)} />,
+        document.body,
+      )}
+      {quickSearchOpen && typeof document !== 'undefined' && createPortal(
+        <QuickSearchModal open={quickSearchOpen} onClose={() => setQuickSearchOpen(false)} />,
+        document.body,
+      )}
     </header>
   )
 }
