@@ -73,6 +73,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/usr/local/cargo/bin:$PATH \
     NODE_VERSION=22.x
 
+# Ubuntu's minimal image lacks the CA bundle required for HTTPS APT sources.
+COPY --from=frontend-base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
 # Install Linux native dependencies for Tauri 2 & WebKitGTK 4.1
 RUN sed -i 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g; s|http://security.ubuntu.com|https://security.ubuntu.com|g' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update && apt-get install -y --no-install-recommends \
