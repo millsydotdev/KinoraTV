@@ -106,7 +106,6 @@ jobs:
           tags: kinora-builder:ci
           load: true
           push: false
-          secret-files: runner-ca=/etc/ssl/certs/ca-certificates.crt
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
