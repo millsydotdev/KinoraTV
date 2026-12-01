@@ -98,6 +98,17 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Build Linux Builder Container
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: builder
+          tags: kinora-builder:ci
+          load: true
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Build Mock Fixture Service
         uses: docker/build-push-action@v7
         with:
