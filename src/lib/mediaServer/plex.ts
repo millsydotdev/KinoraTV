@@ -12,6 +12,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { randomBytes } from 'crypto'
 import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
 import type {
@@ -283,7 +284,7 @@ export class PlexAdapter {
     opts: PlaybackSessionOptions = {},
     directPartUrl?: string,
   ): Promise<MediaServerPlaybackSession> {
-    const playSessionId = `kinora-plex-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const playSessionId = `kinora-plex-${Date.now()}-${randomBytes(6).toString('hex')}`
     const useTranscode = Boolean(opts.preferHlsTranscode || opts.maxBitrate || !directPartUrl)
 
     let streamUrl = directPartUrl || ''
