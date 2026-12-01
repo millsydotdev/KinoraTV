@@ -116,7 +116,7 @@ const INTERACTIVE_PLAYER_SELECTOR =
 function readStoredSubtitleStyles(): SubtitleStyleSettings {
   if (typeof window === 'undefined') return DEFAULT_SUBTITLE_STYLES
   try {
-    const rawColor = localStorage.getItem('kinora.sub_color.v1')
+    const rawColor = localStorage.getItem(subtitleColorStorageKey)
     const rawOpacity = localStorage.getItem('kinora.sub_bg_opacity.v1')
     const color = rawColor && /^#[0-9a-fA-F]{3,8}$/.test(rawColor.trim())
       ? rawColor.trim()
