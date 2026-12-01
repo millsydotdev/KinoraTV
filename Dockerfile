@@ -9,7 +9,7 @@
 # ==============================================================================
 # Stage 1: Frontend Base
 # ==============================================================================
-FROM node:22-bookworm-slim AS frontend-base
+FROM node:24-bookworm-slim AS frontend-base
 
 # Install curl for container healthchecks
 RUN apt-get update && apt-get install -y --no-install-recommends \
