@@ -269,12 +269,12 @@ fn parse_json_index(
     let val: Value = serde_json::from_str(raw).ok()?;
     let (title, arr) = if let Some(list) = val.as_array() {
         (fallback_name_from_url(source_url), list)
-    } else if let Some(list) = val
-        .get("entries")
-        .or_else(|| val.get("sources"))
-        .or_else(|| val.get("playlists"))
-        .and_then(|v| v.as_array())
-    {
+    } else {
+        let list = val
+            .get("entries")
+            .or_else(|| val.get("sources"))
+            .or_else(|| val.get("playlists"))
+            .and_then(|v| v.as_array())?;
         let t = val
             .get("title")
             .or_else(|| val.get("name"))
@@ -283,8 +283,6 @@ fn parse_json_index(
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| fallback_name_from_url(source_url));
         (t, list)
-    } else {
-        return None;
     };
 
     let mut entries = Vec::new();
