@@ -318,9 +318,9 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
   const [previewPopoutOpen, setPreviewPopoutOpen] = useState(false)
 
   const densityOptions = [
-    { label: 'Comfortable', value: 'spacious' as const },
-    { label: 'Standard', value: 'comfortable' as const },
     { label: 'Compact', value: 'compact' as const },
+    { label: 'Comfortable', value: 'comfortable' as const },
+    { label: 'Spacious', value: 'spacious' as const },
   ]
 
   return (

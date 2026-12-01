@@ -468,8 +468,8 @@
 .episode .muted { font-size: 0.875rem; max-width: 72ch; }
 .episode.is-watched h3 { color: var(--text-2); }
 .episode.is-watched .art img { filter: saturate(0.6) brightness(0.75); }
-.episode-check { width: 28px; height: 28px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04); display: grid; place-items: center; color: transparent; flex: none; cursor: pointer; transition: all 150ms var(--ease); }
-.episode-check:hover { color: var(--text-2); border-color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08); }
+.episode-check { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface-2); display: grid; place-items: center; color: transparent; flex: none; cursor: pointer; transition: all 150ms var(--ease); }
+.episode-check:hover { color: var(--text-2); border-color: var(--line-strong); background: var(--surface-3); }
 .episode-check[aria-checked='true'] { background: rgba(62, 207, 142, 0.16); border-color: rgba(62, 207, 142, 0.6); color: #3ecf8e; }
 .episode-check[aria-checked='true']:hover { background: rgba(62, 207, 142, 0.25); border-color: rgba(62, 207, 142, 0.8); }
 

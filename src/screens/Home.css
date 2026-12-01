@@ -903,17 +903,17 @@
   font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.02em;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: var(--text, #ffffff);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
   cursor: pointer;
   transition: all 180ms var(--ease);
 }
 
 .header-hub-toggle-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 .header-hub-toggle-btn.is-active {
@@ -987,8 +987,8 @@
   justify-content: space-between;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   box-sizing: border-box;
 }
 
@@ -1037,9 +1037,9 @@
 }
 
 .home-side-hub-collapse-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.25);
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--line-strong);
   transform: scale(1.05);
 }
 
@@ -1047,8 +1047,8 @@
   position: relative;
   border-radius: 14px;
   overflow: hidden;
-  background: rgba(18, 22, 28, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
 }
@@ -1196,7 +1196,7 @@
 .home-mini-live-title {
   font-size: 0.95rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text);
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -1205,7 +1205,7 @@
 
 .home-mini-live-sub {
   font-size: 0.775rem;
-  color: #9ca3af;
+  color: var(--text-2);
   margin: 0;
   display: flex;
   align-items: center;
@@ -1228,7 +1228,7 @@
 .home-mini-live-progress {
   height: 3px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--line-strong);
   overflow: hidden;
   margin-top: 4px;
 }
@@ -1240,8 +1240,8 @@
 
 /* Quick Channels Card */
 .home-channels-box {
-  background: rgba(18, 22, 28, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 12px;
   display: flex;
@@ -1252,7 +1252,7 @@
 .home-channels-subtabs {
   display: flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
   border-radius: 8px;
   padding: 3px;
   gap: 4px;
@@ -1264,7 +1264,7 @@
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: #9ca3af;
+  color: var(--text-2);
   font-size: 0.775rem;
   font-weight: 600;
   cursor: pointer;
@@ -1288,7 +1288,7 @@
 }
 
 .home-quick-channel-row:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--state-hover);
 }
 
 .home-quick-ch-badge {
@@ -1296,9 +1296,9 @@
   font-weight: 800;
   padding: 3px 6px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: #ffffff;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--text);
   flex: none;
   min-width: 44px;
   text-align: center;
@@ -1315,7 +1315,7 @@
 .home-quick-ch-title {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1324,7 +1324,7 @@
 
 .home-quick-ch-time {
   font-size: 0.7rem;
-  color: #8c93a3;
+  color: var(--text-3);
   line-height: 1.2;
 }
 
@@ -1343,8 +1343,8 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
-  background: rgba(18, 22, 28, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 12px;
   box-sizing: border-box;
@@ -1359,9 +1359,9 @@
   min-height: 60px;
   height: 100%;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: #9ca3af;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
   text-decoration: none;
   font-size: 0.75rem;
   font-weight: 600;
@@ -1369,15 +1369,15 @@
 }
 
 .home-quick-act-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.18);
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--line-strong);
 }
 
 /* Library at a Glance HUD */
 .home-library-hud {
-  background: rgba(18, 22, 28, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 14px;
   display: flex;
@@ -1389,7 +1389,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #ffffff;
+  color: var(--text);
   font-size: 0.85rem;
   font-weight: 700;
   text-decoration: none;
@@ -1413,8 +1413,8 @@
   justify-content: center;
   padding: 10px 4px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   text-align: center;
   min-width: 0;
   overflow: hidden;
@@ -1429,7 +1429,7 @@
 .home-library-hud-num {
   font-size: 0.9375rem;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text);
   line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
@@ -1439,7 +1439,7 @@
 
 .home-library-hud-label {
   font-size: 0.6875rem;
-  color: #8c93a3;
+  color: var(--text-3);
   margin-top: 3px;
   white-space: nowrap;
   overflow: hidden;
@@ -1453,8 +1453,8 @@
   gap: 16px;
   padding: 20px 24px;
   border-radius: 12px;
-  background: rgba(18, 22, 28, 0.6);
-  border: 1px dashed rgba(255, 255, 255, 0.12);
+  background: var(--surface);
+  border: 1px dashed var(--line-strong);
   width: 100%;
   max-width: 540px;
   box-sizing: border-box;
@@ -1464,10 +1464,10 @@
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--surface-2);
   display: grid;
   place-items: center;
-  color: #9ca3af;
+  color: var(--text-2);
   flex: none;
 }
 
@@ -1480,12 +1480,12 @@
 .home-rail-empty-heading {
   font-size: 0.95rem;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text);
 }
 
 .home-rail-empty-sub {
   font-size: 0.8125rem;
-  color: #8c93a3;
+  color: var(--text-2);
   line-height: 1.4;
 }
 
@@ -1798,9 +1798,9 @@
   gap: 10px;
   padding: 12px 22px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: var(--fg, #f1f5f9);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
   text-decoration: none;
   font-size: 0.9375rem;
   font-weight: 600;
@@ -1816,10 +1816,10 @@
 }
 
 .home-quick-jump-pill:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--surface-3);
+  border-color: var(--line-strong);
   transform: translateY(-2px);
-  color: #ffffff;
+  color: var(--text);
 }
 
 .home-quick-jump-pill:focus-visible,

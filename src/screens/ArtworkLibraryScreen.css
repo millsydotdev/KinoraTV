@@ -397,8 +397,8 @@
 }
 
 .artwork-modal-close-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .artwork-modal-body {
@@ -436,7 +436,7 @@
 
 /* Dropzone */
 .artwork-dropzone {
-  border: 2px dashed rgba(255, 255, 255, 0.15);
+  border: 2px dashed var(--line-strong);
   border-radius: 12px;
   padding: 32px 20px;
   text-align: center;
@@ -450,14 +450,14 @@
 
 .artwork-dropzone:hover {
   border-color: var(--accent);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--surface-2);
 }
 
 .artwork-dropzone-title {
   font-size: 0.95rem;
   font-weight: 600;
   margin: 0;
-  color: #ffffff;
+  color: var(--text);
 }
 
 .artwork-dropzone-hint {
@@ -509,15 +509,15 @@
 }
 
 .artwork-type-btn {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px 12px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   cursor: pointer;
-  color: #ffffff;
+  color: var(--text);
 }
 
 .artwork-type-btn.is-active {
@@ -542,19 +542,19 @@
 }
 
 .artwork-target-tab {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 6px 12px;
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--text-muted, #8b949e);
+  color: var(--text-2);
   cursor: pointer;
 }
 
 .artwork-target-tab.is-active {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .artwork-select {
@@ -597,7 +597,7 @@
 
 .artwork-modal-footer {
   padding: 16px 24px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
   display: flex;
   justify-content: flex-end;
   gap: 12px;
