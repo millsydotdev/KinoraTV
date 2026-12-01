@@ -97,7 +97,7 @@ jobs:
 
       - name: Extract metadata for Kinora Fixtures image
         id: meta-fixtures
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}/kinora-fixtures
           tags: |
@@ -122,7 +122,7 @@ jobs:
 
       - name: Extract metadata for Kinora Builder image
         id: meta-builder
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}/kinora-builder
           tags: |
@@ -148,7 +148,7 @@ jobs:
 
       - name: Extract metadata for Kinora Server image
         id: meta-server
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}/kinora-server
           tags: |
