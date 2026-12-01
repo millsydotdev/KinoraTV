@@ -141,6 +141,7 @@ jobs:
           push: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.push_images == true }}
           tags: ${{ steps.meta-builder.outputs.tags }}
           labels: ${{ steps.meta-builder.outputs.labels }}
+          secret-files: runner-ca=/etc/ssl/certs/ca-certificates.crt
           provenance: true
           sbom: true
           cache-from: type=gha

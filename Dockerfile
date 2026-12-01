@@ -74,7 +74,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NODE_VERSION=22.x
 
 # Install Linux native dependencies for Tauri 2 & WebKitGTK 4.1
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=secret,id=runner-ca,target=/tmp/runner-ca,required=false \
+    if [ -s /tmp/runner-ca ]; then cp /tmp/runner-ca /etc/ssl/certs/ca-certificates.crt; fi \
+    && sed -i 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g; s|http://security.ubuntu.com|https://security.ubuntu.com|g' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     build-essential \
