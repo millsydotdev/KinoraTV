@@ -109,6 +109,59 @@ fn resolve_control_url(base: &Url, path: &str) -> String {
     }
 }
 
+fn validate_dlna_url(raw: &str) -> Result<Url, IngestError> {
+    let url = Url::parse(raw)
+        .map_err(|_| IngestError::new(ErrorCode::InvalidUrl, "Invalid DLNA address."))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(IngestError::new(
+            ErrorCode::InvalidUrl,
+            "DLNA address must be an HTTP URL without embedded credentials.",
+        ));
+    }
+    let host = url.host_str().ok_or_else(|| {
+        IngestError::new(ErrorCode::InvalidUrl, "DLNA address is missing a host.")
+    })?;
+    let ip = host.parse::<IpAddr>().map_err(|_| {
+        IngestError::new(
+            ErrorCode::Blocked,
+            "DLNA address must use a local network IP address.",
+        )
+    })?;
+    if !is_safe_lan_ip(ip) {
+        return Err(IngestError::new(
+            ErrorCode::Blocked,
+            "DLNA address is outside the local network.",
+        ));
+    }
+    Ok(url)
+}
+
+async fn read_description(response: &mut reqwest::Response) -> Result<String, ()> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_DESC_BYTES as u64)
+    {
+        return Err(());
+    }
+
+    let mut bytes = Vec::with_capacity(
+        response
+            .content_length()
+            .unwrap_or_default()
+            .min(MAX_DESC_BYTES as u64) as usize,
+    );
+    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_DESC_BYTES {
+            return Err(());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Pure parser extracting DLNA device info and service control URLs from UPnP device XML.
 pub fn parse_device_xml(xml: &str, location_url: &str) -> Option<DlnaDevice> {
     let base_url = Url::parse(location_url).ok()?;
@@ -352,6 +405,7 @@ pub async fn discover_renderers() -> Result<Vec<DlnaDevice>, IngestError> {
 
     let client = reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
         .build()
         .unwrap_or_default();
@@ -360,23 +414,12 @@ pub async fn discover_renderers() -> Result<Vec<DlnaDevice>, IngestError> {
     let mut seen_ids = HashSet::new();
 
     for loc in locations {
-        let parsed_url = match Url::parse(&loc) {
-            Ok(u) => u,
+        let parsed_url = match validate_dlna_url(&loc) {
+            Ok(url) => url,
             Err(_) => continue,
         };
-        let host = match parsed_url.host_str() {
-            Some(h) => h,
-            None => continue,
-        };
-        let ip_addr = match host.parse::<IpAddr>() {
-            Ok(ip) => ip,
-            Err(_) => continue,
-        };
-        if !is_safe_lan_ip(ip_addr) {
-            continue;
-        }
 
-        let resp = match client.get(&loc).send().await {
+        let mut resp = match client.get(parsed_url).send().await {
             Ok(r) => r,
             Err(_) => continue,
         };
@@ -384,13 +427,8 @@ pub async fn discover_renderers() -> Result<Vec<DlnaDevice>, IngestError> {
             continue;
         }
 
-        let xml_text = match resp.text().await {
-            Ok(t) => {
-                if t.len() > MAX_DESC_BYTES {
-                    continue;
-                }
-                t
-            }
+        let xml_text = match read_description(&mut resp).await {
+            Ok(t) => t,
             Err(_) => continue,
         };
 
@@ -412,43 +450,28 @@ pub async fn send_soap_action(
     action: &str,
     body: &str,
 ) -> Result<bool, IngestError> {
-    let parsed_url = Url::parse(control_url)
-        .map_err(|_| IngestError::new(ErrorCode::InvalidUrl, "Invalid control URL address."))?;
-
-    let host = parsed_url
-        .host_str()
-        .ok_or_else(|| IngestError::new(ErrorCode::InvalidUrl, "Control URL missing host."))?;
-
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if !is_safe_lan_ip(ip) {
-            return Err(IngestError::new(
-                ErrorCode::Blocked,
-                "DLNA destination address is outside the local network.",
-            ));
-        }
-    }
+    let parsed_url = validate_dlna_url(control_url)?;
 
     let client = reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(6))
         .build()
-        .map_err(|e| {
-            IngestError::new(ErrorCode::Network, format!("Failed to create client: {e}"))
-        })?;
+        .map_err(|_| IngestError::new(ErrorCode::Network, "Could not start the DLNA request."))?;
 
     let soap_action = format!("\"{service_type}#{action}\"");
 
     let response = client
-        .post(control_url)
+        .post(parsed_url)
         .header("Content-Type", "text/xml; charset=\"utf-8\"")
         .header("SOAPACTION", soap_action)
         .body(body.to_string())
         .send()
         .await
-        .map_err(|e| {
+        .map_err(|_| {
             IngestError::new(
                 ErrorCode::Network,
-                format!("Failed to send SOAP action {action}: {e}"),
+                format!("Could not send DLNA action {action}."),
             )
         })?;
 
@@ -544,6 +567,71 @@ mod tests {
             usn,
             "uuid:12345678-abcd::urn:schemas-upnp-org:device:MediaRenderer:1"
         );
+    }
+
+    #[test]
+    fn control_urls_must_be_http_lan_ip_literals() {
+        assert!(validate_dlna_url("http://192.168.1.20:1400/control").is_ok());
+        assert!(validate_dlna_url("https://10.0.0.8/control").is_ok());
+        for url in [
+            "http://attacker.example/control",
+            "http://localhost/control",
+            "http://169.254.169.254/latest",
+            "ftp://192.168.1.20/control",
+            "http://user:pass@192.168.1.20/control",
+        ] {
+            assert!(validate_dlna_url(url).is_err(), "accepted {url}");
+        }
+        #[cfg(not(test))]
+        assert!(validate_dlna_url("http://127.0.0.1/control").is_err());
+    }
+
+    async fn serve_body(body: Vec<u8>, chunked: bool) -> reqwest::Response {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).await;
+            let header = if chunked {
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                    .to_string()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+            };
+            stream.write_all(header.as_bytes()).await.unwrap();
+            if chunked {
+                let chunk_header = format!("{:X}\r\n", body.len());
+                stream.write_all(chunk_header.as_bytes()).await.unwrap();
+                let _ = stream.write_all(&body).await;
+                let _ = stream.write_all(b"\r\n0\r\n\r\n").await;
+            } else {
+                let _ = stream.write_all(&body).await;
+            }
+        });
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn description_body_is_bounded_while_reading() {
+        let mut small = serve_body(b"<root/>".to_vec(), false).await;
+        assert_eq!(read_description(&mut small).await.unwrap(), "<root/>");
+
+        let mut large = serve_body(vec![b'x'; MAX_DESC_BYTES + 1], true).await;
+        assert!(read_description(&mut large).await.is_err());
     }
 
     #[test]
