@@ -37,7 +37,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["native-tl
 tokio = { version = "1", features = ["net", "time", "sync", "io-util", "macros", "signal", "rt-multi-thread"] }
 tokio-openssl = "0.6"
 # Already in the tree through Tauri: the OS random source for unguessable stream handles.
-getrandom = "0.3"
+getrandom = "0.4"
 # Already in the tree through Tauri (plist, png). XMLTV guides (xmltv.rs): quick-xml never fetches
 # external resources or expands declared entities; flate2 decompresses `.xml.gz` guides with a cap.
 quick-xml = "0.42"

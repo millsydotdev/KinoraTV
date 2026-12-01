@@ -1879,7 +1879,7 @@ name = "kinora"
 version = "0.6.1"
 dependencies = [
  "flate2",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "libc",
  "openssl",
  "quick-xml",
