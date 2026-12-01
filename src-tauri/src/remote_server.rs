@@ -324,7 +324,7 @@ impl RemoteServerManager {
             .and_then(|c| c.pairing_pin.as_ref())
             .filter(|p| p.trim().len() >= 4)
             .cloned()
-            .unwrap_or_else(generate_pairing_pin);
+            .unwrap_or_else(|| generate_pairing_pin().unwrap_or_default());
         let port = loaded_cfg
             .as_ref()
             .and_then(|c| c.port)
@@ -601,6 +601,9 @@ impl RemoteServerManager {
                 cfg_changed = true;
             }
         }
+        if state.pairing_pin.trim().len() < 4 {
+            return Err("Secure pairing credentials are unavailable.".to_string());
+        }
         if state.port != chosen_port {
             state.port = chosen_port;
             cfg_changed = true;
@@ -708,38 +711,46 @@ impl RemoteServerManager {
     }
 }
 
-pub fn generate_pairing_pin() -> String {
+fn generate_pairing_pin_with<E>(
+    fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+) -> Result<String, E> {
     let mut bytes = [0u8; 2];
-    if getrandom::fill(&mut bytes).is_ok() {
-        let num = (u16::from_be_bytes(bytes) % 9000) + 1000;
-        return num.to_string();
-    }
-    "7492".to_string()
+    fill(&mut bytes)?;
+    let num = (u16::from_be_bytes(bytes) % 9000) + 1000;
+    Ok(num.to_string())
 }
 
-pub fn generate_auth_token() -> String {
+pub fn generate_pairing_pin() -> Result<String, getrandom::Error> {
+    generate_pairing_pin_with(getrandom::fill)
+}
+
+fn generate_auth_token_with<E>(fill: impl FnOnce(&mut [u8]) -> Result<(), E>) -> Result<String, E> {
     let mut bytes = [0u8; 16];
-    if getrandom::fill(&mut bytes).is_ok() {
-        let mut hex = String::with_capacity(32);
-        for b in bytes {
-            hex.push_str(&format!("{:02x}", b));
-        }
-        return hex;
+    fill(&mut bytes)?;
+    let mut hex = String::with_capacity(32);
+    for b in bytes {
+        hex.push_str(&format!("{:02x}", b));
     }
-    "kinora-remote-auth-token-fallback".to_string()
+    Ok(hex)
 }
 
-pub fn generate_device_id() -> String {
+pub fn generate_auth_token() -> Result<String, getrandom::Error> {
+    generate_auth_token_with(getrandom::fill)
+}
+
+fn generate_device_id_with<E>(fill: impl FnOnce(&mut [u8]) -> Result<(), E>) -> Result<String, E> {
     let mut bytes = [0u8; 8];
-    if getrandom::fill(&mut bytes).is_ok() {
-        let mut hex = String::with_capacity(20);
-        hex.push_str("dev-");
-        for b in bytes {
-            hex.push_str(&format!("{:02x}", b));
-        }
-        return hex;
+    fill(&mut bytes)?;
+    let mut hex = String::with_capacity(20);
+    hex.push_str("dev-");
+    for b in bytes {
+        hex.push_str(&format!("{:02x}", b));
     }
-    "dev-default".to_string()
+    Ok(hex)
+}
+
+pub fn generate_device_id() -> Result<String, getrandom::Error> {
+    generate_device_id_with(getrandom::fill)
 }
 
 pub fn detect_local_ip() -> String {
@@ -2547,12 +2558,17 @@ async fn handle_pair_request(
         }
     }
 
+    if state.pairing_pin.trim().len() < 4 {
+        return Err("Secure pairing credentials are unavailable.".to_string());
+    }
+
     if pin_attempt == state.pairing_pin {
+        let token = generate_auth_token()
+            .map_err(|_| "Could not generate secure pairing credentials.".to_string())?;
+        let device_id = generate_device_id()
+            .map_err(|_| "Could not generate secure pairing credentials.".to_string())?;
         state.failed_attempts = 0;
         state.lockout_until = None;
-
-        let token = generate_auth_token();
-        let device_id = generate_device_id();
 
         let capabilities = match device_type {
             DeviceType::AiAgent => vec![
@@ -4685,9 +4701,17 @@ mod tests {
 
     #[test]
     fn pin_generation_produces_four_digits() {
-        let pin = generate_pairing_pin();
+        let pin = generate_pairing_pin().expect("secure randomness should be available");
         assert_eq!(pin.len(), 4);
         assert!(pin.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn pairing_pin_generation_propagates_randomness_failure() {
+        assert_eq!(
+            generate_pairing_pin_with(|_| Err("unavailable")),
+            Err("unavailable")
+        );
     }
 
     #[test]
@@ -4722,9 +4746,33 @@ mod tests {
 
     #[test]
     fn auth_token_generation_produces_32_hex_chars() {
-        let tok = generate_auth_token();
+        let tok = generate_auth_token().expect("secure randomness should be available");
         assert_eq!(tok.len(), 32);
         assert!(tok.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn auth_token_generation_propagates_randomness_failure() {
+        assert_eq!(
+            generate_auth_token_with(|_| Err("unavailable")),
+            Err("unavailable")
+        );
+    }
+
+    #[test]
+    fn device_id_generation_propagates_randomness_failure() {
+        assert_eq!(
+            generate_device_id_with(|_| Err("unavailable")),
+            Err("unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_server_refuses_to_start_without_a_pairing_pin() {
+        let manager = RemoteServerManager::new(None);
+        manager.inner.lock().await.pairing_pin.clear();
+        assert!(manager.start(Some(0), None, |_| {}).await.is_err());
+        assert!(!manager.inner.lock().await.running);
     }
 
     #[test]
