@@ -6,8 +6,8 @@
       "version": "0.6.1",
       "releaseDate": "2026-11-28",
       "channel": "stable",
-      "title": "Universal Source Index Discovery, Cinema Player Overhaul & Full-App Quality Pass",
-      "summary": "Kinora 0.6.1 removes all hardcoded third-party IPTV/EPG providers in favour of user-supplied universal source indexes, completes Jellyfin/Emby/Plex HLS transcoding and Stalker/MAG portal support, introduces a unified stream quality badge engine, redesigns the Cinema Player HUD and Persistent Player Dock, overhauls Live TV into a two-row utility layout, establishes a global z-index layering scale with portaled overlays, and resolves dozens of reliability, Kids Mode, Light theme, and accessibility bugs across every screen.",
+      "title": "Universal Discovery, Media Integrations & Full-App Reliability",
+      "summary": "Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emby/Plex and Stalker/MAG integration; upgrades the Cinema Player, Live TV dock, and media quality badges; adds Labs feature flags and CSP-safe PDF canvas rendering; and improves updater reliability, backup recovery, artwork loading, privacy, and accessibility.",
       "entries": [
         {
           "id": "v061-universal-source-index",
@@ -24,6 +24,14 @@
           "title": "Jellyfin/Emby/Plex HLS Transcoding & Stalker/MAG Portal Engine",
           "description": "Completed native HLS transcoding session management for Jellyfin, Emby, and Plex media servers alongside full Stalker/MAG portal authentication, catalogue browsing, and guarded playback.",
           "screen": "/sources",
+          "audience": "user"
+        },
+        {
+          "id": "v061-labs-feature-flags",
+          "category": "New Features",
+          "title": "Labs Feature Flags and Subsystem Controls",
+          "description": "Added a Settings Labs area for enabling or disabling experimental features and UI subsystems through a single feature-flag system.",
+          "screen": "/settings",
           "audience": "user"
         },
         {
@@ -59,10 +67,19 @@
           "audience": "user"
         },
         {
+          "id": "v061-pdf-canvas-reader",
+          "category": "Books and Reading",
+          "title": "CSP-Safe PDF Canvas Reader",
+          "description": "Added a PDF.js canvas reader for local PDF books, with page controls and saved reading progress without weakening Kinora's Content Security Policy.",
+          "screen": "/books",
+          "audience": "user"
+        },
+        {
           "id": "v061-screens-bugfixes",
           "category": "Bug Fixes",
           "title": "Cross-Screen Reliability, Kids Mode, Light Theme & Accessibility Fixes",
           "description": "Fixed Search library-scope ref matching, Newest sorting, and Kids Mode autocomplete filtering; fixed Library Collections hooks and drag reordering; restored the unreachable Library & History Settings section and live OS theme syncing; fixed Recordings modal dismissal and styling; and eliminated duplicate h1 headings and raw channel logo img elements in Genre Browse.",
+          "details": "Also fixed deep links, keyboard focus restoration, responsive safe-area layouts, player scrubbing, subtitle and audio controls, playback stall recovery, Web Audio lifecycle, screensaver and remote shortcuts, sidebar and header overlays, and Light theme contrast across screens. Updated CI, Docker, and release checks for timezone stability, Windows line endings, Rust 1.100, cached audit tools, and protected PR promotion.",
           "audience": "user"
         },
         {
@@ -78,6 +95,41 @@
           "title": "DLNA Discovery and Pairing Hardening",
           "description": "Restricted DLNA device requests to safe local network addresses, disabled redirects, bounded device-description reads, and made remote pairing fail closed when secure randomness is unavailable.",
           "audience": "user"
+        },
+        {
+          "id": "v061-licence-and-catalogue-cleanup",
+          "category": "Security and Privacy",
+          "title": "Catalogue and Licence Disclosure Cleanup",
+          "description": "Removed bundled stream references, broadcaster logos, and UK-copyrighted catalogue titles, and corrected licence disclosures across the app and project documentation.",
+          "audience": "user"
+        },
+        {
+          "id": "v061-update-discovery",
+          "category": "Reliability Improvements",
+          "title": "Signed Updater Discovery and Installation Controls",
+          "description": "Added cached GitHub release discovery with rate-limit handling, stable and prerelease channel controls, signed update installation, and visible update progress in the UI.",
+          "audience": "user"
+        },
+        {
+          "id": "v061-transactional-backup-restore",
+          "category": "Reliability Improvements",
+          "title": "Transactional Backup Restore and Schema Guard",
+          "description": "Hardened encrypted backup restore with schema validation and native rollback so a failed restore does not leave app data partially changed.",
+          "audience": "user"
+        },
+        {
+          "id": "v061-artwork-cache-startup",
+          "category": "Performance Improvements",
+          "title": "Faster Startup and Artwork Cache Coverage",
+          "description": "Improved catalogue startup and artwork caching, including source-provided artwork, to reduce repeated loading across browsing screens.",
+          "audience": "user"
+        },
+        {
+          "id": "v061-atomic-release-pipeline",
+          "category": "Developer and Infrastructure Improvements",
+          "title": "Verified Atomic Release Publishing",
+          "description": "Added staged GitHub release publishing that validates signed platform assets and reachability before publishing the updater manifest, plus build revision metadata, Docker separation, and tighter CI and protected-PR promotion gates. Updated project documentation and README screenshots for the 0.6.1 platform changes.",
+          "audience": "developer"
         }
       ]
     },

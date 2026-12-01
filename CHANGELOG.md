@@ -5,13 +5,14 @@ All notable changes to Kinora are maintained in `src/data/changelog.json` and re
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.1] - 2026-11-28 (Universal Source Index Discovery, Cinema Player Overhaul & Full-App Quality Pass)
+## [0.6.1] - 2026-11-28 (Universal Discovery, Media Integrations & Full-App Reliability)
 
-Kinora 0.6.1 removes all hardcoded third-party IPTV/EPG providers in favour of user-supplied universal source indexes, completes Jellyfin/Emby/Plex HLS transcoding and Stalker/MAG portal support, introduces a unified stream quality badge engine, redesigns the Cinema Player HUD and Persistent Player Dock, overhauls Live TV into a two-row utility layout, establishes a global z-index layering scale with portaled overlays, and resolves dozens of reliability, Kids Mode, Light theme, and accessibility bugs across every screen.
+Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emby/Plex and Stalker/MAG integration; upgrades the Cinema Player, Live TV dock, and media quality badges; adds Labs feature flags and CSP-safe PDF canvas rendering; and improves updater reliability, backup recovery, artwork loading, privacy, and accessibility.
 
 ### New Features
 - **Universal User-Supplied Source Index Discovery (Zero Hardcoded Providers):** Replaced all hardcoded third-party IPTV/EPG catalogues with a universal Source Index engine that parses user-supplied GitHub repositories, Markdown tables, JSON manifests, or M3U/XMLTV lists through Kinora's guarded Rust fetcher.
 - **Jellyfin/Emby/Plex HLS Transcoding & Stalker/MAG Portal Engine:** Completed native HLS transcoding session management for Jellyfin, Emby, and Plex media servers alongside full Stalker/MAG portal authentication, catalogue browsing, and guarded playback.
+- **Labs Feature Flags and Subsystem Controls:** Added a Settings Labs area for enabling or disabling experimental features and UI subsystems through a single feature-flag system.
 
 ### UI Upgrades
 - **Unified Real Media & Stream Quality Badge Engine:** Added consistent, data-driven resolution, HDR, and audio format badges derived strictly from verified metadata and active stream telemetry rather than placeholder labels.
@@ -23,12 +24,26 @@ Kinora 0.6.1 removes all hardcoded third-party IPTV/EPG providers in favour of u
 ### Live TV and EPG
 - **Streamlined Two-Row Live TV Toolbar & Unified Single-Dock Playback:** Collapsed stacked Live TV bars into a clean two-row utility header (Date/Time/Filters/Tools + Category Rail) and routed all channel clicks, numeric zapping, and deep links directly into the single Persistent Player Dock.
 
+### Books and Reading
+- **CSP-Safe PDF Canvas Reader:** Added a PDF.js canvas reader for local PDF books, with page controls and saved reading progress without weakening Kinora's Content Security Policy.
+
 ### Security and Privacy
 - **Repository Guardrails, Pre-Commit Hooks & Channel Logo Hygiene:** Added automated repo-guard checks for secrets, CSP, Rust SSRF/no_proxy invariants, 3-way IPC parity, and untracked files, and ensured Genre Browse live cards render exclusively through the guarded ChannelMark path without exposing raw channel URLs.
 - **DLNA Discovery and Pairing Hardening:** Restricted DLNA device requests to safe local network addresses, disabled redirects, bounded device-description reads, and made remote pairing fail closed when secure randomness is unavailable.
+- **Catalogue and Licence Disclosure Cleanup:** Removed bundled stream references, broadcaster logos, and UK-copyrighted catalogue titles, and corrected licence disclosures across the app and project documentation.
+
+### Performance Improvements
+- **Faster Startup and Artwork Cache Coverage:** Improved catalogue startup and artwork caching, including source-provided artwork, to reduce repeated loading across browsing screens.
+
+### Reliability Improvements
+- **Signed Updater Discovery and Installation Controls:** Added cached GitHub release discovery with rate-limit handling, stable and prerelease channel controls, signed update installation, and visible update progress in the UI.
+- **Transactional Backup Restore and Schema Guard:** Hardened encrypted backup restore with schema validation and native rollback so a failed restore does not leave app data partially changed.
 
 ### Bug Fixes
 - **Cross-Screen Reliability, Kids Mode, Light Theme & Accessibility Fixes:** Fixed Search library-scope ref matching, Newest sorting, and Kids Mode autocomplete filtering; fixed Library Collections hooks and drag reordering; restored the unreachable Library & History Settings section and live OS theme syncing; fixed Recordings modal dismissal and styling; and eliminated duplicate h1 headings and raw channel logo img elements in Genre Browse.
+
+### Developer and Infrastructure Improvements
+- **Verified Atomic Release Publishing:** Added staged GitHub release publishing that validates signed platform assets and reachability before publishing the updater manifest, plus build revision metadata, Docker separation, and tighter CI and protected-PR promotion gates. Updated project documentation and README screenshots for the 0.6.1 platform changes.
 
 ---
 
