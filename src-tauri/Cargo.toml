@@ -42,7 +42,7 @@ getrandom = "0.4"
 # external resources or expands declared entities; flate2 decompresses `.xml.gz` guides with a cap.
 quick-xml = "0.42"
 flate2 = "1"
-resvg = { version = "0.49.0", default-features = false }
+resvg = { version = "0.50.0", default-features = false }
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 openssl = { version = "0.10", features = ["vendored"] }
 
