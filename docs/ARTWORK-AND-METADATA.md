@@ -14,7 +14,7 @@ Kinora's artwork architecture adheres strictly to our security, privacy, and lic
    - *Rationale*: Zero-network fallback that guarantees immediate offline visual fidelity without guessing or attaching logos to ambiguous channels.
 4. **Local Disk Artwork Cache (`ArtworkStore`)**:
    - *Source*: `~/.local/share/kinora/sources/artwork/` (or platform equivalent).
-   - *Rationale*: Preserves logos across restarts and offline sessions even when playlists are restored from sanitized disk state (`sources.json` deliberately strips sensitive URLs and `LOGOSIG` tokens).
+   - *Rationale*: Preserves logos across restarts and offline sessions even when playlists are restored from disk state (`sources.json` encrypts playlist addresses and strips credential-bearing logo URLs and `LOGOSIG` tokens).
 
 ---
 
@@ -59,7 +59,7 @@ Kinora's `ArtworkStore` (`src-tauri/src/artwork.rs`) provides a secure, disk-bac
 ## 4. Channel Logo Coverage & Persistence
 
 - **Previous Defect**:
-  - `sources.rs` intentionally sanitized `sources.json` to prevent saving playlist URLs or credential tokens. When channels were restored on application restart, `channel.logoUrl` was `null`, causing 296+ channel logos in playlists to vanish.
+  - `sources.rs` encrypts playlist addresses and removes credential-bearing logo URLs from `sources.json`. When channels were restored on application restart, `channel.logoUrl` was `null`, causing 296+ channel logos in playlists to vanish.
 - **Current Fix**:
   - `fetch_channel_logo` in `src-tauri/src/lib.rs` and `ArtworkStore` now accept `(url, channel_key, tvg_id)`.
   - When a logo is fetched during the first session, it is dual-indexed on disk by `channel_key` and `tvg_id`.

@@ -1,7 +1,7 @@
-//! Encrypted credential storage for external metadata providers (TMDB, TVDB).
+//! Encrypted credential storage for metadata providers and saved source addresses.
 //!
-//! Stores API keys and optional subscriber PINs in `<app data>/sources/.metadata.vault`
-//! with `0700` directory / `0600` file permissions using PBKDF2-HMAC-SHA256 key derivation
+//! Stores API keys and optional subscriber PINs in `<app data>/sources/.metadata.vault` and
+//! encrypts saved source URLs with a separate salt. Both use PBKDF2-HMAC-SHA256 key derivation
 //! and AES-256-GCM authenticated encryption. Credentials are never logged or echoed in errors.
 
 use std::collections::BTreeMap;
@@ -25,6 +25,7 @@ const VAULT_ITERATIONS: usize = 100_000;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const AAD_BYTES: &[u8] = b"kinora-metadata-credentials-v1";
+const SOURCE_URL_SALT_FILE: &str = ".source-url.salt";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -92,8 +93,8 @@ fn get_machine_identifier() -> Vec<u8> {
     format!("kinora-meta-machine-{user}-{home}").into_bytes()
 }
 
-fn get_or_create_salt(dir: &Path) -> Result<Vec<u8>, IngestError> {
-    let salt_path = dir.join(SALT_FILE);
+fn get_or_create_salt_file(dir: &Path, name: &str) -> Result<Vec<u8>, IngestError> {
+    let salt_path = dir.join(name);
     if let Ok(raw) = fs::read_to_string(&salt_path) {
         if let Ok(decoded) = hex_decode(raw.trim()) {
             if decoded.len() == 32 {
@@ -121,6 +122,10 @@ fn get_or_create_salt(dir: &Path) -> Result<Vec<u8>, IngestError> {
     Ok(salt.to_vec())
 }
 
+fn get_or_create_salt(dir: &Path) -> Result<Vec<u8>, IngestError> {
+    get_or_create_salt_file(dir, SALT_FILE)
+}
+
 fn derive_key(dir: &Path) -> Result<[u8; 32], IngestError> {
     let machine_id = get_machine_identifier();
     let salt = get_or_create_salt(dir)?;
@@ -139,6 +144,92 @@ fn derive_key(dir: &Path) -> Result<[u8; 32], IngestError> {
         )
     })?;
     Ok(key)
+}
+
+fn derive_source_url_key(dir: &Path) -> Result<[u8; 32], IngestError> {
+    let machine_id = get_machine_identifier();
+    let salt = get_or_create_salt_file(dir, SOURCE_URL_SALT_FILE)?;
+    let mut key = [0u8; 32];
+    pbkdf2_hmac(
+        &machine_id,
+        &salt,
+        VAULT_ITERATIONS,
+        MessageDigest::sha256(),
+        &mut key,
+    )
+    .map_err(|_| {
+        IngestError::new(
+            ErrorCode::Network,
+            "Failed to derive source URL encryption key.",
+        )
+    })?;
+    Ok(key)
+}
+
+pub(crate) fn seal_source_url(dir: &Path, id: &str, url: &str) -> Result<String, IngestError> {
+    let key = derive_source_url_key(dir)?;
+    let mut nonce = [0u8; NONCE_LEN];
+    rand_bytes(&mut nonce).map_err(|_| {
+        IngestError::new(
+            ErrorCode::Network,
+            "Failed to generate source URL encryption nonce.",
+        )
+    })?;
+    let mut tag = [0u8; TAG_LEN];
+    let aad = format!("kinora-source-url-v1:{id}");
+    let ciphertext = encrypt_aead(
+        Cipher::aes_256_gcm(),
+        &key,
+        Some(&nonce),
+        aad.as_bytes(),
+        url.as_bytes(),
+        &mut tag,
+    )
+    .map_err(|_| IngestError::new(ErrorCode::Network, "Failed to encrypt a saved source URL."))?;
+    Ok(format!(
+        "kinora:v1:{}:{}:{}",
+        hex_encode(&nonce),
+        hex_encode(&tag),
+        hex_encode(&ciphertext)
+    ))
+}
+
+pub(crate) fn open_source_url(dir: &Path, id: &str, value: &str) -> Result<String, IngestError> {
+    let fail = || {
+        IngestError::new(
+            ErrorCode::Storage,
+            "A saved source URL could not be opened.",
+        )
+    };
+    let mut parts = value.split(':');
+    if parts.next() != Some("kinora") || parts.next() != Some("v1") {
+        return Err(fail());
+    }
+    let (Some(nonce), Some(tag), Some(ciphertext), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(fail());
+    };
+    let (Ok(nonce), Ok(tag), Ok(ciphertext)) =
+        (hex_decode(nonce), hex_decode(tag), hex_decode(ciphertext))
+    else {
+        return Err(fail());
+    };
+    if nonce.len() != NONCE_LEN || tag.len() != TAG_LEN {
+        return Err(fail());
+    }
+    let key = derive_source_url_key(dir).map_err(|_| fail())?;
+    let aad = format!("kinora-source-url-v1:{id}");
+    let plaintext = decrypt_aead(
+        Cipher::aes_256_gcm(),
+        &key,
+        Some(&nonce),
+        aad.as_bytes(),
+        &ciphertext,
+        &tag,
+    )
+    .map_err(|_| fail())?;
+    String::from_utf8(plaintext).map_err(|_| fail())
 }
 
 pub struct MetadataVault {

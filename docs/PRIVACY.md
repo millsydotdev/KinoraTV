@@ -30,6 +30,7 @@ Kinora enforces a strict network security policy in the native Rust shell (`src-
 ## 4. Local Data Storage and Vault Security
 
 - **Restricted File Permissions:** Saved sources and guide metadata are stored in `<app data>/sources/sources.json` with directory permissions `0700` and file permissions `0600`.
+- **Encrypted Source Addresses:** Playlist and guide URLs are encrypted with AES-256-GCM. A per-installation key is derived with PBKDF2-HMAC-SHA256 from the machine identifier and a random salt in the private app-data directory. This protects a copied data directory when separated from the original machine identifier, but is not OS-keychain protection and does not protect against code running as the same user. If the salt or machine identifier is unavailable, Kinora leaves the saved source file untouched and disables writes for that session.
 - **Stream Addresses Never Saved:** Raw stream URLs are never persisted to disk. Restored channels remain offline at startup until their source playlist is refreshed.
 - **Encrypted Provider Vault:** Sensitive provider credentials (such as Xtream Codes passwords and Stalker portal MAC associations) are encrypted at rest using AES-256-GCM in the local application vault.
 - **Salted SHA-256 Parental PIN:** Parental PINs are stored exclusively as salted SHA-256 hashes (`kinora:<salt>:<pin>`). A 30-second lockout triggers after 5 consecutive failed verification attempts.

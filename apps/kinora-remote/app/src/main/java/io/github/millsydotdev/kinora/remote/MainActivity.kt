@@ -2,6 +2,8 @@ package io.github.millsydotdev.kinora.remote
 
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.text.Editable
 import android.text.TextWatcher
 import android.widget.Button
@@ -10,33 +12,62 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatActivity
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val requestGate = RemoteRequestGate()
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
     private lateinit var tokenStore: TokenStore
+    private var pairingButton: Button? = null
+    private var pairingConfirmed = false
+    private var requestInFlight = false
+    private lateinit var qrScanner: ActivityResultLauncher<ScanOptions>
+    private var pairingInputs: List<EditText>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        qrScanner = registerForActivityResult(ScanContract()) { result ->
+            if (result.contents == null) return@registerForActivityResult
+            val pairing = runCatching { PairingQr.parse(result.contents) }.getOrNull()
+            if (pairing == null) {
+                if (::status.isInitialized) status.text = "That QR code is not a valid Kinora pairing code."
+            } else if (::root.isInitialized) {
+                pairingInputs?.let { (server, fingerprint, pin) ->
+                    server.setText(pairing.server)
+                    fingerprint.setText(pairing.fingerprint)
+                    pin.setText(pairing.pin)
+                    status.text = "Compare the fingerprint shown on the TV, then confirm it to pair."
+                }
+            }
+        }
         tokenStore = TokenStore(this)
         val savedPairing = tokenStore.load()
         if (savedPairing == null) showPairing() else showControls(savedPairing)
     }
 
     private fun showPairing() {
+        pairingButton = null
+        pairingConfirmed = false
         root = column()
         root.addView(label("Kinora Remote"))
         root.addView(label("Enter the TV address and compare its SHA-256 fingerprint on the TV before pairing."))
         val server = input("https://192.168.1.10:5198", "")
         val fingerprint = input("TV certificate SHA-256 fingerprint", "")
         val pin = input("Pairing PIN", "")
+        pairingInputs = listOf(server, fingerprint, pin)
         val verifiedFingerprint = CheckBox(this).apply { text = "I compared this fingerprint with the one shown on the TV" }
         status = label("Not paired")
         var confirmedIdentity: Pair<String, String>? = null
+        root.addView(button("Scan TV QR code") {
+            qrScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the Kinora pairing code"))
+        })
         val pairButton = button("Pair securely") {
             val url = server.text.toString().trim()
             val certPin = fingerprint.text.toString()
@@ -46,6 +77,10 @@ class MainActivity : AppCompatActivity() {
             }.getOrNull()
             if (selectedIdentity == null || confirmedIdentity != selectedIdentity) {
                 status.text = "Confirm the current server address and fingerprint before pairing."
+                return@button
+            }
+            if (!requestGate.tryStart()) {
+                status.text = "A request is already in progress."
                 return@button
             }
             setBusy(true, "Checking the pinned TLS certificate and pairing…")
@@ -62,16 +97,19 @@ class MainActivity : AppCompatActivity() {
                     Triple(RemoteTransport.validateServerUrl(url).toString().trimEnd('/'), normalized, token)
                 }
                 runOnUiThread {
+                    requestGate.finish()
                     if (result.isSuccess) showControls(result.getOrThrow())
                     else setBusy(false, result.exceptionOrNull()?.message ?: "Pairing failed.")
                 }
             }
         }.apply { isEnabled = false }
+        pairingButton = pairButton
         verifiedFingerprint.setOnCheckedChangeListener { _, checked ->
             confirmedIdentity = if (checked) runCatching {
                 Pair(server.text.toString().trim(), RemoteTransport.normalizeFingerprint(fingerprint.text.toString()))
             }.getOrNull() else null
-            pairButton.isEnabled = checked && confirmedIdentity != null
+            pairingConfirmed = checked && confirmedIdentity != null
+            pairButton.isEnabled = pairingConfirmed && !requestInFlight
         }
         val invalidateConfirmation = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -92,6 +130,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showControls(pairing: Triple<String, String, String>) {
+        pairingInputs = null
         root = column()
         root.addView(label("Kinora Remote"))
         root.addView(label("Paired to ${pairing.first}. Certificate pin is checked on every request."))
@@ -111,6 +150,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun send(pairing: Triple<String, String, String>, command: String) {
+        if (!requestGate.tryStart()) {
+            status.text = "A request is already in progress."
+            return
+        }
         setBusy(true, "Sending command…")
         worker.execute {
             val result = runCatching {
@@ -119,12 +162,25 @@ class MainActivity : AppCompatActivity() {
                     JSONObject().put("command", command).put("payload", JSONObject())
                 )
             }
-            runOnUiThread { setBusy(false, if (result.isSuccess) "Ready" else "Request failed. Check the TV and pin.") }
+            runOnUiThread {
+                requestGate.finish()
+                setBusy(false, if (result.isSuccess) "Ready" else "Request failed. Check the TV and pin.")
+            }
         }
     }
 
     private fun setBusy(busy: Boolean, text: String) {
-        runOnUiThread { status.text = text }
+        requestInFlight = busy
+        status.text = text
+        setEnabled(root, !busy)
+        pairingButton?.isEnabled = !busy && pairingConfirmed
+    }
+
+    private fun setEnabled(view: View, enabled: Boolean) {
+        view.isEnabled = enabled
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) setEnabled(view.getChildAt(index), enabled)
+        }
     }
 
     private fun column() = LinearLayout(this).apply {

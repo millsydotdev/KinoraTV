@@ -1,5 +1,5 @@
 // RemoteControlModal.tsx - Wireless mobile remote control and trusted device management hub.
-// Shows 4-digit pairing PIN, inline QR code, local Wi-Fi URL, connected devices, and audit log.
+// Shows the pairing PIN, QR code, local Wi-Fi URL, connected devices, and audit log.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 import { useEffect, useState, useMemo } from 'react'
@@ -68,7 +68,12 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const qrSvgData = useMemo(() => {
     if (!status || !status.serverUrl) return null
     try {
-      const matrix = generateQrMatrix(status.serverUrl)
+      const payload = new URLSearchParams({
+        server: status.serverUrl,
+        fingerprint: status.tlsFingerprint,
+        pin: status.pairingPin,
+      })
+      const matrix = generateQrMatrix(`kinora://pair?${payload.toString()}`)
       const cellSize = 6
       const path = qrMatrixToSvgPath(matrix, cellSize)
       const totalSize = matrix.size * cellSize
@@ -77,7 +82,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
       console.error('Failed to generate QR code:', e)
       return null
     }
-  }, [status?.serverUrl])
+  }, [status?.serverUrl, status?.tlsFingerprint, status?.pairingPin])
 
   if (!open) return null
 
@@ -226,7 +231,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
             <>
               {isRunning && status ? (
                 <div className="remote-pairing-section">
-                  <div className="remote-qr-container" title="Scan with mobile camera to open remote">
+                  <div className="remote-qr-container" title="Scan with Kinora Remote to pair">
                     {qrSvgData ? (
                       <svg
                         viewBox={`0 0 ${qrSvgData.totalSize} ${qrSvgData.totalSize}`}
@@ -280,8 +285,8 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
               <div className="remote-instructions">
                 <ol>
                   <li>Ensure your smartphone, tablet, or AI agent is on the same local Wi-Fi.</li>
-                  <li>Scan the QR code or open the browser address shown above.</li>
-                  <li>Verify the TLS fingerprint on the client before entering the pairing PIN.</li>
+                  <li>Scan the code in Kinora Remote, or open the address in the browser remote.</li>
+                  <li>In Kinora Remote, compare the fingerprint before confirming pairing.</li>
                 </ol>
               </div>
             </>
@@ -289,7 +294,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
             <div className="remote-devices-list">
               {devices.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--text-muted)' }}>
-                  No trusted devices paired yet. Scan the QR code from any phone or tablet to connect.
+                  No trusted devices are paired. Scan the code with Kinora Remote to pair a phone or tablet.
                 </div>
               ) : (
                 devices.map((dev) => (

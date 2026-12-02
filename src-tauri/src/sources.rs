@@ -3,10 +3,11 @@
 //! 0600 on Unix). Guide programme caches live beside it (see guides.rs).
 //!
 //! Schema 2 (D6) adds XMLTV guides and manual matches. Schema 3 adds Xtream provider labels and
-//! catalogue counts. Login credentials are held for the current app session only and never saved.
+//! catalogue counts. Schema 4 encrypts playlist and guide addresses at rest. Login credentials are
+//! held for the current app session only and never saved.
 //!
-//! Saved: each source's id, name, origin, label, times and counts, the playlist address of URL
-//! sources (needed to refresh them; it may carry a token, see README), and channel metadata (key,
+//! Saved: each source's id, name, origin, label, times and counts, an authenticated encrypted
+//! playlist or guide address (needed to refresh it; it may carry a token), and channel metadata (key,
 //! guide id, name, group, number). Never saved: stream addresses and logo addresses, which can carry
 //! credentials and are only ever held in memory, so restored channels are listed but cannot play
 //! until their source is refreshed (or, for a file, chosen again).
@@ -29,9 +30,8 @@ use reqwest::Url;
 use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 const FILE_NAME: &str = "sources.json";
-const V1_BACKUP: &str = "sources.v1.json";
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SOURCES: usize = 100;
 const MAX_CHANNELS_PER_SOURCE: usize = crate::m3u::MAX_ENTRIES;
@@ -230,8 +230,6 @@ pub struct Store {
     dir: Option<PathBuf>,
     /// Set when the file on disk must not be overwritten this session.
     read_only: Mutex<bool>,
-    /// Set when a schema 1 file was loaded: it is backed up before the first schema 2 write.
-    upgrade_v1: Mutex<bool>,
     /// The first notice this session: a later load (the page remounting) must still report it.
     notice: Mutex<Option<Notice>>,
     /// One write at a time.
@@ -288,6 +286,40 @@ fn origin_ok(origin: Origin, url: &Option<String>) -> bool {
 
 fn time_ok(t: f64) -> bool {
     t.is_finite() && t >= 0.0
+}
+
+fn seal_saved_urls(dir: &Path, saved: &mut Saved) -> Result<(), IngestError> {
+    for source in &mut saved.sources {
+        if let Some(url) = source.url.as_deref() {
+            source.url = Some(crate::metadata_vault::seal_source_url(
+                dir, &source.id, url,
+            )?);
+        }
+    }
+    for guide in &mut saved.guides {
+        if let Some(url) = guide.url.as_deref() {
+            guide.url = Some(crate::metadata_vault::seal_source_url(dir, &guide.id, url)?);
+        }
+    }
+    Ok(())
+}
+
+fn open_saved_urls(dir: &Path, saved: &mut Saved) -> Result<(), IngestError> {
+    for source in &mut saved.sources {
+        if let Some(value) = source.url.as_deref() {
+            source.url = Some(crate::metadata_vault::open_source_url(
+                dir, &source.id, value,
+            )?);
+        }
+    }
+    for guide in &mut saved.guides {
+        if let Some(value) = guide.url.as_deref() {
+            guide.url = Some(crate::metadata_vault::open_source_url(
+                dir, &guide.id, value,
+            )?);
+        }
+    }
+    Ok(())
 }
 
 /// Returns true only if the URL is a safe, public, credential-free HTTP(S) address.
@@ -486,7 +518,6 @@ impl Store {
         Self {
             dir,
             read_only: Mutex::new(read_only),
-            upgrade_v1: Mutex::new(false),
             notice: Mutex::new(None),
             writing: Mutex::new(()),
         }
@@ -541,21 +572,42 @@ impl Store {
                 empty(Some(Notice::NewerVersion))
             }
             // Schemas 1 and 2 have no Xtream sources. Their missing fields default to empty.
-            Some(v @ 1..=3) => match serde_json::from_slice::<SavedFile>(&bytes)
-                .map(SavedFile::into_saved)
-            {
-                Ok(saved)
-                    if validate(&saved).is_ok()
-                        && (v >= 2 || (saved.guides.is_empty() && saved.mappings.is_empty())) =>
+            Some(v @ 1..=4) => {
+                let parsed = serde_json::from_slice::<SavedFile>(&bytes).map(SavedFile::into_saved);
+                let Ok(mut saved) = parsed else {
+                    return self.set_aside(&path);
+                };
+                if v == 4 {
+                    if open_saved_urls(dir, &mut saved).is_err() {
+                        self.mark_read_only();
+                        return empty(Some(Notice::Unreadable));
+                    }
+                }
+                if validate(&saved).is_err()
+                    || (v == 1 && (!saved.guides.is_empty() || !saved.mappings.is_empty()))
                 {
-                    *self.upgrade_v1.lock().unwrap_or_else(|p| p.into_inner()) = v == 1;
+                    return self.set_aside(&path);
+                }
+                if v < u64::from(SCHEMA_VERSION) {
+                    if self.save(&saved).is_err() {
+                        self.mark_read_only();
+                        Loaded {
+                            saved,
+                            notice: Some(Notice::Unreadable),
+                        }
+                    } else {
+                        Loaded {
+                            saved,
+                            notice: None,
+                        }
+                    }
+                } else {
                     Loaded {
                         saved,
                         notice: None,
                     }
                 }
-                _ => self.set_aside(&path),
-            },
+            }
             _ => self.set_aside(&path),
         }
     }
@@ -602,20 +654,12 @@ impl Store {
         }
         validate(&cleaned)
             .map_err(|_| storage_error("Kinora refused to save sources in an unexpected shape."))?;
-        let json = serde_json::to_vec(&SavedFile::new(SCHEMA_VERSION, cleaned))
+        let mut stored = cleaned;
+        seal_saved_urls(dir, &mut stored)?;
+        let json = serde_json::to_vec(&SavedFile::new(SCHEMA_VERSION, stored))
             .map_err(|_| storage_error("Kinora could not save your sources."))?;
         let failed = || storage_error("Kinora could not save your sources.");
         let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
-        let mut upgrade = self.upgrade_v1.lock().unwrap_or_else(|p| p.into_inner());
-        if *upgrade {
-            // Keep the schema 1 file an older Kinora can read; an existing backup is never replaced.
-            let backup = dir.join(V1_BACKUP);
-            if !backup.exists() {
-                let v1 = fs::read(dir.join(FILE_NAME)).map_err(|_| failed())?;
-                write_atomically(dir, V1_BACKUP, &v1).map_err(|_| failed())?;
-            }
-            *upgrade = false;
-        }
         write_atomically(dir, FILE_NAME, &json).map_err(|_| failed())
     }
 }
@@ -732,9 +776,13 @@ mod tests {
     fn saves_and_restores_across_store_instances() {
         let tmp = TempDir::new("roundtrip");
         let saved = only(vec![source("pl-a1"), file_source("pl-b2")]);
-        Store::new(Some(tmp.store_dir())).save(&saved).unwrap();
+        let dir = tmp.store_dir();
+        Store::new(Some(dir.clone())).save(&saved).unwrap();
+        let raw = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(!raw.contains("playlists.example"));
+        assert!(!raw.contains("hunter2"));
         // A new Store is a restart: nothing is shared but the file.
-        let loaded = Store::new(Some(tmp.store_dir())).load();
+        let loaded = Store::new(Some(dir)).load();
         assert_eq!(loaded.notice, None);
         assert!(loaded.saved == saved, "restored exactly");
         assert!(
@@ -836,13 +884,54 @@ mod tests {
         let tmp = TempDir::new("newer");
         let dir = tmp.store_dir();
         fs::create_dir_all(&dir).unwrap();
-        let future = b"{\"version\":4,\"sources\":[],\"somethingNew\":true}";
+        let future = b"{\"version\":5,\"sources\":[],\"somethingNew\":true}";
         fs::write(dir.join(FILE_NAME), future).unwrap();
         let store = Store::new(Some(dir.clone()));
         assert_eq!(store.load().notice, Some(Notice::NewerVersion));
         let e = store.save(&only(vec![source("pl-a1")])).unwrap_err();
         assert_eq!(e.code, ErrorCode::Storage);
         assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), future);
+    }
+
+    #[test]
+    fn legacy_plaintext_urls_migrate_atomically_to_encrypted_schema() {
+        let tmp = TempDir::new("url-migration");
+        let dir = tmp.store_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let saved = with_guide();
+        let legacy = serde_json::to_vec(&SavedFile::new(3, saved.clone())).unwrap();
+        fs::write(dir.join(FILE_NAME), legacy).unwrap();
+
+        let loaded = Store::new(Some(dir.clone())).load();
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.saved, saved);
+        let raw = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(raw.contains("\"version\":4"));
+        assert!(!raw.contains("playlists.example"));
+        assert!(!raw.contains("GUIDETOKEN"));
+    }
+
+    #[test]
+    fn unreadable_encrypted_urls_are_preserved_and_make_store_read_only() {
+        let tmp = TempDir::new("url-corrupt");
+        let dir = tmp.store_dir();
+        Store::new(Some(dir.clone()))
+            .save(&only(vec![source("pl-a1")]))
+            .unwrap();
+        let path = dir.join(FILE_NAME);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        document["sources"][0]["url"] = serde_json::Value::String("kinora:v1:00:00:00".into());
+        let corrupted = serde_json::to_vec(&document).unwrap();
+        fs::write(&path, &corrupted).unwrap();
+
+        let store = Store::new(Some(dir));
+        assert_eq!(store.load().notice, Some(Notice::Unreadable));
+        assert_eq!(fs::read(path).unwrap(), corrupted);
+        assert_eq!(
+            store.save(&Saved::default()).unwrap_err().code,
+            ErrorCode::Storage
+        );
     }
 
     #[test]
@@ -983,11 +1072,11 @@ mod tests {
         assert_eq!(loaded.notice, None);
         assert_eq!(loaded.saved, with_guide());
         let text = fs::read_to_string(tmp.store_dir().join(FILE_NAME)).unwrap();
-        assert!(text.starts_with("{\"version\":3,"), "{text}");
+        assert!(text.starts_with("{\"version\":4,"), "{text}");
     }
 
     #[test]
-    fn a_schema_1_file_loads_and_is_backed_up_before_its_first_rewrite() {
+    fn a_schema_1_file_migrates_to_encrypted_schema_on_load() {
         let tmp = TempDir::new("migrate");
         let dir = tmp.store_dir();
         fs::create_dir_all(&dir).unwrap();
@@ -1000,19 +1089,11 @@ mod tests {
         let loaded = store.load();
         assert_eq!(loaded.notice, None);
         assert_eq!(loaded.saved, only(vec![source("pl-a1")]));
-        assert!(
-            !dir.join(V1_BACKUP).exists(),
-            "loading alone writes nothing"
-        );
+        let migrated = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(migrated.starts_with("{\"version\":4,"));
+        assert!(!migrated.contains("playlists.example"));
         store.save(&with_guide()).unwrap();
-        assert_eq!(
-            fs::read(dir.join(V1_BACKUP)).unwrap(),
-            v1,
-            "the schema 1 file is kept as it was"
-        );
-        // Later saves never replace the backup.
         store.save(&only(vec![source("pl-a1")])).unwrap();
-        assert_eq!(fs::read(dir.join(V1_BACKUP)).unwrap(), v1);
         assert_eq!(
             Store::new(Some(dir.clone())).load().saved,
             only(vec![source("pl-a1")])

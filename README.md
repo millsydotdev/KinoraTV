@@ -259,7 +259,7 @@ flowchart LR
 - **Strict Content Security Policy:** `tauri.conf.json` locks down scripts, fonts, and media (`connect-src kstream://localhost`, `media-src blob:`). Logos and artwork are fetched through guarded Rust commands and validated as raster bytes.
 
 > [!NOTE]
-> **Storage &amp; Known Limitations:** Sources and guides are stored atomically (`0700`/`0600`) under `<app data>/sources/sources.json` (Linux: `~/.local/share/io.github.millsydotdev.kinora/sources/`). Exclude this folder from untrusted cloud sync tools if your URLs contain provider tokens (see [docs/PRIVACY.md](docs/PRIVACY.md)). Because `no_proxy()` and private-IP guards are mandatory in release builds, corporate proxy-only networks and LAN-only tuners are not supported by the public fetcher; non-HLS live streams and DRM streams are refused explicitly.
+> **Storage &amp; Known Limitations:** Sources and guides are stored atomically (`0700`/`0600`) under `<app data>/sources/sources.json` (Linux: `~/.local/share/io.github.millsydotdev.kinora/sources/`). Playlist and guide addresses are AES-GCM encrypted with a per-installation derived key; copied data without the original machine identifier cannot be decrypted. This is not OS-keychain protection and does not protect against software running as the same user. Exclude this folder from untrusted cloud sync tools if you do not want source metadata synced (see [docs/PRIVACY.md](docs/PRIVACY.md)). Because `no_proxy()` and private-IP guards are mandatory in release builds, corporate proxy-only networks and LAN-only tuners are not supported by the public fetcher; non-HLS live streams and DRM streams are refused explicitly.
 
 ---
 

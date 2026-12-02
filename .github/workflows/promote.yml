@@ -146,7 +146,7 @@ jobs:
           echo "already_merged=false" >> "$GITHUB_OUTPUT"
 
           # Verify clean mergeability without pushing directly to main
-          git merge --no-commit --no-ff "$SRC_SHA"
+          git -c user.name="Kinora Promotion Check" -c user.email="kinora-promotion-check@users.noreply.github.com" merge --no-commit --no-ff "$SRC_SHA"
           node scripts/validate-version.cjs
           node scripts/generate-changelog.cjs --check
           VERSION=$(node -p "require('./package.json').version")

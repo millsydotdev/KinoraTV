@@ -77,9 +77,11 @@ Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are 
   logs or saved data. `fetch_channel_logo` uses `Policy::logo()` and returns validated raster bytes;
   the UI uses a data image and initials fallback. Imgur's UK region-block picture counts as no logo (`is_region_block`).
 - Saved sources (D5): `src-tauri/src/sources.rs` owns one file, `<app data>/sources/sources.json`
-  (folder `0700`, file `0600`, schema `version` 2 since D6, atomic temp-file-and-rename writes, every save
-  validated with `fetch::check_url`). It holds source addresses (they may carry tokens: the
-  documented residual risk is in `README.md`) and channel metadata only; never stream addresses,
+  (folder `0700`, file `0600`, schema `version` 4, atomic temp-file-and-rename writes, every save
+  validated with `fetch::check_url`). Playlist and guide addresses are AES-GCM encrypted at rest;
+  they may carry tokens and are decrypted only into native memory for refresh. The key is derived
+  from a machine identifier and private random salt, not an OS keychain. The file also holds channel
+  metadata only; never stream addresses,
   logos, sessions, handles or playback state. A damaged file is moved aside, never deleted; a newer
   or unreadable one is left alone and the store goes read-only for the session. A schema change
   bumps `SCHEMA_VERSION` and adds a migration in `Store::read`. Never put source addresses in a

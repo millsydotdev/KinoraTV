@@ -226,9 +226,9 @@ The native scroll and soak harnesses accept the checked-in limits through
 harnesses report measurements only. Two isolated full-duration soaks now provide repeatability
 evidence on the same reference machine.
 
-**Proposed follow-up milestone (not started):** a virtualised Live TV guide that renders only the rows
-and time range in view, with targets such as under 100 ms to tune, 16 ms frames when scrolling in
-both directions at 20,000 channels, and bounded memory.
+**D8 follow-up proposal (superseded in v0.6.2):** virtualise the Live TV guide and render only rows
+and the time range in view. The current implementation uses virtualised rows; the original D8
+targets below remain proposals until the new path is measured against them.
 
 ## Security and dependencies
 
@@ -283,9 +283,34 @@ Inspected in D8, with evidence:
 - fMP4/CMAF, HEVC, live sliding-window streams, alternate audio and subtitles untested; only Mux's
   two test streams were played in the packaged app.
 - Discovery depends on one provider's generated file.
-- The guide is paged, not virtualised (see above); memory grows towards 1 GB with heavy browsing of
-  very large inputs.
+- The D8 large-input measurements describe the paged guide. The v0.6.2 virtualised path needs new
+  scroll and memory measurements before the D8 figures can be treated as current.
 - Saved addresses may carry tokens and are stored in plain text for the OS user (`README.md`).
+
+## v0.6.2 follow-up audit (2026-12-02)
+
+The statements above record the D8 release baseline and remain historical. Since that baseline,
+Live TV has virtualised channel rows and CI has Android build jobs for both KinoraTV and Kinora
+Remote. The successful run `46951832637` built the Android artifacts and passed its quality,
+security, and platform build jobs. CI evidence does not replace device acceptance.
+
+The Kinora Remote pairing screen now supports a desktop-generated QR payload and native Android
+scanning. The payload is validated as a Kinora pairing URI with a private HTTPS IPv4 address, a
+SHA-256 certificate fingerprint, and the numeric pairing PIN. The user must still confirm the
+fingerprint before the app sends the PIN. The code change has not been verified against a real TV
+or physical Android device.
+
+Remaining items from the audit:
+
+- The KinoraTV Android capability matrix and device-level acceptance runs are still outstanding.
+- Schema 4 encrypts playlist and guide addresses before writing them to the per-user `0600` JSON
+  file. The migration is atomic and leaves the original data untouched if encryption or decryption
+  fails. The key is machine-derived and its salt is stored beside the file; this is not OS-keychain
+  protection and does not protect against code running as the same user.
+- Release signing remains blocked until the repository signing secret is confirmed. CI masks the
+  value, so the workflow cannot safely diagnose or repair it automatically.
+- PR #130 targets `main`; branch-local Docker success does not repair or merge its failing `main`
+  base check.
 
 ---
 
