@@ -98,12 +98,23 @@ jobs:
           echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
           echo "$java_home/bin" >> "$GITHUB_PATH"
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-remote-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Test Kinora Remote and build debug APK
         working-directory: apps/kinora-remote
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
   kinora-tv-android:
     name: KinoraTV Android validation
+    needs: [kinora-remote-android]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -143,6 +154,16 @@ jobs:
           echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
           echo "RANLIB=$ndk_home/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" >> "$GITHUB_ENV"
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-tauri-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Cache Android Rust dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -162,6 +183,8 @@ jobs:
         run: npm exec tauri -- android init --ci --skip-targets-install
 
       - name: Build unsigned KinoraTV all-ABI debug APK
+        env:
+          GRADLE_OPTS: -Dorg.gradle.workers.max=2
         run: npm exec tauri -- android build --debug --apk --ci
 
       - name: Verify KinoraTV APK package identity
@@ -267,15 +290,7 @@ jobs:
         run: npm ci
 
       - name: Build packages
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || secrets.TAURI_SIGNING_KEY_PASSWORD }}
-        run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npm run tauri:build
-          else
-            npm run tauri:build -- --no-sign
-          fi
+        run: npm run tauri:build -- --no-sign
 
       - name: Upload CI Packages Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
