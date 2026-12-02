@@ -776,9 +776,12 @@ mod tests {
         let saved = only(vec![source("pl-a1"), file_source("pl-b2")]);
         let dir = tmp.store_dir();
         Store::new(Some(dir.clone())).save(&saved).unwrap();
-        let raw = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
-        assert!(!raw.contains("playlists.example"));
-        assert!(!raw.contains("hunter2"));
+        let raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
+        let encrypted_url = raw["sources"][0]["url"].as_str().unwrap();
+        assert!(encrypted_url.starts_with("kinora:v1:"));
+        assert!(!encrypted_url.contains("playlists.example"));
+        assert!(!encrypted_url.contains("hunter2"));
         // A new Store is a restart: nothing is shared but the file.
         let loaded = Store::new(Some(dir)).load();
         assert_eq!(loaded.notice, None);
@@ -903,10 +906,21 @@ mod tests {
         let loaded = Store::new(Some(dir.clone())).load();
         assert_eq!(loaded.notice, None);
         assert_eq!(loaded.saved, saved);
-        let raw = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
-        assert!(raw.contains("\"version\":4"));
-        assert!(!raw.contains("playlists.example"));
-        assert!(!raw.contains("GUIDETOKEN"));
+        let raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(raw["version"], 4);
+        assert!(raw["sources"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("kinora:v1:"));
+        assert!(raw["guides"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("kinora:v1:"));
+        assert!(!raw["guides"][0]["url"]
+            .as_str()
+            .unwrap()
+            .contains("GUIDETOKEN"));
     }
 
     #[test]
@@ -1087,9 +1101,13 @@ mod tests {
         let loaded = store.load();
         assert_eq!(loaded.notice, None);
         assert_eq!(loaded.saved, only(vec![source("pl-a1")]));
-        let migrated = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
-        assert!(migrated.starts_with("{\"version\":4,"));
-        assert!(!migrated.contains("playlists.example"));
+        let migrated: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(migrated["version"], 4);
+        assert!(migrated["sources"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("kinora:v1:"));
         store.save(&with_guide()).unwrap();
         store.save(&only(vec![source("pl-a1")])).unwrap();
         assert_eq!(

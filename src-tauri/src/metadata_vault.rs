@@ -113,7 +113,7 @@ fn get_or_create_salt_file(dir: &Path, name: &str) -> Result<Vec<u8>, IngestErro
     let _ = fs::create_dir_all(dir);
     #[cfg(unix)]
     let _ = sources::private(dir, 0o700);
-    sources::write_atomically(dir, SALT_FILE, hex.as_bytes()).map_err(|_| {
+    sources::write_atomically(dir, name, hex.as_bytes()).map_err(|_| {
         IngestError::new(
             ErrorCode::Network,
             "Failed to persist metadata credentials salt.",
@@ -444,6 +444,34 @@ mod tests {
         fresh.save_metadata(MetadataCredentials::default()).unwrap();
         let after_clear = MetadataVault::new(Some(dir.clone()));
         assert_eq!(after_clear.load(), MetadataCredentials::default());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn source_url_encryption_uses_separate_salt_and_preserves_metadata_vault() {
+        let dir = temp_dir("source-url-salt");
+        let vault = MetadataVault::new(Some(dir.clone()));
+        let credentials = MetadataCredentials {
+            tmdb_api_key: "metadata-key-survives".into(),
+            ..Default::default()
+        };
+        vault.save_metadata(credentials.clone()).unwrap();
+        let source_dir = dir.join("sources");
+        let metadata_salt = fs::read(source_dir.join(SALT_FILE)).unwrap();
+        let encrypted = seal_source_url(
+            &source_dir,
+            "pl-one",
+            "https://playlist.example/list.m3u?token=private",
+        )
+        .unwrap();
+
+        assert_eq!(
+            open_source_url(&source_dir, "pl-one", &encrypted).unwrap(),
+            "https://playlist.example/list.m3u?token=private"
+        );
+        assert_eq!(fs::read(source_dir.join(SALT_FILE)).unwrap(), metadata_salt);
+        assert!(source_dir.join(SOURCE_URL_SALT_FILE).exists());
+        assert_eq!(MetadataVault::new(Some(dir.clone())).load(), credentials);
         let _ = fs::remove_dir_all(&dir);
     }
 
