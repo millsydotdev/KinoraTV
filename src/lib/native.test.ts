@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
-  loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
+  loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
@@ -92,6 +92,32 @@ describe('native boundary', () => {
 
     const cachedProg = await loadProgrammeArtwork('https://img.example/prog.jpg')
     expect(cachedProg).toBe(progUrl)
+  })
+
+  it('keeps a forced artwork refresh cached when an older request fails later', async () => {
+    shell.inside = true
+    let resolveOld!: (value: unknown) => void
+    let resolveRefresh!: (value: unknown) => void
+    shell.invoke
+      .mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveRefresh = resolve }))
+      .mockResolvedValue({ mimeType: 'image/jpeg', bytes: [255, 216, 255, 224] })
+
+    const key = `refresh-race-${Math.random()}`
+    const url = 'https://img.example/race.jpg'
+    const oldRequest = loadCachedArtwork(key, url)
+    const refreshRequest = loadCachedArtwork(key, url, true)
+
+    resolveOld(null)
+    await expect(oldRequest).resolves.toBeNull()
+
+    const sharedRefresh = loadCachedArtwork(key, url)
+    expect(shell.invoke).toHaveBeenCalledTimes(2)
+
+    resolveRefresh({ mimeType: 'image/jpeg', bytes: [255, 216, 255, 224] })
+    const refreshed = await refreshRequest
+    await expect(sharedRefresh).resolves.toBe(refreshed)
+    expect(refreshed).toContain('data:image/jpeg;base64,')
   })
 })
 

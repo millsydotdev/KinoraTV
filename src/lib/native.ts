@@ -1560,10 +1560,10 @@ export async function loadCachedArtwork(
   }
   try {
     const resolved = await pending
-    if (!resolved) typedArtworkCache.delete(cacheMapKey)
+    if (!resolved && typedArtworkCache.get(cacheMapKey) === pending) typedArtworkCache.delete(cacheMapKey)
     return resolved
   } catch {
-    typedArtworkCache.delete(cacheMapKey)
+    if (typedArtworkCache.get(cacheMapKey) === pending) typedArtworkCache.delete(cacheMapKey)
     return null
   }
 }
