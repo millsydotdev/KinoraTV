@@ -206,22 +206,25 @@ The channel-tuning sample did not complete within the harness's 60-second wait, 
 A fresh 10-minute isolated native HLS playback soak completed under Xvfb, without an open desktop
 window: playback remained active at 603 seconds, the fixture was not buffering behind, and no CSP
 violations occurred. Peak RSS was 224.5 MiB for Kinora, 67.5 MiB for WebKitNetworkProcess, and
-498.4 MiB for WebKitWebProcess. All three ended below their initial RSS. A separate navigation,
-refresh, and playback profile sampled WebKitWebProcess at a 950.7 MiB peak. The earlier desktop soak
-reported 212 MB, 65 MB, and 530 MB respectively. These are development-build runs, not a memory-growth
-budget or broad hardware endurance pass. No memory-growth or playback pass/fail limit has been
-enforced.
+498.4 MiB for WebKitWebProcess. A second isolated soak completed at 604 seconds with playback active,
+zero lag, and no CSP violations; peaks were 220.6 MiB, 67.5 MiB, and 538.4 MiB respectively. Its
+final growth was 0.8 MiB, -3.6 MiB, and 32.7 MiB. A separate navigation, refresh, and playback profile
+sampled WebKitWebProcess at a 950.7 MiB peak. The earlier desktop soak reported 212 MB, 65 MB, and
+530 MB respectively. These are development-build runs, not a broad hardware endurance pass.
 
-Candidate limits for owner review: first page at or below 1.5 s; programmes visible at or below
-250 ms; vertical scroll p95 at or below 50 ms and horizontal p95 at or below 33 ms; post-browse
-WebKit process at or below 1 GiB and growth from the at-rest sample at or below 100 MB. The vertical
-scroll target is supported by four same-machine captures; the other measures and the memory limits
-still rely on one reference run. These remain proposals and are not enforced pending owner approval.
+Owner-approved reference limits for the native scroll and playback soak harnesses are checked in at
+`scripts/native-smoke/performance-budget.json`: vertical scroll p95 at or below 50 ms; during the
+10-minute playback soak, `kinora` peak RSS at or below 300 MiB and growth at or below 100 MiB,
+WebKitNetworkProcess at or below 100 MiB peak and 50 MiB growth, and WebKitWebProcess at or below
+600 MiB peak and 100 MiB growth. Scroll limits have four same-machine captures; memory limits have
+two 10-minute reference runs and include headroom over the measured peaks. These are Fedora/Ryzen
+5700X development-build reference limits, not cross-device release guarantees. First-page latency,
+programme visibility and browsing-memory limits remain measurements only.
 
-The native scroll and soak harnesses accept an owner-approved JSON budget through
-`KINORA_PERFORMANCE_BUDGET_FILE`. The file may define `scroll.maxP95Ms` and process-specific
-`memory.<process>.maxPeakMiB` or `maxGrowthMiB` limits. Unknown or empty budgets fail closed. With no
-approved file, both harnesses report measurements only.
+The native scroll and soak harnesses accept the checked-in limits through
+`KINORA_PERFORMANCE_BUDGET_FILE`; unknown or empty budgets fail closed. With no budget file, both
+harnesses report measurements only. Two isolated full-duration soaks now provide repeatability
+evidence on the same reference machine.
 
 **Proposed follow-up milestone (not started):** a virtualised Live TV guide that renders only the rows
 and time range in view, with targets such as under 100 ms to tune, 16 ms frames when scrolling in

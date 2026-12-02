@@ -1,0 +1,19 @@
+{
+  "scroll": {
+    "maxP95Ms": 50
+  },
+  "memory": {
+    "kinora": {
+      "maxPeakMiB": 300,
+      "maxGrowthMiB": 100
+    },
+    "WebKitNetworkProcess": {
+      "maxPeakMiB": 100,
+      "maxGrowthMiB": 50
+    },
+    "WebKitWebProcess": {
+      "maxPeakMiB": 600,
+      "maxGrowthMiB": 100
+    }
+  }
+}

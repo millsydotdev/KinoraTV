@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import test from 'node:test'
 import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 
@@ -13,6 +14,16 @@ test('memory budget checks peak, growth, and missing processes', () => {
   assert.deepEqual(evaluateMemoryBudget(measurements, budget), [])
   assert.deepEqual(evaluateMemoryBudget(measurements, { Kinora: { maxGrowthMiB: 30 } }), ['Kinora growth 40.0 MiB exceeds 30 MiB'])
   assert.deepEqual(evaluateMemoryBudget({}, budget), ['Kinora memory measurement is missing'])
+})
+
+test('reference budget keeps scroll and playback process limits enforceable', () => {
+  const budget = readPerformanceBudget(fs.readFileSync(new URL('./performance-budget.json', import.meta.url), 'utf8'))
+  assert.deepEqual(evaluateScrollBudget({ p95: 19 }, budget.scroll), [])
+  assert.deepEqual(evaluateMemoryBudget({
+    kinora: { peakBytes: 224.5 * 1048576, growthBytes: -12 * 1048576 },
+    WebKitNetworkProcess: { peakBytes: 67.5 * 1048576, growthBytes: -2 * 1048576 },
+    WebKitWebProcess: { peakBytes: 498.4 * 1048576, growthBytes: -30 * 1048576 },
+  }, budget.memory), [])
 })
 
 test('process summary tracks RSS, file descriptors, and threads across samples', () => {
