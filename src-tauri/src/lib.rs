@@ -27,7 +27,6 @@ pub mod lan_proxy;
 #[cfg(feature = "desktop")]
 mod local_media;
 mod m3u;
-#[cfg(feature = "desktop")]
 mod metadata_vault;
 #[cfg(feature = "desktop")]
 pub mod parking;
