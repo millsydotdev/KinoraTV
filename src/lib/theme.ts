@@ -82,14 +82,14 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'kinora-default',
     name: 'Kinora Red',
-    description: 'The signature Smart TV look: pure obsidian black, charcoal surfaces and crimson accent.',
+    description: 'The signature Smart TV look: graphite navigation, charcoal surfaces and crimson accent.',
     theme: 'dark',
     accent: 'red',
     accentHex: '#e50d24',
     secondaryAccentHex: '#FF253B',
     bgHex: '#050507',
     surfaceHex: '#0e0e12',
-    navHex: '#000000',
+    navHex: '#080c10',
     glowIntensity: 1.0,
   },
   {

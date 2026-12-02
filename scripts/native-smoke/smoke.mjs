@@ -3,12 +3,18 @@
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget } from './performance-budget.mjs'
+import os from 'node:os'
+import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`
 const results = []
+const isProfiling = phase === 'perf' || phase === 'release-perf'
+const profileStartedAt = new Date().toISOString()
+const profileStarted = Date.now()
+const profileSamples = []
+const profileTrace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/profile-${kind}-${Date.now()}.json`
 const ok = (name, pass, detail = '') => { results.push(pass); console.log(`${pass ? 'PASS' : 'FAIL'}  [${kind}:${phase}] ${name}${detail ? '  ' + String(detail).slice(0, 220) : ''}`) }
 const note = (name, value) => console.log(`NOTE  [${kind}:${phase}] ${name}: ${value}`)
 async function wd(method, path, body) {
@@ -21,7 +27,7 @@ const S = `/session/${s.sessionId}`
 const js = (script, ...args) => wd('POST', `${S}/execute/sync`, { script, args })
 const jsAsync = (script, ...args) => wd('POST', `${S}/execute/async`, { script, args })
 const nav = (p) => js(`history.pushState({}, '', arguments[0]); dispatchEvent(new PopStateEvent('popstate'))`, p)
-const go = async (p) => { await nav(p); await wait(700) }
+const go = async (p) => { await nav(p); await wait(700); if (isProfiling) recordProfileSample(`navigation:${p}`) }
 const until = async (cond, ms = 15000) => {
   const end = Date.now() + ms
   while (Date.now() < end) {
@@ -49,15 +55,28 @@ const rssSnapshot = () => { try {
     added = false
     for (const [pid, ppid] of rows) if (mine.has(ppid) && !mine.has(pid)) { mine.add(pid); added = true }
   } while (added)
-  return rows.filter(([pid]) => mine.has(pid)).map(([pid, ppid, process, kb]) => ({ pid: Number(pid), ppid: Number(ppid), process, rssBytes: Number(kb) * 1024 }))
+  const countProcEntries = (pid, folder) => { try { return fs.readdirSync(`/proc/${pid}/${folder}`).length } catch { return null } }
+  return rows.filter(([pid]) => mine.has(pid)).map(([pid, ppid, process, kb]) => ({
+    pid: Number(pid), ppid: Number(ppid), process, rssBytes: Number(kb) * 1024,
+    fdCount: countProcEntries(pid, 'fd'), threadCount: countProcEntries(pid, 'task'),
+  }))
 } catch { return [] } }
 const rss = () => rssSnapshot().map(({ process, rssBytes }) => `${process} ${Math.round(rssBytes / 1048576)} MB`).join(', ') || 'unavailable'
-const rssSummary = (samples) => Object.fromEntries([...new Set(samples.flatMap(({ processes }) => processes.map(({ process }) => process)))].map((name) => {
-  const totals = samples.map(({ processes }) => processes.filter((p) => p.process === name).reduce((sum, p) => sum + p.rssBytes, 0))
-  return [name, { baselineBytes: totals[0], peakBytes: Math.max(...totals), finalBytes: totals.at(-1), growthBytes: totals.at(-1) - totals[0] }]
-}))
-assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100 }] }, { processes: [{ process: 'kinora', rssBytes: 140 }] }]).kinora, {
+const rssSummary = summarizeProcessSamples
+const recordProfileSample = (label) => {
+  const sample = { label, elapsedSeconds: Math.round((Date.now() - profileStarted) / 1000), processes: rssSnapshot() }
+  profileSamples.push(sample)
+  fs.writeFileSync(profileTrace, JSON.stringify({
+    startedAt: profileStartedAt,
+    environment: { platform: process.platform, release: os.release(), architecture: os.arch(), cpu: os.cpus()[0]?.model ?? 'unknown' },
+    samples: profileSamples,
+    memoryByProcess: rssSummary(profileSamples),
+  }, null, 2))
+  return sample
+}
+assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100, fdCount: 2, threadCount: 1 }] }, { processes: [{ process: 'kinora', rssBytes: 140, fdCount: 3, threadCount: 2 }] }]).kinora, {
   baselineBytes: 100, peakBytes: 140, finalBytes: 140, growthBytes: 40,
+  peakFileDescriptors: 3, finalFileDescriptors: 3, peakThreads: 2, finalThreads: 2,
 })
 /** Runs `action` in the page and returns ms until `ready` is true (checked every frame), or -1 after 60 s. */
 const timed = (action, ready) => jsAsync(`const done = arguments[arguments.length - 1]; const t0 = performance.now();
@@ -92,7 +111,7 @@ const playing = (ms = 25000, past = 1.5) => until(`(() => { const v = document.q
 const status = () => js(`return document.querySelector('.player-status')?.textContent ?? ''`)
 const noSecrets = async () => {
   const html = await js('return document.documentElement.outerHTML')
-  const found = ['PLAYLISTTOKEN', 'STREAMTOKEN', 'KEYTOKEN', 'ICONTOKEN', 'GUIDETOKEN', '127.0.0.1', 'test-streams.mux.dev'].filter((x) => html.includes(x))
+  const found = ['PLAYLISTTOKEN', 'STREAMTOKEN', 'KEYTOKEN', 'ICONTOKEN', 'GUIDETOKEN', 'PROFILETOKEN', '127.0.0.1', 'test-streams.mux.dev'].filter((x) => html.includes(x))
   ok('no tokens or upstream addresses in the page', found.length === 0, found.join(','))
 }
 const S1 = 'http://127.0.0.1:18765'
@@ -321,8 +340,15 @@ try {
   }
 
   if (phase === 'perf' || phase === 'release-perf') {
+    const hasBigPlaylist = await js(`return [...document.querySelectorAll('.source-row strong')].some(e => e.textContent === 'Big playlist')`)
+    if (!hasBigPlaylist) {
+      const imported = await addUrl(`${S1}/big.m3u?token=PROFILETOKEN`, 'Big playlist', { wait: 120000 })
+      ok('profile fixture imports 10,000 channels', /Playlist read: 10000 channels/.test(imported ?? ''), imported)
+    }
     await go('/sources')
     await until(`[...document.querySelectorAll('.source-row .pill')].every(p => !/Importing|Updating/.test(p.textContent))`, 120000)
+    const warmupSample = recordProfileSample('warmup:loaded-sources')
+    ok('warmup completed before profiling', warmupSample.processes.some((p) => p.process === 'kinora'), rss())
     note('memory at rest (10k channels, big guide)', rss())
     await go('/')
     const guideMs = await timed(`() => { history.pushState({}, '', '/live'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('.guide-row').length >= 20 && !!document.querySelector('.live-more')`)
@@ -356,6 +382,27 @@ try {
     note('channel down (ms)', stepMs)
     note('memory after browsing', rss())
     ok('large-input screens completed', [guideMs, chMs, searchMs].every((v) => v >= 0), `${guideMs}/${chMs}/${searchMs}`)
+
+    await go('/sources')
+    await clickText('.source-main', 'Big playlist')
+    await wait(500)
+    const refreshClicked = await clickText('.source-detail button', 'Refresh now')
+    const refreshed = refreshClicked && !!(await until(`document.querySelector('.source-detail')?.innerText.includes('Parsed') && !document.querySelector('.source-detail')?.innerText.includes('Refreshing')`, 120000))
+    recordProfileSample('source-refresh:Big playlist')
+    ok('profile source refresh completed', refreshed)
+
+    await watch('Fixture HLS')
+    const fixturePlaying = !!(await playing(25000, 1))
+    recordProfileSample('stream-switch:Fixture HLS')
+    ok('profile switched to fixture HLS', fixturePlaying, await status())
+    await watch('Fixture AES')
+    const encryptedPlaying = !!(await playing(25000, 1))
+    recordProfileSample('stream-switch:Fixture AES')
+    ok('profile switched to encrypted HLS', encryptedPlaying, await status())
+    await go('/library')
+    recordProfileSample('navigation:library-after-stream-switches')
+    const labels = profileSamples.map(({ label }) => label)
+    ok('profile trace covers navigation, source refresh, and stream switches', labels.some((label) => label.startsWith('navigation:')) && labels.includes('source-refresh:Big playlist') && labels.includes('stream-switch:Fixture HLS') && labels.includes('stream-switch:Fixture AES'))
   }
 
   if (phase === 'discovery') {
@@ -741,3 +788,4 @@ try {
 } catch (e) { ok('script completed', false, String(e)) } finally { await wd('DELETE', S).catch(() => {}) }
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1
+if (isProfiling && profileSamples.length) note('native process and resource trace', profileTrace)

@@ -35,6 +35,30 @@ export function evaluateMemoryBudget(measurements, budget) {
   return failures
 }
 
+export function summarizeProcessSamples(samples) {
+  const names = [...new Set(samples.flatMap(({ processes }) => processes.map(({ process }) => process)))]
+  return Object.fromEntries(names.map((name) => {
+    const rows = samples.map(({ processes }) => processes.filter((item) => item.process === name))
+    const totals = rows.map((items) => items.reduce((sum, item) => sum + item.rssBytes, 0))
+    const count = (items, key) => {
+      const values = items.map((row) => row.reduce((sum, item) => sum + (Number.isFinite(item[key]) ? item[key] : 0), 0))
+      return values.some((value) => value > 0) ? values : null
+    }
+    const fdCounts = count(rows, 'fdCount')
+    const threadCounts = count(rows, 'threadCount')
+    return [name, {
+      baselineBytes: totals[0],
+      peakBytes: Math.max(...totals),
+      finalBytes: totals.at(-1),
+      growthBytes: totals.at(-1) - totals[0],
+      peakFileDescriptors: fdCounts ? Math.max(...fdCounts) : null,
+      finalFileDescriptors: fdCounts?.at(-1) ?? null,
+      peakThreads: threadCounts ? Math.max(...threadCounts) : null,
+      finalThreads: threadCounts?.at(-1) ?? null,
+    }]
+  }))
+}
+
 export function readPerformanceBudget(file) {
   const budget = JSON.parse(file)
   if (!budget || typeof budget !== 'object' || Array.isArray(budget)) throw new Error('performance budget must be a JSON object')

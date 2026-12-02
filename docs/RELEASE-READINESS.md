@@ -203,11 +203,14 @@ These repeated captures improve confidence in same-machine scroll timing but are
 hardware samples and do not establish cross-session or cross-device performance.
 
 The channel-tuning sample did not complete within the harness's 60-second wait, so it is excluded.
-A 10-minute isolated native HLS playback soak completed: playback remained active at 603 seconds,
-the fixture was not buffering behind, and no CSP violations occurred. At the final sample Kinora
-used 212 MB, WebKitNetworkProcess 65 MB, and WebKitWebProcess 530 MB. This is one development-build
-run on the reference machine; it does not establish a memory-growth budget or broad endurance pass.
-No memory-growth or playback pass/fail limit has been enforced.
+A fresh 10-minute isolated native HLS playback soak completed under Xvfb, without an open desktop
+window: playback remained active at 603 seconds, the fixture was not buffering behind, and no CSP
+violations occurred. Peak RSS was 224.5 MiB for Kinora, 67.5 MiB for WebKitNetworkProcess, and
+498.4 MiB for WebKitWebProcess. All three ended below their initial RSS. A separate navigation,
+refresh, and playback profile sampled WebKitWebProcess at a 950.7 MiB peak. The earlier desktop soak
+reported 212 MB, 65 MB, and 530 MB respectively. These are development-build runs, not a memory-growth
+budget or broad hardware endurance pass. No memory-growth or playback pass/fail limit has been
+enforced.
 
 Candidate limits for owner review: first page at or below 1.5 s; programmes visible at or below
 250 ms; vertical scroll p95 at or below 50 ms and horizontal p95 at or below 33 ms; post-browse

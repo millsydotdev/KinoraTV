@@ -24,10 +24,10 @@
   --card-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   --mix-to: #ffffff;
 
-  /* Authoritative Semantic Design Tokens: Deep Black Environment & Pure Black Sidebar */
+  /* Authoritative Semantic Design Tokens: Deep Black Environment & Graphite Sidebar */
   --bg-app: #050507;
   --main-bg: #050507;
-  --sidebar-bg: #000000;
+  --sidebar-bg: #080c10;
   --header-bg: rgba(5, 5, 7, 0.88);
   --hero-bg: #050507;
   --overlay-bg: rgba(5, 5, 7, 0.85);
