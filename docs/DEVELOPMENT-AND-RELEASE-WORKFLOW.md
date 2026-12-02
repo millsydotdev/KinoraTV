@@ -199,10 +199,14 @@ Developers promote features through this verified pipeline:
    git push origin v0.6.0
    ```
 4. GitHub Actions `release.yml` triggers automatically:
+   - Rejects tags that do not match `package.json` or point to a commit on `main`.
+   - Waits for CI and security workflows to pass on the tagged commit and blocks while Dependabot PRs remain open.
    - Builds native artifacts across Linux (x86_64 .rpm, .deb, .AppImage), Windows (.exe, .msi), and macOS (arm64, x64 .dmg).
    - Generates cryptographic SHA-256 checksums (`SHA256SUMS.txt`).
    - Produces signed `latest.json` updater manifest using Minisign key.
-   - Publishes draft/pre-release on GitHub Releases for final owner authorization.
+   - Publishes the release assets only after every desktop build and verification succeeds.
+
+Android is validated in CI by building a universal debug APK for all four Android ABIs. Android release signing and store publication remain separate because they require owner-managed signing credentials.
 
 ### Rollback Procedures
 - **Desktop Application Rollback**:

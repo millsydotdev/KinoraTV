@@ -20,6 +20,7 @@
     "tauri:dev:staging": "tauri dev --config src-tauri/tauri.staging.conf.json",
     "tauri:build:staging": "tauri build --config src-tauri/tauri.staging.conf.json",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:perf-budget": "node --test scripts/native-smoke/performance-budget.test.mjs",
     "prepare": "node scripts/install-hooks.cjs",
     "hooks:install": "node scripts/install-hooks.cjs",
     "guard": "node scripts/repo-guard.mjs --all",

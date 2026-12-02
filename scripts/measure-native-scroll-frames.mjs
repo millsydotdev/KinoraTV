@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { evaluateScrollBudget, readPerformanceBudget } from './native-smoke/performance-budget.mjs';
 
 const W = 'http://127.0.0.1:4444';
 const DEV_URL = 'http://localhost:5199';
@@ -196,6 +197,12 @@ async function run() {
       throw new Error(`Scroll measurement did not produce frame samples: ${JSON.stringify(result)}`);
     }
     console.log(JSON.stringify(result, null, 2));
+    if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
+      const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'));
+      const failures = evaluateScrollBudget(result, budget.scroll);
+      if (failures.length) throw new Error(`Performance budget failed: ${failures.join('; ')}`);
+      console.log('Scroll performance budget passed.');
+    }
 
   } finally {
     if (session) {

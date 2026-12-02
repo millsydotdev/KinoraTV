@@ -40,6 +40,15 @@ bash $S B dev dst host America/New_York
 for p in guide-edge guide-errors realguide; do bash $S F dev $p host Europe/London; done
 ```
 
+Long profiling runs can use a hidden X server so they do not keep a desktop window open:
+
+```bash
+xvfb-run -a bash scripts/native-smoke/run.sh soak-headless dev soak host
+```
+
+Set `KINORA_SOAK_S=600` for a 10-minute playback sample. The native smoke wrapper preserves the
+display selected by `xvfb-run`, saves RSS samples during the run, and exits non-zero on failed checks.
+
 Storage edge cases each need a prepared `env-<name>/data/io.github.millsydotdev.kinora/sources/sources.json`
 (`migration`: a schema 1 file with a file-origin source; `future`: `{"version":3,…}`; `corrupt`:
 truncated JSON), then `bash $S <name> dev <phase>`.

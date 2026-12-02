@@ -28,6 +28,7 @@ echo "PASS: Security/IPC/CSP guard, authoritative version, and changelog are val
 echo ""
 echo "=== GATE 1: TYPESCRIPT STATIC TYPECHECK (tsc -b) ==="
 npm run typecheck
+npm run test:perf-budget
 echo "PASS: TypeScript static compilation passed with 0 errors."
 
 # Gate 2: Frontend Unit, Component and Integration Suite (Vitest)

@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 node scripts/repo-guard.mjs --all
 npm run version:check
 npm run typecheck
+npm run test:perf-budget
 npm test
 for tz in Europe/London Pacific/Auckland America/New_York; do TZ=$tz npm test -- --reporter=dot; done
 (cd src-tauri && cargo fmt --check)

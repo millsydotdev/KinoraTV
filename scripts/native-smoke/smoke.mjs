@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
@@ -143,18 +144,29 @@ try {
     const start = await js(`return ${v}.currentTime`); const began = Date.now()
     let worst = 0
     const samples = [{ elapsedSeconds: 0, processes: rssSnapshot() }]
+    const trace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/soak-${kind}-${Date.now()}.json`
+    const saveTrace = () => fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, samples, memoryByProcess: rssSummary(samples) }, null, 2))
+    saveTrace()
+    ok('the Kinora process RSS is measurable', samples[0].processes.some((p) => p.process === 'kinora'), rss())
     for (let at = 0; at < secs; at += 30) {
       await wait(30000)
       const t = await js(`return ${v}.currentTime`)
       const lag = (Date.now() - began) / 1000 - (t - start); worst = Math.max(worst, lag)
       const sample = { elapsedSeconds: Math.round((Date.now() - began) / 1000), processes: rssSnapshot() }
       samples.push(sample)
+      saveTrace()
       note(`after ${at + 30} s`, `position ${t.toFixed(1)}, behind ${lag.toFixed(1)} s, ${rss()}, status "${await status()}"`)
     }
-    const trace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/soak-${kind}-${Date.now()}.json`
-    fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, samples, memoryByProcess: rssSummary(samples) }, null, 2))
     note('memory trace', trace)
-    note('memory summary', JSON.stringify(rssSummary(samples)))
+    const memoryByProcess = rssSummary(samples)
+    note('memory summary', JSON.stringify(memoryByProcess))
+    if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
+      const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
+      if (budget.memory) {
+        const failures = evaluateMemoryBudget(memoryByProcess, budget.memory)
+        ok('memory performance budget', failures.length === 0, failures.join('; ') || 'within configured limits')
+      }
+    }
     ok(`still playing after ${secs} s, under 30 s behind`, worst < 30 && !(await js(`return ${v}.paused`)), `worst ${worst.toFixed(1)} s`)
   }
 
@@ -318,8 +330,17 @@ try {
     const progMs = await timed(`() => {}`, `() => [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('then until the page shows programmes (ms)', progMs)
     note('guide DOM size', await js(`return document.querySelectorAll('.guide-row').length + ' rows, ' + document.querySelectorAll('.prog').length + ' programme cells, ' + document.getElementsByTagName('*').length + ' elements'`))
-    note('vertical scroll frames (ms)', JSON.stringify(await scrollFrames('.guide-scroll', 0, 300)))
-    note('horizontal scroll frames (ms)', JSON.stringify(await scrollFrames('.guide-scroll', 200, 0)))
+    const verticalScroll = await scrollFrames('.guide-scroll', 0, 300)
+    const horizontalScroll = await scrollFrames('.guide-scroll', 200, 0)
+    note('vertical scroll frames (ms)', JSON.stringify(verticalScroll))
+    note('horizontal scroll frames (ms)', JSON.stringify(horizontalScroll))
+    if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
+      const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
+      if (budget.scroll) {
+        const failures = evaluateScrollBudget(verticalScroll, budget.scroll)
+        ok('scroll performance budget', failures.length === 0, failures.join('; ') || 'within configured limits')
+      }
+    }
     const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => document.querySelector('.date-select').value === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('next day with programmes (ms)', dayMs)
     const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => document.querySelector('.mini-player strong')?.textContent.includes('Big Channel')`)
@@ -719,3 +740,4 @@ try {
   const csp = await js('return window.__csp'); ok('no CSP violations', csp.length === 0, csp.join(','))
 } catch (e) { ok('script completed', false, String(e)) } finally { await wd('DELETE', S).catch(() => {}) }
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
+if (results.some((passed) => !passed)) process.exitCode = 1

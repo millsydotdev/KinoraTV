@@ -215,6 +215,11 @@ WebKit process at or below 1 GiB and growth from the at-rest sample at or below 
 scroll target is supported by four same-machine captures; the other measures and the memory limits
 still rely on one reference run. These remain proposals and are not enforced pending owner approval.
 
+The native scroll and soak harnesses accept an owner-approved JSON budget through
+`KINORA_PERFORMANCE_BUDGET_FILE`. The file may define `scroll.maxP95Ms` and process-specific
+`memory.<process>.maxPeakMiB` or `maxGrowthMiB` limits. Unknown or empty budgets fail closed. With no
+approved file, both harnesses report measurements only.
+
 **Proposed follow-up milestone (not started):** a virtualised Live TV guide that renders only the rows
 and time range in view, with targets such as under 100 ms to tune, 16 ms frames when scrolling in
 both directions at 20,000 channels, and bounded memory.
