@@ -577,11 +577,9 @@ impl Store {
                 let Ok(mut saved) = parsed else {
                     return self.set_aside(&path);
                 };
-                if v == 4 {
-                    if open_saved_urls(dir, &mut saved).is_err() {
-                        self.mark_read_only();
-                        return empty(Some(Notice::Unreadable));
-                    }
+                if v == 4 && open_saved_urls(dir, &mut saved).is_err() {
+                    self.mark_read_only();
+                    return empty(Some(Notice::Unreadable));
                 }
                 if validate(&saved).is_err()
                     || (v == 1 && (!saved.guides.is_empty() || !saved.mappings.is_empty()))
