@@ -198,3 +198,13 @@ Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are 
   `useSearchParams` drops keystrokes.
 - Live TV: the guide is full width; the player docks from the Now Playing pill and programme details
   open in a side sheet. Keep it that way to match the mockup.
+
+<!-- skill-manager:begin -->
+## Skill-Manager
+
+Use the local Skill-Manager library for task-relevant skills. Run `skill-manager resolve "<task>" --json`, then load only runtime-trusted instructions with `skill-manager get <skill-id> --json`.
+- If no suitable trusted skill exists, search with `skill-manager search "<task>" --json`.
+- Import packages only when requested; keep them untrusted until reviewed and explicitly approved.
+- Never execute imported scripts or grant permissions during setup.
+- Run `skill-manager init --project` in a project to add or refresh this guidance.
+<!-- skill-manager:end -->
