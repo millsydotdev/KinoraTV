@@ -325,6 +325,15 @@ jobs:
         shell: bash
         run: test "$(git config --get core.hooksPath)" = ".githooks"
 
+      - name: Select Windows Perl for vendored OpenSSL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $perl = (where.exe perl | Select-Object -First 1).Trim()
+          if (-not $perl) { throw 'Windows Perl was not found on PATH.' }
+          "PERL=$perl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "OPENSSL_SRC_PERL=$perl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Build unsigned native package
         shell: bash
         run: npm run tauri:build -- --target '${{ matrix.target }}' --no-sign
