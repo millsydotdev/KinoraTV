@@ -60,6 +60,14 @@ export function SubtitleSearchModal({
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const searchGenerationRef = useRef(0)
+  const downloadGenerationRef = useRef(0)
+  const fileGenerationRef = useRef(0)
+  const mediaKey = `${mediaTitle}\u0000${season ?? ''}\u0000${episode ?? ''}`
+  const mediaKeyRef = useRef(mediaKey)
+  const openRef = useRef(open)
+  mediaKeyRef.current = mediaKey
+  openRef.current = open
 
   useEffect(() => {
     if (!open) return
@@ -76,6 +84,9 @@ export function SubtitleSearchModal({
 
   useEffect(() => {
     if (open) {
+      setSearching(false)
+      setDownloadingId(null)
+      setResults([])
       setQuery(mediaTitle)
       setSeasonNum(season)
       setEpisodeNum(episode)
@@ -84,6 +95,11 @@ export function SubtitleSearchModal({
       if (mediaTitle.trim()) {
         void handleSearch(mediaTitle, language, season, episode, hearingImpaired)
       }
+    }
+    return () => {
+      searchGenerationRef.current++
+      downloadGenerationRef.current++
+      fileGenerationRef.current++
     }
   }, [open, mediaTitle, season, episode])
 
@@ -97,6 +113,8 @@ export function SubtitleSearchModal({
     hi?: boolean,
   ) {
     if (!searchQuery.trim()) return
+    const generation = ++searchGenerationRef.current
+    const requestedMedia = mediaKeyRef.current
     setSearching(true)
     setError(null)
     try {
@@ -106,21 +124,31 @@ export function SubtitleSearchModal({
         episode: ep,
         hearingImpaired: hi,
       })
+      if (!openRef.current || mediaKeyRef.current !== requestedMedia || searchGenerationRef.current !== generation) return
       setResults(res)
       if (res.length === 0) {
         setError('No subtitle tracks found for this title and language.')
       }
     } catch {
-      setError('Unable to query subtitle provider. Check network connection.')
+      if (openRef.current && mediaKeyRef.current === requestedMedia && searchGenerationRef.current === generation) {
+        setError('Unable to query subtitle provider. Check network connection.')
+      }
     } finally {
-      setSearching(false)
+      if (searchGenerationRef.current === generation) setSearching(false)
     }
   }
 
   const handleDownloadAndApply = async (sub: SubtitleSearchResult) => {
+    const generation = ++downloadGenerationRef.current
+    const requestedMedia = mediaKeyRef.current
+    const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && downloadGenerationRef.current === generation
     setDownloadingId(sub.id)
+    setError(null)
+    let blobUrl: string | null = null
+    let applied = false
     try {
       const text = await downloadSubtitleText(sub.downloadUrl)
+      if (!isCurrent()) return
       if (!text) {
         setError('Failed to download subtitle file from server.')
         setDownloadingId(null)
@@ -128,20 +156,24 @@ export function SubtitleSearchModal({
       }
 
       const cues = parseSubtitleText(text)
+      if (!isCurrent()) return
       if (cues.length === 0) {
         setError('Downloaded subtitle file contained no parseable cues.')
         setDownloadingId(null)
         return
       }
 
-      const blobUrl = cuesToVttBlobUrl(cues)
+      const createdUrl = cuesToVttBlobUrl(cues)
+      blobUrl = createdUrl
       const label = `${formatSubtitleLanguage(sub.language)} (${sub.format.toUpperCase()}${sub.hearingImpaired ? ', CC' : ''})`
-      onApplySubtitle(blobUrl, label)
+      onApplySubtitle(createdUrl, label)
+      applied = true
       onClose()
     } catch {
-      setError('An error occurred while parsing and injecting the subtitle.')
+      if (isCurrent()) setError('An error occurred while parsing and injecting the subtitle.')
+      if (blobUrl && !applied) URL.revokeObjectURL(blobUrl)
     } finally {
-      setDownloadingId(null)
+      if (isCurrent()) setDownloadingId(null)
     }
   }
 
@@ -149,8 +181,11 @@ export function SubtitleSearchModal({
     const file = e.target.files?.[0]
     if (!file) return
 
+    const generation = ++fileGenerationRef.current
+    const requestedMedia = mediaKeyRef.current
     const reader = new FileReader()
     reader.onload = (event) => {
+      if (!openRef.current || mediaKeyRef.current !== requestedMedia || fileGenerationRef.current !== generation) return
       const content = event.target?.result as string
       if (content) {
         const cues = parseSubtitleText(content)

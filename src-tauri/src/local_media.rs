@@ -59,6 +59,16 @@ pub struct LocalLibrary {
     pub scan_interval_hours: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSubtitleTrack {
+    pub id: String,
+    pub label: String,
+    pub lang: Option<String>,
+    pub format: String,
+    pub file_path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMovie {
@@ -76,6 +86,8 @@ pub struct LocalMovie {
     pub backdrop_path: Option<String>,
     pub discovered_at: i64,
     pub modified_at: i64,
+    #[serde(default)]
+    pub subtitles: Vec<LocalSubtitleTrack>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +104,8 @@ pub struct LocalEpisode {
     pub art_path: Option<String>,
     pub resolution: Option<String>,
     pub container: String,
+    #[serde(default)]
+    pub subtitles: Vec<LocalSubtitleTrack>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -590,6 +604,7 @@ impl LocalMediaEngine {
         let id = format!("lm_{}", hash_path(file_path.to_str()?));
         let art_path = find_sibling_artwork(file_path, POSTER_NAMES);
         let backdrop_path = find_sibling_artwork(file_path, BACKDROP_NAMES);
+        let subtitles = discover_sidecar_subtitles(file_path);
 
         Some(LocalMovie {
             id,
@@ -606,6 +621,7 @@ impl LocalMediaEngine {
             backdrop_path,
             discovered_at: now_secs(),
             modified_at,
+            subtitles,
         })
     }
 
@@ -714,6 +730,7 @@ impl LocalMediaEngine {
 
         let id = format!("le_{}", hash_path(file_path.to_str()?));
         let art_path = find_sibling_artwork(file_path, &["still.jpg", "thumb.jpg"]);
+        let subtitles = discover_sidecar_subtitles(file_path);
 
         Some(LocalEpisode {
             id,
@@ -727,6 +744,7 @@ impl LocalMediaEngine {
             art_path,
             resolution,
             container: ext.to_uppercase(),
+            subtitles,
         })
     }
 
@@ -992,6 +1010,63 @@ impl LocalMediaEngine {
             };
         }
 
+        if let Some(sub_idx_str) = file_type.strip_prefix("sub-") {
+            if let Ok(sub_idx) = sub_idx_str.parse::<usize>() {
+                let tracks: Option<&[LocalSubtitleTrack]> = cat
+                    .movies
+                    .iter()
+                    .find(|m| m.id == media_id)
+                    .map(|m| m.subtitles.as_slice())
+                    .or_else(|| {
+                        cat.series
+                            .iter()
+                            .flat_map(|s| &s.seasons)
+                            .flat_map(|sn| &sn.episodes)
+                            .find(|e| e.id == media_id)
+                            .map(|e| e.subtitles.as_slice())
+                    });
+
+                if let Some(track) = tracks.and_then(|list| list.get(sub_idx)) {
+                    let sub_path = PathBuf::from(&track.file_path);
+                    if !self.is_path_in_library(&sub_path) {
+                        return LocalMediaReply {
+                            status: 403,
+                            headers: vec![("content-type", "text/plain".into())],
+                            body: b"Access denied: subtitle path outside approved library roots"
+                                .to_vec(),
+                        };
+                    }
+                    const MAX_SUBTITLE_BYTES: u64 = 5 * 1024 * 1024;
+                    if let Ok(meta) = fs::metadata(&sub_path) {
+                        if meta.is_file() && meta.len() <= MAX_SUBTITLE_BYTES {
+                            if let Ok(raw_bytes) = fs::read(&sub_path) {
+                                let raw_text = String::from_utf8_lossy(&raw_bytes);
+                                let vtt_body = if track.format == "srt" {
+                                    convert_srt_to_vtt(&raw_text).into_bytes()
+                                } else {
+                                    raw_text.into_owned().into_bytes()
+                                };
+                                return LocalMediaReply {
+                                    status: 200,
+                                    headers: vec![
+                                        ("content-type", "text/vtt; charset=utf-8".into()),
+                                        ("content-length", vtt_body.len().to_string()),
+                                        ("access-control-allow-origin", "*".into()),
+                                    ],
+                                    body: vtt_body,
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            return LocalMediaReply {
+                status: 404,
+                headers: vec![("content-type", "text/plain".into())],
+                body: b"Subtitle track not found".to_vec(),
+            };
+        }
+
         if file_type == "playlist.m3u8" {
             let m3u8_content = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:7200\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:7200.0,\nstream\n#EXT-X-ENDLIST\n";
             return LocalMediaReply {
@@ -1148,6 +1223,91 @@ fn hash_path(path_str: &str) -> String {
     let mut hasher = DefaultHasher::new();
     path_str.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+fn discover_sidecar_subtitles(video_path: &Path) -> Vec<LocalSubtitleTrack> {
+    let Some(parent) = video_path.parent() else {
+        return Vec::new();
+    };
+    let Some(video_stem) = video_path.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    let video_stem_lower = video_stem.to_lowercase();
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+
+    let mut tracks = Vec::new();
+    let mut candidate_paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect();
+    candidate_paths.sort();
+
+    for path in candidate_paths {
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let ext_lower = ext.to_lowercase();
+        if ext_lower != "vtt" && ext_lower != "srt" {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let stem_lower = stem.to_lowercase();
+        let suffix = if stem_lower == video_stem_lower {
+            ""
+        } else if let Some(rest) = stem_lower.strip_prefix(&format!("{video_stem_lower}.")) {
+            rest
+        } else {
+            continue;
+        };
+
+        let tags: Vec<&str> = suffix.split('.').filter(|part| !part.is_empty()).collect();
+        let lang = tags
+            .first()
+            .filter(|tag| {
+                (2..=3).contains(&tag.len()) && tag.chars().all(|c| c.is_ascii_alphabetic())
+            })
+            .map(|tag| (*tag).to_lowercase());
+        let suffix_label = if suffix.is_empty() {
+            "Default".to_string()
+        } else {
+            tags.join(" ").to_uppercase()
+        };
+        let label = format!("{suffix_label} ({})", ext_lower.to_uppercase());
+        let id = format!("sub_{}", hash_path(path.to_string_lossy().as_ref()));
+
+        tracks.push(LocalSubtitleTrack {
+            id,
+            label,
+            lang,
+            format: ext_lower,
+            file_path: path.to_string_lossy().to_string(),
+        });
+        if tracks.len() >= 16 {
+            break;
+        }
+    }
+
+    tracks
+}
+
+fn convert_srt_to_vtt(raw: &str) -> String {
+    let cleaned = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let mut out = String::from("WEBVTT\n\n");
+    for line in cleaned.lines() {
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.contains("-->") {
+            out.push_str(&trimmed.replace(',', "."));
+        } else {
+            out.push_str(trimmed);
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Parses video file names for Title, Year, Edition and Resolution.
@@ -1713,6 +1873,61 @@ mod tests {
         let cat = engine.get_catalogue();
         assert_eq!(cat.movies.len(), 1);
         assert_eq!(cat.movies[0].title, "Film Two");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn sidecar_subtitles_discovered_and_served_as_webvtt() {
+        let temp_dir = std::env::temp_dir().join(format!("kinora_test_subs_{}", now_secs()));
+        let media_folder = temp_dir.join("MoviesWithSubs");
+        fs::create_dir_all(&media_folder).unwrap();
+
+        let movie_file = media_folder.join("Signal.Run.2025.1080p.mp4");
+        let sub_srt = media_folder.join("Signal.Run.2025.1080p.en.srt");
+        let unrelated_srt = media_folder.join("Other.Movie.en.srt");
+        fs::write(&movie_file, b"MOCK_MP4_DATA").unwrap();
+        fs::write(
+            &sub_srt,
+            "1\n00:00:01,000 --> 00:00:03,500\nHello from sidecar SRT\n",
+        )
+        .unwrap();
+        fs::write(&unrelated_srt, "1\n00:00:01,000 --> 00:00:02,000\nWrong\n").unwrap();
+
+        let engine = LocalMediaEngine::new(Some(temp_dir.clone()));
+        engine
+            .save_library(LocalLibrary {
+                id: "lib_subs".into(),
+                name: "Movies".into(),
+                media_type: LocalMediaType::Movies,
+                folders: vec![media_folder.to_string_lossy().to_string()],
+                last_scanned_at: None,
+                auto_scan: false,
+                scan_interval_hours: 1,
+            })
+            .unwrap();
+
+        engine.scan_library("lib_subs").unwrap();
+        let catalogue = engine.get_catalogue();
+        assert_eq!(catalogue.movies.len(), 1);
+        let movie = &catalogue.movies[0];
+        assert_eq!(movie.subtitles.len(), 1);
+        assert_eq!(movie.subtitles[0].lang.as_deref(), Some("en"));
+        assert_eq!(movie.subtitles[0].format, "srt");
+
+        let reply = engine
+            .serve("GET", &format!("/local/{}/sub-0", movie.id), None, &[])
+            .await;
+        assert_eq!(reply.status, 200);
+        let body = String::from_utf8(reply.body).unwrap();
+        assert!(body.starts_with("WEBVTT\n\n"));
+        assert!(body.contains("00:00:01.000 --> 00:00:03.500"));
+        assert!(body.contains("Hello from sidecar SRT"));
+
+        let missing = engine
+            .serve("GET", &format!("/local/{}/sub-9", movie.id), None, &[])
+            .await;
+        assert_eq!(missing.status, 404);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

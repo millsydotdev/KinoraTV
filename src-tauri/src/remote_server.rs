@@ -28,6 +28,11 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 pub const DEFAULT_REMOTE_PORT: u16 = 5198;
 pub const DEFAULT_DISCOVERY_PORT: u16 = 5197;
 const MAX_REQUEST_SIZE: usize = 128 * 1024;
+const MAX_REQUEST_HEADERS: usize = 16 * 1024;
+const MAX_SSE_QUEUE: usize = 32;
+const MAX_ACTIVE_CONNECTIONS: usize = if cfg!(test) { 4 } else { 64 };
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const REMOTE_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_FAILED_ATTEMPTS: u32 = 5;
 const LOCKOUT_DURATION_SECS: u64 = 30;
 const MAX_AUDIT_LOG_ITEMS: usize = 100;
@@ -83,6 +88,36 @@ pub struct TrustedDevice {
     pub ip_address: Option<String>,
     pub user_agent: Option<String>,
     pub revoked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedDeviceSummary {
+    pub id: String,
+    pub name: String,
+    pub device_type: DeviceType,
+    pub capabilities: Vec<DeviceCapability>,
+    pub paired_at: u64,
+    pub last_seen_at: u64,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub revoked: bool,
+}
+
+impl From<&TrustedDevice> for TrustedDeviceSummary {
+    fn from(device: &TrustedDevice) -> Self {
+        Self {
+            id: device.id.clone(),
+            name: device.name.clone(),
+            device_type: device.device_type.clone(),
+            capabilities: device.capabilities.clone(),
+            paired_at: device.paired_at,
+            last_seen_at: device.last_seen_at,
+            ip_address: device.ip_address.clone(),
+            user_agent: device.user_agent.clone(),
+            revoked: device.revoked,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -279,13 +314,14 @@ struct ServerInner {
     local_media_roots: Vec<PathBuf>,
     local_media_files: HashMap<String, PathBuf>,
     local_artwork_files: HashMap<String, PathBuf>,
-    failed_attempts: u32,
-    lockout_until: Option<Instant>,
+    pairing_failures: HashMap<String, (Instant, u32)>,
     started_at: Instant,
     rate_limits: HashMap<String, (Instant, u32)>,
     playback_state: RemotePlaybackState,
-    sse_senders: Vec<mpsc::UnboundedSender<String>>,
+    sse_senders: Vec<(u64, String, mpsc::Sender<String>)>,
+    next_sse_id: u64,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    shutdown_done_rx: Option<oneshot::Receiver<()>>,
     beacon_shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -370,13 +406,14 @@ impl RemoteServerManager {
                 local_media_roots: Vec::new(),
                 local_media_files: HashMap::new(),
                 local_artwork_files: HashMap::new(),
-                failed_attempts: 0,
-                lockout_until: None,
+                pairing_failures: HashMap::new(),
                 started_at: Instant::now(),
                 rate_limits: HashMap::new(),
                 playback_state: RemotePlaybackState::default(),
                 sse_senders: Vec::new(),
+                next_sse_id: 0,
                 shutdown_tx: None,
+                shutdown_done_rx: None,
                 beacon_shutdown_tx: None,
             })),
             stream_proxy: crate::lan_proxy::LanStreamProxy::new(policy),
@@ -432,12 +469,12 @@ impl RemoteServerManager {
         }
     }
 
-    pub async fn get_trusted_devices(&self) -> Vec<TrustedDevice> {
+    pub async fn get_trusted_devices(&self) -> Vec<TrustedDeviceSummary> {
         let state = self.inner.lock().await;
-        state.trusted_devices.clone()
+        state.trusted_devices.iter().map(Into::into).collect()
     }
 
-    pub async fn revoke_device(&self, device_id: &str) -> bool {
+    pub async fn revoke_device(&self, device_id: &str) -> Result<bool, String> {
         let mut state = self.inner.lock().await;
         let mut found = false;
         let mut dev_name = "Unknown".to_string();
@@ -451,8 +488,12 @@ impl RemoteServerManager {
         }
         if found {
             self.stream_proxy.revoke_device(device_id);
+            state
+                .sse_senders
+                .retain(|(_, owner_id, _)| owner_id != device_id);
             if let Some(ref dir) = state.data_dir {
-                save_trusted_devices_to_disk(dir, &state.trusted_devices);
+                save_trusted_devices_to_disk(dir, &state.trusted_devices)
+                    .map_err(|_| "Device revocation could not be saved safely.".to_string())?;
             }
             record_audit_action(
                 &mut state.audit_log,
@@ -464,7 +505,7 @@ impl RemoteServerManager {
                 "success",
             );
         }
-        found
+        Ok(found)
     }
 
     pub async fn is_device_active(&self, device_id: &str) -> bool {
@@ -475,7 +516,7 @@ impl RemoteServerManager {
             .any(|d| d.id == device_id && !d.revoked)
     }
 
-    pub async fn rename_device(&self, device_id: &str, new_name: &str) -> bool {
+    pub async fn rename_device(&self, device_id: &str, new_name: &str) -> Result<bool, String> {
         let mut state = self.inner.lock().await;
         let mut found = false;
         for dev in &mut state.trusted_devices {
@@ -487,10 +528,11 @@ impl RemoteServerManager {
         }
         if found {
             if let Some(ref dir) = state.data_dir {
-                save_trusted_devices_to_disk(dir, &state.trusted_devices);
+                save_trusted_devices_to_disk(dir, &state.trusted_devices)
+                    .map_err(|_| "Device name could not be saved safely.".to_string())?;
             }
         }
-        found
+        Ok(found)
     }
 
     pub async fn get_audit_log(&self) -> Vec<AuditedAction> {
@@ -578,7 +620,7 @@ impl RemoteServerManager {
             let msg = format!("data: {json}\n\n");
             state
                 .sse_senders
-                .retain(|sender| sender.send(msg.clone()).is_ok());
+                .retain(|(_, _, sender)| sender.try_send(msg.clone()).is_ok());
         }
     }
 
@@ -637,31 +679,46 @@ impl RemoteServerManager {
             .map_err(|e| format!("Failed to bind server on port {chosen_port}: {e}"))?;
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+        let (shutdown_done_tx, shutdown_done_rx) = oneshot::channel();
         state.shutdown_tx = Some(shutdown_tx);
+        state.shutdown_done_rx = Some(shutdown_done_rx);
         state.running = true;
 
         let server_manager_clone = self.clone();
         let on_command_arc = Arc::new(on_command);
+        let connection_slots = Arc::new(tokio::sync::Semaphore::new(MAX_ACTIVE_CONNECTIONS));
 
         tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
                     _ = &mut shutdown_rx => {
                         break;
                     }
+                    Some(_) = connections.join_next(), if !connections.is_empty() => {}
                     accept_res = listener.accept() => {
                         match accept_res {
                             Ok((stream, addr)) => {
-                                let mgr = server_manager_clone.clone();
-                                let cmd_cb = on_command_arc.clone();
-                                let acceptor = acceptor.clone();
-                                tokio::spawn(async move {
-                                    let Ok(ssl) = Ssl::new(acceptor.context()) else { return; };
-                                    let Ok(mut tls_stream) = tokio_openssl::SslStream::new(ssl, stream) else { return; };
-                                    if std::pin::Pin::new(&mut tls_stream).accept().await.is_ok() {
-                                        handle_connection(tls_stream, addr, mgr, cmd_cb).await;
-                                    }
-                                });
+                                if let Ok(permit) = connection_slots.clone().try_acquire_owned() {
+                                    let mgr = server_manager_clone.clone();
+                                    let cmd_cb = on_command_arc.clone();
+                                    let acceptor = acceptor.clone();
+                                    connections.spawn(async move {
+                                        let _permit = permit;
+                                        let Ok(ssl) = Ssl::new(acceptor.context()) else { return; };
+                                        let Ok(mut tls_stream) = tokio_openssl::SslStream::new(ssl, stream) else { return; };
+                                        let handshake = tokio::time::timeout(
+                                            TLS_HANDSHAKE_TIMEOUT,
+                                            std::pin::Pin::new(&mut tls_stream).accept(),
+                                        ).await;
+                                        if matches!(handshake, Ok(Ok(()))) {
+                                            let _ = tokio::time::timeout(
+                                                REMOTE_REQUEST_TIMEOUT,
+                                                handle_connection(tls_stream, addr, mgr, cmd_cb),
+                                            ).await;
+                                        }
+                                    });
+                                }
                             }
                             Err(_) => {
                                 break;
@@ -670,6 +727,9 @@ impl RemoteServerManager {
                     }
                 }
             }
+            connections.abort_all();
+            while connections.join_next().await.is_some() {}
+            let _ = shutdown_done_tx.send(());
         });
 
         // Start UDP LAN Discovery Beacon
@@ -723,15 +783,25 @@ impl RemoteServerManager {
     }
 
     pub async fn stop(&self) {
-        let mut state = self.inner.lock().await;
-        if let Some(tx) = state.shutdown_tx.take() {
+        let (shutdown_tx, shutdown_done_rx, beacon_shutdown_tx) = {
+            let mut state = self.inner.lock().await;
+            state.running = false;
+            state.sse_senders.clear();
+            (
+                state.shutdown_tx.take(),
+                state.shutdown_done_rx.take(),
+                state.beacon_shutdown_tx.take(),
+            )
+        };
+        if let Some(tx) = shutdown_tx {
             let _ = tx.send(());
         }
-        if let Some(btx) = state.beacon_shutdown_tx.take() {
+        if let Some(rx) = shutdown_done_rx {
+            let _ = rx.await;
+        }
+        if let Some(btx) = beacon_shutdown_tx {
             let _ = btx.send(());
         }
-        state.running = false;
-        state.sse_senders.clear();
     }
 }
 
@@ -826,6 +896,7 @@ fn generate_tls_pair(ip: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
         .map_err(|_| "Unable to create remote access certificate.".to_string())?;
     let mut san = SubjectAlternativeName::new();
     san.ip(ip);
+    san.ip("127.0.0.1");
     let san = san
         .build(&builder.x509v3_context(None, None))
         .map_err(|_| "Unable to create remote access certificate.".to_string())?;
@@ -836,6 +907,7 @@ fn generate_tls_pair(ip: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
         .append_extension(
             BasicConstraints::new()
                 .critical()
+                .ca()
                 .build()
                 .map_err(|_| "Unable to create remote access certificate.".to_string())?,
         )
@@ -983,7 +1055,7 @@ fn broadcast_sse_envelope(state: &mut ServerInner, event_type: &str, data: serde
         let msg = format!("data: {json}\n\n");
         state
             .sse_senders
-            .retain(|sender| sender.send(msg.clone()).is_ok());
+            .retain(|(_, _, sender)| sender.try_send(msg.clone()).is_ok());
     }
 }
 
@@ -1083,35 +1155,33 @@ fn load_trusted_devices_from_disk(data_dir: &Path) -> Vec<TrustedDevice> {
     Vec::new()
 }
 
-fn save_trusted_devices_to_disk(data_dir: &Path, devices: &[TrustedDevice]) {
-    let _ = fs::create_dir_all(data_dir);
+fn save_trusted_devices_to_disk(data_dir: &Path, devices: &[TrustedDevice]) -> Result<(), ()> {
+    fs::create_dir_all(data_dir).map_err(|_| ())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700)).map_err(|_| ())?;
     }
 
     let file_path = data_dir.join("devices.json");
     let temp_path = data_dir.join("devices.json.tmp");
 
-    if let Ok(json) = serde_json::to_string_pretty(devices) {
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-
-        if let Ok(mut file) = options.open(&temp_path) {
-            if file.write_all(json.as_bytes()).is_ok() && file.sync_all().is_ok() {
-                drop(file);
-                let _ = fs::rename(&temp_path, &file_path);
-            } else {
-                let _ = fs::remove_file(&temp_path);
-            }
-        }
+    let json = serde_json::to_vec_pretty(devices).map_err(|_| ())?;
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let mut file = options.open(&temp_path).map_err(|_| ())?;
+    if file.write_all(&json).is_err() || file.sync_all().is_err() {
+        drop(file);
+        let _ = fs::remove_file(&temp_path);
+        return Err(());
+    }
+    drop(file);
+    fs::rename(&temp_path, &file_path).map_err(|_| ())
 }
 
 async fn handle_connection<S, F>(
@@ -1123,13 +1193,24 @@ async fn handle_connection<S, F>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     F: Fn(RemoteCommandEvent) + Send + Sync + 'static,
 {
-    let mut buffer = [0u8; MAX_REQUEST_SIZE];
-    let bytes_read = match stream.read(&mut buffer).await {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let request = match read_http_request(&mut stream).await {
+        Ok(request) => request,
+        Err(status) => {
+            let body = if status == 413 {
+                "Request body is too large."
+            } else {
+                "Malformed HTTP request."
+            };
+            let response = format!(
+                "HTTP/1.1 {status} Error\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            return;
+        }
     };
 
-    let req_str = String::from_utf8_lossy(&buffer[..bytes_read]);
+    let req_str = String::from_utf8_lossy(&request);
     let mut lines = req_str.lines();
     let first_line = match lines.next() {
         Some(l) => l,
@@ -1796,8 +1877,9 @@ async fn handle_connection<S, F>(
             }
 
             let state = manager.inner.lock().await;
-            let json =
-                serde_json::to_string(&state.trusted_devices).unwrap_or_else(|_| "[]".to_string());
+            let devices: Vec<TrustedDeviceSummary> =
+                state.trusted_devices.iter().map(Into::into).collect();
+            let json = serde_json::to_string(&devices).unwrap_or_else(|_| "[]".to_string());
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
                 json.len(),
@@ -1839,8 +1921,25 @@ async fn handle_connection<S, F>(
                 let cmd_str = cmd_obj
                     .get("command")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("noop")
-                    .to_string();
+                    .map(str::trim)
+                    .filter(|command| !command.is_empty() && command.len() <= 64)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let Some(required) = remote_command_capabilities(&cmd_str) else {
+                    send_bad_request(&mut stream, "Unsupported remote command").await;
+                    return;
+                };
+                if !required
+                    .iter()
+                    .all(|capability| caller.capabilities.contains(capability))
+                {
+                    send_forbidden(
+                        &mut stream,
+                        "Device lacks capability for this remote command",
+                    )
+                    .await;
+                    return;
+                }
                 let payload = cmd_obj
                     .get("payload")
                     .cloned()
@@ -1855,7 +1954,7 @@ async fn handle_connection<S, F>(
                         &caller.name,
                         "RemoteControl",
                         &cmd_str,
-                        &payload.to_string(),
+                        "Remote command dispatched",
                         "dispatched",
                     );
                 }
@@ -2420,6 +2519,14 @@ async fn handle_connection<S, F>(
                                     state.library.favourites.push(id.clone());
                                 }
                             }
+                            "add_favourite" => {
+                                if !state.library.favourites.iter().any(|f| f == &id) {
+                                    state.library.favourites.push(id.clone());
+                                }
+                            }
+                            "remove_favourite" => {
+                                state.library.favourites.retain(|f| f != &id);
+                            }
                             "toggle_watchlist" => {
                                 if let Some(pos) =
                                     state.library.watchlist.iter().position(|w| w == &id)
@@ -2428,6 +2535,14 @@ async fn handle_connection<S, F>(
                                 } else {
                                     state.library.watchlist.push(id.clone());
                                 }
+                            }
+                            "add_watchlist" => {
+                                if !state.library.watchlist.iter().any(|w| w == &id) {
+                                    state.library.watchlist.push(id.clone());
+                                }
+                            }
+                            "remove_watchlist" => {
+                                state.library.watchlist.retain(|w| w != &id);
                             }
                             "mark_watched" => {
                                 state.library.watch_progress.retain(|p| p.item_ref != id);
@@ -2533,29 +2648,31 @@ async fn handle_connection<S, F>(
             }
         }
         ("GET", "/api/events") | ("GET", "/events") => {
-            if !validate_token(
-                &manager,
-                auth_token.as_deref(),
-                &[
-                    DeviceCapability::RemoteControl,
-                    DeviceCapability::PlaybackControl,
-                    DeviceCapability::MediaBrowse,
-                    DeviceCapability::ClientSync,
-                    DeviceCapability::MediaCast,
-                    DeviceCapability::AiAgent,
-                ],
-            )
-            .await
-            {
+            let (tx, mut rx) = mpsc::channel(MAX_SSE_QUEUE);
+            let subscriber = {
+                let mut state = manager.inner.lock().await;
+                let owner_id = state.trusted_devices.iter_mut().find_map(|device| {
+                    if Some(device.auth_token.as_str()) == auth_token.as_deref()
+                        && !device.revoked
+                        && !device.capabilities.is_empty()
+                    {
+                        device.last_seen_at = now_unix_secs();
+                        Some(device.id.clone())
+                    } else {
+                        None
+                    }
+                });
+                owner_id.map(|owner_id| {
+                    let id = state.next_sse_id;
+                    state.next_sse_id = state.next_sse_id.wrapping_add(1);
+                    state.sse_senders.push((id, owner_id, tx));
+                    id
+                })
+            };
+            let Some(subscriber_id) = subscriber else {
                 send_unauthorized(&mut stream).await;
                 return;
-            }
-
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            {
-                let mut state = manager.inner.lock().await;
-                state.sse_senders.push(tx);
-            }
+            };
 
             let initial_json = {
                 let state = manager.inner.lock().await;
@@ -2564,11 +2681,13 @@ async fn handle_connection<S, F>(
 
             let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
             if stream.write_all(headers.as_bytes()).await.is_err() {
+                remove_sse_subscriber(&manager, subscriber_id).await;
                 return;
             }
 
             let init_msg = format!("data: {initial_json}\n\n");
             if stream.write_all(init_msg.as_bytes()).await.is_err() {
+                remove_sse_subscriber(&manager, subscriber_id).await;
                 return;
             }
 
@@ -2577,6 +2696,7 @@ async fn handle_connection<S, F>(
                     break;
                 }
             }
+            remove_sse_subscriber(&manager, subscriber_id).await;
         }
         _ => {
             let not_found =
@@ -2584,6 +2704,109 @@ async fn handle_connection<S, F>(
             let _ = stream.write_all(not_found.as_bytes()).await;
         }
     }
+}
+
+fn remote_command_capabilities(command: &str) -> Option<&'static [DeviceCapability]> {
+    use DeviceCapability::{InputText, MediaBrowse, MediaCast, PlaybackControl, RemoteControl};
+
+    match command {
+        "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right" | "dpad_select" | "back" | "home"
+        | "subtitles" | "aspect" | "digit" | "keypad_digit" => Some(&[RemoteControl]),
+        "play" | "pause" | "play_pause" | "seek_forward" | "seek_backward" | "seek_to"
+        | "step_back" | "step_forward" | "mute" | "toggle_mute" | "vol_up" | "volume_up"
+        | "vol_down" | "volume_down" | "ch_up" | "channel_up" | "ch_down" | "channel_down"
+        | "tune_channel" => Some(&[RemoteControl, PlaybackControl]),
+        "remote_search" => Some(&[RemoteControl, MediaBrowse]),
+        "play_media_item" => Some(&[RemoteControl, MediaBrowse, PlaybackControl]),
+        "input_text" => Some(&[RemoteControl, InputText]),
+        "cast_media" => Some(&[RemoteControl, PlaybackControl, MediaCast]),
+        _ => None,
+    }
+}
+
+async fn remove_sse_subscriber(manager: &RemoteServerManager, id: u64) {
+    manager
+        .inner
+        .lock()
+        .await
+        .sse_senders
+        .retain(|(subscriber_id, _, _)| *subscriber_id != id);
+}
+
+async fn read_http_request<S: tokio::io::AsyncRead + Unpin>(
+    stream: &mut S,
+) -> Result<Vec<u8>, u16> {
+    let mut request = Vec::with_capacity(4096);
+    let mut chunk = [0_u8; 4096];
+    let header_end = loop {
+        if let Some(end) = request
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|index| index + 4)
+            .or_else(|| {
+                request
+                    .windows(2)
+                    .position(|window| window == b"\n\n")
+                    .map(|index| index + 2)
+            })
+        {
+            break end;
+        }
+        if request.len() >= MAX_REQUEST_HEADERS || request.len() >= MAX_REQUEST_SIZE {
+            return Err(413);
+        }
+        let limit = chunk
+            .len()
+            .min(MAX_REQUEST_HEADERS - request.len())
+            .min(MAX_REQUEST_SIZE - request.len());
+        let read = stream.read(&mut chunk[..limit]).await.map_err(|_| 400u16)?;
+        if read == 0 {
+            return Err(400);
+        }
+        request.extend_from_slice(&chunk[..read]);
+    };
+    if header_end > MAX_REQUEST_HEADERS {
+        return Err(413);
+    }
+
+    let headers = std::str::from_utf8(&request[..header_end]).map_err(|_| 400u16)?;
+    let mut content_length = None;
+    for line in headers.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(400);
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                return Err(400);
+            }
+            let value = value.trim();
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(400);
+            }
+            content_length = Some(value.parse::<usize>().map_err(|_| 413u16)?);
+        }
+    }
+    let content_length = content_length.unwrap_or(0);
+    let request_end = header_end
+        .checked_add(content_length)
+        .filter(|end| *end <= MAX_REQUEST_SIZE)
+        .ok_or(413u16)?;
+    if request.len() > request_end {
+        return Err(400);
+    }
+
+    while request.len() < request_end {
+        let limit = chunk.len().min(request_end - request.len());
+        let read = stream.read(&mut chunk[..limit]).await.map_err(|_| 400u16)?;
+        if read == 0 {
+            return Err(400);
+        }
+        request.extend_from_slice(&chunk[..read]);
+    }
+    Ok(request)
 }
 
 fn extract_body(request: &str) -> &str {
@@ -2679,16 +2902,17 @@ async fn handle_pair_request(
 
     let mut state = manager.inner.lock().await;
 
-    // Check lockout
-    if let Some(lockout) = state.lockout_until {
-        if Instant::now() < lockout {
-            let secs_left = lockout.duration_since(Instant::now()).as_secs();
+    let now = Instant::now();
+    if let Some((last_failure, attempts)) = state.pairing_failures.get(&ip) {
+        if *attempts >= MAX_FAILED_ATTEMPTS
+            && now.duration_since(*last_failure) < Duration::from_secs(LOCKOUT_DURATION_SECS)
+        {
+            let secs_left = Duration::from_secs(LOCKOUT_DURATION_SECS)
+                .saturating_sub(now.duration_since(*last_failure))
+                .as_secs();
             return Err(format!(
                 "Too many failed attempts. Try again in {secs_left}s."
             ));
-        } else {
-            state.lockout_until = None;
-            state.failed_attempts = 0;
         }
     }
 
@@ -2701,8 +2925,7 @@ async fn handle_pair_request(
             .map_err(|_| "Could not generate secure pairing credentials.".to_string())?;
         let device_id = generate_device_id()
             .map_err(|_| "Could not generate secure pairing credentials.".to_string())?;
-        state.failed_attempts = 0;
-        state.lockout_until = None;
+        state.pairing_failures.remove(&ip);
 
         let capabilities = match device_type {
             DeviceType::AiAgent => vec![
@@ -2739,11 +2962,13 @@ async fn handle_pair_request(
             revoked: false,
         };
 
-        state.trusted_devices.push(trusted.clone());
-
         if let Some(ref dir) = state.data_dir {
-            save_trusted_devices_to_disk(dir, &state.trusted_devices);
+            let mut devices = state.trusted_devices.clone();
+            devices.push(trusted.clone());
+            save_trusted_devices_to_disk(dir, &devices)
+                .map_err(|_| "Device pairing could not be saved safely.".to_string())?;
         }
+        state.trusted_devices.push(trusted.clone());
 
         record_audit_action(
             &mut state.audit_log,
@@ -2764,12 +2989,32 @@ async fn handle_pair_request(
             capabilities,
         })
     } else {
-        state.failed_attempts += 1;
-        if state.failed_attempts >= MAX_FAILED_ATTEMPTS {
-            state.lockout_until = Some(Instant::now() + Duration::from_secs(LOCKOUT_DURATION_SECS));
+        let entry = state.pairing_failures.entry(ip.clone()).or_insert((now, 0));
+        if now.duration_since(entry.0) >= Duration::from_secs(LOCKOUT_DURATION_SECS) {
+            *entry = (now, 0);
+        }
+        entry.0 = now;
+        entry.1 = entry.1.saturating_add(1);
+        let attempts = entry.1;
+        if state.pairing_failures.len() > 256 {
+            state.pairing_failures.retain(|_, (last, _)| {
+                now.duration_since(*last) < Duration::from_secs(LOCKOUT_DURATION_SECS)
+            });
+            while state.pairing_failures.len() > 256 {
+                let oldest = state
+                    .pairing_failures
+                    .iter()
+                    .min_by_key(|(_, (last, _))| *last)
+                    .map(|(peer, _)| peer.clone());
+                if let Some(peer) = oldest {
+                    state.pairing_failures.remove(&peer);
+                }
+            }
+        }
+        if attempts >= MAX_FAILED_ATTEMPTS {
             Err("Maximum attempts exceeded. Server locked for 30s.".to_string())
         } else {
-            let remaining = MAX_FAILED_ATTEMPTS - state.failed_attempts;
+            let remaining = MAX_FAILED_ATTEMPTS - attempts;
             Err(format!(
                 "Invalid pairing PIN. {remaining} attempts remaining."
             ))
@@ -2779,6 +3024,16 @@ async fn handle_pair_request(
 
 async fn send_unauthorized<S: tokio::io::AsyncWrite + Unpin>(stream: &mut S) {
     let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 35\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{\"ok\":false,\"error\":\"Unauthorized\"}";
+    let _ = stream.write_all(resp.as_bytes()).await;
+}
+
+async fn send_bad_request<S: tokio::io::AsyncWrite + Unpin>(stream: &mut S, reason: &str) {
+    let body = format!(r#"{{"ok":false,"error":"{reason}"}}"#);
+    let resp = format!(
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
     let _ = stream.write_all(resp.as_bytes()).await;
 }
 
@@ -4833,6 +5088,58 @@ pub fn get_embedded_remote_html() -> &'static str {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn failed_revocation_persistence_keeps_the_device_blocked_and_reports_failure() {
+        let blocker =
+            std::env::temp_dir().join(format!("kinora-device-blocker-{}", now_unix_secs()));
+        fs::write(&blocker, b"file blocks directory creation").unwrap();
+        let manager = RemoteServerManager::new(None);
+        let pin = manager.inner.lock().await.pairing_pin.clone();
+        let device = handle_pair_request(
+            &manager,
+            &format!(r#"{{"pin":"{pin}","deviceName":"Phone","deviceType":"phone"}}"#),
+            "192.168.1.12".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        manager.inner.lock().await.data_dir = Some(blocker.join("not-a-directory"));
+
+        assert!(manager.revoke_device(&device.device_id).await.is_err());
+        assert!(!manager.is_device_active(&device.device_id).await);
+        let _ = fs::remove_file(blocker);
+    }
+
+    #[test]
+    fn remote_command_policy_enforces_capabilities_and_rejects_internal_events() {
+        let remote_only = [DeviceCapability::RemoteControl];
+        let client_sync = [DeviceCapability::ClientSync];
+        let full_remote = [
+            DeviceCapability::RemoteControl,
+            DeviceCapability::PlaybackControl,
+            DeviceCapability::MediaBrowse,
+            DeviceCapability::InputText,
+            DeviceCapability::MediaCast,
+        ];
+
+        assert!(remote_command_capabilities("dpad_up")
+            .unwrap()
+            .iter()
+            .all(|cap| remote_only.contains(cap)));
+        assert!(!remote_command_capabilities("play_pause")
+            .unwrap()
+            .iter()
+            .all(|cap| remote_only.contains(cap)));
+        assert!(!remote_command_capabilities("sync_library")
+            .is_some_and(|required| required.iter().all(|cap| client_sync.contains(cap))));
+        assert!(remote_command_capabilities("play_media_item")
+            .unwrap()
+            .iter()
+            .all(|cap| full_remote.contains(cap)));
+        assert!(remote_command_capabilities("agent_search").is_none());
+        assert!(remote_command_capabilities("unknown").is_none());
+    }
+
     #[test]
     fn remote_tls_certificate_has_a_sha256_fingerprint_and_private_key_file() {
         let dir = std::env::temp_dir().join(format!("kinora-tls-test-{}", now_unix_secs()));
@@ -4938,6 +5245,52 @@ mod tests {
         assert!(!manager.inner.lock().await.running);
     }
 
+    #[tokio::test]
+    async fn remote_server_bounds_idle_connections_and_closes_them_on_stop() {
+        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let manager = RemoteServerManager::new(None);
+        manager
+            .start(Some(port), Some("4829".to_string()), |_| {})
+            .await
+            .unwrap();
+
+        let mut idle = Vec::new();
+        for _ in 0..MAX_ACTIVE_CONNECTIONS {
+            idle.push(
+                tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap(),
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut overflow = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut byte = [0_u8; 1];
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), overflow.read(&mut byte))
+                .await
+                .expect("excess connection should be dropped promptly")
+                .unwrap(),
+            0
+        );
+
+        tokio::time::timeout(Duration::from_secs(1), manager.stop())
+            .await
+            .expect("server shutdown should cancel idle connections");
+        for stream in &mut idle {
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), stream.read(&mut byte))
+                    .await
+                    .expect("connection should close after server shutdown")
+                    .unwrap(),
+                0
+            );
+        }
+    }
+
     #[test]
     fn local_ip_detection_returns_valid_ip() {
         let ip = detect_local_ip();
@@ -5003,11 +5356,119 @@ mod tests {
         assert_eq!(devices[0].name, "Test Phone");
         assert_eq!(devices[0].device_type, DeviceType::Phone);
         assert!(!devices[0].revoked);
+        let public_devices = serde_json::to_string(&devices).unwrap();
+        assert!(!public_devices.contains("authToken"));
+        assert!(!public_devices.contains(&pair_resp.token));
 
         // Incorrect PIN
         let bad_res =
             handle_pair_request(&mgr, r#"{"pin":"0000"}"#, "192.168.1.10".to_string(), None).await;
         assert!(bad_res.is_err());
+    }
+
+    #[tokio::test]
+    async fn pairing_lockout_is_scoped_to_the_failing_peer() {
+        let mgr = RemoteServerManager::new(None);
+        for _ in 0..MAX_FAILED_ATTEMPTS {
+            assert!(handle_pair_request(
+                &mgr,
+                r#"{"pin":"0000"}"#,
+                "192.168.1.10".to_string(),
+                None,
+            )
+            .await
+            .is_err());
+        }
+        let pin = mgr.inner.lock().await.pairing_pin.clone();
+        assert!(handle_pair_request(
+            &mgr,
+            &format!(r#"{{"pin":"{pin}"}}"#),
+            "192.168.1.11".to_string(),
+            None,
+        )
+        .await
+        .is_ok());
+        assert!(matches!(handle_pair_request(
+            &mgr,
+            &format!(r#"{{"pin":"{pin}"}}"#),
+            "192.168.1.10".to_string(),
+            None,
+        )
+        .await, Err(message) if message.contains("Too many failed attempts")));
+    }
+
+    #[tokio::test]
+    async fn sse_queue_is_bounded_and_full_subscribers_are_removed() {
+        let mgr = RemoteServerManager::new(None);
+        let (tx, mut rx) = mpsc::channel(1);
+        mgr.inner
+            .lock()
+            .await
+            .sse_senders
+            .push((7, "device-7".into(), tx));
+        mgr.update_playback_state(RemotePlaybackState::default())
+            .await;
+        mgr.update_playback_state(RemotePlaybackState::default())
+            .await;
+        assert!(rx.try_recv().is_ok());
+        assert!(mgr.inner.lock().await.sse_senders.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sse_disconnect_removes_subscriber() {
+        let mgr = RemoteServerManager::new(None);
+        let (tx, rx) = mpsc::channel(1);
+        mgr.inner
+            .lock()
+            .await
+            .sse_senders
+            .push((9, "device-9".into(), tx));
+        drop(rx);
+        remove_sse_subscriber(&mgr, 9).await;
+        assert!(mgr.inner.lock().await.sse_senders.is_empty());
+    }
+
+    #[tokio::test]
+    async fn request_reader_handles_fragmented_headers_and_body() {
+        let (mut writer, mut reader) = tokio::io::duplex(128);
+        let write_task = tokio::spawn(async move {
+            writer
+                .write_all(b"POST /api/test HTTP/1.1\r\nContent-")
+                .await
+                .unwrap();
+            tokio::task::yield_now().await;
+            writer.write_all(b"Length: 4\r\n\r\nte").await.unwrap();
+            tokio::task::yield_now().await;
+            writer.write_all(b"st!!").await.unwrap();
+        });
+        assert_eq!(
+            read_http_request(&mut reader).await.unwrap(),
+            b"POST /api/test HTTP/1.1\r\nContent-Length: 4\r\n\r\ntest"
+        );
+        write_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn request_reader_rejects_chunked_and_oversized_bodies() {
+        let (mut writer, mut reader) = tokio::io::duplex(256);
+        writer
+            .write_all(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        assert_eq!(read_http_request(&mut reader).await.unwrap_err(), 400);
+
+        let (mut writer, mut reader) = tokio::io::duplex(256);
+        writer
+            .write_all(
+                format!(
+                    "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+                    MAX_REQUEST_SIZE
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(read_http_request(&mut reader).await.unwrap_err(), 413);
     }
 
     #[tokio::test]
@@ -5036,9 +5497,18 @@ mod tests {
         .await;
         assert!(is_valid);
 
+        let (sse_tx, mut sse_rx) = mpsc::channel(1);
+        mgr.inner
+            .lock()
+            .await
+            .sse_senders
+            .push((1, pair_resp.device_id.clone(), sse_tx));
+
         // Revoke device
-        let revoked = mgr.revoke_device(&pair_resp.device_id).await;
+        let revoked = mgr.revoke_device(&pair_resp.device_id).await.unwrap();
         assert!(revoked);
+        assert!(mgr.inner.lock().await.sse_senders.is_empty());
+        assert!(sse_rx.recv().await.is_none());
 
         // Token should now be refused
         let is_valid_after = validate_token(
@@ -5141,7 +5611,8 @@ mod tests {
 
         let renamed = mgr
             .rename_device(&pair_resp.device_id, "New Friendly Name")
-            .await;
+            .await
+            .unwrap();
         assert!(renamed);
 
         let devices = mgr.get_trusted_devices().await;
@@ -5433,7 +5904,7 @@ mod tests {
         assert_eq!(seg_bytes.as_ref(), b"MPEGTS_PROXIED_OK");
 
         // 6. Revoking the device immediately cuts off the proxied stream.
-        assert!(mgr.revoke_device(&device_id).await);
+        assert!(mgr.revoke_device(&device_id).await.unwrap());
         let revoked_status = client
             .get(format!("{base}{proxy_path}"))
             .send()
@@ -5695,15 +6166,17 @@ mod tests {
             .unwrap();
         assert_eq!(prog_resp.status().as_u16(), 200);
 
-        let lib_resp = client
-            .post(format!("{base}/api/sync/library"))
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .body(r#"{"action":"toggle_favourite","id":"movie:blade"}"#)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(lib_resp.status().as_u16(), 200);
+        for _ in 0..2 {
+            let lib_resp = client
+                .post(format!("{base}/api/sync/library"))
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .body(r#"{"action":"add_favourite","id":"movie:blade"}"#)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(lib_resp.status().as_u16(), 200);
+        }
 
         mgr.stop().await;
 
@@ -5711,6 +6184,14 @@ mod tests {
         let reloaded = RemoteServerManager::new(Some(temp_dir.clone()));
         let restored = reloaded.get_library().await;
         assert!(restored.favourites.contains(&"movie:blade".to_string()));
+        assert_eq!(
+            restored
+                .favourites
+                .iter()
+                .filter(|id| *id == "movie:blade")
+                .count(),
+            1
+        );
         assert_eq!(restored.watch_progress.len(), 1);
         assert_eq!(restored.watch_progress[0].item_ref, "movie:blade");
         assert_eq!(restored.watch_progress[0].position, 420.0);

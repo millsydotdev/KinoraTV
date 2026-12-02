@@ -26,8 +26,8 @@ use crate::ingest::{ErrorCode, IngestError};
 pub const MAX_XML_BYTES: usize = 128 * 1024 * 1024;
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
-/// Programmes are kept from 12 hours ago to 8 days ahead: the guide shows today and the next 6 days.
-pub const KEEP_BEFORE_MS: i64 = 12 * HOUR;
+/// Programmes are kept from 7 days ago to 8 days ahead: supports 7-day catch-up plus today and the next 6 days.
+pub const KEEP_BEFORE_MS: i64 = 7 * DAY;
 pub const KEEP_AFTER_MS: i64 = 8 * DAY;
 /// A missing stop time is taken from the next programme only if that starts within a day.
 const MAX_INFERRED_MS: i64 = DAY;
@@ -41,6 +41,9 @@ pub const MAX_TITLE_CHARS: usize = 300;
 pub const MAX_DESC_CHARS: usize = 1000;
 pub const MAX_CATEGORY_CHARS: usize = 80;
 pub const MAX_EPISODE_CHARS: usize = 40;
+const MAX_RATING_CHARS: usize = 32;
+const MAX_CREDIT_CHARS: usize = 80;
+const MAX_CREDITS_ITEMS: usize = 10;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -54,7 +57,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_channels: 20_000,
-            max_programmes: 150_000,
+            max_programmes: 250_000,
             max_depth: 16,
         }
     }
@@ -85,6 +88,14 @@ pub struct Programme {
     pub episode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_new: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_repeat: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,6 +498,8 @@ enum Field {
     Category,
     Onscreen,
     XmltvNs,
+    RatingValue,
+    CreditPerson,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -494,6 +507,8 @@ enum Elem {
     Tv,
     Channel,
     Programme,
+    Rating,
+    Credits,
     Other,
 }
 
@@ -510,6 +525,10 @@ struct Pending {
     onscreen: Option<String>,
     xmltv_ns: Option<String>,
     icon: Option<String>,
+    rating: Option<String>,
+    is_new: bool,
+    is_repeat: bool,
+    credits: Vec<String>,
 }
 
 struct Raw {
@@ -521,6 +540,10 @@ struct Raw {
     category: Option<String>,
     episode: Option<String>,
     icon: Option<String>,
+    rating: Option<String>,
+    is_new: Option<bool>,
+    is_repeat: Option<bool>,
+    credits: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -639,6 +662,10 @@ impl Builder {
             category: p.category,
             episode: episode.and_then(|e| clean(&e, MAX_EPISODE_CHARS)),
             icon: p.icon,
+            rating: p.rating,
+            is_new: p.is_new.then_some(true),
+            is_repeat: p.is_repeat.then_some(true),
+            credits: (!p.credits.is_empty()).then_some(p.credits),
         });
         Ok(())
     }
@@ -708,6 +735,10 @@ impl Builder {
                         category: p.category.clone(),
                         episode: p.episode.clone(),
                         icon: p.icon.clone(),
+                        rating: p.rating.clone(),
+                        is_new: p.is_new,
+                        is_repeat: p.is_repeat,
+                        credits: p.credits.clone(),
                     });
                 }
                 out
@@ -894,27 +925,58 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                     Elem::Other
                 }
                 (Some(Elem::Programme), n) => {
-                    let wanted = match (n, programme.as_ref()) {
-                        ("title", Some(p)) if p.title.is_none() => Some(Field::Title),
-                        ("sub-title", Some(p)) if p.subtitle.is_none() => Some(Field::SubTitle),
-                        ("desc", Some(p)) if p.desc.is_none() => Some(Field::Desc),
-                        ("category", Some(p)) if p.category.is_none() => Some(Field::Category),
-                        ("episode-num", Some(p)) => match attr(e, "system")?.as_deref() {
-                            Some("onscreen") if p.onscreen.is_none() => Some(Field::Onscreen),
-                            Some("xmltv_ns") if p.xmltv_ns.is_none() => Some(Field::XmltvNs),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    if field.is_none() {
-                        field = wanted.map(|f| (f, stack.len() + 1));
-                    }
-                    if n == "icon" {
-                        if let Some(p) = programme.as_mut() {
-                            if p.icon.is_none() {
-                                p.icon = clean_icon_url(attr(e, "src")?);
+                    if n == "rating" {
+                        Elem::Rating
+                    } else if n == "credits" {
+                        Elem::Credits
+                    } else {
+                        if n == "new" {
+                            if let Some(p) = programme.as_mut() {
+                                p.is_new = true;
+                            }
+                        } else if n == "previously-shown" {
+                            if let Some(p) = programme.as_mut() {
+                                p.is_repeat = true;
                             }
                         }
+                        let wanted = match (n, programme.as_ref()) {
+                            ("title", Some(p)) if p.title.is_none() => Some(Field::Title),
+                            ("sub-title", Some(p)) if p.subtitle.is_none() => Some(Field::SubTitle),
+                            ("desc", Some(p)) if p.desc.is_none() => Some(Field::Desc),
+                            ("category", Some(p)) if p.category.is_none() => Some(Field::Category),
+                            ("episode-num", Some(p)) => match attr(e, "system")?.as_deref() {
+                                Some("onscreen") if p.onscreen.is_none() => Some(Field::Onscreen),
+                                Some("xmltv_ns") if p.xmltv_ns.is_none() => Some(Field::XmltvNs),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if field.is_none() {
+                            field = wanted.map(|f| (f, stack.len() + 1));
+                        }
+                        if n == "icon" {
+                            if let Some(p) = programme.as_mut() {
+                                if p.icon.is_none() {
+                                    p.icon = clean_icon_url(attr(e, "src")?);
+                                }
+                            }
+                        }
+                        Elem::Other
+                    }
+                }
+                (Some(Elem::Rating), "value") => {
+                    if field.is_none() && programme.as_ref().is_some_and(|p| p.rating.is_none()) {
+                        field = Some((Field::RatingValue, stack.len() + 1));
+                    }
+                    Elem::Other
+                }
+                (Some(Elem::Credits), "director" | "actor" | "presenter") => {
+                    if field.is_none()
+                        && programme
+                            .as_ref()
+                            .is_some_and(|p| p.credits.len() < MAX_CREDITS_ITEMS)
+                    {
+                        field = Some((Field::CreditPerson, stack.len() + 1));
                     }
                     Elem::Other
                 }
@@ -944,6 +1006,8 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                             Field::Desc => MAX_DESC_CHARS,
                             Field::Category => MAX_CATEGORY_CHARS,
                             Field::Onscreen | Field::XmltvNs => MAX_EPISODE_CHARS,
+                            Field::RatingValue => MAX_RATING_CHARS,
+                            Field::CreditPerson => MAX_CREDIT_CHARS,
                         };
                         let value = clean(&text_buf, max);
                         text_buf.clear();
@@ -957,6 +1021,16 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                                 Field::Category => p.category = value,
                                 Field::Onscreen => p.onscreen = value,
                                 Field::XmltvNs => p.xmltv_ns = value,
+                                Field::RatingValue => p.rating = value,
+                                Field::CreditPerson => {
+                                    if let Some(person) = value {
+                                        if p.credits.len() < MAX_CREDITS_ITEMS
+                                            && !p.credits.contains(&person)
+                                        {
+                                            p.credits.push(person);
+                                        }
+                                    }
+                                }
                                 Field::DisplayName => {}
                             }
                         }
@@ -978,7 +1052,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                             b.programme(p)?;
                         }
                     }
-                    Elem::Tv | Elem::Other => {}
+                    Elem::Tv | Elem::Rating | Elem::Credits | Elem::Other => {}
                 }
             }
             Event::Text(t) => {
@@ -1115,6 +1189,10 @@ mod tests {
                 category: Some("News".into()),
                 episode: Some("S2 E5".into()),
                 icon: Some("https://img.example/p.png".into()),
+                rating: None,
+                is_new: None,
+                is_repeat: None,
+                credits: None,
             }
         );
         assert_eq!(one[1].title, "Film & Art");
@@ -1297,8 +1375,8 @@ mod tests {
     fn only_the_window_is_kept() {
         let g = guide(
             r#"<programme start="20260320120000" stop="20260320130000" channel="c"><title>Long gone</title></programme>
-               <programme start="20260328234000" stop="20260328235000" channel="c"><title>Ended over twelve hours ago</title></programme>
-               <programme start="20260329000000" stop="20260329001000" channel="c"><title>Ended under twelve hours ago</title></programme>
+               <programme start="20260322110000" stop="20260322115000" channel="c"><title>Ended over seven days ago</title></programme>
+               <programme start="20260323120000" stop="20260323130000" channel="c"><title>Catch-up six days ago</title></programme>
                <programme start="20260329080000" stop="20260329090000" channel="c"><title>This morning</title></programme>
                <programme start="20260405110000" stop="20260405120000" channel="c"><title>In a week</title></programme>
                <programme start="20260406130000" stop="20260406140000" channel="c"><title>Too far ahead</title></programme>"#,
@@ -1306,9 +1384,49 @@ mod tests {
         let titles: Vec<_> = g.schedules[0].iter().map(|p| p.title.as_str()).collect();
         assert_eq!(
             titles,
-            ["Ended under twelve hours ago", "This morning", "In a week"]
+            ["Catch-up six days ago", "This morning", "In a week"]
         );
         assert_eq!(g.skipped, 0, "programmes outside the window are not errors");
+    }
+
+    #[test]
+    fn parses_rating_new_repeat_and_credits() {
+        let g = guide(
+            r#"<channel id="one.uk"><display-name>One</display-name></channel>
+               <programme start="20260329120000 +0000" stop="20260329130000 +0000" channel="one.uk">
+                 <title>Premiere Drama</title>
+                 <rating system="BBFC"><value>15</value></rating>
+                 <new/>
+                 <credits>
+                   <director>Jane Doe</director>
+                   <actor>Alex Smith</actor>
+                   <actor>Sam Patel</actor>
+                 </credits>
+               </programme>
+               <programme start="20260329130000 +0000" stop="20260329140000 +0000" channel="one.uk">
+                 <title>Classic Rebroadcast</title>
+                 <previously-shown start="20240101000000 +0000"/>
+               </programme>"#,
+        );
+        let s = &g.schedules[0];
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].rating.as_deref(), Some("15"));
+        assert_eq!(s[0].is_new, Some(true));
+        assert_eq!(s[0].is_repeat, None);
+        assert_eq!(
+            s[0].credits.as_deref(),
+            Some(
+                &[
+                    "Jane Doe".to_owned(),
+                    "Alex Smith".to_owned(),
+                    "Sam Patel".to_owned()
+                ][..]
+            )
+        );
+        assert_eq!(s[1].is_new, None);
+        assert_eq!(s[1].is_repeat, Some(true));
+        assert_eq!(s[1].rating, None);
+        assert_eq!(s[1].credits, None);
     }
 
     #[test]

@@ -548,13 +548,20 @@ export function Switch({ checked, onChange, label, id }: { checked: boolean; onC
 export function Segmented<T extends string | number>({ value, options, onChange, label, className = '' }: {
   value: T; options: { value: T; label: string; icon?: IconName; name?: string }[]; onChange: (v: T) => void; label: string; className?: string
 }) {
+  const groupRef = useRef<HTMLDivElement>(null)
   const move = (dir: number) => {
     const i = options.findIndex((o) => o.value === value)
-    const next = options[(i + dir + options.length) % options.length]
-    if (next) onChange(next.value)
+    const nextIdx = (i + dir + options.length) % options.length
+    const next = options[nextIdx]
+    if (next) {
+      onChange(next.value)
+      const btns = groupRef.current?.querySelectorAll<HTMLButtonElement>('button[role="radio"]')
+      btns?.[nextIdx]?.focus()
+    }
   }
   return (
     <div
+      ref={groupRef}
       className={`segmented ${className}`}
       role="radiogroup"
       aria-label={label}

@@ -38,6 +38,12 @@ export interface MediaServerLibrary {
   enabled?: boolean
 }
 
+export interface MediaServerChapter {
+  title?: string
+  startSec: number
+  endSec?: number
+}
+
 export interface MediaServerItem {
   id: string
   serverId: string
@@ -64,6 +70,7 @@ export interface MediaServerItem {
   audioCodec?: string | null
   videoRange?: string | null
   container?: string | null
+  chapters?: MediaServerChapter[]
 }
 
 export interface MediaServerSeason {
@@ -95,6 +102,7 @@ export interface MediaServerEpisode {
   audioCodec?: string | null
   videoRange?: string | null
   container?: string | null
+  chapters?: MediaServerChapter[]
 }
 
 export interface MediaServerConnectionTest {
@@ -153,4 +161,72 @@ export function transcodePresetToBitrate(preset?: TranscodeQualityPreset): numbe
     default:
       return undefined
   }
+}
+
+/** Extracts chapters from Jellyfin/Emby `Chapters` arrays (`StartPositionTicks` in 100ns units). */
+export function extractTicksChapters(item: Record<string, unknown>): MediaServerChapter[] | undefined {
+  const raw = item.Chapters
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const parsed: MediaServerChapter[] = []
+  for (const ch of raw) {
+    if (!ch || typeof ch !== 'object') continue
+    const rec = ch as Record<string, unknown>
+    if (typeof rec.StartPositionTicks !== 'number' || !Number.isFinite(rec.StartPositionTicks) || rec.StartPositionTicks < 0) {
+      continue
+    }
+    const startSec = rec.StartPositionTicks / 10_000_000
+    const title = typeof rec.Name === 'string' && rec.Name.trim() ? rec.Name.trim() : undefined
+    parsed.push({ title, startSec })
+  }
+  if (parsed.length === 0) return undefined
+  parsed.sort((a, b) => a.startSec - b.startSec)
+  return parsed
+}
+
+/** Extracts chapters and skip markers (`intro`, `recap`, `credits`) from Plex metadata objects. */
+export function extractPlexChaptersAndMarkers(item: Record<string, unknown>): MediaServerChapter[] | undefined {
+  const merged: MediaServerChapter[] = []
+  if (Array.isArray(item.Chapter)) {
+    for (const ch of item.Chapter) {
+      if (!ch || typeof ch !== 'object') continue
+      const rec = ch as Record<string, unknown>
+      if (typeof rec.startTimeOffset !== 'number' || !Number.isFinite(rec.startTimeOffset) || rec.startTimeOffset < 0) {
+        continue
+      }
+      const startSec = rec.startTimeOffset / 1000
+      const endSec =
+        typeof rec.endTimeOffset === 'number' && Number.isFinite(rec.endTimeOffset) && rec.endTimeOffset > rec.startTimeOffset
+          ? rec.endTimeOffset / 1000
+          : undefined
+      const title = typeof rec.tag === 'string' && rec.tag.trim() ? rec.tag.trim() : undefined
+      merged.push({ title, startSec, endSec })
+    }
+  }
+  if (Array.isArray(item.Marker)) {
+    for (const mk of item.Marker) {
+      if (!mk || typeof mk !== 'object') continue
+      const rec = mk as Record<string, unknown>
+      if (typeof rec.startTimeOffset !== 'number' || !Number.isFinite(rec.startTimeOffset) || rec.startTimeOffset < 0) {
+        continue
+      }
+      const markerType = typeof rec.type === 'string' ? rec.type.trim().toLowerCase() : ''
+      const startSec = rec.startTimeOffset / 1000
+      const endSec =
+        typeof rec.endTimeOffset === 'number' && Number.isFinite(rec.endTimeOffset) && rec.endTimeOffset > rec.startTimeOffset
+          ? rec.endTimeOffset / 1000
+          : undefined
+      const title =
+        markerType === 'intro'
+          ? 'Intro'
+          : markerType === 'credits'
+            ? 'Credits'
+            : markerType === 'recap'
+              ? 'Recap'
+              : markerType || undefined
+      merged.push({ title, startSec, endSec })
+    }
+  }
+  if (merged.length === 0) return undefined
+  merged.sort((a, b) => a.startSec - b.startSec)
+  return merged
 }

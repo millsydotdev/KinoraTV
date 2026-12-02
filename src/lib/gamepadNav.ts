@@ -11,6 +11,7 @@ export type GamepadAction =
   | 'back'
   | 'guide'
   | 'recall'
+  | 'home'
   | 'channelUp'
   | 'channelDown'
 
@@ -25,6 +26,7 @@ export class GamepadController {
   private onAction: (action: GamepadAction) => void
   private repeatIntervalMs: number
   private lastActionTime: Record<string, number> = {}
+  private buttonPressed = new Map<string, boolean>()
 
   constructor(options: GamepadControllerOptions) {
     this.onAction = options.onAction
@@ -58,12 +60,25 @@ export class GamepadController {
     return false
   }
 
+  private buttonEdge(action: GamepadAction, pressed: boolean): boolean {
+    const wasPressed = this.buttonPressed.get(action) ?? false
+    this.buttonPressed.set(action, pressed)
+    return pressed && !wasPressed
+  }
+
   public evaluateGamepadState(gamepad: {
     readonly buttons: readonly { readonly pressed: boolean }[]
     readonly axes: readonly number[]
   } | Gamepad): void {
     const now = Date.now()
     const deadzone = 0.45
+    const selectPressed = this.buttonEdge('select', Boolean(gamepad.buttons[0]?.pressed))
+    const backPressed = this.buttonEdge('back', Boolean(gamepad.buttons[1]?.pressed))
+    const guidePressed = this.buttonEdge('guide', Boolean(gamepad.buttons[2]?.pressed))
+    const recallPressed = this.buttonEdge('recall', Boolean(gamepad.buttons[3]?.pressed))
+    const channelDownPressed = this.buttonEdge('channelDown', Boolean(gamepad.buttons[4]?.pressed))
+    const channelUpPressed = this.buttonEdge('channelUp', Boolean(gamepad.buttons[5]?.pressed))
+    const homePressed = this.buttonEdge('home', Boolean(gamepad.buttons[8]?.pressed || gamepad.buttons[9]?.pressed))
 
     // D-Pad or Left Stick Up
     const upPressed = gamepad.buttons[12]?.pressed || (gamepad.axes[1] !== undefined && gamepad.axes[1] < -deadzone)
@@ -94,39 +109,43 @@ export class GamepadController {
     }
 
     // A / Cross button (Select)
-    if (gamepad.buttons[0]?.pressed && this.canTrigger('select', now)) {
+    if (selectPressed) {
       this.onAction('select')
       return
     }
 
     // B / Circle button (Back)
-    if (gamepad.buttons[1]?.pressed && this.canTrigger('back', now)) {
+    if (backPressed) {
       this.onAction('back')
       return
     }
 
     // X / Square button (Guide)
-    if (gamepad.buttons[2]?.pressed && this.canTrigger('guide', now)) {
+    if (guidePressed) {
       this.onAction('guide')
       return
     }
 
     // Y / Triangle button (Channel Recall)
-    if (gamepad.buttons[3]?.pressed && this.canTrigger('recall', now)) {
+    if (recallPressed) {
       this.onAction('recall')
       return
     }
 
     // Left Bumper (Channel Down)
-    if (gamepad.buttons[4]?.pressed && this.canTrigger('channelDown', now)) {
+    if (channelDownPressed) {
       this.onAction('channelDown')
       return
     }
 
     // Right Bumper (Channel Up)
-    if (gamepad.buttons[5]?.pressed && this.canTrigger('channelUp', now)) {
+    if (channelUpPressed) {
       this.onAction('channelUp')
       return
+    }
+
+    if (homePressed) {
+      this.onAction('home')
     }
   }
 

@@ -801,6 +801,26 @@ async fn pinned_client(server_url: &str, fingerprint: &str) -> Result<reqwest::C
     client_trusting_certificate(cert)
 }
 
+async fn read_bounded_response(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ()> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 fn client_trusting_certificate(cert: &[u8]) -> Result<reqwest::Client, String> {
     let root = reqwest::Certificate::from_der(cert)
         .map_err(|_| "Kinora Server certificate is invalid.".to_string())?;
@@ -809,8 +829,7 @@ fn client_trusting_certificate(cert: &[u8]) -> Result<reqwest::Client, String> {
         .referer(false)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
-        .tls_danger_accept_invalid_hostnames(true)
-        .add_root_certificate(root)
+        .tls_certs_only([root])
         .build()
         .map_err(|_| "Failed to initialize pinned LAN TLS client.".to_string())
 }
@@ -896,10 +915,12 @@ impl ClientLanStreamBridge {
             });
         }
 
-        let body_bytes = resp
-            .bytes()
+        let body_bytes = read_bounded_response(resp, 1024 * 1024)
             .await
-            .map_err(|_| "Failed to read stream response from Kinora Server.".to_string())?;
+            .map_err(|_| {
+                "Stream response from Kinora Server exceeded its size limit or could not be read."
+                    .to_string()
+            })?;
         let parsed_resp: serde_json::Value = serde_json::from_slice(&body_bytes)
             .map_err(|_| "Malformed stream response from Kinora Server.".to_string())?;
 
@@ -1086,24 +1107,15 @@ impl ClientLanStreamBridge {
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
 
-        let bytes = match resp.bytes().await {
-            Ok(b) if b.len() <= SEGMENT_MAX_BYTES => b.to_vec(),
-            Ok(_) => {
+        let bytes = match read_bounded_response(resp, SEGMENT_MAX_BYTES).await {
+            Ok(b) => b,
+            Err(()) => {
                 return ProxyReply {
                     status: 413,
                     content_type: "text/plain; charset=utf-8".to_string(),
                     content_range: None,
                     extra_headers: cors_headers,
                     body: b"Stream segment exceeded limit.".to_vec(),
-                };
-            }
-            Err(_) => {
-                return ProxyReply {
-                    status: 502,
-                    content_type: "text/plain; charset=utf-8".to_string(),
-                    content_range: None,
-                    extra_headers: cors_headers,
-                    body: b"Failed to read stream bytes from Kinora Server.".to_vec(),
                 };
             }
         };
@@ -1171,13 +1183,9 @@ pub async fn fetch_server_artwork(
     }
 
     const MAX_ARTWORK_BYTES: usize = 4 * 1024 * 1024;
-    let bytes = resp
-        .bytes()
+    let bytes = read_bounded_response(resp, MAX_ARTWORK_BYTES)
         .await
-        .map_err(|_| "Failed to read artwork bytes.".to_string())?;
-    if bytes.len() > MAX_ARTWORK_BYTES {
-        return Ok(None);
-    }
+        .map_err(|_| "Server artwork exceeded its size limit or could not be read.".to_string())?;
     let Some(mime_type) = crate::artwork::detect_raster_mime(&bytes) else {
         return Ok(None);
     };
@@ -1268,13 +1276,11 @@ pub async fn client_server_request(
     const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
     let status = resp.status().as_u16();
     let ok = resp.status().is_success();
-    let bytes = resp
-        .bytes()
+    let bytes = read_bounded_response(resp, MAX_JSON_BYTES)
         .await
-        .map_err(|_| "Failed to read response from Kinora Server.".to_string())?;
-    if bytes.len() > MAX_JSON_BYTES {
-        return Err("Kinora Server response exceeded 8 MiB limit.".to_string());
-    }
+        .map_err(|_| {
+            "Kinora Server response exceeded its size limit or could not be read.".to_string()
+        })?;
 
     Ok(ClientServerResponse {
         status,
@@ -1417,6 +1423,31 @@ mod tests {
     use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn bounded_response_stops_before_buffering_an_oversized_chunked_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = client
+            .get(format!("http://{address}/oversized"))
+            .send()
+            .await
+            .unwrap();
+
+        assert!(read_bounded_response(response, 5).await.is_err());
+    }
 
     async fn start_fixture_http_server(
         routes: HashMap<String, (&'static str, Vec<u8>)>,

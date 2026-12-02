@@ -1,16 +1,17 @@
 /* StalkerServerModal.css - Styles for Stalker / MAG portal modal */
 
 .stalker-modal {
-  background: var(--bg-surface, #16181f);
-  border: 1px solid var(--border-color, #282a36);
-  border-radius: 12px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-l, 12px);
   width: 100%;
   max-width: 540px;
   max-height: 90vh;
   overflow-y: auto;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
+  color: var(--text);
 }
 
 .stalker-modal-header {
@@ -18,7 +19,7 @@
   align-items: flex-start;
   justify-content: space-between;
   padding: 20px 24px 16px;
-  border-bottom: 1px solid var(--border-color, #282a36);
+  border-bottom: 1px solid var(--line);
 }
 
 .stalker-modal-title-group {
@@ -30,17 +31,17 @@
 .stalker-modal-title {
   margin: 0;
   font-size: 1.15rem;
-  font-weight: 600;
+  font-weight: 700;
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--text-primary, #f0f0f5);
+  color: var(--text);
 }
 
 .stalker-modal-subtitle {
   margin: 0;
   font-size: 0.85rem;
-  color: var(--text-secondary, #9da1b2);
+  color: var(--text-2);
 }
 
 .stalker-modal-body {
@@ -55,7 +56,7 @@
   font-size: 0.8rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--text-secondary, #9da1b2);
+  color: var(--text-2);
 }
 
 .stalker-portal-chips {
@@ -69,17 +70,17 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: var(--bg-card, #1c1f2b);
-  border: 1px solid var(--border-color, #282a36);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 6px;
   cursor: pointer;
   font-size: 0.82rem;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
 }
 
 .stalker-portal-chip:hover {
-  background: var(--bg-hover, #232738);
-  border-color: var(--primary, #3b82f6);
+  background: var(--surface-2);
+  border-color: var(--line-strong);
 }
 
 .stalker-chip-info {
@@ -89,20 +90,20 @@
 }
 
 .stalker-chip-label {
-  font-weight: 500;
-  color: var(--text-primary, #f0f0f5);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .stalker-chip-mac {
   font-family: monospace;
   font-size: 0.75rem;
-  color: var(--text-tertiary, #73788f);
+  color: var(--text-3);
 }
 
 .stalker-chip-remove {
   background: transparent;
   border: none;
-  color: var(--text-tertiary, #73788f);
+  color: var(--text-3);
   cursor: pointer;
   padding: 2px;
   display: flex;
@@ -112,8 +113,8 @@
 }
 
 .stalker-chip-remove:hover {
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.15);
+  color: var(--bad);
+  background: var(--bad-bg);
 }
 
 .stalker-form {
@@ -130,8 +131,8 @@
 
 .stalker-field label {
   font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--text-secondary, #9da1b2);
+  font-weight: 600;
+  color: var(--text-2);
 }
 
 .stalker-mac-input {
@@ -141,7 +142,7 @@
 
 .stalker-hint {
   font-size: 0.75rem;
-  color: var(--text-tertiary, #73788f);
+  color: var(--text-3);
 }
 
 .stalker-error-banner {
@@ -149,18 +150,18 @@
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--bad-bg);
+  border: 1px solid color-mix(in oklab, var(--bad) 35%, transparent);
   border-radius: 6px;
-  color: #f87171;
+  color: var(--bad);
   font-size: 0.85rem;
 }
 
 .stalker-profile-card {
   padding: 14px 16px;
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.25);
-  border-radius: 8px;
+  background: var(--info-bg);
+  border: 1px solid color-mix(in oklab, var(--info) 30%, transparent);
+  border-radius: var(--r-m, 8px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -175,26 +176,26 @@
 .stalker-profile-name {
   font-weight: 600;
   font-size: 0.95rem;
-  color: var(--text-primary, #f0f0f5);
+  color: var(--text);
 }
 
 .stalker-status-badge {
   font-size: 0.75rem;
   padding: 2px 8px;
-  border-radius: 12px;
+  border-radius: var(--r-s, 4px);
   text-transform: capitalize;
   font-weight: 600;
 }
 
 .stalker-status-badge.active {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 
 .stalker-status-badge.inactive,
 .stalker-status-badge.disabled {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
+  background: var(--bad-bg);
+  color: var(--bad);
 }
 
 .stalker-profile-grid {
@@ -202,16 +203,17 @@
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .stalker-meta-label {
-  color: var(--text-secondary, #9da1b2);
+  color: var(--text-2);
   margin-right: 6px;
 }
 
 .stalker-meta-val {
-  font-weight: 500;
-  color: var(--text-primary, #f0f0f5);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .stalker-modal-actions {

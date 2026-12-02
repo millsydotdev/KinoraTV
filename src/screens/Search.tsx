@@ -3,7 +3,17 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { startOfDay } from '../data/channels'
-import { channelRef, episodeCode, episodeRef, localMovieRef, movieRef, seriesRef } from '../data/refs'
+import {
+  channelRef,
+  episodeCode,
+  episodeRef,
+  localMovieRef,
+  mediaServerMovieRef,
+  mediaServerSeriesRef,
+  movieRef,
+  seriesRef,
+  stalkerVodRef,
+} from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { LocalMediaArt, XtreamArt } from '../components/Tiles'
@@ -19,6 +29,8 @@ import { CANONICAL_GENRES, getGenreById } from '../data/genreTaxonomy'
 import '../components/ResourceCard.css'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
+import { useMediaServers } from '../state/mediaServers'
+import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { useToast } from '../components/Toast'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
@@ -27,10 +39,16 @@ import {
   filterKidSafeResources,
   filterKidSafeTitles,
   filterKidSafeXtreamTitles,
+  isExternalItemKidSafe,
   isSearchQueryKidSafe,
 } from '../lib/kidsMode'
 import { SmartCollectionModal } from '../components/SmartCollectionModal'
-import { buildUnifiedMediaCatalog } from '../lib/smartCollections'
+import {
+  buildUnifiedMediaCatalog,
+  evaluateSmartCollection,
+  getSmartItemRoute,
+  type SmartCollection,
+} from '../lib/smartCollections'
 import { artworkEngine } from '../data/artworkEngine'
 import { VoiceSearchButton } from '../components/VoiceSearchButton'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
@@ -67,6 +85,14 @@ export function Search() {
   const navigate = useNavigate()
   const store = useStore()
   const { catalogue: localCatalogue } = useLocalMedia()
+  const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
+  const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
+
+  useEffect(() => {
+    const refresh = () => setStalkerVodItems(loadStalkerVodItems())
+    window.addEventListener('kinora:stalker-vod-updated', refresh)
+    return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
+  }, [])
   const { channels } = store
   const { prefs, library } = store
   const [params, setParams] = useSearchParams()
@@ -82,10 +108,13 @@ export function Search() {
   }, [params])
   const filter = (params.get('type') ?? 'all') as Group | 'all'
   const [hdOnly, setHdOnly] = useState(false)
+  const [unwatchedOnly, setUnwatchedOnly] = useState(false)
+  const [minYearFilter, setMinYearFilter] = useState<number>(0)
   const [scope, setScope] = useState<'all' | 'library' | 'guide'>('all')
   const [sortBy, setSortBy] = useState<'relevance' | 'newest' | 'title'>('relevance')
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [smartModalOpen, setSmartModalOpen] = useState(false)
+  const [activeSmartCollection, setActiveSmartCollection] = useState<SmartCollection | null>(null)
   const [vkOpen, setVkOpen] = useState(false)
 
   const isVoiceSearchEnabled = useFeatureFlag('voiceSearch')
@@ -408,6 +437,105 @@ export function Search() {
     const safeMovies = filterKidSafeTitles(movies, store.isKidsMode)
     const safeSeries = filterKidSafeTitles(series, store.isKidsMode)
 
+    const msServerName = (serverId: string) =>
+      mediaServers.find((srv) => srv.id === serverId)?.name ?? 'Media Server'
+
+    const msMovieHits: Hit[] = mediaServerItems
+      .filter((it) => it.kind === 'movie' && (!store.isKidsMode || isExternalItemKidSafe(it.title, it.rating, it.overview)))
+      .filter((it) => has(it.title, it.overview ?? '', String(it.year ?? ''), msServerName(it.serverId)))
+      .map((it) => ({
+        key: mediaServerMovieRef(it.serverId, it.id),
+        ref: mediaServerMovieRef(it.serverId, it.id),
+        to: `/movies/${encodeURIComponent(`ms:${it.serverId}:${it.id}`)}`,
+        thumb: (
+          <Art
+            src={it.posterUrl || it.backdropUrl || ''}
+            alt={it.title}
+            contentId={mediaServerMovieRef(it.serverId, it.id)}
+            fitMode="poster"
+            eager
+            fallbackIcon="film"
+            fallbackYear={it.year ?? undefined}
+          />
+        ),
+        title: it.title,
+        sub: [it.serverType.toUpperCase(), msServerName(it.serverId), it.year ? String(it.year) : null].filter(Boolean).join(' · '),
+        sortYear: it.year ?? 0,
+        badge: (
+          <span
+            className="res-provenance-pill provenance-provider-catalogue"
+            style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4 }}
+          >
+            {it.serverType}
+          </span>
+        ),
+      }))
+
+    const msSeriesHits: Hit[] = mediaServerItems
+      .filter((it) => it.kind === 'series' && (!store.isKidsMode || isExternalItemKidSafe(it.title, it.rating, it.overview)))
+      .filter((it) => has(it.title, it.overview ?? '', String(it.year ?? ''), msServerName(it.serverId)))
+      .map((it) => ({
+        key: mediaServerSeriesRef(it.serverId, it.id),
+        ref: mediaServerSeriesRef(it.serverId, it.id),
+        to: `/series/${encodeURIComponent(`ms:${it.serverId}:${it.id}`)}`,
+        thumb: (
+          <Art
+            src={it.posterUrl || it.backdropUrl || ''}
+            alt={it.title}
+            contentId={mediaServerSeriesRef(it.serverId, it.id)}
+            fitMode="poster"
+            eager
+            fallbackIcon="series"
+            fallbackYear={it.year ?? undefined}
+          />
+        ),
+        title: it.title,
+        sub: [it.serverType.toUpperCase(), msServerName(it.serverId), it.year ? String(it.year) : null].filter(Boolean).join(' · '),
+        sortYear: it.year ?? 0,
+        badge: (
+          <span
+            className="res-provenance-pill provenance-provider-catalogue"
+            style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4 }}
+          >
+            {it.serverType}
+          </span>
+        ),
+      }))
+
+    const stalkerMovieHits: Hit[] = stalkerVodItems
+      .filter((sv) => !store.isKidsMode || isExternalItemKidSafe(sv.name))
+      .filter((sv) => has(sv.name, sv.portalName, String(sv.year ?? '')))
+      .map((sv) => {
+        const vodRef = stalkerVodRef(sv.id)
+        return {
+          key: vodRef,
+          ref: vodRef,
+          to: `/watch/${encodeURIComponent(vodRef)}`,
+          thumb: (
+            <Art
+              src={sv.poster ?? ''}
+              alt={sv.name}
+              contentId={vodRef}
+              fitMode="poster"
+              eager
+              fallbackIcon="film"
+              fallbackYear={sv.year ?? undefined}
+            />
+          ),
+          title: sv.name,
+          sub: ['Stalker VOD', sv.portalName, sv.year ? String(sv.year) : null].filter(Boolean).join(' · '),
+          sortYear: sv.year ?? 0,
+          badge: (
+            <span
+              className="res-provenance-pill provenance-provider-catalogue"
+              style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4 }}
+            >
+              Stalker
+            </span>
+          ),
+        }
+      })
+
     const localMovieHits: Hit[] = localCatalogue.movies
       .filter((m) => has(m.title, m.edition ?? ''))
       .map((m) => ({
@@ -467,7 +595,7 @@ export function Search() {
       }))
 
     const openMovieHits: Hit[] = filterKidSafeTitles(OPEN_MOVIES, store.isKidsMode)
-      .filter((m) => has(m.title, m.synopsis, ...m.genres))
+      .filter((m) => has(m.title, m.synopsis, m.director, ...(m.cast ?? []), ...m.genres))
       .map((m) => {
         const enriched = artworkEngine.findArtwork(m.title, 'movie-poster', m.year)?.sourceUrl
         const poster = enriched || m.posterUrl || m.art
@@ -491,7 +619,7 @@ export function Search() {
       })
 
     const openSeriesHits: Hit[] = filterKidSafeTitles(OPEN_SERIES, store.isKidsMode)
-      .filter((s) => has(s.title, s.synopsis, ...s.genres))
+      .filter((s) => has(s.title, s.synopsis, s.creator, ...(s.cast ?? []), ...s.genres))
       .map((s) => {
         const year = parseInt(s.years, 10) || null
         const enriched = artworkEngine.findArtwork(s.title, 'series-poster', year)?.sourceUrl
@@ -541,7 +669,7 @@ export function Search() {
     )
 
     groups.films = store.demoTitles
-      ? [...safeMovies.filter((m) => has(m.title, m.synopsis, ...m.genres)).map((m) => ({
+      ? [...safeMovies.filter((m) => has(m.title, m.synopsis, m.director, ...(m.cast ?? []), ...m.genres)).map((m) => ({
           key: m.id,
           ref: movieRef(m.id),
           to: `/movies/${m.id}`,
@@ -557,10 +685,10 @@ export function Search() {
               Dev Fixture
             </span>
           ),
-        })), ...localMovieHits]
-      : [...openMovieHits, ...xtMovies, ...discFilms, ...localMovieHits]
+        })), ...localMovieHits, ...msMovieHits, ...stalkerMovieHits]
+      : [...msMovieHits, ...stalkerMovieHits, ...localMovieHits, ...xtMovies, ...openMovieHits, ...discFilms]
     groups.series = store.demoTitles
-      ? [...safeSeries.filter((s) => has(s.title, s.synopsis, ...s.genres)).map((s) => ({
+      ? [...safeSeries.filter((s) => has(s.title, s.synopsis, s.creator, ...(s.cast ?? []), ...s.genres)).map((s) => ({
           key: s.id,
           ref: seriesRef(s.id),
           to: `/series/${s.id}`,
@@ -576,8 +704,8 @@ export function Search() {
               Dev Fixture
             </span>
           ),
-        })), ...localSeriesHits]
-      : [...openSeriesHits, ...xtSeries, ...discSeries, ...localSeriesHits]
+        })), ...localSeriesHits, ...msSeriesHits]
+      : [...msSeriesHits, ...localSeriesHits, ...xtSeries, ...openSeriesHits, ...discSeries]
     groups.episodes = store.demoTitles
       ? safeSeries.flatMap((s) =>
           s.seasons.flat().filter((e) => has(e.title, e.synopsis)).map((e) => ({
@@ -608,7 +736,9 @@ export function Search() {
           library.watched.includes(ref) ||
           Boolean(library.progress[ref]) ||
           h.key.startsWith('local-movie:') ||
-          h.key.startsWith('local-series:')
+          h.key.startsWith('local-series:') ||
+          h.key.startsWith('movie:ms:') ||
+          h.key.startsWith('series:ms:')
         )
       }
       groups.channels = groups.channels.filter((c) => library.favourites.includes(c.ref ?? c.key))
@@ -622,6 +752,16 @@ export function Search() {
       groups.series = []
       groups.episodes = []
       groups.resources = []
+    }
+    if (unwatchedOnly) {
+      groups.films = groups.films.filter((h) => !library.watched.includes(h.ref ?? h.key))
+      groups.series = groups.series.filter((h) => !library.watched.includes(h.ref ?? h.key))
+      groups.episodes = groups.episodes.filter((h) => !library.watched.includes(h.ref ?? h.key))
+    }
+    if (minYearFilter > 0) {
+      groups.films = groups.films.filter((h) => (h.sortYear ?? 0) >= minYearFilter)
+      groups.series = groups.series.filter((h) => (h.sortYear ?? 0) >= minYearFilter)
+      groups.episodes = groups.episodes.filter((h) => (h.sortYear ?? 0) >= minYearFilter)
     }
   }
   const order: Group[] = ['channels', 'tv', 'films', 'series', 'episodes', 'resources']
@@ -715,6 +855,30 @@ export function Search() {
           if (m.name.toLowerCase().includes(needle)) {
             suggestions.push({ title: m.name, type: 'Movie', to: `/movies/${encodeURIComponent(`xt:${m.sourceId}:${m.id}`)}` })
             if (suggestions.length >= 5) break
+          }
+        }
+        if (suggestions.length < 5) {
+          for (const it of mediaServerItems) {
+            if ((it.kind !== 'movie' && it.kind !== 'series') || (store.isKidsMode && !isExternalItemKidSafe(it.title, it.rating, it.overview))) continue
+            if (it.title.toLowerCase().includes(needle)) {
+              suggestions.push({
+                title: it.title,
+                type: it.kind === 'series' ? 'Series' : 'Movie',
+                to: it.kind === 'series'
+                  ? `/series/${encodeURIComponent(`ms:${it.serverId}:${it.id}`)}`
+                  : `/movies/${encodeURIComponent(`ms:${it.serverId}:${it.id}`)}`,
+              })
+              if (suggestions.length >= 5) break
+            }
+          }
+        }
+        if (suggestions.length < 5) {
+          for (const sv of stalkerVodItems) {
+            if (store.isKidsMode && !isExternalItemKidSafe(sv.name)) continue
+            if (sv.name.toLowerCase().includes(needle)) {
+              suggestions.push({ title: sv.name, type: 'Stalker VOD', to: `/watch/${encodeURIComponent(stalkerVodRef(sv.id))}` })
+              if (suggestions.length >= 5) break
+            }
           }
         }
       }
@@ -842,6 +1006,26 @@ export function Search() {
         >
           Live Guide Only
         </button>
+        <button
+          type="button"
+          className={`chip ${unwatchedOnly ? 'is-active' : ''}`}
+          aria-pressed={unwatchedOnly}
+          onClick={() => setUnwatchedOnly((u) => !u)}
+        >
+          Unwatched
+        </button>
+        <select
+          className="select select-inline"
+          value={String(minYearFilter)}
+          onChange={(e) => setMinYearFilter(Number(e.target.value) || 0)}
+          aria-label="Filter by release year"
+        >
+          <option value="0">Any Year</option>
+          <option value="2020">2020+</option>
+          <option value="2010">2010+</option>
+          <option value="2000">2000+</option>
+          <option value="1990">1990+</option>
+        </select>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           {isSmartCollectionsEnabled && (
             <button
@@ -1073,7 +1257,7 @@ export function Search() {
                       <span className="result-thumb">{h.thumb}</span>
                       <span className="result-text">
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><Highlight text={h.title} q={needle} /></strong>
+                          <strong title={h.title} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><Highlight text={h.title} q={needle} /></strong>
                           {h.badge}
                           {(g === 'films' || g === 'series') && (() => {
                             const hitBadges = deriveMediaBadges({ title: h.title }).slice(0, 2)
@@ -1097,15 +1281,61 @@ export function Search() {
           )
         })}
       </div>
+      {activeSmartCollection && (
+        <section className="result-group" style={{ marginBottom: 24 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
+            <h2 className="section-title" style={{ margin: 0 }}>
+              <Icon name={(activeSmartCollection.icon || 'sparkles') as IconName} size={18} />
+              Smart Collection: {activeSmartCollection.name}
+              <span className="section-sub tnum">
+                {evaluateSmartCollection(activeSmartCollection, unifiedCatalog).length} matches
+              </span>
+            </h2>
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={() => setActiveSmartCollection(null)}
+            >
+              Clear Smart Collection
+            </button>
+          </div>
+          {(() => {
+            const matched = evaluateSmartCollection(activeSmartCollection, unifiedCatalog)
+            if (matched.length === 0) {
+              return <p className="muted">No catalogue items currently match this collection's rules.</p>
+            }
+            return (
+              <ul className="result-list">
+                {matched.slice(0, 48).map((item) => (
+                  <li key={item.ref}>
+                    <Link to={getSmartItemRoute(item)} className="result-row">
+                      <span className="result-thumb">
+                        {item.posterUrl ? (
+                          <Art src={item.posterUrl} alt={item.title} contentId={item.ref} fallbackIcon={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} />
+                        ) : (
+                          <span style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%', background: 'var(--surface-3)' }}>
+                            <Icon name={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} size={18} />
+                          </span>
+                        )}
+                      </span>
+                      <span className="result-copy">
+                        <strong title={item.title}>{item.title}</strong>
+                        <span>{[item.mediaType.toUpperCase(), item.year, item.genres.slice(0, 2).join(' / ')].filter(Boolean).join(' · ')}</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )
+          })()}
+        </section>
+      )}
       <SmartCollectionModal
         open={smartModalOpen}
         onClose={() => setSmartModalOpen(false)}
         allMediaItems={unifiedCatalog}
         onSelectCollection={(col) => {
-          const firstGenreRule = col.rules.find((r) => r.field === 'genre')
-          const firstKeywordRule = col.rules.find((r) => r.field === 'keyword')
-          const searchTerm = firstKeywordRule ? String(firstKeywordRule.value) : firstGenreRule ? String(firstGenreRule.value) : col.name
-          setQ(searchTerm)
+          setActiveSmartCollection(col)
         }}
       />
       <VirtualKeyboard

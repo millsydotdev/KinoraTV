@@ -448,4 +448,88 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
     expect(channelNames).toContain('BBC One London')
     expect(channelNames).toContain('BBC Two HD')
   })
+
+  it('includes synced MediaServer and Stalker VOD items in real mode and respects Kids Mode', () => {
+    const baseInputs = {
+      now: Date.now(),
+      demoTitles: false,
+      library: {
+        progress: {},
+        history: [],
+        favourites: [],
+        watchlist: [],
+        watched: [],
+        reminders: [],
+        collections: [],
+        recentSearches: [],
+      },
+      channels: [],
+      findChannel: () => undefined,
+      programmeAt: () => undefined,
+      nextProgramme: () => undefined,
+      allMovies: [],
+      allSeries: [],
+      xtreamCatalogue: { movies: [], series: [] },
+      mediaLibrary: { allResources: [], mySources: [] },
+      mediaServerItems: [
+        {
+          id: 'jf-m1',
+          serverId: 'srv1',
+          serverType: 'jellyfin' as const,
+          libraryId: 'lib1',
+          title: 'Family Adventure',
+          kind: 'movie' as const,
+          year: 2024,
+          rating: 'PG',
+          streamUrl: 'mediaserver://srv1/jf-m1',
+        },
+        {
+          id: 'jf-m2',
+          serverId: 'srv1',
+          serverType: 'jellyfin' as const,
+          libraryId: 'lib1',
+          title: 'Midnight Thriller',
+          kind: 'movie' as const,
+          year: 2023,
+          rating: 'R',
+          streamUrl: 'mediaserver://srv1/jf-m2',
+        },
+        {
+          id: 'px-s1',
+          serverId: 'srv2',
+          serverType: 'plex' as const,
+          libraryId: 'lib2',
+          title: 'Planet Atlas',
+          kind: 'series' as const,
+          year: 2025,
+          rating: 'TV-G',
+          streamUrl: 'mediaserver://srv2/px-s1',
+        },
+      ],
+      stalkerVodItems: [
+        {
+          id: 'sv-1',
+          portalUrl: 'https://portal.example.com',
+          portalName: 'Home Portal',
+          name: 'Classic Noir',
+          cmd: '/media/classic.mp4',
+          poster: null,
+          year: 1955,
+          categoryId: null,
+          streamUrl: 'stalker://classic',
+        },
+      ],
+    }
+
+    const adultFeed = buildHomeFeed({ ...baseInputs, isKidsMode: false })
+    expect(adultFeed.movies.map((m) => m.ref)).toEqual(
+      expect.arrayContaining(['movie:ms:srv1:jf-m1', 'movie:ms:srv1:jf-m2', 'movie:stalker:sv-1']),
+    )
+    expect(adultFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
+
+    const kidsFeed = buildHomeFeed({ ...baseInputs, isKidsMode: true })
+    expect(kidsFeed.movies.map((m) => m.ref)).toContain('movie:ms:srv1:jf-m1')
+    expect(kidsFeed.movies.map((m) => m.ref)).not.toContain('movie:ms:srv1:jf-m2')
+    expect(kidsFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
+  })
 })

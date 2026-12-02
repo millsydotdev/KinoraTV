@@ -70,12 +70,12 @@ cp .env.example .env
 
 | Key | Default | Description |
 |---|---|---|
-| `VITE_TMDB_API_KEY` | *(empty)* | Optional TMDB API key for metadata enrichment |
 | `WEB_PORT` | `5199` | Local host port for React frontend server |
 | `FIXTURE_PORT` | `18765` | Local host port for mock streaming and EPG server |
 | `APP_ENV` | `development` | Target runtime mode (`development`, `staging`, `production`) |
 
 > **Security Rule:** Never commit `.env` or personal API tokens to git.
+Metadata provider keys are entered in Settings. The browser keeps them in memory for the current session; desktop builds store them in the native credential vault.
 
 ---
 

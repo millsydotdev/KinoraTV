@@ -193,6 +193,24 @@ impl Policy {
         }
     }
 
+    /// Signed updater artifacts: guarded GitHub downloads capped at 1 GiB and ten minutes.
+    pub fn updater_asset() -> Self {
+        Self {
+            max_bytes: 1024 * 1024 * 1024,
+            max_redirects: 5,
+            connect_timeout: Duration::from_secs(10),
+            total_timeout: Duration::from_secs(600),
+            noun: "updater asset",
+            only_hosts: &[
+                "github.com",
+                "release-assets.githubusercontent.com",
+                "objects.githubusercontent.com",
+            ],
+            https_only: true,
+            ..Self::default()
+        }
+    }
+
     /// Approved Trakt.tv API endpoints for scrobbling and two-way watch history sync.
     pub fn trakt() -> Self {
         Self {
@@ -488,6 +506,15 @@ pub async fn download_bytes(
     policy: &Policy,
     accept: &str,
 ) -> Result<(Vec<u8>, String), IngestError> {
+    download_bytes_with_progress(raw_url, policy, accept, |_, _| {}).await
+}
+
+pub async fn download_bytes_with_progress(
+    raw_url: &str,
+    policy: &Policy,
+    accept: &str,
+    mut on_progress: impl FnMut(usize, Option<usize>),
+) -> Result<(Vec<u8>, String), IngestError> {
     let url = check_url(raw_url, policy)?;
     let host = url.host_str().unwrap_or_default().to_owned();
     let client = guarded_client(policy)?;
@@ -531,10 +558,10 @@ pub async fn download_bytes(
             ),
         )
     };
-    if response
+    let total = response
         .content_length()
-        .is_some_and(|n| n > policy.max_bytes as u64)
-    {
+        .and_then(|n| usize::try_from(n).ok());
+    if total.is_some_and(|n| n > policy.max_bytes) {
         return Err(too_large());
     }
     let mut body = Vec::new();
@@ -547,6 +574,7 @@ pub async fn download_bytes(
             return Err(too_large());
         }
         body.extend_from_slice(&chunk);
+        on_progress(body.len(), total);
     }
     Ok((body, host))
 }
@@ -1909,6 +1937,46 @@ mod tests {
         );
         assert_eq!(report.channels[0].group.as_deref(), Some("News"));
         assert_eq!(report.host.as_deref(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn updater_asset_policy_is_https_bounded_and_host_restricted() {
+        let policy = Policy::updater_asset();
+        assert!(policy.https_only);
+        assert_eq!(policy.max_bytes, 1024 * 1024 * 1024);
+        assert!(check_url(
+            "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.2/app.deb",
+            &policy
+        )
+        .is_ok());
+        assert!(check_url(
+            "https://release-assets.githubusercontent.com/asset",
+            &policy
+        )
+        .is_ok());
+        assert!(check_url("http://github.com/app.deb", &policy).is_err());
+        assert!(check_url("https://attacker.example/app.deb", &policy).is_err());
+    }
+
+    #[test]
+    fn guarded_download_reports_bounded_progress() {
+        let (port, _) = playlist_server();
+        let progress = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = Arc::clone(&progress);
+        let mut policy = local();
+        policy.max_bytes = 16 * 1024;
+        let (bytes, _) = run(download_bytes_with_progress(
+            &format!("http://127.0.0.1:{port}/list.m3u"),
+            &policy,
+            "*/*",
+            move |downloaded, total| captured.lock().unwrap().push((downloaded, total)),
+        ))
+        .unwrap();
+        let reported = progress.lock().unwrap();
+        assert_eq!(bytes, PLAYLIST.as_bytes());
+        assert!(!reported.is_empty());
+        assert_eq!(reported.last().unwrap().0, bytes.len());
+        assert_eq!(reported.last().unwrap().1, Some(bytes.len()));
     }
 
     #[test]

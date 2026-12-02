@@ -218,7 +218,22 @@ mod desktop {
         credentials: metadata_vault::MetadataCredentials,
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
     ) -> Result<(), ingest::IngestError> {
-        vault.save(credentials)
+        vault.save_metadata(credentials)
+    }
+
+    #[tauri::command]
+    fn load_media_server_tokens(
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> std::collections::BTreeMap<String, String> {
+        vault.load_media_server_tokens()
+    }
+
+    #[tauri::command]
+    fn save_media_server_tokens(
+        tokens: std::collections::BTreeMap<String, String>,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<(), ingest::IngestError> {
+        vault.save_media_server_tokens(tokens)
     }
 
     #[tauri::command]
@@ -229,8 +244,10 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn clear_metadata_credentials(vault: tauri::State<'_, metadata_vault::MetadataVault>) {
-        vault.clear();
+    fn clear_metadata_credentials(
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<(), ingest::IngestError> {
+        vault.save_metadata(metadata_vault::MetadataCredentials::default())
     }
 
     /// Checks for application updates from the official release manifest with TTL + ETag caching.
@@ -278,8 +295,6 @@ mod desktop {
         manifest_url: Option<String>,
         app: tauri::AppHandle,
     ) -> Result<UpdateInstallOutcome, ingest::IngestError> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use std::sync::Arc;
         use tauri::Emitter;
         use tauri_plugin_updater::UpdaterExt;
 
@@ -293,7 +308,7 @@ mod desktop {
         let local_build_ts = updater::current_build_timestamp();
         let updater_client = app
             .updater_builder()
-            .endpoints(vec![validated_url])
+            .endpoints(vec![validated_url.clone()])
             .map_err(|e| {
                 ingest::IngestError::new(
                     ingest::ErrorCode::InvalidUrl,
@@ -319,10 +334,25 @@ mod desktop {
                 )
             })?;
 
-        let Some(update) = updater_client.check().await.map_err(|e| {
+        let manifest_text = match fetch::fetch_updater_json(validated_url.as_str(), None).await? {
+            fetch::UpdaterHttpReply::Ok { body, .. } => body,
+            fetch::UpdaterHttpReply::NotModified => {
+                return Err(ingest::IngestError::new(
+                    ingest::ErrorCode::Network,
+                    "Update manifest was unexpectedly not modified.",
+                ));
+            }
+        };
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_text).map_err(|_| {
+            ingest::IngestError::new(
+                ingest::ErrorCode::InvalidUrl,
+                "Update manifest is invalid JSON.",
+            )
+        })?;
+        let Some(update) = updater_client.restore_update(manifest).map_err(|_| {
             ingest::IngestError::new(
                 ingest::ErrorCode::Network,
-                format!("Update manifest verification failed: {e}"),
+                "Update manifest did not contain a valid signed update for this platform.",
             )
         })?
         else {
@@ -337,15 +367,6 @@ mod desktop {
         };
 
         let target_version = update.version.clone();
-        let downloaded = Arc::new(AtomicU64::new(0));
-        let total = Arc::new(AtomicU64::new(0));
-        let dl_handle = app.clone();
-        let dl_counter = Arc::clone(&downloaded);
-        let total_counter = Arc::clone(&total);
-        let fin_handle = app.clone();
-        let fin_dl = Arc::clone(&downloaded);
-        let fin_total = Arc::clone(&total);
-
         let _ = app.emit(
             "kinora:update_progress",
             UpdateProgressPayload {
@@ -356,54 +377,49 @@ mod desktop {
             },
         );
 
-        // `update.download` downloads the package AND cryptographically verifies its Minisign signature
-        // against the public key compiled into tauri.conf.json before returning bytes.
-        let bytes = update
-            .download(
-                move |chunk_len, content_len| {
-                    let dl_now = dl_counter.fetch_add(chunk_len as u64, Ordering::Relaxed)
-                        + chunk_len as u64;
-                    let tot = if let Some(cl) = content_len {
-                        total_counter.store(cl, Ordering::Relaxed);
-                        cl
-                    } else {
-                        total_counter.load(Ordering::Relaxed)
-                    };
-                    let pct = dl_now
-                        .saturating_mul(100)
-                        .checked_div(tot)
-                        .map(|p| p.min(100) as u8);
-                    let _ = dl_handle.emit(
-                        "kinora:update_progress",
-                        UpdateProgressPayload {
-                            stage: "downloading",
-                            percent: pct,
-                            downloaded_bytes: dl_now,
-                            total_bytes: tot,
-                        },
-                    );
-                },
-                move || {
-                    let dl_now = fin_dl.load(Ordering::Relaxed);
-                    let tot = fin_total.load(Ordering::Relaxed).max(dl_now);
-                    let _ = fin_handle.emit(
-                        "kinora:update_progress",
-                        UpdateProgressPayload {
-                            stage: "verifying",
-                            percent: Some(100),
-                            downloaded_bytes: dl_now,
-                            total_bytes: tot,
-                        },
-                    );
-                },
+        let (bytes, _) = fetch::download_bytes_with_progress(
+            update.download_url.as_str(),
+            &fetch::Policy::updater_asset(),
+            "application/octet-stream",
+            |downloaded, total| {
+                let downloaded_bytes = downloaded as u64;
+                let total_bytes = total.unwrap_or_default() as u64;
+                let percent = (total_bytes > 0)
+                    .then(|| ((downloaded_bytes.saturating_mul(100) / total_bytes).min(100)) as u8);
+                let _ = app.emit(
+                    "kinora:update_progress",
+                    UpdateProgressPayload {
+                        stage: "downloading",
+                        percent,
+                        downloaded_bytes,
+                        total_bytes,
+                    },
+                );
+            },
+        )
+        .await
+        .map_err(|e| {
+            ingest::IngestError::new(
+                ingest::ErrorCode::Network,
+                format!("Update download failed: {e}"),
             )
-            .await
-            .map_err(|e| {
-                ingest::IngestError::new(
-                    ingest::ErrorCode::Network,
-                    format!("Update download or signature verification failed: {e}"),
-                )
-            })?;
+        })?;
+
+        let _ = app.emit(
+            "kinora:update_progress",
+            UpdateProgressPayload {
+                stage: "verifying",
+                percent: Some(100),
+                downloaded_bytes: bytes.len() as u64,
+                total_bytes: bytes.len() as u64,
+            },
+        );
+        update.verify(&bytes).map_err(|e| {
+            ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                format!("Update signature verification failed: {e}"),
+            )
+        })?;
 
         let final_len = bytes.len() as u64;
         let _ = app.emit(
@@ -728,7 +744,7 @@ mod desktop {
 
     #[tauri::command]
     #[allow(clippy::too_many_arguments)]
-    fn dvr_start_recording(
+    async fn dvr_start_recording(
         channel_id: String,
         channel_name: String,
         channel_logo: Option<String>,
@@ -736,9 +752,35 @@ mod desktop {
         title: String,
         description: Option<String>,
         duration_secs: Option<u64>,
+        stream_url: Option<String>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
+        providers: tauri::State<'_, xtream::Providers>,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
-        dvr.start_manual_recording(
+        let resolved_url = match stream_url {
+            Some(ref raw) if raw.starts_with("xtream://") => {
+                let without = raw.trim_start_matches("xtream://");
+                let (host_and_path, search) = without.split_once('?').unwrap_or((without, ""));
+                let mut parts = host_and_path.split('/');
+                let source_id = parts.next().unwrap_or("");
+                let stream_type = parts.next().unwrap_or("live");
+                let item_id = parts.next().unwrap_or("");
+                let ext = search
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("ext="))
+                    .map(|s| s.to_owned());
+                providers
+                    .get_stream_url(source_id, stream_type, item_id, ext.as_deref())
+                    .ok()
+                    .map(|u| u.to_string())
+            }
+            Some(ref raw) if raw.starts_with("stalker://") => {
+                let cmd = raw.trim_start_matches("stalker://");
+                stalker.create_playback_link(cmd).await.ok()
+            }
+            other => other,
+        };
+        dvr.start_live_hls_recording(
             channel_id,
             channel_name,
             channel_logo,
@@ -746,6 +788,7 @@ mod desktop {
             title,
             description,
             duration_secs,
+            resolved_url,
         )
     }
 
@@ -771,9 +814,10 @@ mod desktop {
         padding_start: Option<u32>,
         padding_end: Option<u32>,
         series_rule_id: Option<String>,
+        stream_url: Option<String>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
-        dvr.schedule_recording(
+        let rec = dvr.schedule_recording(
             channel_id,
             channel_name,
             channel_logo,
@@ -785,7 +829,11 @@ mod desktop {
             padding_start,
             padding_end,
             series_rule_id,
-        )
+        )?;
+        if let Some(url) = stream_url {
+            dvr.register_scheduled_stream_url(&rec.id, url);
+        }
+        Ok(rec)
     }
 
     #[tauri::command]
@@ -1475,7 +1523,7 @@ mod desktop {
     #[tauri::command]
     async fn get_trusted_devices(
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
-    ) -> Result<Vec<remote_server::TrustedDevice>, String> {
+    ) -> Result<Vec<remote_server::TrustedDeviceSummary>, String> {
         Ok(manager.get_trusted_devices().await)
     }
 
@@ -1485,7 +1533,7 @@ mod desktop {
         device_id: String,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<bool, String> {
-        Ok(manager.revoke_device(&device_id).await)
+        manager.revoke_device(&device_id).await
     }
 
     /// Renames a trusted device for clear identification in the UI.
@@ -1495,7 +1543,7 @@ mod desktop {
         new_name: String,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<bool, String> {
-        Ok(manager.rename_device(&device_id, &new_name).await)
+        manager.rename_device(&device_id, &new_name).await
     }
 
     /// Retrieves the current platform execution mode (Standalone, Server, or Client).
@@ -1814,6 +1862,8 @@ mod desktop {
                 post_metadata,
                 save_metadata_credentials,
                 load_metadata_credentials,
+                load_media_server_tokens,
+                save_media_server_tokens,
                 clear_metadata_credentials,
                 connect_xtream,
                 refresh_xtream,

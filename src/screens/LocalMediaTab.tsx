@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
 import { LocalMediaArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
+import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import type { LocalLibrary } from '../lib/native'
 
 function formatBytes(bytes: number | null | undefined): string {
@@ -40,6 +41,7 @@ export function LocalMediaTab() {
   } = useLocalMedia()
 
   const toast = useToast()
+  const { startTask, updateTask, completeTask, failTask } = useBackgroundTasks()
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addType, setAddType] = useState<'movies' | 'tv'>('movies')
   const [addName, setAddName] = useState('')
@@ -48,6 +50,7 @@ export function LocalMediaTab() {
   const [activeMediaFilter, setActiveMediaFilter] = useState<'all' | 'movies' | 'tv'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedSeriesId, setExpandedSeriesId] = useState<string | null>(null)
+  const [removeTarget, setRemoveTarget] = useState<LocalLibrary | null>(null)
 
   const nameId = useId()
   const pathId = useId()
@@ -93,21 +96,36 @@ export function LocalMediaTab() {
 
   const handleScan = async (lib: LocalLibrary) => {
     toast(`Scanning "${lib.name}"...`)
-    const res = await scanLibrary(lib.id)
-    if (res) {
-      toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
-    } else {
-      toast(`Scan completed for "${lib.name}".`)
+    const taskId = startTask(`Scanning ${lib.name}`, 'Indexing local media files')
+    try {
+      const res = await scanLibrary(lib.id)
+      if (res) {
+        updateTask(taskId, { progress: 100, stage: `${res.itemsIndexed} indexed, ${res.itemsRemoved} removed` })
+        completeTask(taskId)
+        toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
+      } else {
+        updateTask(taskId, { progress: 100, stage: 'Scan complete' })
+        completeTask(taskId)
+        toast(`Scan completed for "${lib.name}".`)
+      }
+      await refreshStorage()
+    } catch (err) {
+      failTask(taskId, err instanceof Error ? err.message : 'Scan failed')
+      toast(`Could not scan "${lib.name}".`)
     }
-    await refreshStorage()
   }
 
-  const handleRemove = async (lib: LocalLibrary) => {
-    if (window.confirm(`Are you sure you want to disconnect folder "${lib.name}"? Media files will not be deleted from disk.`)) {
-      const ok = await removeLibrary(lib.id)
-      if (ok) {
-        toast(`Disconnected "${lib.name}".`)
-      }
+  const handleRemove = (lib: LocalLibrary) => {
+    setRemoveTarget(lib)
+  }
+
+  const confirmRemove = async () => {
+    if (!removeTarget) return
+    const target = removeTarget
+    setRemoveTarget(null)
+    const ok = await removeLibrary(target.id)
+    if (ok) {
+      toast(`Disconnected "${target.name}".`)
     }
   }
 
@@ -512,6 +530,26 @@ export function LocalMediaTab() {
             </span>
           </div>
         </form>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(removeTarget)}
+        onClose={() => setRemoveTarget(null)}
+        title="Disconnect Local Folder"
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setRemoveTarget(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-danger" onClick={() => void confirmRemove()}>
+              Disconnect Folder
+            </button>
+          </>
+        }
+      >
+        <p className="muted" style={{ margin: 0 }}>
+          Disconnect <strong>{removeTarget?.name}</strong> from Kinora? Your media files on disk will not be deleted.
+        </p>
       </Dialog>
     </div>
   )

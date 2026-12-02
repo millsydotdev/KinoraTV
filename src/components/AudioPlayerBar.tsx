@@ -7,7 +7,21 @@ import { Icon } from './Icon'
 import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
 import type { AudioTrackState } from '../state/mediaLibrary'
+import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import './AudioPlayerBar.css'
+
+const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
+
+function formatAudioClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00'
+  const total = Math.floor(sec)
+  const hrs = Math.floor(total / 3600)
+  const mins = Math.floor((total % 3600) / 60)
+  const rem = total % 60
+  const ss = String(rem).padStart(2, '0')
+  if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${ss}`
+  return `${mins}:${ss}`
+}
 
 export interface EqGains {
   bass: number
@@ -82,13 +96,69 @@ export function AudioPlayerBar({
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [playbackRate, setPlaybackRate] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('kinora.audio_speed.v1'))
+      if (AUDIO_SPEEDS.includes(saved as (typeof AUDIO_SPEEDS)[number])) return saved
+    } catch {}
+    return 1
+  })
+  const lastProgressSaveRef = useRef<number>(0)
+  const resumedTrackIdRef = useRef<string | null>(null)
+  const playIntentRef = useRef(isPlaying)
+  playIntentRef.current = isPlaying
+  const volumeRef = useRef(volume)
+  volumeRef.current = sleepTimerRemaining && sleepTimerRemaining <= 60 && sleepTimerRemaining > 0
+    ? volume * Math.max(0, sleepTimerRemaining / 60)
+    : volume
+  const togglePlayRef = useRef(onTogglePlay)
+  togglePlayRef.current = onTogglePlay
+
+  const handlePlayFailure = useCallback(() => {
+    setLoading(false)
+    if (playIntentRef.current) {
+      setError('Stream playback unavailable or blocked by network.')
+      togglePlayRef.current()
+    }
+  }, [])
 
   const handleSeek = (targetSec: number) => {
     if (audioRef.current && Number.isFinite(targetSec)) {
-      audioRef.current.currentTime = targetSec
-      setCurrentTime(targetSec)
+      const clamped = duration > 0 ? Math.max(0, Math.min(duration, targetSec)) : Math.max(0, targetSec)
+      audioRef.current.currentTime = clamped
+      setCurrentTime(clamped)
+      if (track?.mediaType === 'podcast') {
+        saveEpisodePlaybackProgress(track.id, Math.round(clamped * 1000), false)
+      }
     }
   }
+
+  const handleSkip = (deltaSec: number) => {
+    const base = audioRef.current ? audioRef.current.currentTime : currentTime
+    handleSeek(base + deltaSec)
+  }
+
+  const handleCycleSpeed = () => {
+    const idx = AUDIO_SPEEDS.indexOf(playbackRate as (typeof AUDIO_SPEEDS)[number])
+    const next = AUDIO_SPEEDS[(idx + 1) % AUDIO_SPEEDS.length] ?? 1
+    setPlaybackRate(next)
+    try {
+      localStorage.setItem('kinora.audio_speed.v1', String(next))
+    } catch {}
+  }
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = track?.mediaType === 'radio' ? 1 : playbackRate
+    }
+  }, [playbackRate, track?.id, track?.mediaType])
+
+  useEffect(() => {
+    resumedTrackIdRef.current = null
+    lastProgressSaveRef.current = 0
+    setCurrentTime(0)
+    setDuration(0)
+  }, [track?.id])
 
   // Web Audio Equalizer & Analyser DSP Nodes
   const [eqPreset, setEqPreset] = useState<EqualizerPreset>(() => {
@@ -256,6 +326,17 @@ export function AudioPlayerBar({
       setTimerOpen(false)
       setCurrentTime(0)
       setDuration(0)
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {})
+      }
+      audioCtxRef.current = null
+      sourceNodeRef.current = null
+      sourceElementRef.current = null
+      bassFilterRef.current = null
+      midFilterRef.current = null
+      trebleFilterRef.current = null
+      setAnalyserNode(null)
+      setSampleRate(null)
       if (audioRef.current) {
         audioRef.current.pause()
         audioRef.current.removeAttribute('src')
@@ -299,7 +380,7 @@ export function AudioPlayerBar({
 
         if (!active || !audioRef.current) return
         const el = audioRef.current
-        el.volume = volume
+        el.volume = volumeRef.current
 
         if (isHls) {
           const destroyHls = await attachHlsMedia(el, src, (msg) => {
@@ -321,18 +402,16 @@ export function AudioPlayerBar({
           el.src = src
         }
 
-        if (isPlaying) {
+        if (playIntentRef.current) {
           try {
             if (audioCtxRef.current?.state === 'suspended') {
               await audioCtxRef.current.resume().catch(() => {})
             }
             await el.play()
+            if (!playIntentRef.current) el.pause()
             if (active) setLoading(false)
           } catch {
-            if (active) {
-              setLoading(false)
-              setError('Stream playback unavailable or blocked by network.')
-            }
+            if (active) handlePlayFailure()
           }
         } else {
           el.pause()
@@ -341,7 +420,8 @@ export function AudioPlayerBar({
       } catch {
         if (active) {
           setLoading(false)
-          setError('Stream playback unavailable or blocked by network.')
+          if (playIntentRef.current) handlePlayFailure()
+          else setError('Stream playback unavailable or blocked by network.')
         }
       }
     }
@@ -352,7 +432,7 @@ export function AudioPlayerBar({
       active = false
       releaseActiveSession()
     }
-  }, [track?.id, track?.streamUrl, releaseActiveSession])
+  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
@@ -363,14 +443,14 @@ export function AudioPlayerBar({
         audioCtxRef.current.resume().catch(() => {})
       }
       if (el.paused) {
-        el.play().catch(() => {})
+        el.play().catch(handlePlayFailure)
       }
     } else {
       if (!el.paused) {
         el.pause()
       }
     }
-  }, [isPlaying, track, loading])
+  }, [isPlaying, track, loading, handlePlayFailure])
 
   // Synchronise volume level and smooth sleep-timer ramp-down
   useEffect(() => {
@@ -428,9 +508,15 @@ export function AudioPlayerBar({
       currentTime={currentTime}
       duration={duration}
       onSeek={handleSeek}
+      onSkip={handleSkip}
+      playbackRate={playbackRate}
+      onCycleSpeed={handleCycleSpeed}
       onUpdateLyrics={onUpdateLyrics}
     />
   ) : null
+
+  const isOnDemandAudio = track.mediaType !== 'radio'
+  const isSeekable = isOnDemandAudio && Number.isFinite(duration) && duration > 0
 
   return (
     <>
@@ -438,21 +524,56 @@ export function AudioPlayerBar({
         <audio
           ref={audioRef}
           onWaiting={() => setLoading(true)}
-          onPlaying={() => { setLoading(false); setError(null) }}
+          onPlaying={() => {
+            setLoading(false)
+            setError(null)
+            if (audioRef.current) {
+              audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
+            }
+          }}
           onError={() => { setLoading(false); setError('Unable to connect to audio stream.') }}
           onTimeUpdate={() => {
             if (audioRef.current) {
-              setCurrentTime(audioRef.current.currentTime)
+              const nowSec = audioRef.current.currentTime
+              setCurrentTime(nowSec)
+              if (track.mediaType === 'podcast' && nowSec > 0) {
+                const nowMs = Date.now()
+                if (nowMs - lastProgressSaveRef.current >= 5000) {
+                  lastProgressSaveRef.current = nowMs
+                  saveEpisodePlaybackProgress(track.id, Math.round(nowSec * 1000), false)
+                }
+              }
             }
           }}
           onDurationChange={() => {
             if (audioRef.current) {
-              setDuration(audioRef.current.duration || 0)
+              setDuration(Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0)
             }
           }}
           onLoadedMetadata={() => {
             if (audioRef.current) {
-              setDuration(audioRef.current.duration || 0)
+              const dur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
+              setDuration(dur)
+              audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
+              if (track.mediaType === 'podcast' && resumedTrackIdRef.current !== track.id) {
+                resumedTrackIdRef.current = track.id
+                const saved = getEpisodePlaybackProgress(track.id)
+                if (saved && !saved.isFinished && saved.positionMs > 2000) {
+                  const targetSec = saved.positionMs / 1000
+                  if (dur <= 0 || targetSec < dur - 5) {
+                    audioRef.current.currentTime = targetSec
+                    setCurrentTime(targetSec)
+                  }
+                }
+              }
+            }
+          }}
+          onEnded={() => {
+            if (track.mediaType === 'podcast') {
+              saveEpisodePlaybackProgress(track.id, 0, true)
+            }
+            if (queue.length > 0 && onPlayNext) {
+              onPlayNext()
             }
           }}
         />
@@ -485,32 +606,83 @@ export function AudioPlayerBar({
           </button>
 
           {/* Playback Controls */}
-          <div className="audio-player-controls">
-            <button
-              type="button"
-              className="audio-player-btn audio-player-btn-main"
-              onClick={onTogglePlay}
-              aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-              title={isPlaying ? 'Pause' : 'Play'}
-            >
-              {loading ? (
-                <span className="audio-player-spinner" aria-hidden="true" />
-              ) : (
-                <Icon name={isPlaying ? 'pause' : 'play'} size={20} />
+          <div className="audio-player-center">
+            <div className="audio-player-controls">
+              {isOnDemandAudio && (
+                <button
+                  type="button"
+                  className="audio-player-btn audio-player-btn-secondary audio-skip-btn"
+                  onClick={() => handleSkip(-15)}
+                  aria-label="Rewind 15 seconds"
+                  title="Back 15s"
+                >
+                  -15s
+                </button>
               )}
-            </button>
-            {queue.length > 0 && onPlayNext && (
               <button
                 type="button"
-                className="audio-player-btn audio-player-btn-secondary"
-                onClick={onPlayNext}
-                aria-label="Play next track in queue"
-                title="Next track"
+                className="audio-player-btn audio-player-btn-main"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                title={isPlaying ? 'Pause' : 'Play'}
               >
-                <Icon name="skip" size={16} />
+                {loading ? (
+                  <span className="audio-player-spinner" aria-hidden="true" />
+                ) : (
+                  <Icon name={isPlaying ? 'pause' : 'play'} size={20} />
+                )}
               </button>
+              {isOnDemandAudio && (
+                <button
+                  type="button"
+                  className="audio-player-btn audio-player-btn-secondary audio-skip-btn"
+                  onClick={() => handleSkip(30)}
+                  aria-label="Skip forward 30 seconds"
+                  title="Forward 30s"
+                >
+                  +30s
+                </button>
+              )}
+              {isOnDemandAudio && (
+                <button
+                  type="button"
+                  className="audio-player-btn audio-player-btn-secondary audio-speed-btn"
+                  onClick={handleCycleSpeed}
+                  aria-label={`Playback speed ${playbackRate}x`}
+                  title="Change playback speed"
+                >
+                  {playbackRate}x
+                </button>
+              )}
+              {queue.length > 0 && onPlayNext && (
+                <button
+                  type="button"
+                  className="audio-player-btn audio-player-btn-secondary"
+                  onClick={onPlayNext}
+                  aria-label="Play next track in queue"
+                  title="Next track"
+                >
+                  <Icon name="skip" size={16} />
+                </button>
+              )}
+              {error && <span className="audio-player-error" role="alert">{error}</span>}
+            </div>
+            {isSeekable && (
+              <div className="audio-player-seek-row">
+                <span className="audio-player-time">{formatAudioClock(currentTime)}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={duration}
+                  step={1}
+                  value={Math.min(currentTime, duration)}
+                  onChange={(e) => handleSeek(parseFloat(e.target.value))}
+                  aria-label="Seek audio position"
+                  className="audio-player-seek-slider"
+                />
+                <span className="audio-player-time">{formatAudioClock(duration)}</span>
+              </div>
             )}
-            {error && <span className="audio-player-error" role="alert">{error}</span>}
           </div>
 
           {/* Volume, Sleep Timer, Queue & Close */}

@@ -51,7 +51,6 @@ services:
     environment:
       - NODE_ENV=development
       - VITE_DEV_HOST=0.0.0.0
-      - VITE_TMDB_API_KEY=${VITE_TMDB_API_KEY:-}
     volumes:
       - ./src:/app/src:ro
       - ./public:/app/public:ro
@@ -82,12 +81,18 @@ services:
     build:
       context: .
       target: builder
+      secrets:
+        - runner-ca
     container_name: kinora-test-runner
     profiles:
       - test
     environment:
       - CI=true
+      - GIT_CONFIG_COUNT=1
+      - GIT_CONFIG_KEY_0=safe.directory
+      - GIT_CONFIG_VALUE_0=/app
     volumes:
+      - ./.git:/app/.git:ro,z
       - cargo-cache:/usr/local/cargo/registry
       - npm-cache:/home/developer/.npm
     depends_on:
@@ -102,6 +107,8 @@ services:
     build:
       context: .
       target: builder
+      secrets:
+        - runner-ca
     container_name: kinora-package-builder
     profiles:
       - build
@@ -142,3 +149,7 @@ volumes:
     name: kinora-npm-cache
   server-data:
     name: kinora-server-data
+
+secrets:
+  runner-ca:
+    file: ${RUNNER_CA_CERT:-/etc/ssl/certs/ca-certificates.crt}

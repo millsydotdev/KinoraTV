@@ -166,14 +166,12 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
     case 'seek_forward':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: 30 } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }))
       }
       break
 
     case 'seek_backward':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: -10 } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true }))
       }
       break
 
@@ -186,7 +184,6 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
     case 'volume_up':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_volume_delta', { detail: { delta: 0.1 } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', bubbles: true }))
       }
       break
 
@@ -194,7 +191,6 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
     case 'volume_down':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_volume_delta', { detail: { delta: -0.1 } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true }))
       }
       break
 
@@ -211,14 +207,12 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
     case 'step_back':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: -10 } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true }))
       }
       break
 
     case 'step_forward':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: 30 } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }))
       }
       break
 
@@ -427,14 +421,11 @@ let broadcastTimeout: ReturnType<typeof setTimeout> | null = null
  */
 export function broadcastRemotePlaybackState(state: RemotePlaybackState, immediate = false): void {
   const json = JSON.stringify(state)
-  if (json === lastBroadcastStateJson && !immediate) {
-    return
-  }
-
   if (broadcastTimeout) {
     clearTimeout(broadcastTimeout)
     broadcastTimeout = null
   }
+  if (json === lastBroadcastStateJson && !immediate) return
 
   if (immediate) {
     lastBroadcastStateJson = json

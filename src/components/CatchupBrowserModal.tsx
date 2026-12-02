@@ -76,6 +76,13 @@ export function CatchupBrowserModal({
     [allChannels],
   )
 
+  // Request past guide day from Rust when browsing multi-day catch-up
+  useEffect(() => {
+    if (!open || !store?.requestGuideDay) return
+    const dayStart = startOfDay(selectedBucket.startOfDay)
+    store.requestGuideDay(dayStart)
+  }, [open, selectedBucket, store])
+
   // Fetch schedules for eligible channels for the selected bucket day
   const schedulesByChannel = useMemo(() => {
     if (!store?.schedule) return {}
@@ -197,7 +204,8 @@ export function CatchupBrowserModal({
             </div>
           ) : (
             programmes.map((item) => {
-              const timeRange = `${formatClock(item.start)} - ${formatClock(item.stop)} (${item.durationMins}m)`
+              const tf = store?.prefs?.timeFormat ?? '24h'
+              const timeRange = `${formatClock(item.start, tf)} - ${formatClock(item.stop, tf)} (${item.durationMins}m)`
               return (
                 <div key={`${item.channelId}-${item.programmeId}`} className="catchup-programme-card">
                   <div className="catchup-card-left">

@@ -43,17 +43,40 @@ export interface ServerCompatibilityReport {
   message: string
 }
 
-function parseSemverTuple(v: string): [number, number, number] | null {
-  const clean = v.trim().replace(/^v/i, '').split('-')[0] ?? ''
-  const parts = clean.split('.').map((p) => Number.parseInt(p, 10))
-  if (parts.length < 2 || parts.some((n) => Number.isNaN(n))) return null
-  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0]
+type Semver = { core: [number, number, number]; prerelease: string[] | null }
+
+function parseSemver(v: string): Semver | null {
+  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(v.trim())
+  if (!match) return null
+  const core = [match[1], match[2], match[3]].map(Number)
+  if (core.some((part) => !Number.isSafeInteger(part))) return null
+  const prerelease = match[4]?.split('.') ?? null
+  if (prerelease?.some((part) => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'))) return null
+  return { core: core as Semver['core'], prerelease }
 }
 
-function compareSemverTuples(a: [number, number, number], b: [number, number, number]): number {
-  if (a[0] !== b[0]) return a[0] - b[0]
-  if (a[1] !== b[1]) return a[1] - b[1]
-  return a[2] - b[2]
+function compareSemver(a: Semver, b: Semver): number {
+  for (let i = 0; i < 3; i++) {
+    if (a.core[i] !== b.core[i]) return a.core[i]! - b.core[i]!
+  }
+  if (a.prerelease === null || b.prerelease === null) {
+    return a.prerelease === b.prerelease ? 0 : a.prerelease === null ? 1 : -1
+  }
+  for (let i = 0; i < Math.max(a.prerelease.length, b.prerelease.length); i++) {
+    const left = a.prerelease[i]
+    const right = b.prerelease[i]
+    if (left === undefined || right === undefined) return left === right ? 0 : left === undefined ? -1 : 1
+    if (left === right) continue
+    const leftNumeric = /^\d+$/.test(left)
+    const rightNumeric = /^\d+$/.test(right)
+    if (leftNumeric && rightNumeric) {
+      if (left.length !== right.length) return left.length - right.length
+      return left < right ? -1 : 1
+    }
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1
+    return left < right ? -1 : 1
+  }
+  return 0
 }
 
 /**
@@ -71,8 +94,8 @@ export function evaluateServerCompatibility(
       message: 'Not connected to a Kinora Server.',
     }
   }
-  const c = parseSemverTuple(clientVersion)
-  const s = parseSemverTuple(serverInfo.version)
+  const c = parseSemver(clientVersion)
+  const s = parseSemver(serverInfo.version)
   if (!c || !s) {
     return {
       status: 'unknown',
@@ -83,8 +106,8 @@ export function evaluateServerCompatibility(
   }
 
   if (serverInfo.minCompatibleClientVersion) {
-    const minC = parseSemverTuple(serverInfo.minCompatibleClientVersion)
-    if (minC && compareSemverTuples(c, minC) < 0) {
+    const minC = parseSemver(serverInfo.minCompatibleClientVersion)
+    if (minC && compareSemver(c, minC) < 0) {
       return {
         status: 'clientOutdated',
         clientVersion,
@@ -94,7 +117,7 @@ export function evaluateServerCompatibility(
     }
   }
 
-  if (c[0] > s[0] || (c[0] === s[0] && c[1] > s[1])) {
+  if (compareSemver(c, s) > 0) {
     return {
       status: 'serverOutdated',
       clientVersion,
@@ -126,6 +149,40 @@ export interface ClientSyncState {
   library: RemoteLibrarySummary | null
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+function isRemoteChannels(value: unknown): value is RemoteChannelSummary[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string' &&
+    (item.number === undefined || item.number === null || isFiniteNumber(item.number)) &&
+    ['group', 'logo', 'currentProgramme', 'streamUrl'].every((key) => item[key] === undefined || item[key] === null || typeof item[key] === 'string'))
+}
+
+function isRemoteSources(value: unknown): value is RemoteSourceSummary[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.id === 'string' && typeof item.label === 'string' &&
+    typeof item.origin === 'string' && typeof item.kind === 'string' && isFiniteNumber(item.channelCount) && item.channelCount >= 0)
+}
+
+function isRemoteLibrary(value: unknown): value is RemoteLibrarySummary {
+  return isRecord(value) && isStringArray(value.favourites) && isStringArray(value.watchlist) && Array.isArray(value.watchProgress) &&
+    value.watchProgress.every((item) => isRecord(item) && typeof item.itemRef === 'string' && typeof item.title === 'string' &&
+      isFiniteNumber(item.position) && item.position >= 0 && isFiniteNumber(item.duration) && item.duration >= 0 && isFiniteNumber(item.updatedAt))
+}
+
+function isRemoteEpg(value: unknown): value is RemoteEpgProgramme[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.channelId === 'string' && typeof item.title === 'string' &&
+    isFiniteNumber(item.start) && isFiniteNumber(item.stop) && item.stop > item.start)
+}
+
+function isRemoteMedia(value: unknown): value is RemoteMediaItem[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.id === 'string' && typeof item.kind === 'string' &&
+    typeof item.title === 'string' && isStringArray(item.genres) &&
+    (item.year === undefined || item.year === null || isFiniteNumber(item.year)) &&
+    (item.rating === undefined || item.rating === null || isFiniteNumber(item.rating)) &&
+    (item.durationSecs === undefined || item.durationSecs === null || isFiniteNumber(item.durationSecs)))
+}
+
 const SERVER_URL_KEY = 'kinora.platform.serverUrl.v1'
 const AUTH_TOKEN_KEY = 'kinora.platform.authToken.v1'
 const TLS_FINGERPRINT_KEY = 'kinora.platform.tlsFingerprint.v1'
@@ -150,6 +207,14 @@ class ClientSyncManager {
   private eventSource: EventSource | null = null
   private unlistenNativeSse: (() => void) | null = null
   private sseConnectionSeq = 0
+  private connectionGeneration = 0
+  private nativeSseQueue: Promise<void> = Promise.resolve()
+
+  private queueNativeSse(operation: () => Promise<unknown>): Promise<void> {
+    const queued = this.nativeSseQueue.then(async () => { await operation() })
+    this.nativeSseQueue = queued.catch(() => {})
+    return queued
+  }
 
   private async lanRequest(
     serverUrl: string,
@@ -203,15 +268,18 @@ class ClientSyncManager {
   }
 
   constructor() {
-    if (typeof localStorage !== 'undefined') {
+    try {
+      if (typeof localStorage === 'undefined') return
       const savedUrl = localStorage.getItem(SERVER_URL_KEY)
-      const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
       const savedFingerprint = localStorage.getItem(TLS_FINGERPRINT_KEY)
-      if (savedUrl && savedToken && savedFingerprint) {
+      // Remove credentials written by older builds; browser storage is not a credential vault.
+      localStorage.removeItem(AUTH_TOKEN_KEY)
+      if (savedUrl && savedFingerprint && inNativeShell()) {
         this.state.serverUrl = savedUrl
-        this.state.authToken = savedToken
         this.state.tlsFingerprint = savedFingerprint
       }
+    } catch {
+      // Pairing remains available in memory when browser storage is blocked.
     }
   }
 
@@ -234,16 +302,32 @@ class ClientSyncManager {
     }
   }
 
-  public setServerConfig(serverUrl: string, authToken: string, tlsFingerprint: string): void {
-    this.state.serverUrl = serverUrl.replace(/\/+$/, '')
+  public setServerConfig(serverUrl: string, authToken: string, tlsFingerprint: string): boolean {
+    const cleanUrl = serverUrl.replace(/\/+$/, '')
+    if (cleanUrl !== this.state.serverUrl || authToken !== this.state.authToken || tlsFingerprint !== this.state.tlsFingerprint) {
+      this.disconnect()
+      this.state.serverInfo = null
+      this.state.lastSyncTime = null
+      this.state.library = null
+      this.state.sources = []
+      this.state.channels = []
+      this.state.epg = []
+      this.state.media = []
+    }
+    this.state.serverUrl = cleanUrl
     this.state.authToken = authToken
     this.state.tlsFingerprint = tlsFingerprint
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(SERVER_URL_KEY, this.state.serverUrl)
-      localStorage.setItem(AUTH_TOKEN_KEY, authToken)
-      localStorage.setItem(TLS_FINGERPRINT_KEY, tlsFingerprint)
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SERVER_URL_KEY, this.state.serverUrl)
+        localStorage.setItem(TLS_FINGERPRINT_KEY, tlsFingerprint)
+      }
+    } catch {
+      this.notify()
+      return false
     }
     this.notify()
+    return true
   }
 
   public clearServerConfig(): void {
@@ -257,10 +341,14 @@ class ClientSyncManager {
     this.state.channels = []
     this.state.epg = []
     this.state.media = []
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(SERVER_URL_KEY)
-      localStorage.removeItem(AUTH_TOKEN_KEY)
-      localStorage.removeItem(TLS_FINGERPRINT_KEY)
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(SERVER_URL_KEY)
+        localStorage.removeItem(AUTH_TOKEN_KEY)
+        localStorage.removeItem(TLS_FINGERPRINT_KEY)
+      }
+    } catch {
+      // Clear the in-memory pairing even when browser storage cannot be changed.
     }
     this.notify()
   }
@@ -273,6 +361,13 @@ class ClientSyncManager {
     deviceType = 'desktopclient'
   ): Promise<boolean> {
     const cleanUrl = serverUrl.replace(/\/+$/, '')
+    if (!inNativeShell()) {
+      this.state.status = 'error'
+      this.state.error = 'Pairing is available only in the Kinora app, which verifies the server certificate.'
+      this.notify()
+      return false
+    }
+    const generation = ++this.connectionGeneration
     this.state.status = 'connecting'
     this.state.error = null
     this.notify()
@@ -291,11 +386,18 @@ class ClientSyncManager {
         deviceName,
         deviceType,
       }, normalizedFingerprint)
+      if (generation !== this.connectionGeneration) return false
 
       const data = await res.json<{ ok?: boolean; token?: string; error?: string }>()
+      if (generation !== this.connectionGeneration) return false
       if (res.ok && data.ok && data.token) {
-        this.setServerConfig(cleanUrl, data.token, normalizedFingerprint)
-        return await this.connect()
+        const persisted = this.setServerConfig(cleanUrl, data.token, normalizedFingerprint)
+        const connected = await this.connect()
+        if (connected && !persisted) {
+          this.state.error = 'Connection is active for this session only because browser storage is unavailable.'
+          this.notify()
+        }
+        return connected
       } else {
         this.state.status = 'error'
         this.state.error = data.error || 'Pairing rejected by server'
@@ -303,6 +405,7 @@ class ClientSyncManager {
         return false
       }
     } catch (e) {
+      if (generation !== this.connectionGeneration) return false
       this.state.status = 'error'
       this.state.error = e instanceof Error ? e.message : 'Failed to reach Kinora server'
       this.notify()
@@ -311,6 +414,7 @@ class ClientSyncManager {
   }
 
   public async connect(): Promise<boolean> {
+    const generation = ++this.connectionGeneration
     const { serverUrl, authToken } = this.state
     if (!serverUrl || !authToken) {
       this.state.status = 'disconnected'
@@ -325,12 +429,16 @@ class ClientSyncManager {
     try {
       // 1. Verify server info
       const infoRes = await this.lanRequest(serverUrl, 'GET', '/api/info')
+      if (generation !== this.connectionGeneration) return false
       if (!infoRes.ok) throw new Error('Server info unreachable')
       const info = await infoRes.json<ServerSyncInfo>()
+      if (generation !== this.connectionGeneration) return false
       this.state.serverInfo = info
 
       // 2. Perform initial synchronization
       await this.syncAll()
+      if (generation !== this.connectionGeneration) return false
+      if (this.getState().status === 'error') return false
 
       // 3. Connect real-time SSE stream
       this.connectEventStream()
@@ -339,6 +447,7 @@ class ClientSyncManager {
       this.notify()
       return true
     } catch (e) {
+      if (generation !== this.connectionGeneration) return false
       this.state.status = 'error'
       this.state.error = e instanceof Error ? e.message : 'Connection failed'
       this.notify()
@@ -347,6 +456,7 @@ class ClientSyncManager {
   }
 
   public disconnect(): void {
+    this.connectionGeneration++
     this.sseConnectionSeq += 1
     if (this.eventSource) {
       this.eventSource.close()
@@ -357,17 +467,20 @@ class ClientSyncManager {
       this.unlistenNativeSse = null
     }
     if (inNativeShell()) {
-      void disconnectClientServerSse()
+      void this.queueNativeSse(() => disconnectClientServerSse())
     }
     this.state.status = 'disconnected'
     this.notify()
   }
 
   public async syncAll(): Promise<void> {
+    const generation = this.connectionGeneration
     const { serverUrl, authToken } = this.state
     if (!serverUrl || !authToken) return
 
+    const wasConnected = this.state.status === 'connected'
     this.state.status = 'syncing'
+    this.state.error = null
     this.notify()
 
     try {
@@ -379,31 +492,40 @@ class ClientSyncManager {
         this.lanRequest(serverUrl, 'GET', '/api/epg', authToken).catch(() => null),
         this.lanRequest(serverUrl, 'GET', '/api/media', authToken).catch(() => null),
       ])
+      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return
 
-      if (channelsRes.ok) {
-        this.state.channels = await channelsRes.json<RemoteChannelSummary[]>()
-      }
-      if (sourcesRes.ok) {
-        this.state.sources = await sourcesRes.json<RemoteSourceSummary[]>()
-      }
-      if (libraryRes.ok) {
-        this.state.library = await libraryRes.json<RemoteLibrarySummary>()
-      }
-      if (epgRes?.ok) {
-        const epgData = await epgRes.json<unknown>()
-        if (Array.isArray(epgData)) this.state.epg = epgData as RemoteEpgProgramme[]
-      }
-      if (mediaRes?.ok) {
-        const mediaData = await mediaRes.json<unknown>()
-        if (Array.isArray(mediaData)) this.state.media = mediaData as RemoteMediaItem[]
-      }
+      const [channels, sources, library, epg, media] = await Promise.all([
+        channelsRes.ok ? channelsRes.json<unknown>() : undefined,
+        sourcesRes.ok ? sourcesRes.json<unknown>() : undefined,
+        libraryRes.ok ? libraryRes.json<unknown>() : undefined,
+        epgRes?.ok ? epgRes.json<unknown>() : undefined,
+        mediaRes?.ok ? mediaRes.json<unknown>() : undefined,
+      ])
+      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return
+      const channelsValid = channelsRes.ok && isRemoteChannels(channels)
+      const sourcesValid = sourcesRes.ok && isRemoteSources(sources)
+      const libraryValid = libraryRes.ok && isRemoteLibrary(library)
+      const epgValid = Boolean(epgRes?.ok && isRemoteEpg(epg))
+      const mediaValid = Boolean(mediaRes?.ok && isRemoteMedia(media))
+      const failed = !channelsValid || !sourcesValid || !libraryValid || !epgValid || !mediaValid
+      if (channelsValid) this.state.channels = channels
+      if (sourcesValid) this.state.sources = sources
+      if (libraryValid) this.state.library = library
+      if (epgRes?.ok && isRemoteEpg(epg)) this.state.epg = epg
+      if (mediaRes?.ok && isRemoteMedia(media)) this.state.media = media
 
-      this.state.lastSyncTime = Math.floor(Date.now() / 1000)
-      this.state.status = 'connected'
+      if (failed) {
+        this.state.error = 'Server synchronization was incomplete. Check the connection and retry.'
+        this.state.status = wasConnected ? 'connected' : 'error'
+      } else {
+        this.state.lastSyncTime = Math.floor(Date.now() / 1000)
+        this.state.status = 'connected'
+      }
       this.notify()
-    } catch (e) {
-      console.warn('Sync failed:', e)
-      this.state.status = 'connected'
+    } catch {
+      if (generation !== this.connectionGeneration) return
+      this.state.error = 'Server synchronization failed. Existing data has been retained.'
+      this.state.status = wasConnected ? 'connected' : 'error'
       this.notify()
     }
   }
@@ -447,7 +569,7 @@ class ClientSyncManager {
   }
 
   public async toggleLibraryItem(
-    action: 'toggle_favourite' | 'toggle_watchlist' | 'mark_watched',
+    action: 'toggle_favourite' | 'toggle_watchlist' | 'add_favourite' | 'remove_favourite' | 'add_watchlist' | 'remove_watchlist' | 'mark_watched',
     id: string
   ): Promise<boolean> {
     const { serverUrl, authToken } = this.state
@@ -508,16 +630,15 @@ class ClientSyncManager {
         } else {
           list.push(raw)
         }
-        this.state.library.watchProgress = list
+        this.state.library = { ...this.state.library, watchProgress: list }
         this.notify()
       }
     } else if (record.type === 'sync_library' && record.data) {
       if (this.state.library) {
-        if (Array.isArray(record.data.favourites)) {
-          this.state.library.favourites = record.data.favourites as string[]
-        }
-        if (Array.isArray(record.data.watchlist)) {
-          this.state.library.watchlist = record.data.watchlist as string[]
+        this.state.library = {
+          ...this.state.library,
+          ...(Array.isArray(record.data.favourites) ? { favourites: record.data.favourites as string[] } : {}),
+          ...(Array.isArray(record.data.watchlist) ? { watchlist: record.data.watchlist as string[] } : {}),
         }
         this.notify()
       }
@@ -550,12 +671,19 @@ class ClientSyncManager {
             return
           }
           this.unlistenNativeSse = unlisten
-          await connectClientServerSse(serverUrl, this.state.tlsFingerprint ?? '', authToken)
-          if (this.sseConnectionSeq !== seq) {
+          await this.queueNativeSse(async () => {
+            if (this.sseConnectionSeq !== seq) return
             await disconnectClientServerSse()
+            if (this.sseConnectionSeq !== seq) return
+            await connectClientServerSse(serverUrl, this.state.tlsFingerprint ?? '', authToken)
+          })
+        } catch {
+          if (this.sseConnectionSeq === seq) {
+            this.unlistenNativeSse?.()
+            this.unlistenNativeSse = null
+            this.state.error = 'Could not connect the native server event stream.'
+            this.notify()
           }
-        } catch (e) {
-          console.debug('Native SSE bridge failed to connect:', e)
         }
       })()
       return
@@ -709,7 +837,7 @@ export function useClientSync(): ClientSyncState & {
   syncAll: () => Promise<void>
   syncWatchProgress: (itemRef: string, title: string, position: number, duration: number) => Promise<boolean>
   removeWatchProgress: (itemRef: string) => Promise<boolean>
-  toggleLibraryItem: (action: 'toggle_favourite' | 'toggle_watchlist' | 'mark_watched', id: string) => Promise<boolean>
+  toggleLibraryItem: (action: 'toggle_favourite' | 'toggle_watchlist' | 'add_favourite' | 'remove_favourite' | 'add_watchlist' | 'remove_watchlist' | 'mark_watched', id: string) => Promise<boolean>
   castMedia: (targetUrl: string, media: { title: string; streamUrl: string; subtitle?: string; position?: number; isLive?: boolean; artUrl?: string }) => Promise<boolean>
   resolveStreamUrl: (channelId: string) => Promise<string | null>
   openServerMediaStream: (mediaId: string) => Promise<{ streamUrl: string; sessionKey: string; proxyPath: string; format: 'hls' | 'direct' } | null>

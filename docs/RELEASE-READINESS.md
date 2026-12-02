@@ -171,6 +171,50 @@ costs; the largest web content process reaches about 0.7–1.1 GB after heavy br
 inputs. `content-visibility: auto` was tried and rejected (scrolling only improved to 0.33 s per
 frame, and the web process grew to about 4 GB).
 
+### v0.6.2 native profile sample (2026-12-01)
+
+Captured on Fedora 44, Linux 7.2.14, AMD Ryzen 7 5700X, 31 GB RAM, using the native WebKitGTK debug
+build and isolated `/tmp/kinora-smoke` app data. This is one local sample, not a release guarantee.
+
+| Fixture and measure | Result |
+|---|---:|
+| 10,000 channels, no guide: vertical scroll median / p95 / max | 17 / 18 / 26 ms (121 frames / 2 s) |
+| 10,000 channels and 136,000 programmes: playlist import | 4.0 s |
+| Same: guide import | 7.5 s |
+| Same: WebKit largest process at rest / after browsing | 889 / 958 MB |
+| Same: guide first page / programmes visible | 919 / 87 ms |
+| Same: vertical scroll median / p95 / max | 33 / 45 / 52 ms |
+| Same: horizontal scroll median / p95 / max | 17 / 23 / 34 ms |
+| Same: next day / channel cards / search / show more | 46 / 150 / 356 / 81 ms |
+| Same: guide DOM after initial page | 28 rows, 182 programme cells, 1,789 elements |
+
+Four no-guide scroll benchmark runs on the same Fedora/Ryzen 7 5700X machine each restored the
+fixture from an isolated native store, verified exactly 10,000 loaded channels, and captured about
+two seconds of frames:
+
+| Run | Frames | Median | p95 | Max | FPS |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 121 | 17 ms | 18 ms | 29 ms | 61 |
+| 2 | 121 | 17 ms | 18 ms | 25 ms | 61 |
+| 3 | 121 | 17 ms | 18 ms | 26 ms | 61 |
+| 4 | 120 | 17 ms | 19 ms | 28 ms | 60 |
+
+These repeated captures improve confidence in same-machine scroll timing but are not separate
+hardware samples and do not establish cross-session or cross-device performance.
+
+The channel-tuning sample did not complete within the harness's 60-second wait, so it is excluded.
+A 10-minute isolated native HLS playback soak completed: playback remained active at 603 seconds,
+the fixture was not buffering behind, and no CSP violations occurred. At the final sample Kinora
+used 212 MB, WebKitNetworkProcess 65 MB, and WebKitWebProcess 530 MB. This is one development-build
+run on the reference machine; it does not establish a memory-growth budget or broad endurance pass.
+No memory-growth or playback pass/fail limit has been enforced.
+
+Candidate limits for owner review: first page at or below 1.5 s; programmes visible at or below
+250 ms; vertical scroll p95 at or below 50 ms and horizontal p95 at or below 33 ms; post-browse
+WebKit process at or below 1 GiB and growth from the at-rest sample at or below 100 MB. The vertical
+scroll target is supported by four same-machine captures; the other measures and the memory limits
+still rely on one reference run. These remain proposals and are not enforced pending owner approval.
+
 **Proposed follow-up milestone (not started):** a virtualised Live TV guide that renders only the rows
 and time range in view, with targets such as under 100 ms to tune, 16 ms frames when scrolling in
 both directions at 20,000 channels, and bounded memory.

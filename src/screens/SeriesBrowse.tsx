@@ -26,6 +26,7 @@ import { seriesNextUp } from '../lib/library'
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
+import { useMediaServers } from '../state/mediaServers'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import { aggregateVodTitles } from '../lib/vodAggregation'
 import './Browse.css'
@@ -61,6 +62,11 @@ export function SeriesBrowse() {
   const store = useStore()
   const navigate = useNavigate()
   const { isKidsMode } = useProfiles()
+  const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
+  const mediaServerSeries = useMemo(
+    () => mediaServerItems.filter((item) => item.kind === 'series'),
+    [mediaServerItems],
+  )
   const { library } = store
   const [params, setParams] = useSearchParams()
 
@@ -831,7 +837,7 @@ export function SeriesBrowse() {
               <StreamingRail
                 title="Continue Watching"
                 iconName="clock"
-                onSeeAll={() => setActiveTab('browse')}
+                onSeeAll={() => navigate('/library?tab=history')}
               >
                 {continueWatchingShows.map(({ show, up }) => (
                   <StreamingCard
@@ -845,6 +851,30 @@ export function SeriesBrowse() {
                     itemRef={episodeRef(show.id, up.episode.id)}
                   />
                 ))}
+              </StreamingRail>
+            )}
+
+            {mediaServerSeries.length > 0 && (
+              <StreamingRail
+                title={`Personal Media Servers (${mediaServers.length})`}
+                iconName="sources"
+                onSeeAll={() => navigate('/sources')}
+              >
+                {mediaServerSeries.slice(0, 24).map((s) => {
+                  const srvName = mediaServers.find((srv) => srv.id === s.serverId)?.name ?? s.serverType.toUpperCase()
+                  return (
+                    <StreamingCard
+                      key={`ms-s-${s.serverId}-${s.id}`}
+                      to={`/series/${encodeURIComponent(`ms:${s.serverId}:${s.id}`)}`}
+                      title={s.title}
+                      sub={[s.year, srvName].filter(Boolean).join(' · ')}
+                      art={s.posterUrl ?? undefined}
+                      badges={[s.serverType.toUpperCase()]}
+                      itemRef={`series:ms:${s.serverId}:${s.id}`}
+                      layout="poster"
+                    />
+                  )
+                })}
               </StreamingRail>
             )}
 

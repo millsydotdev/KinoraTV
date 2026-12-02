@@ -82,6 +82,7 @@ export function CategoryDrawer({
         ref={drawerRef}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label="Channel Categories and Bouquets"
       >
         <div className="category-drawer-head">

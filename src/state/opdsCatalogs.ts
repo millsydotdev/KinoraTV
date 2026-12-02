@@ -24,13 +24,6 @@ export const DEFAULT_OPDS_CATALOGS: OpdsCatalogConfig[] = [
     icon: 'palette',
     isDefault: true,
   },
-  {
-    id: 'opds-feedbooks',
-    name: 'Feedbooks Public Domain',
-    url: 'https://www.feedbooks.com/publicdomain/browse/top.atom',
-    icon: 'library',
-    isDefault: true,
-  },
 ]
 
 export function getOpdsCatalogs(): OpdsCatalogConfig[] {

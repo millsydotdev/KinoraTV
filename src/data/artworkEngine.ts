@@ -673,10 +673,15 @@ class ContentArtworkEngine {
     if (!candidate.id || !candidate.title.trim()) return
 
     const attemptKey = `${candidate.type}:${candidate.id}`
+    const now = Date.now()
+    for (const [id, triedAt] of this.onDemandAttempted) {
+      if (now - triedAt >= 10 * 60 * 1000) this.onDemandAttempted.delete(id)
+    }
     const lastAttempt = this.onDemandAttempted.get(attemptKey)
     // Backoff: don't re-query the same item within 10 minutes
-    if (lastAttempt && Date.now() - lastAttempt < 10 * 60 * 1000) return
+    if (lastAttempt && now - lastAttempt < 10 * 60 * 1000) return
     if (this.onDemandPendingIds.has(attemptKey)) return
+    if (this.onDemandQueue.length >= 100) return
 
     this.onDemandPendingIds.add(attemptKey)
     this.onDemandQueue.push(candidate)
@@ -691,6 +696,10 @@ class ContentArtworkEngine {
       if (!next) break
       const attemptKey = `${next.type}:${next.id}`
       this.onDemandRunning++
+      if (this.onDemandAttempted.size >= 500) {
+        const oldestAttempt = this.onDemandAttempted.keys().next().value
+        if (oldestAttempt) this.onDemandAttempted.delete(oldestAttempt)
+      }
       this.onDemandAttempted.set(attemptKey, Date.now())
       void this.enrichSingleCandidate(next)
         .finally(() => {

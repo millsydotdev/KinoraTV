@@ -260,11 +260,9 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
   // Priority 1: User-selected custom artwork (always wins and survives refreshes)
   if (contentId || title) {
     const customType = toCustomArtworkType(type)
-    const custom =
-      (contentId ? getCustomArtwork(contentId, customType) : undefined) ||
-      getCustomArtwork(title, customType) ||
-      (contentId ? getCustomArtwork(contentId) : undefined) ||
-      getCustomArtwork(title)
+    const custom = customType
+      ? (contentId ? getCustomArtwork(contentId, customType) : undefined) || getCustomArtwork(title, customType)
+      : undefined
 
     if (custom?.dataUrl) {
       return {

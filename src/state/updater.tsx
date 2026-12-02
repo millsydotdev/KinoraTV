@@ -38,6 +38,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<UpdaterState>(() => createInitialUpdaterState(APP_VERSION))
   const checkInFlightRef = useRef(false)
   const installInFlightRef = useRef(false)
+  const checkGenerationRef = useRef(0)
   const channelRef = useRef<UpdateChannel>(state.channel)
   channelRef.current = state.channel
 
@@ -78,6 +79,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     }
 
     checkInFlightRef.current = true
+    const generation = checkGenerationRef.current
     const force = Boolean(opts?.force)
     const allowPrereleases = channelRef.current === 'prerelease'
 
@@ -95,6 +97,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
 
     try {
       const res = await checkForUpdates(null, allowPrereleases, force)
+      if (generation !== checkGenerationRef.current) return
       setState((prev) => {
         const next = reduceUpdateCheckResult(prev, res)
         // Manual check clears dismissal so user sees the update immediately
@@ -105,6 +108,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         return next
       })
     } catch (err) {
+      if (generation !== checkGenerationRef.current) return
       const msg = err instanceof Error ? err.message : 'Could not reach release server.'
       if (!opts?.silent) {
         setState((prev) => ({
@@ -139,9 +143,26 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [state.autoCheckEnabled, state.channel, checkNow])
 
   const setChannel = useCallback((channel: UpdateChannel) => {
+    if (channel === channelRef.current) return
+    checkGenerationRef.current++
     saveUpdateChannel(channel)
     channelRef.current = channel
-    setState((prev) => ({ ...prev, channel }))
+    setState((prev) => ({
+      ...prev,
+      channel,
+      stage: 'idle',
+      targetVersion: null,
+      releaseDate: null,
+      releaseNotes: null,
+      downloadUrl: null,
+      manifestUrl: null,
+      releaseUrl: null,
+      assetSizeBytes: null,
+      hasSignature: false,
+      signatureVerified: false,
+      error: null,
+      message: 'Release channel changed. Check for updates again.',
+    }))
   }, [])
 
   const setAutoCheckEnabled = useCallback((enabled: boolean) => {
@@ -168,6 +189,9 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const downloadAndInstall = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
     if (installInFlightRef.current) {
       return { success: false, error: 'An update installation is already in progress.' }
+    }
+    if (checkInFlightRef.current) {
+      return { success: false, error: 'Wait for the update check to finish before installing.' }
     }
     if (!state.hasSignature) {
       const err = 'Refused to install update: missing cryptographic Minisign signature in release manifest.'

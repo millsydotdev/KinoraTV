@@ -155,6 +155,7 @@ export class AudioEnhancer {
       return true
     } catch {
       // In case media element is already connected or Web Audio is unavailable in environment
+      this.detach()
       return false
     }
   }
@@ -162,7 +163,7 @@ export class AudioEnhancer {
   public apply(settings: AudioEnhancerSettings): void {
     if (!this.ctx || !this.attached) return
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume()
+      void this.ctx.resume().catch(() => {})
     }
 
     // Lip-sync audio delay
@@ -233,7 +234,7 @@ export class AudioEnhancer {
 
   public resume(): void {
     if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume()
+      void this.ctx.resume().catch(() => {})
     }
   }
 
@@ -250,7 +251,7 @@ export class AudioEnhancer {
       this.compressor?.disconnect()
       this.gainNode?.disconnect()
       if (this.ctx && this.ctx.state !== 'closed') {
-        void this.ctx.close()
+        void this.ctx.close().catch(() => {})
       }
     } catch {
       // Clean up quietly

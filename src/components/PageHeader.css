@@ -227,7 +227,7 @@
 
 .header-search-item.is-selected {
   background: var(--accent-soft, color-mix(in oklab, var(--accent) 15%, transparent));
-  outline: 1px solid rgba(var(--accent-rgb, 229, 9, 20), 0.4);
+  outline: 1px solid rgb(var(--accent-rgb) / 0.45);
 }
 
 .header-search-item-info {
@@ -268,23 +268,23 @@
 }
 
 .header-search-badge.badge-channel {
-  background: rgba(59, 130, 246, 0.18);
-  color: #60a5fa;
+  background: var(--info-bg);
+  color: var(--info);
 }
 
 .header-search-badge.badge-movie {
-  background: color-mix(in oklab, var(--accent) 18%, transparent);
-  color: #f87171;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .header-search-badge.badge-series {
-  background: var(--warn-bg, rgba(242, 184, 75, 0.16));
-  color: var(--warn, #f2b84b);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 
 .header-search-badge.badge-live {
-  background: rgba(34, 197, 94, 0.18);
-  color: #4ade80;
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 
 .header-search-empty {
@@ -480,6 +480,9 @@
   .search-pill {
     width: clamp(160px, 16vw, 240px);
   }
+}
+
+@media (max-width: 1200px) {
   .header-clock {
     display: none;
   }

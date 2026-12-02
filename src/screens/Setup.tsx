@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
+import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import { Logo } from '../components/Sidebar'
 import { StateBlock, Switch } from '../components/ui'
 import {
@@ -96,7 +97,7 @@ export function Setup() {
             <p className="muted">
               {store.playlists.length > 0
                 ? 'Your channels, programme guide, and artwork preferences are saved on this device. You can adjust them anytime in Settings.'
-                : 'Add a playlist at any time in Sources, or open this setup again from Settings › Data.'}
+                : 'Add a playlist at any time in Sources, or open this setup again from Settings › Advanced.'}
             </p>
 
             {store.playlists.length > 0 && (
@@ -130,6 +131,7 @@ function ChannelsStep({ onNext }: { onNext: () => void }) {
   const store = useStore()
   const [playlistUrl, setPlaylistUrl] = useState('')
   const [playlistName, setPlaylistName] = useState('')
+  const [vkOpen, setVkOpen] = useState(false)
   const [indexUrl, setIndexUrl] = useState('')
   const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
   const [query, setQuery] = useState('')
@@ -242,7 +244,7 @@ function ChannelsStep({ onNext }: { onNext: () => void }) {
                 onChange={(e) => setPlaylistName(e.target.value)}
               />
             </label>
-            <div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -251,7 +253,26 @@ function ChannelsStep({ onNext }: { onNext: () => void }) {
               >
                 {busy === 'direct' ? 'Reading playlist...' : 'Add Playlist'}
               </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setVkOpen(true)}
+                aria-label="Open on-screen keyboard for playlist URL"
+              >
+                <Icon name="keyboard" size={16} />
+                <span>On-Screen Keyboard</span>
+              </button>
             </div>
+            <VirtualKeyboard
+              open={vkOpen}
+              value={playlistUrl}
+              onChange={setPlaylistUrl}
+              onSubmit={() => { setVkOpen(false); void addDirectPlaylist() }}
+              onClose={() => setVkOpen(false)}
+              title="Enter Playlist URL"
+              placeholder="https://example.com/channels.m3u"
+              urlMode={true}
+            />
           </div>
 
           <div className="setup-card-box">

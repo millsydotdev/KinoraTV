@@ -230,7 +230,7 @@ function renderReleaseNotes(rel) {
   const lines = [
     `# Kinora v${rel.version}: ${rel.title}`,
     '',
-    `**Release Date:** ${rel.releaseDate}  `,
+    `**Release Date:** ${rel.releaseDate}<br>`,
     `**Channel:** ${rel.channel || 'stable'}`,
     '',
     rel.summary,

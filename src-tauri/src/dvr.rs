@@ -5,15 +5,26 @@
 //! in <storage_path>/<Channel>/<Year>/<safe_title>_<id>/, strictly adhering to
 //! Kinora's HLS playback boundary.
 
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 
+use crate::fetch;
 use crate::ingest::{ErrorCode, IngestError};
+
+const MAX_RECORDING_BYTES: u64 = 4 * 1024 * 1024 * 1024; // 4 GiB per recording cap
+const MAX_SEEN_SEGMENTS: usize = 256;
+const MAX_HLS_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
+const MAX_HLS_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
+const DVR_CAPTURE_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 
 const RECORDINGS_FILE: &str = "recordings.json";
 const RULES_FILE: &str = "rules.json";
@@ -120,6 +131,10 @@ pub struct ProgrammeCandidate {
     pub description: Option<String>,
     pub start_time: i64,
     pub end_time: i64,
+    #[serde(default)]
+    pub is_new: Option<bool>,
+    #[serde(default)]
+    pub is_repeat: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,11 +250,15 @@ fn safe_name(input: &str) -> String {
     }
 }
 
+#[derive(Clone)]
 pub struct DvrEngine {
     dir: Option<PathBuf>,
-    recordings: Mutex<Vec<Recording>>,
-    rules: Mutex<Vec<SeriesRule>>,
-    config: Mutex<DvrConfig>,
+    recordings: Arc<Mutex<Vec<Recording>>>,
+    rules: Arc<Mutex<Vec<SeriesRule>>>,
+    config: Arc<Mutex<DvrConfig>>,
+    active_captures: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// In-memory only stream URLs for scheduled recordings; never written to disk.
+    scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl DvrEngine {
@@ -303,9 +322,11 @@ impl DvrEngine {
 
         Self {
             dir,
-            recordings: Mutex::new(recordings),
-            rules: Mutex::new(rules),
-            config: Mutex::new(config),
+            recordings: Arc::new(Mutex::new(recordings)),
+            rules: Arc::new(Mutex::new(rules)),
+            config: Arc::new(Mutex::new(config)),
+            active_captures: Arc::new(Mutex::new(HashMap::new())),
+            scheduled_urls: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -376,6 +397,33 @@ impl DvrEngine {
             let _ = parent.sync_all();
         }
 
+        Ok(())
+    }
+
+    fn atomic_write_file(
+        path: &Path,
+        contents: &[u8],
+        message: &'static str,
+    ) -> Result<(), IngestError> {
+        let temp = path.with_file_name(format!(
+            "{}.tmp",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&temp)
+            .map_err(|_| IngestError::new(ErrorCode::Storage, message))?;
+        let _ = set_private_permissions(&temp, 0o600);
+        if file.write_all(contents).is_err() || file.sync_all().is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err(IngestError::new(ErrorCode::Storage, message));
+        }
+        if fs::rename(&temp, path).is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err(IngestError::new(ErrorCode::Storage, message));
+        }
         Ok(())
     }
 
@@ -531,6 +579,365 @@ impl DvrEngine {
         Ok((m3u8_path.to_string_lossy().to_string(), total_bytes))
     }
 
+    fn write_live_hls_manifest(&self, folder: &Path) -> Result<(String, u64), IngestError> {
+        fs::create_dir_all(folder).map_err(|_| {
+            IngestError::new(ErrorCode::Storage, "Could not create recording directory.")
+        })?;
+        let _ = set_private_permissions(folder, 0o700);
+        let m3u8_path = folder.join("playlist.m3u8");
+        let m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n";
+        fs::write(&m3u8_path, m3u8.as_bytes()).map_err(|_| {
+            IngestError::new(
+                ErrorCode::Storage,
+                "Could not write HLS recording playlist.",
+            )
+        })?;
+        Ok((m3u8_path.to_string_lossy().to_string(), m3u8.len() as u64))
+    }
+
+    fn signal_stop_capture(&self, recording_id: &str) {
+        if let Some(flag) = self
+            .active_captures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(recording_id)
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.scheduled_urls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(recording_id);
+    }
+
+    fn mark_recording_failed(&self, recording_id: &str, message: &str) {
+        let mut changed = false;
+        {
+            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(rec) = recs.iter_mut().find(|r| r.id == recording_id) {
+                if rec.status == RecordingStatus::Recording {
+                    rec.status = RecordingStatus::Failed;
+                    rec.error_message = Some(message.to_string());
+                    rec.end_time = now_secs();
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = self.save_recordings_internal();
+        }
+    }
+
+    fn spawn_hls_capture(&self, recording_id: String, stream_url: Url, end_time: i64) {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        self.active_captures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(recording_id.clone(), stop_flag.clone());
+        let engine = self.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                engine
+                    .run_hls_capture(recording_id, stream_url, end_time, stop_flag)
+                    .await;
+            });
+        }
+    }
+
+    async fn run_hls_capture(
+        self,
+        recording_id: String,
+        initial_url: Url,
+        end_time: i64,
+        stop_flag: Arc<AtomicBool>,
+    ) {
+        let policy = fetch::Policy::default();
+        let client = match fetch::guarded_client(&policy) {
+            Ok(c) => c,
+            Err(_) => {
+                self.mark_recording_failed(&recording_id, "Could not initialize stream capture.");
+                return;
+            }
+        };
+        let budget = Arc::new(Semaphore::new(DVR_CAPTURE_BUDGET_BYTES));
+        let mut media_url = initial_url;
+        let mut seen: VecDeque<String> = VecDeque::new();
+        let mut consecutive_errors: u32 = 0;
+        let mut total_bytes: u64 = 0;
+
+        while !stop_flag.load(Ordering::Relaxed) && now_secs() < end_time {
+            let fetched = match fetch::fetch_media(
+                &client,
+                &media_url,
+                &policy,
+                None,
+                Duration::from_secs(15),
+                MAX_HLS_PLAYLIST_BYTES,
+                &budget,
+            )
+            .await
+            {
+                Ok(f) => f,
+                Err(_) => {
+                    consecutive_errors += 1;
+                    if consecutive_errors >= 5 {
+                        self.mark_recording_failed(
+                            &recording_id,
+                            "Recording stopped: the stream stopped responding.",
+                        );
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+            };
+            let manifest_text = match std::str::from_utf8(&fetched.body) {
+                Ok(t) if t.contains("#EXTM3U") => t.to_owned(),
+                _ => {
+                    self.mark_recording_failed(
+                        &recording_id,
+                        "Recording failed: the source did not return an HLS playlist.",
+                    );
+                    break;
+                }
+            };
+            let base_url = fetched.final_url.clone();
+            drop(fetched);
+
+            if manifest_text.contains("#EXT-X-STREAM-INF") {
+                match parse_hls_master_variant(&manifest_text, &base_url) {
+                    Some(variant) => {
+                        media_url = variant;
+                        consecutive_errors = 0;
+                        continue;
+                    }
+                    None => {
+                        self.mark_recording_failed(
+                            &recording_id,
+                            "Recording failed: no playable HLS variant found.",
+                        );
+                        break;
+                    }
+                }
+            }
+
+            if manifest_text.contains("SAMPLE-AES") {
+                self.mark_recording_failed(
+                    &recording_id,
+                    "Recording stopped: DRM-encrypted streams are not supported.",
+                );
+                break;
+            }
+
+            let (target_dur, segments, is_endlist) =
+                parse_hls_media_segments(&manifest_text, &base_url);
+            let mut appended_any = false;
+            for (seg_url, seg_dur) in segments {
+                if stop_flag.load(Ordering::Relaxed) || now_secs() >= end_time {
+                    break;
+                }
+                let seg_key = seg_url.as_str().to_owned();
+                if seen.iter().any(|s| s == &seg_key) {
+                    continue;
+                }
+                match fetch::fetch_media(
+                    &client,
+                    &seg_url,
+                    &policy,
+                    None,
+                    Duration::from_secs(20),
+                    MAX_HLS_SEGMENT_BYTES,
+                    &budget,
+                )
+                .await
+                {
+                    Ok(seg) => {
+                        let seg_len = seg.body.len() as u64;
+                        if total_bytes.saturating_add(seg_len) > MAX_RECORDING_BYTES {
+                            stop_flag.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        if self
+                            .append_segment(&recording_id, &seg.body, seg_dur)
+                            .is_ok()
+                        {
+                            total_bytes = total_bytes.saturating_add(seg_len);
+                            appended_any = true;
+                            consecutive_errors = 0;
+                            if seen.len() >= MAX_SEEN_SEGMENTS {
+                                seen.pop_front();
+                            }
+                            seen.push_back(seg_key);
+                        }
+                    }
+                    Err(_) => {
+                        consecutive_errors += 1;
+                        if consecutive_errors >= 5 {
+                            self.mark_recording_failed(
+                                &recording_id,
+                                "Recording stopped: stream segments could not be downloaded.",
+                            );
+                            stop_flag.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if appended_any {
+                let _ = self.save_recordings_internal();
+            }
+            if is_endlist || stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let wait_ms = ((target_dur / 2.0).clamp(2.0, 6.0) * 1000.0) as u64;
+            let mut slept = 0u64;
+            while slept < wait_ms && !stop_flag.load(Ordering::Relaxed) && now_secs() < end_time {
+                let step = 500u64.min(wait_ms - slept);
+                tokio::time::sleep(Duration::from_millis(step)).await;
+                slept += step;
+            }
+        }
+
+        self.active_captures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&recording_id);
+        let still_recording = self
+            .recordings
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|r| r.id == recording_id && r.status == RecordingStatus::Recording);
+        if still_recording {
+            let _ = self.stop_recording(&recording_id);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_live_hls_recording(
+        &self,
+        channel_id: String,
+        channel_name: String,
+        channel_logo: Option<String>,
+        programme_id: Option<String>,
+        title: String,
+        description: Option<String>,
+        duration_secs: Option<u64>,
+        stream_url: Option<String>,
+    ) -> Result<Recording, IngestError> {
+        let Some(raw_url) = stream_url
+            .map(|s| s.trim().to_owned())
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        else {
+            return self.start_manual_recording(
+                channel_id,
+                channel_name,
+                channel_logo,
+                programme_id,
+                title,
+                description,
+                duration_secs,
+            );
+        };
+
+        let validated_url = fetch::check_url(&raw_url, &fetch::Policy::default())?;
+        let now = now_secs();
+        let dur = duration_secs.unwrap_or(3600);
+        let end_time = now + (dur as i64);
+        let id = format!("rec_{}_{:08x}", now, rand_u32());
+
+        let folder = self.get_recording_folder(&channel_name, &id, &title);
+        let (file_path, file_size_bytes) = self.write_live_hls_manifest(&folder)?;
+
+        let recording = Recording {
+            id: id.clone(),
+            channel_id,
+            channel_name,
+            channel_logo,
+            programme_id,
+            title,
+            description,
+            start_time: now,
+            end_time,
+            duration_secs: 0,
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            status: RecordingStatus::Recording,
+            error_message: None,
+            file_path: Some(file_path),
+            file_size_bytes,
+            is_protected: false,
+            series_rule_id: None,
+            created_at: now,
+        };
+
+        {
+            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            recs.insert(0, recording.clone());
+        }
+        self.save_recordings_internal()?;
+        self.spawn_hls_capture(id, validated_url, end_time);
+        Ok(recording)
+    }
+
+    pub fn register_scheduled_stream_url(&self, recording_id: &str, stream_url: String) {
+        if stream_url.starts_with("http://") || stream_url.starts_with("https://") {
+            self.scheduled_urls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(recording_id.to_owned(), stream_url);
+        }
+    }
+
+    pub fn prune_series_rule_episodes(&self, rule_id: &str, keep_max: u32) -> usize {
+        if keep_max == 0 {
+            return 0;
+        }
+        let mut to_remove_paths: Vec<PathBuf> = Vec::new();
+        let mut deleted = 0usize;
+        {
+            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            let mut matching: Vec<(usize, i64)> = recs
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    r.series_rule_id.as_deref() == Some(rule_id)
+                        && r.status == RecordingStatus::Completed
+                        && !r.is_protected
+                })
+                .map(|(i, r)| (i, r.start_time))
+                .collect();
+            if matching.len() <= keep_max as usize {
+                return 0;
+            }
+            // Sort newest first; drop oldest beyond keep_max.
+            matching.sort_by_key(|item| std::cmp::Reverse(item.1));
+            let mut drop_indices: Vec<usize> = matching
+                .into_iter()
+                .skip(keep_max as usize)
+                .map(|(i, _)| i)
+                .collect();
+            drop_indices.sort_unstable_by(|a, b| b.cmp(a));
+            for idx in drop_indices {
+                let rec = recs.remove(idx);
+                if let Some(fp) = rec.file_path {
+                    if let Some(parent) = Path::new(&fp).parent() {
+                        to_remove_paths.push(parent.to_path_buf());
+                    }
+                }
+                deleted += 1;
+            }
+        }
+        for dir in to_remove_paths {
+            let _ = fs::remove_dir_all(dir);
+        }
+        if deleted > 0 {
+            let _ = self.save_recordings_internal();
+        }
+        deleted
+    }
+
     #[allow(dead_code)]
     pub fn append_segment(
         &self,
@@ -554,6 +961,13 @@ impl DvrEngine {
         let folder = self.get_recording_folder(&rec.channel_name, &rec.id, &rec.title);
         let m3u8_path = folder.join("playlist.m3u8");
 
+        if !duration_secs.is_finite() || duration_secs <= 0.0 || duration_secs > 86_400.0 {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Recorded segment duration is invalid.",
+            ));
+        }
+
         let mut next_idx = 0;
         while folder.join(format!("segment_{}.ts", next_idx)).exists() {
             next_idx += 1;
@@ -561,21 +975,51 @@ impl DvrEngine {
 
         let seg_name = format!("segment_{}.ts", next_idx);
         let seg_path = folder.join(&seg_name);
+
+        let content = match fs::read_to_string(&m3u8_path) {
+            Ok(content) => content,
+            Err(_) => {
+                return Err(IngestError::new(
+                    ErrorCode::Storage,
+                    "Could not read recording playlist.",
+                ))
+            }
+        };
+        let mut lines: Vec<&str> = content.lines().collect();
+        lines.retain(|line| *line != "#EXT-X-ENDLIST");
+        let mut updated = lines.join("\n");
+        updated.push('\n');
+        updated.push_str(&format!("#EXTINF:{:.1},\n{}\n", duration_secs, seg_name));
+        let old_playlist_bytes = content.len() as u64;
+        let new_playlist_bytes = updated.len() as u64;
+        let next_file_size = rec
+            .file_size_bytes
+            .checked_sub(old_playlist_bytes)
+            .and_then(|size| size.checked_add(new_playlist_bytes))
+            .and_then(|size| size.checked_add(segment_bytes.len() as u64))
+            .ok_or_else(|| {
+                IngestError::new(ErrorCode::Storage, "Recording size exceeded its limit.")
+            })?;
+        let next_duration = rec
+            .duration_secs
+            .checked_add(duration_secs.round() as u64)
+            .ok_or_else(|| {
+                IngestError::new(ErrorCode::Storage, "Recording duration exceeded its limit.")
+            })?;
         fs::write(&seg_path, segment_bytes).map_err(|_| {
             IngestError::new(ErrorCode::Storage, "Could not write recorded segment.")
         })?;
-
-        rec.file_size_bytes += segment_bytes.len() as u64;
-        rec.duration_secs += duration_secs.round() as u64;
-
-        if let Ok(content) = fs::read_to_string(&m3u8_path) {
-            let mut lines: Vec<&str> = content.lines().collect();
-            lines.retain(|l| *l != "#EXT-X-ENDLIST");
-            let mut updated = lines.join("\n");
-            updated.push('\n');
-            updated.push_str(&format!("#EXTINF:{:.1},\n{}\n", duration_secs, seg_name));
-            let _ = fs::write(&m3u8_path, updated.as_bytes());
+        if let Err(error) = Self::atomic_write_file(
+            &m3u8_path,
+            updated.as_bytes(),
+            "Could not update recording playlist.",
+        ) {
+            let _ = fs::remove_file(&seg_path);
+            return Err(error);
         }
+
+        rec.file_size_bytes = next_file_size;
+        rec.duration_secs = next_duration;
 
         Ok(rec.file_size_bytes)
     }
@@ -629,47 +1073,63 @@ impl DvrEngine {
     }
 
     pub fn stop_recording(&self, recording_id: &str) -> Result<Recording, IngestError> {
-        let mut found = None;
+        self.signal_stop_capture(recording_id);
         let now = now_secs();
-
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            for rec in recs.iter_mut() {
-                if rec.id == recording_id {
-                    if rec.status == RecordingStatus::Recording {
-                        rec.status = RecordingStatus::Completed;
-                        let elapsed = (now - rec.start_time).max(1) as u64;
-                        rec.duration_secs = elapsed;
-                        rec.end_time = now;
-
-                        // Finalize HLS playlist with ENDLIST
-                        if let Some(fp) = &rec.file_path {
-                            let path = PathBuf::from(fp);
-                            if let Ok(content) = fs::read_to_string(&path) {
-                                if !content.contains("#EXT-X-ENDLIST") {
-                                    let mut updated = content;
-                                    if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
-                                        updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
-                                    }
-                                    updated.push_str("#EXT-X-ENDLIST\n");
-                                    let _ = fs::write(&path, updated.as_bytes());
-                                }
-                            }
-                        }
-                    }
-                    found = Some(rec.clone());
-                    break;
-                }
-            }
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let index = recs
+            .iter()
+            .position(|rec| rec.id == recording_id)
+            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
+        if recs[index].status != RecordingStatus::Recording {
+            return Ok(recs[index].clone());
         }
 
-        match found {
-            Some(rec) => {
-                self.save_recordings_internal()?;
-                Ok(rec)
+        let path = recs[index]
+            .file_path
+            .as_ref()
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                IngestError::new(ErrorCode::Storage, "Recording playlist path is missing.")
+            })?;
+        let content = fs::read_to_string(&path).map_err(|_| {
+            IngestError::new(ErrorCode::Storage, "Could not read recording playlist.")
+        })?;
+        if !content.contains("#EXT-X-ENDLIST") {
+            let mut updated = content;
+            if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
+                updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
             }
-            None => Err(IngestError::new(ErrorCode::Storage, "Recording not found.")),
+            updated.push_str("#EXT-X-ENDLIST\n");
+            Self::atomic_write_file(
+                &path,
+                updated.as_bytes(),
+                "Could not finalize recording playlist.",
+            )?;
         }
+
+        let previous = recs[index].clone();
+        recs[index].status = RecordingStatus::Completed;
+        recs[index].duration_secs = (now - recs[index].start_time).max(1) as u64;
+        recs[index].end_time = now;
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs[index] = previous;
+                return Err(error);
+            }
+        }
+        let finished = recs[index].clone();
+        drop(recs);
+        if let Some(rule_id) = &finished.series_rule_id {
+            if let Some(keep_max) = self
+                .get_rules()
+                .into_iter()
+                .find(|r| &r.id == rule_id)
+                .and_then(|r| r.keep_max_episodes)
+            {
+                let _ = self.prune_series_rule_episodes(rule_id, keep_max);
+            }
+        }
+        Ok(finished)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -744,6 +1204,7 @@ impl DvrEngine {
     }
 
     pub fn cancel_recording(&self, recording_id: &str) -> Result<Recording, IngestError> {
+        self.signal_stop_capture(recording_id);
         let mut found = None;
         {
             let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
@@ -769,26 +1230,37 @@ impl DvrEngine {
         recording_id: &str,
         delete_files: bool,
     ) -> Result<(), IngestError> {
-        let removed_path = {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(pos) = recs.iter().position(|r| r.id == recording_id) {
-                let rec = recs.remove(pos);
-                rec.file_path
-            } else {
-                return Err(IngestError::new(ErrorCode::Storage, "Recording not found."));
-            }
-        };
-
+        self.signal_stop_capture(recording_id);
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let index = recs
+            .iter()
+            .position(|rec| rec.id == recording_id)
+            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
+        let removed_path = recs[index].file_path.clone();
         if delete_files {
-            if let Some(fp) = removed_path {
-                let p = PathBuf::from(fp);
-                if let Some(parent) = p.parent() {
-                    let _ = fs::remove_dir_all(parent);
+            if let Some(fp) = &removed_path {
+                if let Some(parent) = Path::new(fp).parent() {
+                    match fs::remove_dir_all(parent) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => {
+                            return Err(IngestError::new(
+                                ErrorCode::Storage,
+                                "Could not delete recording files.",
+                            ))
+                        }
+                    }
                 }
             }
         }
-
-        self.save_recordings_internal()
+        let removed = recs.remove(index);
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs.insert(index, removed);
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     pub fn protect_recording(
@@ -862,6 +1334,11 @@ impl DvrEngine {
                         continue;
                     }
                 }
+                if rule.record_type == "new_only"
+                    && (p.is_repeat == Some(true) || p.is_new == Some(false))
+                {
+                    continue;
+                }
                 let norm_rule_title = rule.title.trim().to_lowercase();
                 let norm_prog_title = p.title.trim().to_lowercase();
                 if !norm_rule_title.is_empty() && norm_prog_title.contains(&norm_rule_title) {
@@ -882,6 +1359,11 @@ impl DvrEngine {
                     }
                     break;
                 }
+            }
+        }
+        for rule in &active_rules {
+            if let Some(keep_max) = rule.keep_max_episodes {
+                let _ = self.prune_series_rule_episodes(&rule.id, keep_max);
             }
         }
         scheduled
@@ -962,6 +1444,9 @@ impl DvrEngine {
     #[allow(dead_code)]
     pub fn tick(&self, current_time: i64) -> Result<(), IngestError> {
         let mut changed = false;
+        let mut to_spawn: Vec<(String, Url, i64)> = Vec::new();
+        let mut to_stop: Vec<String> = Vec::new();
+        let mut completed_rules: Vec<String> = Vec::new();
         {
             let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
             for rec in recs.iter_mut() {
@@ -972,7 +1457,20 @@ impl DvrEngine {
                     // Start recording
                     rec.status = RecordingStatus::Recording;
                     let folder = self.get_recording_folder(&rec.channel_name, &rec.id, &rec.title);
-                    if let Ok((file_path, size)) =
+                    let maybe_url = self
+                        .scheduled_urls
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&rec.id);
+                    if let Some(validated_url) = maybe_url
+                        .and_then(|raw| fetch::check_url(&raw, &fetch::Policy::default()).ok())
+                    {
+                        if let Ok((file_path, size)) = self.write_live_hls_manifest(&folder) {
+                            rec.file_path = Some(file_path);
+                            rec.file_size_bytes = size;
+                            to_spawn.push((rec.id.clone(), validated_url, effective_end));
+                        }
+                    } else if let Ok((file_path, size)) =
                         self.write_initial_hls(&folder, &rec.title, false)
                     {
                         rec.file_path = Some(file_path);
@@ -982,9 +1480,13 @@ impl DvrEngine {
                 } else if rec.status == RecordingStatus::Recording && current_time >= effective_end
                 {
                     // Complete recording
+                    to_stop.push(rec.id.clone());
                     rec.status = RecordingStatus::Completed;
                     let elapsed = (rec.end_time - rec.start_time).max(60) as u64;
                     rec.duration_secs = elapsed;
+                    if let Some(rule_id) = &rec.series_rule_id {
+                        completed_rules.push(rule_id.clone());
+                    }
 
                     if let Some(fp) = &rec.file_path {
                         let path = PathBuf::from(fp);
@@ -1004,8 +1506,24 @@ impl DvrEngine {
             }
         }
 
+        for id in to_stop {
+            self.signal_stop_capture(&id);
+        }
+        for (id, url, end_time) in to_spawn {
+            self.spawn_hls_capture(id, url, end_time);
+        }
         if changed {
             self.save_recordings_internal()?;
+        }
+        for rule_id in completed_rules {
+            if let Some(keep_max) = self
+                .get_rules()
+                .into_iter()
+                .find(|r| r.id == rule_id)
+                .and_then(|r| r.keep_max_episodes)
+            {
+                let _ = self.prune_series_rule_episodes(&rule_id, keep_max);
+            }
         }
         let _ = self.check_storage_and_cleanup();
         Ok(())
@@ -1184,6 +1702,81 @@ pub fn into_response(reply: DvrReply) -> tauri::http::Response<Vec<u8>> {
     builder.body(reply.body).unwrap_or_default()
 }
 
+fn parse_hls_master_variant(manifest: &str, base: &Url) -> Option<Url> {
+    let mut best: Option<(u64, Url)> = None;
+    let mut pending_bandwidth: Option<u64> = None;
+    for raw_line in manifest.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let bw = attrs
+                .split(',')
+                .find_map(|part| part.trim().strip_prefix("BANDWIDTH="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            pending_bandwidth = Some(bw);
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(bw) = pending_bandwidth.take() {
+            if let Ok(resolved) = base.join(line) {
+                if best.as_ref().is_none_or(|(best_bw, _)| bw > *best_bw) {
+                    best = Some((bw, resolved));
+                }
+            }
+        }
+    }
+    best.map(|(_, u)| u)
+}
+
+fn parse_hls_media_segments(manifest: &str, base: &Url) -> (f64, Vec<(Url, f64)>, bool) {
+    let mut target_duration = 6.0f64;
+    let mut pending_duration: Option<f64> = None;
+    let mut segments: Vec<(Url, f64)> = Vec::new();
+    let mut is_endlist = false;
+
+    for raw_line in manifest.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(val) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            if let Ok(d) = val.trim().parse::<f64>() {
+                if d.is_finite() && d > 0.0 {
+                    target_duration = d;
+                }
+            }
+            continue;
+        }
+        if line == "#EXT-X-ENDLIST" {
+            is_endlist = true;
+            continue;
+        }
+        if let Some(val) = line.strip_prefix("#EXTINF:") {
+            let dur_str = val.split(',').next().unwrap_or("").trim();
+            if let Ok(d) = dur_str.parse::<f64>() {
+                if d.is_finite() && d > 0.0 {
+                    pending_duration = Some(d);
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(dur) = pending_duration.take() {
+            if let Ok(resolved) = base.join(line) {
+                segments.push((resolved, dur));
+            }
+        }
+    }
+    (target_duration, segments, is_endlist)
+}
+
 fn rand_u32() -> u32 {
     let mut buf = [0u8; 4];
     let _ = getrandom::fill(&mut buf);
@@ -1282,6 +1875,113 @@ mod tests {
     }
 
     #[test]
+    fn append_segment_keeps_playlist_and_counters_consistent_on_io_failures() {
+        let temp = TempDir::new("append-errors");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "ch_1".into(),
+                "BBC One".into(),
+                None,
+                None,
+                "News".into(),
+                None,
+                Some(1800),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+        let folder = playlist.parent().unwrap().to_path_buf();
+        let original_playlist_content = fs::read_to_string(&playlist).unwrap();
+        let saved_playlist = folder.join("playlist.saved");
+        fs::rename(&playlist, &saved_playlist).unwrap();
+        fs::create_dir(&playlist).unwrap();
+
+        assert!(engine.append_segment(&rec.id, b"new segment", 6.0).is_err());
+        let segment = folder.join("segment_3.ts");
+        assert!(!segment.exists());
+        let after_read_failure = engine
+            .get_recordings()
+            .into_iter()
+            .find(|item| item.id == rec.id)
+            .unwrap();
+        assert_eq!(after_read_failure.file_size_bytes, rec.file_size_bytes);
+        assert_eq!(after_read_failure.duration_secs, rec.duration_secs);
+
+        fs::remove_dir(&playlist).unwrap();
+        fs::rename(&saved_playlist, &playlist).unwrap();
+        fs::create_dir(folder.join("playlist.m3u8.tmp")).unwrap();
+        assert!(engine.append_segment(&rec.id, b"new segment", 6.0).is_err());
+        assert!(!segment.exists());
+        let after_write_failure = engine
+            .get_recordings()
+            .into_iter()
+            .find(|item| item.id == rec.id)
+            .unwrap();
+        assert_eq!(after_write_failure.file_size_bytes, rec.file_size_bytes);
+        assert_eq!(
+            fs::read_to_string(&playlist).unwrap(),
+            original_playlist_content
+        );
+    }
+
+    #[test]
+    fn failed_playlist_finalization_does_not_complete_recording() {
+        let temp = TempDir::new("stop-errors");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "ch_1".into(),
+                "BBC One".into(),
+                None,
+                None,
+                "News".into(),
+                None,
+                Some(1800),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+        let folder = playlist.parent().unwrap();
+        fs::remove_file(&playlist).unwrap();
+        fs::create_dir(&playlist).unwrap();
+
+        assert!(engine.stop_recording(&rec.id).is_err());
+        let stored = engine
+            .get_recordings()
+            .into_iter()
+            .find(|item| item.id == rec.id)
+            .unwrap();
+        assert_eq!(stored.status, RecordingStatus::Recording);
+        assert_eq!(stored.end_time, rec.end_time);
+        assert!(folder.join("segment_0.ts").exists());
+    }
+
+    #[test]
+    fn failed_file_deletion_keeps_recording_metadata() {
+        let temp = TempDir::new("delete-errors");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "ch_1".into(),
+                "BBC One".into(),
+                None,
+                None,
+                "News".into(),
+                None,
+                Some(1800),
+            )
+            .unwrap();
+        let folder = PathBuf::from(rec.file_path.as_ref().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        fs::remove_dir_all(&folder).unwrap();
+        fs::write(&folder, b"not a directory").unwrap();
+
+        assert!(engine.delete_recording(&rec.id, true).is_err());
+        assert!(engine.get_recordings().iter().any(|item| item.id == rec.id));
+    }
+
+    #[test]
     fn test_series_rules_and_storage() {
         let temp = TempDir::new("rules");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
@@ -1343,6 +2043,8 @@ mod tests {
                 description: Some("Daily news broadcast".into()),
                 start_time: 2000,
                 end_time: 2600,
+                is_new: None,
+                is_repeat: None,
             },
             ProgrammeCandidate {
                 channel_id: "ch_other".into(),
@@ -1353,6 +2055,8 @@ mod tests {
                 description: None,
                 start_time: 2700,
                 end_time: 3300,
+                is_new: None,
+                is_repeat: None,
             },
         ];
 
@@ -1446,5 +2150,86 @@ mod tests {
         assert_eq!(recovered.status, RecordingStatus::Completed);
         assert!(recovered.duration_secs > 0);
         assert!(recovered.file_path.is_some());
+    }
+
+    #[test]
+    fn test_hls_master_and_media_playlist_parsers() {
+        let base = Url::parse("https://cdn.example.com/live/master.m3u8").unwrap();
+        let master = "#EXTM3U\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1500000\n\
+            low/index.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=4800000\n\
+            hd/index.m3u8\n";
+        let picked = parse_hls_master_variant(master, &base).unwrap();
+        assert_eq!(
+            picked.as_str(),
+            "https://cdn.example.com/live/hd/index.m3u8"
+        );
+
+        let media = "#EXTM3U\n\
+            #EXT-X-TARGETDURATION:6\n\
+            #EXTINF:6.0,\n\
+            seg001.ts\n\
+            #EXTINF:5.5,\n\
+            seg002.ts\n\
+            #EXT-X-ENDLIST\n";
+        let (target, segs, ended) = parse_hls_media_segments(media, &picked);
+        assert_eq!(target, 6.0);
+        assert!(ended);
+        assert_eq!(segs.len(), 2);
+        assert_eq!(
+            segs[0].0.as_str(),
+            "https://cdn.example.com/live/hd/seg001.ts"
+        );
+        assert_eq!(segs[1].1, 5.5);
+    }
+
+    #[test]
+    fn test_series_rule_new_only_and_keep_max_episodes() {
+        let temp = TempDir::new("rules-enforce");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rule = SeriesRule {
+            id: "rule_new".into(),
+            title: "Evening News".into(),
+            channel_id: Some("ch_1".into()),
+            record_type: "new_only".into(),
+            padding_start_mins: 1,
+            padding_end_mins: 2,
+            retention_days: None,
+            keep_max_episodes: Some(1),
+            is_active: true,
+            created_at: 1000,
+        };
+        engine.save_rule(rule).unwrap();
+
+        let candidates = vec![
+            ProgrammeCandidate {
+                channel_id: "ch_1".into(),
+                channel_name: "BBC One".into(),
+                channel_logo: None,
+                programme_id: "p_repeat".into(),
+                title: "Evening News".into(),
+                description: None,
+                start_time: 1_900_000_000,
+                end_time: 1_900_001_800,
+                is_new: None,
+                is_repeat: Some(true),
+            },
+            ProgrammeCandidate {
+                channel_id: "ch_1".into(),
+                channel_name: "BBC One".into(),
+                channel_logo: None,
+                programme_id: "p_new".into(),
+                title: "Evening News".into(),
+                description: None,
+                start_time: 1_900_010_000,
+                end_time: 1_900_011_800,
+                is_new: Some(true),
+                is_repeat: None,
+            },
+        ];
+        let scheduled = engine.evaluate_series_rules_for_programmes(&candidates);
+        assert_eq!(scheduled.len(), 1);
+        assert_eq!(scheduled[0].programme_id.as_deref(), Some("p_new"));
     }
 }

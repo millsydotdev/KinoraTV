@@ -58,7 +58,7 @@ export function isTypingActive(): boolean {
   )
 }
 
-/** Finds the active containment boundary (e.g. open modal dialog, popover, or main window). */
+/** Finds the active containment boundary (e.g. open modal dialog, app shell including sidebar, or main window). */
 export function getActiveContainer(): HTMLElement {
   if (typeof document === 'undefined') return {} as HTMLElement
   const openModal = document.querySelector(
@@ -67,6 +67,11 @@ export function getActiveContainer(): HTMLElement {
 
   if (openModal) {
     return openModal
+  }
+
+  const shell = document.querySelector('.shell') as HTMLElement | null
+  if (shell) {
+    return shell
   }
 
   const main = document.getElementById('main')
@@ -79,9 +84,15 @@ export function getFocusableCandidates(container: HTMLElement = getActiveContain
   const elements = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
 
   return elements.filter((el) => {
-    // Exclude hidden or zero-size elements
-    if (el.getAttribute('aria-hidden') === 'true') return false
-    if (el.style.display === 'none' || el.style.visibility === 'hidden') return false
+    if (el.tabIndex < 0 || el.matches(':disabled')) return false
+    for (let parent: HTMLElement | null = el; parent; parent = parent.parentElement) {
+      const styles = window.getComputedStyle(parent)
+      if (parent.hidden || parent.inert || parent.getAttribute('aria-hidden') === 'true' ||
+          styles.display === 'none' || styles.visibility === 'hidden' || styles.visibility === 'collapse' || styles.opacity === '0') {
+        return false
+      }
+      if (parent === container) break
+    }
     const rect = el.getBoundingClientRect()
     return rect.width > 0 && rect.height > 0
   })
@@ -156,9 +167,7 @@ export function navigateSpatial(direction: NavDirection): boolean {
 
   // If no element or an out-of-scope element is focused, pick the first sensible default
   if (!current || !container.contains(current) || current === document.body) {
-    const defaultItem =
-      container.querySelector<HTMLElement>('[data-nav-default="true"]') ||
-      candidates[0]
+    const defaultItem = candidates.find((candidate) => candidate.matches('[data-nav-default="true"]')) || candidates[0]
     if (defaultItem) {
       focusAndReveal(defaultItem)
       return true
@@ -167,20 +176,56 @@ export function navigateSpatial(direction: NavDirection): boolean {
   }
 
   const fromRect = current.getBoundingClientRect()
-  let bestCandidate: HTMLElement | null = null
-  let bestScore = Infinity
+  const mainEl = document.getElementById('main')
+  const sidebarEl = document.querySelector<HTMLElement>('.sidebar')
+  const inMain = Boolean(mainEl && mainEl.contains(current))
+  const inSidebar = Boolean(sidebarEl && sidebarEl.contains(current))
+  const sidebarInContainer = Boolean(sidebarEl && container.contains(sidebarEl))
 
-  for (const candidate of candidates) {
-    if (candidate === current) continue
-    const toRect = candidate.getBoundingClientRect()
-    const score = calculateSpatialScore(fromRect, toRect, direction)
+  const pickBest = (pool: HTMLElement[]): HTMLElement | null => {
+    let bestCandidate: HTMLElement | null = null
+    let bestScore = Infinity
+    for (const candidate of pool) {
+      if (candidate === current) continue
+      const toRect = candidate.getBoundingClientRect()
+      const score = calculateSpatialScore(fromRect, toRect, direction)
+      if (score !== null && score < bestScore) {
+        bestScore = score
+        bestCandidate = candidate
+      }
+    }
+    return bestCandidate
+  }
 
-    if (score !== null && score < bestScore) {
-      bestScore = score
-      bestCandidate = candidate
+  // Pressing Left from column 0 of main content smoothly jumps to the active sidebar item.
+  if (direction === 'left' && inMain && mainEl && sidebarEl && sidebarInContainer) {
+    const mainCandidates = candidates.filter((c) => mainEl.contains(c))
+    const bestInMain = pickBest(mainCandidates)
+    if (bestInMain) {
+      focusAndReveal(bestInMain)
+      return true
+    }
+    const sidebarCandidates = candidates.filter((c) => sidebarEl.contains(c))
+    const activeSidebarItem = sidebarCandidates.find((c) => c.matches('[aria-current="page"], .is-active'))
+    const sidebarTarget = activeSidebarItem || pickBest(sidebarCandidates) || sidebarCandidates[0] || null
+    if (sidebarTarget) {
+      focusAndReveal(sidebarTarget)
+      return true
+    }
+    return false
+  }
+
+  // Vertical navigation inside the sidebar stays within the sidebar list when another item exists.
+  if ((direction === 'up' || direction === 'down') && inSidebar && sidebarEl && sidebarInContainer) {
+    const sidebarCandidates = candidates.filter((c) => sidebarEl.contains(c))
+    const bestInSidebar = pickBest(sidebarCandidates)
+    if (bestInSidebar) {
+      focusAndReveal(bestInSidebar)
+      return true
     }
   }
 
+  const bestCandidate = pickBest(candidates)
   if (bestCandidate) {
     focusAndReveal(bestCandidate)
     return true
@@ -240,19 +285,26 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
   const revealFallback = options.revealFallback ?? true
   if (typeof document === 'undefined') return false
   const selector = routeFocusMemory.get(pathname)
+  const openModal = document.querySelector(
+    'dialog[open], [role="dialog"][aria-modal="true"], .modal-backdrop, .ds-command-backdrop'
+  ) as HTMLElement | null
+  const container = openModal || document.getElementById('main') || getActiveContainer()
+  const candidates = getFocusableCandidates(container)
   if (selector) {
-    const target = document.querySelector<HTMLElement>(selector)
-    if (target && target.offsetParent !== null) {
+    let target: HTMLElement | null = null
+    try {
+      target = container.querySelector<HTMLElement>(selector)
+    } catch {
+      // A stale or malformed selector falls back to a validated focus target.
+    }
+    if (target && candidates.includes(target)) {
       focusAndReveal(target)
       return true
     }
   }
 
   // Fallback to default focusable element on this screen
-  const container = getActiveContainer()
-  const defaultTarget =
-    container.querySelector<HTMLElement>('[data-nav-default="true"]') ||
-    container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+  const defaultTarget = candidates.find((candidate) => candidate.matches('[data-nav-default="true"]')) || candidates[0]
 
   if (defaultTarget) {
     if (revealFallback) {
@@ -267,88 +319,11 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
 
 // Gamepad API integration
 
-interface GamepadState {
-  lastActionTime: number
-  activeButton: number | null
-}
-
-const gamepadState: GamepadState = {
-  lastActionTime: 0,
-  activeButton: null,
-}
-
-let gamepadRafId: number | null = null
-let connectedGamepadCount = 0
-
-function pollGamepad() {
-  if (typeof navigator === 'undefined' || !navigator.getGamepads) return
-  const gamepads = navigator.getGamepads()
-  const now = Date.now()
-
-  for (const gp of gamepads) {
-    if (!gp) continue
-
-    // Directional D-pad buttons: 12 (Up), 13 (Down), 14 (Left), 15 (Right)
-    const axisY = gp.axes[1] ?? 0
-    const axisX = gp.axes[0] ?? 0
-    const btnUp = Boolean(gp.buttons[12]?.pressed || axisY < -0.55)
-    const btnDown = Boolean(gp.buttons[13]?.pressed || axisY > 0.55)
-    const btnLeft = Boolean(gp.buttons[14]?.pressed || axisX < -0.55)
-    const btnRight = Boolean(gp.buttons[15]?.pressed || axisX > 0.55)
-
-    // Action buttons: 0 (A/Cross), 1 (B/Circle), 2 (X/Square), 4 (LB), 5 (RB), 8 (Select), 9 (Start)
-    const btnA = gp.buttons[0]?.pressed
-    const btnB = gp.buttons[1]?.pressed
-    const btnX = gp.buttons[2]?.pressed
-    const btnLB = gp.buttons[4]?.pressed
-    const btnRB = gp.buttons[5]?.pressed
-    const btnHome = gp.buttons[8]?.pressed || gp.buttons[9]?.pressed
-
-    const isPressed =
-      btnUp || btnDown || btnLeft || btnRight || btnA || btnB || btnX || btnLB || btnRB || btnHome
-
-    if (!isPressed) {
-      gamepadState.activeButton = null
-      continue
-    }
-
-    // Debounce and repeat handling: 260ms initial delay, 110ms repeat rate
-    const repeatDelay = gamepadState.activeButton !== null ? 110 : 260
-    if (now - gamepadState.lastActionTime < repeatDelay) continue
-
-    gamepadState.lastActionTime = now
-    gamepadState.activeButton = 1
-
-    if (btnUp) navigateSpatial('up')
-    else if (btnDown) navigateSpatial('down')
-    else if (btnLeft) navigateSpatial('left')
-    else if (btnRight) navigateSpatial('right')
-    else if (btnA) {
-      const active = document.activeElement as HTMLElement | null
-      if (active && typeof active.click === 'function') active.click()
-    } else if (btnB) {
-      handleRemoteBack()
-    } else if (btnX) {
-      kinoraTogglePlayback()
-    } else if (btnLB) {
-      kinoraChangeChannel('down')
-    } else if (btnRB) {
-      kinoraChangeChannel('up')
-    } else if (btnHome) {
-      handleRemoteHome()
-    }
-  }
-
-  if (connectedGamepadCount > 0) {
-    gamepadRafId = requestAnimationFrame(pollGamepad)
-  }
-}
-
 function handleRemoteBack() {
   // If an overlay, modal, drawer, screensaver, or search popover is open, dismiss it
   // and never fall through to router back navigation.
   const openOverlay = document.querySelector(
-    '#header-search-dropdown, dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .audio-now-playing-overlay, .ambient-screensaver'
+    '#header-search-dropdown, dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .audio-now-playing-overlay, .ambient-screensaver, .ambient-screensaver-backdrop'
   ) as HTMLElement | null
   if (openOverlay) {
     if (openOverlay.id === 'header-search-dropdown') {
@@ -455,32 +430,9 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
     }
   }
 
-  const onGamepadConnected = () => {
-    connectedGamepadCount += 1
-    if (connectedGamepadCount === 1 && gamepadRafId === null) {
-      gamepadRafId = requestAnimationFrame(pollGamepad)
-    }
-  }
-
-  const onGamepadDisconnected = () => {
-    connectedGamepadCount = Math.max(0, connectedGamepadCount - 1)
-    if (connectedGamepadCount === 0 && gamepadRafId !== null) {
-      cancelAnimationFrame(gamepadRafId)
-      gamepadRafId = null
-    }
-  }
-
   window.addEventListener('keydown', onKeyDown, { capture: false })
-  window.addEventListener('gamepadconnected', onGamepadConnected)
-  window.addEventListener('gamepaddisconnected', onGamepadDisconnected)
 
   return () => {
     window.removeEventListener('keydown', onKeyDown)
-    window.removeEventListener('gamepadconnected', onGamepadConnected)
-    window.removeEventListener('gamepaddisconnected', onGamepadDisconnected)
-    if (gamepadRafId !== null) {
-      cancelAnimationFrame(gamepadRafId)
-      gamepadRafId = null
-    }
   }
 }

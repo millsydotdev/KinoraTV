@@ -52,6 +52,36 @@ const DEFAULT_PROFILES: UserProfile[] = [
   },
 ]
 
+const PROFILE_ICONS: IconName[] = ['user', 'heart', 'star', 'sparkles', 'tv', 'film', 'gaming', 'music']
+
+function isStoredProfile(value: unknown): value is UserProfile {
+  if (!value || typeof value !== 'object') return false
+  const profile = value as Record<string, unknown>
+  if (
+    typeof profile.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(profile.id) ||
+    typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 64 ||
+    typeof profile.avatarColor !== 'string' || !/^#[\da-f]{6}$/i.test(profile.avatarColor) ||
+    typeof profile.avatarIcon !== 'string' || !PROFILE_ICONS.includes(profile.avatarIcon as IconName) ||
+    typeof profile.isKids !== 'boolean' || typeof profile.createdAt !== 'number' ||
+    !Number.isFinite(profile.createdAt) || profile.createdAt < 0
+  ) return false
+
+  if (profile.pin === undefined) return true
+  if (typeof profile.pin !== 'string') return false
+  if (/^\d{4}$/.test(profile.pin)) return true
+  try {
+    const pin = JSON.parse(profile.pin) as Record<string, unknown>
+    return typeof pin.salt === 'string' && /^[\da-f]{32,128}$/i.test(pin.salt) &&
+      typeof pin.hash === 'string' && /^[\da-f]{64}$/i.test(pin.hash) &&
+      (pin.version === undefined || pin.version === 1 ||
+        (pin.version === 2 && pin.algorithm === 'pbkdf2-sha256' &&
+          typeof pin.iterations === 'number' && Number.isInteger(pin.iterations) &&
+          pin.iterations >= 1 && pin.iterations <= 1_000_000))
+  } catch {
+    return false
+  }
+}
+
 const ProfileContext = createContext<ProfileContextType | null>(null)
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
@@ -59,8 +89,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     try {
       const saved = localStorage.getItem(PROFILES_KEY)
       if (saved) {
-        const parsed = JSON.parse(saved) as UserProfile[]
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+        const parsed: unknown = JSON.parse(saved)
+        if (Array.isArray(parsed)) {
+          const seen = new Set<string>()
+          const valid = parsed.filter((profile): profile is UserProfile => {
+            if (!isStoredProfile(profile) || seen.has(profile.id)) return false
+            seen.add(profile.id)
+            return true
+          })
+          if (valid.length > 0) return valid
+        }
       }
     } catch {
       // Storage unavailable
@@ -112,25 +150,37 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   }, [activeId])
 
   const setParentalPin = (pin: string | null): { success: boolean; error?: string } => {
-    if (pin === null) {
-      setParentalPinHash(null)
-      try {
-        localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
-        localStorage.removeItem(PARENTAL_PIN_KEY)
-      } catch {}
-      return { success: true }
+    let hashed: StoredPinHash | null = null
+    if (pin !== null) {
+      if (!isValidPinFormat(pin)) {
+        return { success: false, error: 'PIN must be exactly 4 numeric digits.' }
+      }
+      hashed = hashPin(pin)
     }
 
-    if (!isValidPinFormat(pin)) {
-      return { success: false, error: 'PIN must be exactly 4 numeric digits.' }
-    }
-
-    const hashed = hashPin(pin)
-    setParentalPinHash(hashed)
     try {
-      localStorage.setItem(PARENTAL_PIN_SECURE_KEY, JSON.stringify(hashed))
-      localStorage.removeItem(PARENTAL_PIN_KEY)
-    } catch {}
+      const previousSecure = localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
+      const previousLegacy = localStorage.getItem(PARENTAL_PIN_KEY)
+      try {
+        if (hashed) localStorage.setItem(PARENTAL_PIN_SECURE_KEY, JSON.stringify(hashed))
+        else localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
+        localStorage.removeItem(PARENTAL_PIN_KEY)
+      } catch {
+        try {
+          if (previousSecure === null) localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
+          else localStorage.setItem(PARENTAL_PIN_SECURE_KEY, previousSecure)
+          if (previousLegacy === null) localStorage.removeItem(PARENTAL_PIN_KEY)
+          else localStorage.setItem(PARENTAL_PIN_KEY, previousLegacy)
+        } catch {
+          // Keep the in-memory PIN unchanged when storage cannot complete the update.
+        }
+        return { success: false, error: 'Could not save parental PIN settings. Check browser storage and try again.' }
+      }
+    } catch {
+      return { success: false, error: 'Could not access parental PIN settings. Check browser storage and try again.' }
+    }
+
+    setParentalPinHash(hashed)
     return { success: true }
   }
 
@@ -235,7 +285,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     avatarIcon: IconName = 'user',
     pin?: string,
   ): UserProfile => {
-    const id = `profile-${Date.now()}`
+    const id = `profile-${crypto.randomUUID()}`
     let storedPin: string | undefined = undefined
     if (pin && isValidPinFormat(pin)) {
       storedPin = JSON.stringify(hashPin(pin))
@@ -268,27 +318,19 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   }
 
   const deleteProfile = (id: string): boolean => {
-    if (profiles.length <= 1) return false
-    setProfiles((prev) => {
-      const next = prev.filter((p) => p.id !== id)
-      if (activeId === id) {
-        setActiveId(next[0]?.id ?? 'default')
-      }
-      return next
-    })
-
-    // Clean up scoped profile storage
+    if (profiles.length <= 1 || !profiles.some((profile) => profile.id === id)) return false
     try {
-      localStorage.removeItem(`kinora.library.v2.${id}`)
-      localStorage.removeItem(`kinora.userPreferences.v1.${id}`)
-      localStorage.removeItem(`kinora.saved_searches.v1.${id}`)
-      localStorage.removeItem(`kinora.home_sections.v1.${id}`)
-      localStorage.removeItem(`kinora.reading_bookmarks.v1.${id}`)
-      localStorage.removeItem(`kinora.personalMediaLibrary.v1.${id}`)
-      localStorage.removeItem(`kinora.prefs.v2.${id}`)
-      localStorage.removeItem(`kinora.audio_queue.v1.${id}`)
-      localStorage.removeItem(`kinora.recently_played_stations.v1.${id}`)
-    } catch {}
+      const suffix = `.${id}`
+      const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+        .filter((key): key is string => key !== null && key.startsWith('kinora.') && key.endsWith(suffix))
+      for (const key of keys) localStorage.removeItem(key)
+    } catch {
+      return false
+    }
+
+    const next = profiles.filter((profile) => profile.id !== id)
+    setProfiles(next)
+    if (activeId === id) setActiveId(next[0]?.id ?? 'default')
 
     return true
   }

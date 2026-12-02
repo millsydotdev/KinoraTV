@@ -58,12 +58,42 @@ export function BookReaderModal({
 
   const [currentPage, setCurrentPage] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
-  const [theme, setTheme] = useState<ReaderTheme>('dark')
-  const [fontFamily, setFontFamily] = useState<ReaderFont>('serif')
-  const [fontSize, setFontSize] = useState<number>(18)
-  const [lineHeight, setLineHeight] = useState<number>(1.75)
+  const [theme, setTheme] = useState<ReaderTheme>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
+      if (saved.theme === 'dark' || saved.theme === 'sepia' || saved.theme === 'light') return saved.theme
+    } catch {}
+    return 'dark'
+  })
+  const [fontFamily, setFontFamily] = useState<ReaderFont>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
+      if (saved.fontFamily === 'serif' || saved.fontFamily === 'sans' || saved.fontFamily === 'mono') return saved.fontFamily
+    } catch {}
+    return 'serif'
+  })
+  const [fontSize, setFontSize] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
+      if (typeof saved.fontSize === 'number' && saved.fontSize >= 12 && saved.fontSize <= 32) return saved.fontSize
+    } catch {}
+    return 18
+  })
+  const [lineHeight, setLineHeight] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
+      if (typeof saved.lineHeight === 'number' && saved.lineHeight >= 1.2 && saved.lineHeight <= 2.4) return saved.lineHeight
+    } catch {}
+    return 1.75
+  })
   const [showSettings, setShowSettings] = useState(false)
   const [showToc, setShowToc] = useState(false)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('kinora.reader_prefs.v1', JSON.stringify({ theme, fontFamily, fontSize, lineHeight }))
+    } catch {}
+  }, [theme, fontFamily, fontSize, lineHeight])
 
   useEffect(() => {
     setLoadedBook(initialBook)

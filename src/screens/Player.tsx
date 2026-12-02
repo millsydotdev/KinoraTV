@@ -41,6 +41,7 @@ import {
 import { InactivityGuard } from '../lib/inactivityGuard'
 import { InactivityPromptOverlay } from '../components/InactivityPromptOverlay'
 import { SyncPlayModal } from '../components/SyncPlayModal'
+import { calculateClockDrift, syncPlayManager } from '../lib/syncPlay'
 import { chapterMarkers, chapterAt, type ChapterInfo } from '../lib/chapters'
 import { ChapterTicks } from '../components/ChapterTicks'
 import {
@@ -78,6 +79,7 @@ import {
 import { PlayerNowNextBar } from '../components/PlayerNowNextBar'
 import { LiveMosaicGrid } from '../components/LiveMosaicGrid'
 import { SubtitleSearchModal } from '../components/SubtitleSearchModal'
+import { CastModal } from '../components/CastModal'
 import './Player.css'
 
 function Menu({ icon, label, children }: { icon: IconName; label: string; children: (close: () => void) => ReactNode }) {
@@ -195,7 +197,13 @@ export function Player() {
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const [subtitleSearchOpen, setSubtitleSearchOpen] = useState(false)
   const [syncPlayOpen, setSyncPlayOpen] = useState(false)
+  const [castOpen, setCastOpen] = useState(false)
   const isSyncPlayEnabled = useFeatureFlag('syncPlay')
+  const isDlnaCastingEnabled = useFeatureFlag('dlnaCasting')
+  const isAudioEnhancerEnabled = useFeatureFlag('audioEnhancer')
+  const isTimeshiftEnabled = useFeatureFlag('timeshiftLive')
+  const isSmartBingeEnabled = useFeatureFlag('smartBinge')
+  const isLiveMosaicEnabled = useFeatureFlag('liveMosaic')
   const [transientNotice, setTransientNotice] = useState<string | null>(null)
   const transientNoticeTimerRef = useRef<number | null>(null)
   const gestureManagerRef = useRef<PlayerGestureManager>(new PlayerGestureManager())
@@ -214,6 +222,7 @@ export function Player() {
   const [volumeBoost, setVolumeBoost] = useState(1.0)
   const [autoLoudness, setAutoLoudness] = useState(false)
   const [eqPreset, setEqPreset] = useState<EqPreset>('flat')
+  const [eqBands, setEqBands] = useState({ eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 })
 
   // Subtitle synchronization, styling and external loader
   const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(readStoredSubtitleStyles)
@@ -647,12 +656,62 @@ export function Player() {
     ? unavailableReason(store.playlists.find((s) => s.id === streamOption.sourceId)) ?? 'This channel cannot play yet.'
     : null
 
-  const seek = (to: number) => {
+  const applyingSyncRef = useRef(false)
+  const lastBroadcastSyncStatusRef = useRef<string | null>(null)
+  const syncPlayMode = isSyncPlayEnabled
+
+  const seek = useCallback((to: number) => {
     if (!durationSec) return
     const target = Math.min(durationSec - 1, Math.max(0, to))
     store.setProgress(ref, target, durationSec)
     contextSeek(target)
-  }
+    if (!applyingSyncRef.current && syncPlayMode && syncPlayManager.getRoom()) {
+      const stateStr = playback.state.status === 'playing' ? 'playing' : 'paused'
+      syncPlayManager.sendAction('SEEK', target, stateStr)
+    }
+  }, [durationSec, store, ref, contextSeek, syncPlayMode, playback.state.status])
+
+  const seekRef = useRef(seek)
+  seekRef.current = seek
+  const posRef = useRef(pos)
+  posRef.current = pos
+  const playbackStatusRef = useRef(playback.state.status)
+  playbackStatusRef.current = playback.state.status
+
+  useEffect(() => {
+    if (!isSyncPlayEnabled) return
+    const unsub = syncPlayManager.onAction((action) => {
+      if (action.type !== 'PLAY' && action.type !== 'PAUSE' && action.type !== 'SEEK') return
+      applyingSyncRef.current = true
+      const drift = calculateClockDrift(
+        posRef.current,
+        action.positionSec,
+        action.playbackState,
+        action.timestamp,
+      )
+      if (drift.needsSeek && Number.isFinite(drift.targetSeekSec)) {
+        seekRef.current(drift.targetSeekSec)
+      }
+      if (action.playbackState === 'playing' && playbackStatusRef.current !== 'playing') {
+        playbackCtx.play()
+      } else if (action.playbackState === 'paused' && playbackStatusRef.current === 'playing') {
+        playbackCtx.pause()
+      }
+      window.setTimeout(() => {
+        applyingSyncRef.current = false
+      }, 150)
+    })
+    return unsub
+  }, [isSyncPlayEnabled, playbackCtx])
+
+  useEffect(() => {
+    if (!isSyncPlayEnabled || !syncPlayManager.getRoom() || applyingSyncRef.current) return
+    const status = playback.state.status
+    if (status !== 'playing' && status !== 'paused') return
+    if (lastBroadcastSyncStatusRef.current === status) return
+    lastBroadcastSyncStatusRef.current = status
+    syncPlayManager.sendAction(status === 'playing' ? 'PLAY' : 'PAUSE', posRef.current, status)
+  }, [isSyncPlayEnabled, playback.state.status])
 
   // Channel recall history recording
   useEffect(() => {
@@ -788,8 +847,9 @@ export function Player() {
       audioDelayMs,
       autoLoudness,
       eqPreset,
+      ...eqBands,
     })
-  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
+  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset, eqBands])
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -876,7 +936,7 @@ export function Player() {
     reader.readAsText(file)
   }
 
-  const handleApplyExternalSubtitle = (blobUrl: string, trackLabel: string) => {
+  const handleApplyExternalSubtitle = useCallback((blobUrl: string, trackLabel: string, silent = false) => {
     clearExternalSubtitleTrack()
     if (blobUrl.startsWith('blob:')) {
       externalSubBlobUrlRef.current = blobUrl
@@ -891,8 +951,47 @@ export function Player() {
     externalSubTrackRef.current = track
     setExternalSubTitle(trackLabel)
     store.setPref('subtitles', true)
-    toast(`Applied subtitles: ${trackLabel}`)
-  }
+    if (!silent) {
+      toast(`Applied subtitles: ${trackLabel}`)
+    }
+  }, [clearExternalSubtitleTrack, store, toast, videoRef])
+
+  const localSubtitles = useMemo(() => {
+    if (!item || !('localSubtitles' in item) || !Array.isArray(item.localSubtitles)) return []
+    return item.localSubtitles.filter((s) => Boolean(s.url))
+  }, [item])
+
+  const activateLocalSidecarSubtitle = useCallback(async (
+    sub: { label: string; lang: string | null; url?: string },
+    silent = false,
+  ) => {
+    if (!sub.url || !videoRef.current) return
+    try {
+      const res = await fetch(sub.url)
+      if (!res.ok) return
+      const text = await res.text()
+      const cues = parseSubtitleText(text)
+      if (cues.length > 0) {
+        parsedCuesRef.current = cues
+        const blobUrl = cuesToVttBlobUrl(cues, subDelaySecs)
+        handleApplyExternalSubtitle(blobUrl, sub.label, silent)
+      } else {
+        handleApplyExternalSubtitle(sub.url, sub.label, silent)
+      }
+    } catch {
+      handleApplyExternalSubtitle(sub.url, sub.label, silent)
+    }
+  }, [handleApplyExternalSubtitle, subDelaySecs, videoRef])
+
+  useEffect(() => {
+    if (!hasRealStream || !prefs.subtitles || localSubtitles.length === 0 || externalSubTitle !== null) return
+    const prefLang = prefs.subtitleLanguage?.toLowerCase().slice(0, 2) ?? ''
+    const match = localSubtitles.find((s) => s.lang && prefLang && s.lang.toLowerCase().startsWith(prefLang))
+      ?? localSubtitles[0]
+    if (match) {
+      void activateLocalSidecarSubtitle(match, true)
+    }
+  }, [hasRealStream, prefs.subtitles, prefs.subtitleLanguage, localSubtitles, externalSubTitle, activateLocalSidecarSubtitle])
 
   // Channel stepping
   const channelList = store.channels
@@ -1369,7 +1468,7 @@ export function Player() {
     gestureOsdTimerRef.current = window.setTimeout(() => {
       setGestureOsd(null)
       gestureOsdTimerRef.current = null
-    }, 1200)
+    }, 1500)
   }
 
   const drawerTabs = (
@@ -1618,6 +1717,17 @@ export function Player() {
               <Icon name="info" />
             </button>
           )}
+          {isDlnaCastingEnabled && (
+            <button
+              type="button"
+              className={`icon-btn ${castOpen ? 'is-active' : ''}`}
+              onClick={() => setCastOpen(true)}
+              aria-label="Cast to device"
+              data-tip="Cast to device"
+            >
+              <Icon name="cast" />
+            </button>
+          )}
           {hasRealStream && (
             <button
               type="button"
@@ -1684,7 +1794,7 @@ export function Player() {
       {shutterFlash && <div className="player-shutter-flash" aria-hidden="true" />}
 
       {/* Up Next Episode Card / Automated Binge Countdown */}
-      {next && item.kind === 'episode' && item.series && 'id' in item.series && !upNextDismissed && durationSec > 0 && (
+      {isSmartBingeEnabled && store.prefs.autoplayNext && bingeSettings.enabled && next && item.kind === 'episode' && item.series && 'id' in item.series && !upNextDismissed && durationSec > 0 && (
         <BingeCountdownOverlay
           open={durationSec - pos <= (bingeSettings.promptThresholdSeconds || 35)}
           nextTitle={next.title}
@@ -1826,29 +1936,33 @@ export function Player() {
                 <button type="button" className="icon-btn" onClick={() => stepChannel(1)} aria-label="Next channel" data-tip="Next Channel (])">
                   <Icon name="down" />
                 </button>
-                <button
-                  type="button"
-                  className="icon-btn player-seek-btn"
-                  onClick={() => seekTimeshift(-15)}
-                  aria-label="Rewind live TV 15 seconds"
-                  data-tip="Rewind 15s"
-                  data-testid="timeshift-rewind-btn"
-                >
-                  <Icon name="left" size={16} />
-                  <span className="player-seek-label tnum">15s</span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn player-seek-btn"
-                  disabled={!isTimeshiftDelayed}
-                  onClick={() => seekTimeshift(15)}
-                  aria-label="Fast-forward live TV 15 seconds"
-                  data-tip="Forward 15s"
-                  data-testid="timeshift-forward-btn"
-                >
-                  <span className="player-seek-label tnum">15s</span>
-                  <Icon name="right" size={16} />
-                </button>
+                {isTimeshiftEnabled && (
+                  <>
+                    <button
+                      type="button"
+                      className="icon-btn player-seek-btn"
+                      onClick={() => seekTimeshift(-15)}
+                      aria-label="Rewind live TV 15 seconds"
+                      data-tip="Rewind 15s"
+                      data-testid="timeshift-rewind-btn"
+                    >
+                      <Icon name="left" size={16} />
+                      <span className="player-seek-label tnum">15s</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn player-seek-btn"
+                      disabled={!isTimeshiftDelayed}
+                      onClick={() => seekTimeshift(15)}
+                      aria-label="Fast-forward live TV 15 seconds"
+                      data-tip="Forward 15s"
+                      data-testid="timeshift-forward-btn"
+                    >
+                      <span className="player-seek-label tnum">15s</span>
+                      <Icon name="right" size={16} />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   className={`icon-btn ${activeChannelRecording ? 'is-active' : ''}`}
@@ -1966,16 +2080,29 @@ export function Player() {
               </Link>
             )}
 
-            {hasRealStream && (playback.tracks.subtitles.length > 0 || externalSubTitle !== null) && (
+          {hasRealStream && (playback.tracks.subtitles.length > 0 || localSubtitles.length > 0 || externalSubTitle !== null || (!channelItem && (playback.state.status === 'playing' || playback.state.status === 'paused'))) && (
               <Menu icon="subtitles" label="Subtitles">
                 {(close) => (
                   <>
                     <p className="menu-label">Subtitles</p>
-                    <MenuOption selected={playback.tracks.subtitleId < 0 && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(-1); setExternalSubTitle(null); store.setPref('subtitles', false); close() }}>Off</MenuOption>
+                    <MenuOption selected={playback.tracks.subtitleId < 0 && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(-1); clearExternalSubtitleTrack(); store.setPref('subtitles', false); close() }}>Off</MenuOption>
                     {playback.tracks.subtitles.map((t) => (
-                      <MenuOption key={t.id} selected={playback.tracks.subtitleId === t.id && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(t.id); setExternalSubTitle(null); store.setPref('subtitles', true); close() }}>{t.label}</MenuOption>
+                      <MenuOption key={t.id} selected={playback.tracks.subtitleId === t.id && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(t.id); clearExternalSubtitleTrack(); store.setPref('subtitles', true); close() }}>{t.label}</MenuOption>
                     ))}
-                    {externalSubTitle && (
+                    {localSubtitles.map((sub) => (
+                      <MenuOption
+                        key={sub.id}
+                        selected={externalSubTitle === sub.label}
+                        onSelect={() => {
+                          playback.setSubtitleTrack(-1)
+                          void activateLocalSidecarSubtitle(sub)
+                          close()
+                        }}
+                      >
+                        {sub.label} (Sidecar)
+                      </MenuOption>
+                    ))}
+                    {externalSubTitle && !localSubtitles.some((s) => s.label === externalSubTitle) && (
                       <MenuOption selected={true} onSelect={() => { store.setPref('subtitles', true); close() }}>{externalSubTitle} (External)</MenuOption>
                     )}
 
@@ -2174,7 +2301,7 @@ export function Player() {
                     </MenuOption>
                   ))}
 
-                  {hasRealStream && playback.ready && (
+                  {hasRealStream && playback.ready && isAudioEnhancerEnabled && (
                     <>
                       <div className="menu-divider" />
                       <p className="menu-label">Audio Enhancement</p>
@@ -2385,7 +2512,7 @@ export function Player() {
 
                   <div className="menu-divider" />
                   <p className="menu-label">Tools & Diagnostics</p>
-                  {channelItem && (
+                  {channelItem && isLiveMosaicEnabled && (
                     <MenuOption
                       selected={mosaicOpen}
                       onSelect={() => {
@@ -2688,8 +2815,9 @@ export function Player() {
                         type="button"
                         className="btn btn-secondary btn-small"
                         style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                        disabled={audioDelayMs <= 0}
                         onClick={() => {
-                          const next = Math.max(-500, audioDelayMs - 50)
+                          const next = Math.max(0, audioDelayMs - 50)
                           saveOffsets(next, subDelaySecs, rememberOffsets)
                           toast(`Audio delay: ${next} ms`)
                         }}
@@ -2721,6 +2849,48 @@ export function Player() {
                       )}
                     </div>
                   </div>
+                  {isAudioEnhancerEnabled && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span className="faint">5-Band Graphic EQ</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small"
+                          style={{ padding: '2px 6px', fontSize: '0.72rem' }}
+                          onClick={() => { setEqBands({ eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 }); setEqPreset('flat') }}
+                        >
+                          Reset Flat
+                        </button>
+                      </div>
+                      {([
+                        ['eqBass', 'Bass (80Hz)'],
+                        ['eqLowMid', 'Low-Mid (250Hz)'],
+                        ['eqMid', 'Mid (1kHz)'],
+                        ['eqPresence', 'Presence (3.5kHz)'],
+                        ['eqTreble', 'Treble (10kHz)'],
+                      ] as const).map(([key, label]) => (
+                        <label key={key} style={{ display: 'grid', gridTemplateColumns: '110px 1fr 44px', gap: 8, alignItems: 'center' }}>
+                          <span className="faint" style={{ fontSize: '0.75rem' }}>{label}</span>
+                          <input
+                            type="range"
+                            min={-12}
+                            max={12}
+                            step={1}
+                            value={eqBands[key]}
+                            onChange={(e) => {
+                              const val = Number(e.target.value)
+                              setEqPreset('flat')
+                              setEqBands((prev) => ({ ...prev, [key]: val }))
+                            }}
+                            aria-label={`${label} gain`}
+                          />
+                          <span className="tnum" style={{ fontSize: '0.75rem', textAlign: 'right' }}>
+                            {eqBands[key] > 0 ? `+${eqBands[key]}` : eqBands[key]} dB
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="faint">Subtitle Offset:</span>
@@ -2878,7 +3048,13 @@ export function Player() {
         <div className="player-gesture-hud" role="status" aria-live="polite">
           <div className="player-gesture-icon-wrap">
             <Icon
-              name={gestureOsd.type === 'brightness' ? 'sun' : gestureOsd.type === 'volume' ? 'volume' : 'skip'}
+              name={
+                gestureOsd.type === 'brightness'
+                  ? 'sun'
+                  : gestureOsd.type === 'volume'
+                    ? (gestureOsd.percent === 0 ? 'mute' : 'volume')
+                    : 'skip'
+              }
               size={24}
             />
           </div>
@@ -2890,7 +3066,7 @@ export function Player() {
               />
             </div>
           )}
-          <span className="player-gesture-label">
+          <span className="player-gesture-label tnum">
             {gestureOsd.type === 'brightness' && `Brightness: ${gestureOsd.text}`}
             {gestureOsd.type === 'volume' && `Volume: ${gestureOsd.text}`}
             {gestureOsd.type === 'seek' && `Scrub: ${gestureOsd.text}`}
@@ -2967,6 +3143,24 @@ export function Player() {
         )
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
       })()}
+
+      {/* Device Casting Modal (portaled to body) */}
+      {isDlnaCastingEnabled && castOpen && typeof document !== 'undefined' && createPortal(
+        <CastModal
+          open={castOpen}
+          onClose={() => setCastOpen(false)}
+          media={{
+            title: item?.title || activeStream?.title || 'Stream',
+            subtitle: sub,
+            streamUrl: channelItem?.streamUrl || itemStreamUrl || activeStream?.streamUrl || '',
+            artUrl: item?.art || activeStream?.art,
+            duration: durationSec > 0 ? durationSec : undefined,
+            position: pos > 0 ? pos : undefined,
+            live: item?.kind === 'channel',
+          }}
+        />,
+        document.body,
+      )}
     </div>
   )
 }

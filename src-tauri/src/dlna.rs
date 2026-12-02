@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::ingest::{ErrorCode, IngestError};
 
 const SSDP_MULTICAST_ADDR: &str = "239.255.255.250:1900";
+const SSDP_RESPONSE_WINDOW: Duration = Duration::from_millis(2250);
 const MAX_DESC_BYTES: usize = 128 * 1024;
 const AV_TRANSPORT_SERVICE: &str = "urn:schemas-upnp-org:service:AVTransport:1";
 const RENDERING_CONTROL_SERVICE: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
@@ -278,6 +279,10 @@ pub fn parse_device_xml(xml: &str, location_url: &str) -> Option<DlnaDevice> {
 pub fn build_set_uri_soap(media_url: &str, title: &str) -> String {
     let clean_title = quick_xml::escape::escape(title);
     let clean_url = quick_xml::escape::escape(media_url);
+    let didl = format!(
+        r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>{clean_title}</dc:title><upnp:class>object.item.videoItem</upnp:class><res>{clean_url}</res></item></DIDL-Lite>"#
+    );
+    let metadata = quick_xml::escape::escape(&didl);
 
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -286,7 +291,7 @@ pub fn build_set_uri_soap(media_url: &str, title: &str) -> String {
     <u:SetAVTransportURI xmlns:u="{AV_TRANSPORT_SERVICE}">
       <InstanceID>0</InstanceID>
       <CurrentURI>{clean_url}</CurrentURI>
-      <CurrentURIMetaData>&lt;DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"&gt;&lt;item id="0" parentID="-1" restricted="1"&gt;&lt;dc:title&gt;{clean_title}&lt;/dc:title&gt;&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;&lt;res&gt;{clean_url}&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</CurrentURIMetaData>
+      <CurrentURIMetaData>{metadata}</CurrentURIMetaData>
     </u:SetAVTransportURI>
   </s:Body>
 </s:Envelope>"#
@@ -382,27 +387,7 @@ pub async fn discover_renderers() -> Result<Vec<DlnaDevice>, IngestError> {
     let _ = socket.send_to(probe_renderer.as_bytes(), target_addr).await;
     let _ = socket.send_to(probe_all.as_bytes(), target_addr).await;
 
-    let mut locations = HashSet::new();
-    let mut buf = [0u8; 4096];
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
-
-    while tokio::time::Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-
-        let recv_result = tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await;
-        match recv_result {
-            Ok(Ok((len, _peer))) => {
-                if let Some((loc, _st, _usn)) = parse_ssdp_packet(&buf[..len]) {
-                    locations.insert(loc);
-                }
-            }
-            _ => break,
-        }
-    }
-
+    let locations = collect_ssdp_locations(&socket, SSDP_RESPONSE_WINDOW).await;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -433,14 +418,41 @@ pub async fn discover_renderers() -> Result<Vec<DlnaDevice>, IngestError> {
         };
 
         if let Some(device) = parse_device_xml(&xml_text, &loc) {
-            if device.av_transport_url.is_some() && !seen_ids.contains(&device.id) {
-                seen_ids.insert(device.id.clone());
+            if device.av_transport_url.is_some() && seen_ids.insert(device.id.clone()) {
                 devices.push(device);
             }
         }
     }
 
     Ok(devices)
+}
+
+async fn collect_ssdp_locations(
+    socket: &tokio::net::UdpSocket,
+    response_window: Duration,
+) -> HashSet<String> {
+    let mut locations = HashSet::new();
+    let mut buf = [0u8; 4096];
+    let deadline = tokio::time::Instant::now() + response_window;
+
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+
+        let recv_result = tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await;
+        match recv_result {
+            Ok(Ok((len, _peer))) => {
+                if let Some((loc, _st, _usn)) = parse_ssdp_packet(&buf[..len]) {
+                    locations.insert(loc);
+                }
+            }
+            _ => break,
+        }
+    }
+
+    locations
 }
 
 /// Sends a SOAP action to a validated DLNA / UPnP service control endpoint.
@@ -569,6 +581,21 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn receives_renderer_responses_after_one_point_five_seconds() {
+        let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let sender = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = receiver.local_addr().unwrap();
+        let packet = b"HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.150:8080/desc.xml\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSN: uuid:late-renderer\r\n\r\n".to_vec();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1600)).await;
+            sender.send_to(&packet, address).await.unwrap();
+        });
+
+        let locations = collect_ssdp_locations(&receiver, SSDP_RESPONSE_WINDOW).await;
+        assert!(locations.contains("http://192.168.1.150:8080/desc.xml"));
+    }
+
     #[test]
     fn control_urls_must_be_http_lan_ip_literals() {
         assert!(validate_dlna_url("http://192.168.1.20:1400/control").is_ok());
@@ -682,10 +709,37 @@ mod tests {
 
     #[test]
     fn builds_valid_set_uri_soap_body() {
-        let body = build_set_uri_soap("http://192.168.1.10:5199/video.mp4", "BBC One & Only");
+        let url = "http://192.168.1.10:5199/video.mp4?audio=1&title=a&b";
+        let body = build_set_uri_soap(url, "BBC One & Only");
         assert!(body.contains("<u:SetAVTransportURI"));
-        assert!(body.contains("http://192.168.1.10:5199/video.mp4"));
-        assert!(body.contains("BBC One &amp; Only"));
+        let mut outer = quick_xml::Reader::from_str(&body);
+        loop {
+            match outer.read_event() {
+                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(_) => {}
+                Err(error) => panic!("outer SOAP is invalid XML: {error}"),
+            }
+        }
+        let encoded_metadata = body
+            .split("<CurrentURIMetaData>")
+            .nth(1)
+            .and_then(|text| text.split("</CurrentURIMetaData>").next())
+            .expect("SOAP should contain current URI metadata");
+        let metadata = quick_xml::escape::unescape(encoded_metadata)
+            .unwrap()
+            .into_owned();
+        assert!(metadata.contains("<dc:title>BBC One &amp; Only</dc:title>"));
+        assert!(metadata
+            .contains("<res>http://192.168.1.10:5199/video.mp4?audio=1&amp;title=a&amp;b</res>"));
+
+        let mut inner = quick_xml::Reader::from_str(&metadata);
+        loop {
+            match inner.read_event() {
+                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(_) => {}
+                Err(error) => panic!("inner DIDL metadata is invalid XML: {error}"),
+            }
+        }
         assert!(body.contains("<InstanceID>0</InstanceID>"));
     }
 

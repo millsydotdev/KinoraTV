@@ -189,6 +189,7 @@ pub struct GuideStore {
     /// The saved-sources folder; `None` keeps guides in memory only.
     dir: Option<PathBuf>,
     inner: Mutex<Inner>,
+    cache_commits: Mutex<()>,
 }
 
 fn bad_input() -> IngestError {
@@ -207,6 +208,7 @@ impl GuideStore {
         Self {
             dir,
             inner: Mutex::default(),
+            cache_commits: Mutex::default(),
         }
     }
 
@@ -219,6 +221,7 @@ impl GuideStore {
         if !guide_id_ok(id) {
             return Err(bad_input());
         }
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
         let mut inner = self.lock();
         inner.next += 1;
         let generation = inner.next;
@@ -267,6 +270,7 @@ impl GuideStore {
     /// is downloaded again (or, for a file, chosen again) after a restart.
     fn write_cache(&self, id: &str, generation: u64, held: &Held) {
         let Some(dir) = &self.dir else { return };
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
         let file = CacheRef {
             version: CACHE_VERSION,
             id,
@@ -442,8 +446,16 @@ impl GuideStore {
 
     /// Forgets a guide: in-flight imports are dropped and its cache is deleted.
     pub fn remove(&self, id: &str) -> Result<(), IngestError> {
-        self.begin(id)?;
-        self.lock().held.remove(id);
+        if !guide_id_ok(id) {
+            return Err(bad_input());
+        }
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        let mut inner = self.lock();
+        inner.next += 1;
+        let generation = inner.next;
+        inner.generation.insert(id.to_owned(), generation);
+        inner.held.remove(id);
+        drop(inner);
         if let Some(dir) = &self.dir {
             let _ = fs::remove_file(dir.join(cache_name(id)));
             let _ = fs::remove_file(dir.join(sources::temp_name(&cache_name(id))));
@@ -700,6 +712,31 @@ mod tests {
                 .title,
             "Newer"
         );
+    }
+
+    #[test]
+    fn imports_wait_for_an_in_progress_cache_commit() {
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+
+        let store = Arc::new(GuideStore::new(None));
+        let commit = store.cache_commits.lock().unwrap();
+        let worker_store = Arc::clone(&store);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            done_tx.send(worker_store.begin("gd-a")).unwrap();
+        });
+
+        started_rx.recv().unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_millis(20)).is_err());
+        drop(commit);
+        assert!(done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .is_ok());
+        worker.join().unwrap();
     }
 
     #[test]

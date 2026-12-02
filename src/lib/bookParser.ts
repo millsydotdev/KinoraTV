@@ -42,6 +42,8 @@ export interface BookReadingProgress {
   updatedAt: string
 }
 
+import { htmlToText } from './htmlText'
+
 const READING_PROGRESS_PREFIX = 'kinora.reading_progress.v1'
 
 export function readingProgressStorageKey(profileId = 'default'): string {
@@ -76,32 +78,9 @@ export function saveBookProgress(entry: BookReadingProgress, profileId = 'defaul
 
 /** Strips HTML/XHTML tags safely into clean paragraph arrays. */
 export function extractParagraphsFromHtml(html: string): { title?: string; paragraphs: string[] } {
-  const withoutScripts = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<head[\s\S]*?<\/head>/gi, (m) => {
-      const t = m.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
-      return t ? `<title>${t[1]}</title>` : ' '
-    })
-
-  const titleMatch = withoutScripts.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || withoutScripts.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
-  const title = titleMatch?.[1]?.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-
-  const blockSeparated = withoutScripts
-    .replace(/<\/(p|div|h1|h2|h3|h4|h5|h6|li|blockquote|section|article|tr)>/gi, '\n\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-
-  const decoded = blockSeparated
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
-
-  const paragraphs = decoded
+  const doc = typeof DOMParser === 'undefined' ? null : new DOMParser().parseFromString(html, 'text/html')
+  const title = doc?.querySelector('h1')?.textContent?.trim() || doc?.title?.trim()
+  const paragraphs = htmlToText(html, true)
     .split(/\n{2,}/)
     .map((p) => p.replace(/\s+/g, ' ').trim())
     .filter((p) => p.length > 0)
@@ -309,9 +288,9 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
       if (opfBytes) {
         const opfXml = decoder.decode(opfBytes)
         const titleMatch = opfXml.match(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/i)
-        if (titleMatch?.[1]) title = titleMatch[1].replace(/<[^>]+>/g, '').trim() || title
+        if (titleMatch?.[1]) title = htmlToText(titleMatch[1]).trim() || title
         const creatorMatch = opfXml.match(/<dc:creator[^>]*>([\s\S]*?)<\/dc:creator>/i)
-        if (creatorMatch?.[1]) author = creatorMatch[1].replace(/<[^>]+>/g, '').trim() || author
+        if (creatorMatch?.[1]) author = htmlToText(creatorMatch[1]).trim() || author
 
         // Build manifest id -> href map
         const manifest = new Map<string, string>()

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Art, ProgressBar } from './ui'
@@ -32,7 +32,7 @@ export interface EpisodeDetailModalProps {
   seriesGenres?: string[]
   cast?: string[]
   seasonNumber: number
-  totalSeasons?: number
+  availableSeasonNumbers?: number[]
   episodesInSeason: EpisodeModalItem[]
   currentEpisodeId: string
   onSelectEpisode: (episodeId: string) => void
@@ -49,7 +49,7 @@ export function EpisodeDetailModal({
   seriesGenres,
   cast = [],
   seasonNumber,
-  totalSeasons = 1,
+  availableSeasonNumbers = [seasonNumber],
   episodesInSeason,
   currentEpisodeId,
   onSelectEpisode,
@@ -57,13 +57,42 @@ export function EpisodeDetailModal({
 }: EpisodeDetailModalProps) {
   const store = useStore()
   const toast = useToast()
+  const modalRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
-  const episodeIndex = useMemo(() => {
-    const idx = episodesInSeason.findIndex((e) => String(e.id) === String(currentEpisodeId))
-    return idx >= 0 ? idx : 0
-  }, [episodesInSeason, currentEpisodeId])
+  useEffect(() => {
+    if (!open) return
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeButtonRef.current?.focus()
+    const handleTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const focusable = Array.from(
+        modalRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((element) => !element.closest('[hidden], [inert]') && element.getAttribute('aria-hidden') !== 'true')
+      if (focusable.length === 0) {
+        event.preventDefault()
+        modalRef.current?.focus()
+      } else if (event.shiftKey && document.activeElement === focusable[0]) {
+        event.preventDefault()
+        focusable[focusable.length - 1]?.focus()
+      } else if (!event.shiftKey && document.activeElement === focusable[focusable.length - 1]) {
+        event.preventDefault()
+        focusable[0]?.focus()
+      }
+    }
+    window.addEventListener('keydown', handleTab)
+    return () => {
+      window.removeEventListener('keydown', handleTab)
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+    }
+  }, [open])
 
-  const episode = episodesInSeason[episodeIndex] ?? episodesInSeason[0]
+  const episodeIndex = episodesInSeason.findIndex((e) => String(e.id) === String(currentEpisodeId))
+  const episode = episodeIndex >= 0 ? episodesInSeason[episodeIndex] : null
   const prevEpisode = episodeIndex > 0 ? episodesInSeason[episodeIndex - 1] : null
   const nextEpisode = episodeIndex < episodesInSeason.length - 1 ? episodesInSeason[episodeIndex + 1] : null
 
@@ -112,10 +141,12 @@ export function EpisodeDetailModal({
 
   return (
     <div
+      ref={modalRef}
       className="episode-detail-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={`${epCode}: ${episode.title}`}
+      tabIndex={-1}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -131,6 +162,7 @@ export function EpisodeDetailModal({
             <span className="breadcrumb-episode">{epCode}</span>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             className="episode-detail-close-btn"
             aria-label="Close episode details"
@@ -276,11 +308,11 @@ export function EpisodeDetailModal({
           )}
 
           {/* SEASON NAVIGATION */}
-          {totalSeasons > 1 && onSelectSeason && (
+          {availableSeasonNumbers.length > 1 && onSelectSeason && (
             <div className="episode-detail-season-switch">
               <h3 className="episode-section-heading">Season</h3>
               <div className="episode-season-tabs">
-                {Array.from({ length: totalSeasons }, (_, i) => i + 1).map((sNum) => (
+                {availableSeasonNumbers.map((sNum) => (
                   <button
                     key={sNum}
                     type="button"

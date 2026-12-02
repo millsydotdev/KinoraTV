@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import { demoLibrary, emptyLibrary, type Library } from '../state/store'
-import { isFictionalRef, realLibrary } from './migrate'
+import { isFictionalRef, realLibrary, sanitizeLibrary } from './migrate'
 
 const real = 'channel:pl-abc~tvg_3a_one'
 
 describe('separating sample activity from a real library', () => {
+  it('drops malformed persisted library entries before restoring state', () => {
+    expect(sanitizeLibrary({
+      favourites: ['movie:one', 2],
+      progress: { 'movie:one': { pos: 5, dur: 10, at: 20 }, bad: { pos: -1, dur: 10, at: 20 } },
+      history: [{ ref: 'movie:one', at: 20 }, { ref: 4, at: 20 }],
+      collections: [{ id: 'mine', name: 'Mine', items: ['movie:one', null], createdAt: 1 }, { id: 2, name: 'Bad', items: [], createdAt: 1 }],
+      reminders: null,
+    })).toEqual({
+      ...emptyLibrary,
+      favourites: ['movie:one'],
+      progress: { 'movie:one': { pos: 5, dur: 10, at: 20 } },
+      history: [{ ref: 'movie:one', at: 20 }],
+      collections: [{ id: 'mine', name: 'Mine', items: ['movie:one'], createdAt: 1 }],
+    })
+  })
+
   it('leaves nothing of the old sample library', () => {
-    expect(realLibrary(demoLibrary(1000))).toEqual(emptyLibrary)
+    expect(realLibrary(demoLibrary(1000))).toEqual({
+      ...emptyLibrary,
+      recentSearches: ['harbour', 'football', 'kingsmoor'],
+    })
   })
 
   it('keeps everything real, in order, next to sample entries', () => {
@@ -33,7 +52,7 @@ describe('separating sample activity from a real library', () => {
     expect(out.history).toEqual([{ ref: real, at: 2 }])
     expect(out.collections.map((c) => [c.id, c.items])).toEqual([['c-night', [real]], ['c-mine', []]])
     expect(out.reminders).toEqual(['pl-abc~tvg_3a_one@200'])
-    expect(out.recentSearches).toEqual(['news'])
+    expect(out.recentSearches).toEqual(['harbour', 'news'])
   })
 
   it('a sample id that is not in the catalogue is not treated as sample', () => {

@@ -3,6 +3,7 @@ import { extractChannelLocation, formatServerLabel } from '../data/channelCatego
 import type { PlaylistSource } from './playlists'
 import { cleanChannelTitle } from './playlists'
 import type { GuideMatch } from './guides'
+import { isImgurUrl } from '../lib/mediaUrl'
 
 export interface ChannelSourceLike {
   id: string
@@ -149,7 +150,7 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
     const primary = group[0]!
     const matchedMember = group.find((channel) => matches.get(channel.id)?.state === 'matched') ?? primary
     const preferredLogo =
-      group.find((channel) => channel.logoUrl && !channel.logoUrl.includes('imgur.com'))?.logoUrl ??
+      group.find((channel) => channel.logoUrl && !isImgurUrl(channel.logoUrl))?.logoUrl ??
       group.find((channel) => channel.logoUrl)?.logoUrl ??
       null
     const streamOptions: StreamVariant[] = group.map((channel, vIdx) => {

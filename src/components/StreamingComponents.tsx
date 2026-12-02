@@ -576,8 +576,8 @@ export function StreamingCard({
               )}
             </div>
             <div className="streaming-card-poster-caption">
-              <strong className="streaming-card-title">{title}</strong>
-              {sub && <span className="streaming-card-sub">{sub}</span>}
+              <strong className="streaming-card-title" title={title}>{title}</strong>
+              {sub && <span className="streaming-card-sub" title={sub}>{sub}</span>}
             </div>
           </>
         ) : (
@@ -586,8 +586,8 @@ export function StreamingCard({
             <div className="streaming-card-scrim" />
             {topBadgesElement}
             <div className="streaming-card-bottom">
-              <strong className="streaming-card-title">{title}</strong>
-              {sub && <span className="streaming-card-sub">{sub}</span>}
+              <strong className="streaming-card-title" title={title}>{title}</strong>
+              {sub && <span className="streaming-card-sub" title={sub}>{sub}</span>}
             </div>
             {progress != null && progress > 0 && progress < 1 && (
               <div className="streaming-card-progress" aria-hidden="true">

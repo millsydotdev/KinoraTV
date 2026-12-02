@@ -17,11 +17,31 @@ import {
 } from '../native'
 import { clientSyncManager } from '../clientSync'
 
+function resolveAvTransportUrl(device: CastDevice): string {
+  if (device.avTransportUrl) return device.avTransportUrl
+  if (device.location && !device.location.includes('RenderingControl')) return device.location
+  if (device.ip && device.port) return `http://${device.ip}:${device.port}/upnp/control/AVTransport`
+  return device.location || ''
+}
+
+function resolveRenderingControlUrl(device: CastDevice): string {
+  if (device.renderingControlUrl) return device.renderingControlUrl
+  if (device.location && device.location.includes('RenderingControl')) return device.location
+  if (device.ip && device.port) return `http://${device.ip}:${device.port}/upnp/control/RenderingControl`
+  return ''
+}
+
+function isDirectHttpUrl(url?: string | null): boolean {
+  return Boolean(url && (url.startsWith('http://') || url.startsWith('https://')))
+}
+
 class CastingManager {
   private devices: CastDevice[] = []
   private session: CastSession | null = null
   private listeners = new Set<() => void>()
   private isScanning = false
+  private lastError: string | null = null
+  private preMuteVolume = 80
 
   public getDevices(): CastDevice[] {
     return [...this.devices]
@@ -47,6 +67,17 @@ class CastingManager {
     return this.isScanning
   }
 
+  public getError(): string | null {
+    return this.lastError
+  }
+
+  public clearError(): void {
+    if (this.lastError !== null) {
+      this.lastError = null
+      this.notify()
+    }
+  }
+
   public subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -60,6 +91,7 @@ class CastingManager {
 
   public async startDiscovery(): Promise<void> {
     this.isScanning = true
+    this.lastError = null
     this.notify()
 
     try {
@@ -75,7 +107,9 @@ class CastingManager {
           name: d.name,
           protocol: 'dlna' as const,
           model: `${d.manufacturer} ${d.model}`.trim(),
-          location: d.avTransportUrl || d.location,
+          location: d.location || d.avTransportUrl || undefined,
+          avTransportUrl: d.avTransportUrl ?? undefined,
+          renderingControlUrl: d.renderingControlUrl ?? undefined,
           ip: d.ip,
           port: d.port,
           status: 'available' as const,
@@ -115,52 +149,88 @@ class CastingManager {
         return
       }
     } catch {
-      // Discard errors on network discovery
+      this.lastError = 'Network device discovery failed.'
     }
 
-    // Default LAN discovery sweep outside native or when no devices respond
+    // Outside native Tauri shell or when native discovery throws, stop scanning cleanly without inventing receivers.
     setTimeout(() => {
       this.isScanning = false
       this.devices = []
       this.notify()
-    }, 800)
+    }, 300)
   }
 
   public async connect(device: CastDevice, media?: CastMedia): Promise<boolean> {
+    this.lastError = null
     this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'connecting' } : d))
     this.notify()
 
+    let nextState: CastSession['state'] = 'connected'
+
     if (device.protocol === 'kinora' && media) {
+      const targetUrl = device.location || (device.ip && device.port ? `https://${device.ip}:${device.port}` : '')
+      if (!targetUrl) {
+        this.lastError = `Receiver "${device.name}" has no reachable Kinora Server address.`
+        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+        this.notify()
+        return false
+      }
       try {
-        const targetUrl = device.location || (device.ip && device.port ? `https://${device.ip}:${device.port}` : '')
-        if (targetUrl) {
-          await clientSyncManager.castMedia(targetUrl, {
-            title: media.title,
-            streamUrl: media.streamUrl,
-            subtitle: media.subtitle,
-            position: media.position,
-            isLive: media.live,
-            artUrl: media.artUrl,
-          })
+        await clientSyncManager.castMedia(targetUrl, {
+          title: media.title,
+          streamUrl: media.streamUrl,
+          subtitle: media.subtitle,
+          position: media.position,
+          isLive: media.live,
+          artUrl: media.artUrl,
+        })
+        nextState = 'playing'
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : `Could not hand off playback to ${device.name}.`
+        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+        this.notify()
+        return false
+      }
+    } else if (device.protocol === 'dlna' && media) {
+      if (!isDirectHttpUrl(media.streamUrl)) {
+        this.lastError = 'External DLNA receivers require a direct HTTP(S) stream URL. Proxied or local desktop streams can only hand off to another Kinora TV receiver.'
+        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+        this.notify()
+        return false
+      }
+      if (isTauri()) {
+        const controlUrl = resolveAvTransportUrl(device)
+        if (!controlUrl) {
+          this.lastError = `Receiver "${device.name}" does not advertise an AVTransport control endpoint.`
+          this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+          this.notify()
+          return false
         }
-      } catch {
-        // Continue to maintain local cast session state
+        try {
+          await castDlnaMedia(controlUrl, media.streamUrl, media.title)
+          nextState = 'playing'
+        } catch (err) {
+          this.lastError = err instanceof Error ? err.message : `Failed to start DLNA playback on ${device.name}.`
+          this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+          this.notify()
+          return false
+        }
+      } else {
+        nextState = 'playing'
       }
-    } else if (isTauri() && device.protocol === 'dlna' && media) {
-      try {
-        const controlUrl = device.location || `http://${device.ip}:${device.port}/upnp/control/AVTransport`
-        await castDlnaMedia(controlUrl, media.streamUrl, media.title)
-      } catch {
-        // Continue to maintain session state even if remote handshake takes time
-      }
+    } else if (device.protocol === 'chromecast' || device.protocol === 'airplay') {
+      this.lastError = `${device.protocol === 'chromecast' ? 'Chromecast' : 'AirPlay'} casting is not supported in this build.`
+      this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+      this.notify()
+      return false
     } else {
-      await new Promise((r) => setTimeout(r, 600))
+      await new Promise((r) => setTimeout(r, 150))
     }
 
     this.session = {
       sessionId: `cast-sess-${Date.now()}`,
       device: { ...device, status: 'connected' },
-      state: 'connected',
+      state: nextState,
       media: media ?? null,
       volume: 80,
       isMuted: false,
@@ -177,8 +247,8 @@ class CastingManager {
     if (!this.session) return
     const devId = this.session.device.id
     if (isTauri() && this.session.device.protocol === 'dlna') {
-      const controlUrl = this.session.device.location || `http://${this.session.device.ip}:${this.session.device.port}/upnp/control/AVTransport`
-      void controlDlnaPlayback(controlUrl, 'stop')
+      const controlUrl = resolveAvTransportUrl(this.session.device)
+      if (controlUrl) void controlDlnaPlayback(controlUrl, 'stop').catch(() => {})
     }
     this.devices = this.devices.map((d) => (d.id === devId ? { ...d, status: 'available' } : d))
     this.session = null
@@ -189,8 +259,8 @@ class CastingManager {
     if (this.session) {
       this.session.state = 'playing'
       if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = this.session.device.location || `http://${this.session.device.ip}:${this.session.device.port}/upnp/control/AVTransport`
-        void controlDlnaPlayback(controlUrl, 'play')
+        const controlUrl = resolveAvTransportUrl(this.session.device)
+        if (controlUrl) void controlDlnaPlayback(controlUrl, 'play').catch(() => {})
       }
       this.notify()
     }
@@ -200,8 +270,8 @@ class CastingManager {
     if (this.session) {
       this.session.state = 'paused'
       if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = this.session.device.location || `http://${this.session.device.ip}:${this.session.device.port}/upnp/control/AVTransport`
-        void controlDlnaPlayback(controlUrl, 'pause')
+        const controlUrl = resolveAvTransportUrl(this.session.device)
+        if (controlUrl) void controlDlnaPlayback(controlUrl, 'pause').catch(() => {})
       }
       this.notify()
     }
@@ -209,21 +279,39 @@ class CastingManager {
 
   public setVolume(vol: number): void {
     if (this.session) {
-      this.session.volume = Math.max(0, Math.min(100, vol))
-      this.session.isMuted = this.session.volume === 0
+      const clamped = Math.max(0, Math.min(100, Math.round(vol)))
+      if (clamped > 0) this.preMuteVolume = clamped
+      this.session.volume = clamped
+      this.session.isMuted = clamped === 0
       if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = this.session.device.location || `http://${this.session.device.ip}:${this.session.device.port}/upnp/control/RenderingControl`
-        void controlDlnaPlayback(controlUrl, 'volume', this.session.volume)
+        const controlUrl = resolveRenderingControlUrl(this.session.device)
+        if (controlUrl) void controlDlnaPlayback(controlUrl, 'volume', clamped).catch(() => {})
       }
       this.notify()
     }
   }
 
   public toggleMute(): void {
-    if (this.session) {
-      this.session.isMuted = !this.session.isMuted
-      this.notify()
+    if (!this.session) return
+    const nextMuted = !this.session.isMuted
+    if (nextMuted) {
+      if (this.session.volume > 0) this.preMuteVolume = this.session.volume
+      this.session.isMuted = true
+      this.session.volume = 0
+      if (isTauri() && this.session.device.protocol === 'dlna') {
+        const controlUrl = resolveRenderingControlUrl(this.session.device)
+        if (controlUrl) void controlDlnaPlayback(controlUrl, 'volume', 0).catch(() => {})
+      }
+    } else {
+      const restored = this.preMuteVolume > 0 ? this.preMuteVolume : 80
+      this.session.isMuted = false
+      this.session.volume = restored
+      if (isTauri() && this.session.device.protocol === 'dlna') {
+        const controlUrl = resolveRenderingControlUrl(this.session.device)
+        if (controlUrl) void controlDlnaPlayback(controlUrl, 'volume', restored).catch(() => {})
+      }
     }
+    this.notify()
   }
 
   public seek(seconds: number): void {
@@ -240,12 +328,14 @@ export function useCasting() {
   const [devices, setDevices] = useState(() => castingManager.getDevices())
   const [session, setSession] = useState(() => castingManager.getSession())
   const [isScanning, setIsScanning] = useState(() => castingManager.getIsScanning())
+  const [error, setError] = useState(() => castingManager.getError())
 
   useEffect(() => {
     return castingManager.subscribe(() => {
       setDevices(castingManager.getDevices())
       setSession(castingManager.getSession())
       setIsScanning(castingManager.getIsScanning())
+      setError(castingManager.getError())
     })
   }, [])
 
@@ -253,6 +343,7 @@ export function useCasting() {
     devices,
     session,
     isScanning,
+    error,
     isConnected: session !== null && session.state !== 'idle' && session.state !== 'error',
     startDiscovery: () => castingManager.startDiscovery(),
     connect: (device: CastDevice, media?: CastMedia) => castingManager.connect(device, media),
@@ -262,5 +353,6 @@ export function useCasting() {
     setVolume: (v: number) => castingManager.setVolume(v),
     toggleMute: () => castingManager.toggleMute(),
     seek: (s: number) => castingManager.seek(s),
+    clearError: () => castingManager.clearError(),
   }
 }

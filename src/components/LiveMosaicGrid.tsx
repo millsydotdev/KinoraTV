@@ -16,7 +16,7 @@ export interface LiveMosaicGridProps {
   onTuneFullChannel: (channel: Channel) => void
 }
 
-export type MosaicLayout = '2x2' | '1+3' | '2x1'
+export type MosaicLayout = '2x2' | '3x3' | '1+3' | '2x1'
 
 interface TileSlot {
   channel: Channel | null
@@ -65,14 +65,19 @@ export function LiveMosaicGrid({
   }, [open])
 
   const [slots, setSlots] = useState<TileSlot[]>(() => {
-    const list: TileSlot[] = [
-      { channel: initialChannel ?? channels[0] ?? null },
-      { channel: channels[1] ?? null },
-      { channel: channels[2] ?? null },
-      { channel: channels[3] ?? null },
-    ]
+    const list: TileSlot[] = Array.from({ length: 9 }, (_, i) => ({
+      channel: i === 0 ? (initialChannel ?? channels[0] ?? null) : (channels[i] ?? null),
+    }))
     return list
   })
+
+  const visibleCount = layout === '3x3' ? 9 : layout === '2x1' ? 2 : 4
+
+  useEffect(() => {
+    if (focusedIndex >= visibleCount) {
+      setFocusedIndex(0)
+    }
+  }, [focusedIndex, visibleCount])
 
   // Refresh live EPG progress bars every 30s while open
   useEffect(() => {
@@ -105,21 +110,20 @@ export function LiveMosaicGrid({
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose()
-      } else if (e.key === '1') {
-        setFocusedIndex(0)
-      } else if (e.key === '2') {
-        setFocusedIndex(1)
-      } else if (e.key === '3') {
-        setFocusedIndex(2)
-      } else if (e.key === '4') {
-        setFocusedIndex(3)
+      } else if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1
+        if (idx < visibleCount) {
+          setFocusedIndex(idx)
+        }
       } else if (e.key === 'm' || e.key === 'M') {
-        setLayout((prev) => (prev === '2x2' ? '1+3' : prev === '1+3' ? '2x1' : '2x2'))
+        setLayout((prev) =>
+          prev === '2x2' ? '3x3' : prev === '3x3' ? '1+3' : prev === '1+3' ? '2x1' : '2x2',
+        )
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, pickingSlotIndex, onClose])
+  }, [open, pickingSlotIndex, visibleCount, onClose])
 
   if (!open) return null
 
@@ -174,7 +178,7 @@ export function LiveMosaicGrid({
         <div className="mosaic-header-left">
           <Icon name="grid" size={20} className="mosaic-title-icon" />
           <h2 className="mosaic-title">Multi-Screen Mosaic</h2>
-          <span className="mosaic-hint">Click or press 1-4 to switch live focus · Double click for full screen</span>
+          <span className="mosaic-hint">Click or press 1-{visibleCount} to switch live focus · Double click for full screen</span>
         </div>
 
         <div className="mosaic-header-right">
@@ -199,6 +203,16 @@ export function LiveMosaicGrid({
             >
               <Icon name="grid" size={16} />
               <span>2×2 Quad</span>
+            </button>
+            <button
+              type="button"
+              className={`mosaic-btn-mode ${layout === '3x3' ? 'is-active' : ''}`}
+              onClick={() => setLayout('3x3')}
+              aria-label="3 by 3 Matrix Grid Layout"
+              title="3x3 Matrix Grid"
+            >
+              <Icon name="grid" size={16} />
+              <span>3×3 Matrix</span>
             </button>
             <button
               type="button"
@@ -234,7 +248,7 @@ export function LiveMosaicGrid({
       </div>
 
       <div className={`mosaic-grid layout-${layout}`}>
-        {slots.map((slot, index) => {
+        {slots.slice(0, visibleCount).map((slot, index) => {
           const isFocused = focusedIndex === index
           const channel = slot.channel
           const prog = channel && store ? store.programmeAt(channel, nowTick) : null

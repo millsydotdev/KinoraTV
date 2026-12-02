@@ -1,39 +1,67 @@
 import { useEffect } from 'react'
 import { Icon } from './Icon'
 import { useCasting } from '../lib/casting/manager'
+import type { CastMedia } from '../lib/casting/types'
+import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import './CastModal.css'
 
 interface CastModalProps {
   open: boolean
   onClose: () => void
+  media?: CastMedia | null
 }
 
-export function CastModal({ open, onClose }: CastModalProps) {
+export function CastModal({ open, onClose, media }: CastModalProps) {
+  const { activeStream } = useUniversalPlayback()
+  const { duration, currentTime } = usePlaybackTime()
   const {
     devices,
     session,
     isScanning,
     isConnected,
+    error,
     startDiscovery,
     connect,
     disconnect,
+    play,
+    pause,
     setVolume,
     toggleMute,
+    clearError,
   } = useCasting()
+
+  const activeMedia: CastMedia | undefined =
+    media ??
+    (activeStream?.streamUrl
+      ? {
+          title: activeStream.title,
+          subtitle: activeStream.subtitle,
+          streamUrl: activeStream.streamUrl,
+          artUrl: activeStream.art,
+          duration: duration > 0 ? duration : undefined,
+          position: currentTime > 0 ? currentTime : undefined,
+          live: activeStream.isLive,
+        }
+      : undefined)
 
   useEffect(() => {
     if (open) {
-      startDiscovery()
+      clearError()
+      void startDiscovery()
     }
   }, [open])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [open, onClose])
 
   if (!open) return null
@@ -52,22 +80,59 @@ export function CastModal({ open, onClose }: CastModalProps) {
         </div>
 
         <div className="cast-modal-body">
+          {error && (
+            <div className="cast-error-banner" role="alert">
+              {error}
+            </div>
+          )}
+
+          {activeMedia && (
+            <div className="cast-ready-media">
+              Ready to cast: <strong style={{ color: 'var(--text)' }}>{activeMedia.title}</strong>
+            </div>
+          )}
+
           {isConnected && session && (
             <div className="cast-connected-panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--accent, #ff1a2a)', fontWeight: 700, textTransform: 'uppercase' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--accent-text)', fontWeight: 700, textTransform: 'uppercase' }}>
                     Active Casting Session
                   </div>
-                  <strong style={{ fontSize: '1rem', color: '#fff' }}>{session.device.name}</strong>
+                  <strong style={{ fontSize: '1rem', color: 'var(--text)' }}>{session.device.name}</strong>
+                  {session.media && (
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
+                      {session.state === 'paused' ? 'Paused' : 'Playing'}: {session.media.title}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={disconnect}
-                  style={{ color: '#ff6b74' }}
                 >
                   Disconnect
+                </button>
+              </div>
+
+              <div className="cast-transport-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={session.state === 'playing' ? pause : play}
+                  aria-label={session.state === 'playing' ? 'Pause cast playback' : 'Play cast playback'}
+                >
+                  <Icon name={session.state === 'playing' ? 'pause' : 'play'} size={14} />
+                  <span>{session.state === 'playing' ? 'Pause' : 'Play'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  onClick={disconnect}
+                  aria-label="Stop cast playback"
+                >
+                  <Icon name="close" size={14} />
+                  <span>Stop</span>
                 </button>
               </div>
 
@@ -83,7 +148,7 @@ export function CastModal({ open, onClose }: CastModalProps) {
                   onChange={(e) => setVolume(Number(e.target.value))}
                   aria-label="Casting Volume"
                 />
-                <span style={{ fontSize: '0.75rem', width: '28px', color: 'var(--text-3)' }}>
+                <span className="tnum" style={{ fontSize: '0.75rem', width: '32px', color: 'var(--text-3)', textAlign: 'right' }}>
                   {session.isMuted ? '0%' : `${session.volume}%`}
                 </span>
               </div>
@@ -123,7 +188,7 @@ export function CastModal({ open, onClose }: CastModalProps) {
                     className={`cast-device-item ${active ? 'is-connected' : ''}`}
                     onClick={() => {
                       if (active) disconnect()
-                      else connect(device)
+                      else void connect(device, activeMedia)
                     }}
                     aria-label={`${active ? 'Disconnect from' : 'Connect to'} ${device.name}`}
                   >
@@ -136,7 +201,7 @@ export function CastModal({ open, onClose }: CastModalProps) {
                     </div>
                     <div>
                       {active ? (
-                        <span style={{ color: 'var(--accent, #ff1a2a)', fontSize: '0.8125rem', fontWeight: 600 }}>
+                        <span style={{ color: 'var(--accent-text)', fontSize: '0.8125rem', fontWeight: 600 }}>
                           Connected
                         </span>
                       ) : (
@@ -161,7 +226,7 @@ export function CastModal({ open, onClose }: CastModalProps) {
             <span>{isScanning ? 'Scanning network...' : 'Scan for Devices'}</span>
           </button>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-            Chromecast · AirPlay · DLNA
+            DLNA / UPnP · Kinora TV
           </span>
         </div>
       </div>

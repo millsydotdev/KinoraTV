@@ -82,13 +82,13 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/discover']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider initialDemo={true}>
                 <DiscoverScreen />
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })
@@ -105,16 +105,16 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/genres/science-fiction']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider initialDemo={true}>
                 <Routes>
                   <Route path="/genres/:genreId" element={<GenreBrowseScreen />} />
                   <Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} />
                 </Routes>
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })
@@ -131,15 +131,15 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/genres']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider>
                 <Routes>
                   <Route path="/settings/:section" element={<Settings />} />
                 </Routes>
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })
@@ -156,13 +156,13 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/discover']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider initialDemo={true}>
                 <DiscoverScreen />
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })

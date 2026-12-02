@@ -34,6 +34,76 @@ export interface SavedStalkerPortal {
 }
 
 export const STALKER_PORTALS_STORAGE_KEY = 'kinora.stalker.portals.v1'
+export const STALKER_VOD_STORAGE_KEY = 'kinora.stalker.vod.v1'
+
+export interface StalkerVodEntry {
+  id: string
+  portalUrl: string
+  portalName: string
+  name: string
+  cmd: string
+  poster: string | null
+  year: number | null
+  categoryId: string | null
+  streamUrl: string
+}
+
+export function loadStalkerVodItems(): StalkerVodEntry[] {
+  if (typeof localStorage === 'undefined') return []
+  try {
+    const raw = localStorage.getItem(STALKER_VOD_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is StalkerVodEntry =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof item.id === 'string' &&
+      typeof item.name === 'string' &&
+      typeof item.streamUrl === 'string'
+    )
+  } catch {
+    return []
+  }
+}
+
+export function saveStalkerVodItems(portalUrl: string, portalName: string, catalogue: StalkerCatalogue): StalkerVodEntry[] {
+  const mapped = mapStalkerVodToItems(catalogue).map((it): StalkerVodEntry => ({
+    ...it,
+    portalUrl,
+    portalName: portalName || catalogue.profile.name || 'Stalker Portal',
+  }))
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const existing = loadStalkerVodItems().filter((it) => it.portalUrl !== portalUrl)
+      const next = [...existing, ...mapped]
+      localStorage.setItem(STALKER_VOD_STORAGE_KEY, JSON.stringify(next))
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('kinora:stalker-vod-updated'))
+      }
+    } catch {
+      // Storage quota safety
+    }
+  }
+  return mapped
+}
+
+export function removeStalkerVodForPortal(portalUrl: string): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const next = loadStalkerVodItems().filter((it) => it.portalUrl !== portalUrl)
+    localStorage.setItem(STALKER_VOD_STORAGE_KEY, JSON.stringify(next))
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kinora:stalker-vod-updated'))
+    }
+  } catch {
+    // Storage safety
+  }
+}
+
+export function findStalkerVodItem(id: string): StalkerVodEntry | undefined {
+  return loadStalkerVodItems().find((it) => it.id === id)
+}
 
 /**
  * Normalizes user input into a formatted MAC address string (e.g. 00:1A:79:AB:CD:EF).
@@ -149,7 +219,7 @@ export function stalkerToPlaylistReport(catalogue: StalkerCatalogue): PlaylistRe
     const safeUrl = `stalker://${encodeURIComponent(c.cmd)}`
     return {
       key: `stalker-${c.id}-${i}`,
-      tvgId: null,
+      tvgId: `stalker:${c.id}`,
       name: c.name,
       group,
       logo: c.logo || null,
@@ -204,13 +274,12 @@ export function mapStalkerEpgToProgrammes(
   epgList: StalkerEpgProgramme[],
   channelId: string,
 ): Programme[] {
-  return epgList.map((item, index) => {
-    const parsedStart = item.time ? Date.parse(item.time.replace(' ', 'T') + 'Z') : NaN
-    const startMs = Number.isNaN(parsedStart) ? Date.now() + index * 3600000 : parsedStart
-    const parsedEnd = item.timeTo ? Date.parse(item.timeTo.replace(' ', 'T') + 'Z') : NaN
-    const endMs = Number.isNaN(parsedEnd) ? startMs + (item.duration || 3600) * 1000 : parsedEnd
+  return epgList.flatMap((item, index) => {
+    const startMs = parseStalkerTimestamp(item.time)
+    const endMs = parseStalkerTimestamp(item.timeTo)
+    if (startMs === null || endMs === null || endMs <= startMs) return []
 
-    return {
+    return [{
       id: `stalker-epg-${item.id || index}`,
       channelId,
       title: item.name || 'Untitled Programme',
@@ -219,8 +288,30 @@ export function mapStalkerEpgToProgrammes(
       desc: item.desc || '',
       category: 'General',
       episode: null,
-    }
+    }]
   })
+}
+
+function parseStalkerTimestamp(value: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:?\d{2})?$/i.exec(value.trim())
+  if (!match) return null
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, fraction = '', zone = 'Z'] = match
+  const year = Number(yearText)
+  const month = Number(monthText)
+  const day = Number(dayText)
+  const hour = Number(hourText)
+  const minute = Number(minuteText)
+  const second = Number(secondText)
+  const millisecond = Number((fraction.slice(1) + '00').slice(0, 3))
+  const local = new Date(0)
+  local.setUTCFullYear(year, month - 1, day)
+  local.setUTCHours(hour, minute, second, millisecond)
+  if (local.getUTCFullYear() !== year || local.getUTCMonth() !== month - 1 || local.getUTCDate() !== day ||
+      hour > 23 || minute > 59 || second > 59) return null
+
+  const normalized = value.trim().replace(' ', 'T')
+  const timestamp = Date.parse(`${normalized}${zone === 'Z' && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(normalized) ? 'Z' : ''}`)
+  return Number.isFinite(timestamp) ? timestamp : null
 }
 
 /**

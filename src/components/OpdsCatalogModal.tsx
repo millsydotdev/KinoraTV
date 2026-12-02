@@ -28,8 +28,6 @@ export interface OpdsCatalogModalProps {
 }
 
 export function OpdsCatalogModal({ open, onClose, initialCatalogUrl }: OpdsCatalogModalProps) {
-  if (!open) return null
-
   const toast = useToast()
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [currentUrl, setCurrentUrl] = useState<string>(
@@ -59,9 +57,12 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl }: OpdsCatal
 
   useEffect(() => {
     if (open) {
-      loadFeed(currentUrl, false)
+      const startUrl = initialCatalogUrl || currentUrl
+      void loadFeed(startUrl, false)
     }
-  }, [open])
+  }, [open, initialCatalogUrl])
+
+  if (!open) return null
 
   const handleBack = () => {
     if (history.length === 0) return

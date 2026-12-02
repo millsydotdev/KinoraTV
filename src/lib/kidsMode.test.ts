@@ -46,12 +46,23 @@ describe('kidsMode safety engine', () => {
     })
 
     it('enforces explicit unrated content policy', () => {
-      // Unrated family/animation with no blocked terms is allowed
-      const unratedFamily = {
-        title: 'Gentle Meadow Adventures',
-        genres: ['Animation', 'Family'],
-      } as unknown as Movie
-      expect(isTitleKidSafe(unratedFamily)).toBe(true)
+      for (const certificate of [undefined, 'NR', 'UNRATED']) {
+        expect(isTitleKidSafe({
+          title: 'Gentle Meadow Adventures',
+          certificate,
+          genres: ['Animation', 'Family'],
+        } as unknown as Movie)).toBe(true)
+        expect(isTitleKidSafe({
+          title: 'Grim City Secrets',
+          certificate,
+          genres: ['Drama', 'Mystery'],
+        } as unknown as Movie)).toBe(false)
+        expect(isTitleKidSafe({
+          title: 'Unknown Title Without Genre',
+          certificate,
+          genres: [],
+        } as unknown as Movie)).toBe(false)
+      }
 
       // Unrated unclassified content with no genres is blocked
       const unratedUnclassified = {

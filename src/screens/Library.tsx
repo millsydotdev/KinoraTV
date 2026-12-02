@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { resolve, type Resolved } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
-import { Icon } from '../components/Icon'
+import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, Section, WideCard, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
@@ -26,6 +26,16 @@ import { LocalMediaTab } from './LocalMediaTab'
 import { ArtworkLibraryScreen } from './ArtworkLibraryScreen'
 import { ViewingHabitsTab } from './ViewingHabitsTab'
 import { CollectionCoverMontage } from '../components/CollectionCoverMontage'
+import { SmartCollectionModal } from '../components/SmartCollectionModal'
+import { useLocalMedia } from '../state/localMedia'
+import { useFeatureFlag } from '../lib/featureFlags'
+import {
+  buildUnifiedMediaCatalog,
+  evaluateSmartCollection,
+  getSmartItemRoute,
+  loadSmartCollections,
+  type SmartCollection,
+} from '../lib/smartCollections'
 import './LocalMediaTab.css'
 import './Library.css'
 
@@ -127,7 +137,20 @@ export function Library() {
 
   return (
     <>
-    <PageHeader title="Library" tabs={tabList} />
+    <PageHeader
+      title="Library"
+      tabs={tabList}
+      actions={
+        <button
+          type="button"
+          className="btn btn-secondary btn-small"
+          onClick={() => window.dispatchEvent(new CustomEvent('kinora:open-downloads'))}
+        >
+          <Icon name="download" size={16} />
+          <span>Downloads</span>
+        </button>
+      }
+    />
     <div className="page library">
       <p className="page-intro">Everything you have saved, started and sorted, kept on this device.</p>
       <div id="lib-panel" role="tabpanel" aria-labelledby={`lib-tab-${tab}`} className="lib-panel">
@@ -652,7 +675,9 @@ function CollectionCards({ collections, onOpen }: { collections: Collection[]; o
 function Collections() {
   const now = useNow()
   const store = useStore()
-  const { isKidsMode } = useProfiles()
+  const { isKidsMode, activeProfile } = useProfiles()
+  const { catalogue: localCatalogue } = useLocalMedia()
+  const isSmartCollectionsEnabled = useFeatureFlag('smartCollections')
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const openId = params.get('c')
@@ -660,6 +685,20 @@ function Collections() {
   const [dialog, setDialog] = useState<null | 'new' | 'rename' | 'delete'>(null)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const [smartModalOpen, setSmartModalOpen] = useState(false)
+  const [smartRev, setSmartRev] = useState(0)
+  const [openSmart, setOpenSmart] = useState<SmartCollection | null>(null)
+  const profileId = activeProfile?.id ?? 'default'
+  const smartCollections = isSmartCollectionsEnabled ? loadSmartCollections(profileId) : []
+  void smartRev
+  const unifiedCatalog = buildUnifiedMediaCatalog(
+    store.demoTitles ? movies : [],
+    store.demoTitles ? series : [],
+    store.xtreamCatalogue,
+    [...(localCatalogue?.movies || []), ...(localCatalogue?.series || [])],
+    store.channels,
+    store.library.watched,
+  )
 
   const setOpen = (id: string | null) => setParams(id ? { tab: 'collections', c: id } : { tab: 'collections' })
   const startDialog = (d: 'new' | 'rename' | 'delete') => { setName(d === 'rename' && open ? open.name : ''); setError(''); setDialog(d) }
@@ -772,12 +811,89 @@ function Collections() {
     )
   }
 
+  if (openSmart) {
+    const matched = evaluateSmartCollection(openSmart, unifiedCatalog)
+    return (
+      <>
+        <div className="collection-head">
+          <button type="button" className="text-link" onClick={() => setOpenSmart(null)}><Icon name="back" size={16} />All collections</button>
+          <h2 className="title-l">{openSmart.name}</h2>
+          <p className="faint tnum">{matched.length} matching {matched.length === 1 ? 'item' : 'items'} · {openSmart.rules.length} {openSmart.rules.length === 1 ? 'rule' : 'rules'} ({openSmart.matchMode.toUpperCase()})</p>
+          <div className="title-actions">
+            <button type="button" className="btn btn-secondary btn-small" onClick={() => setSmartModalOpen(true)}>
+              <Icon name="sparkles" size={16} />Edit Smart Collections
+            </button>
+          </div>
+        </div>
+        {matched.length === 0 ? (
+          <StateBlock icon="sparkles" title="No items match these rules" action={<button type="button" className="btn btn-secondary" onClick={() => setSmartModalOpen(true)}>Adjust rules</button>}>
+            Add more sources or broaden this smart collection's rules.
+          </StateBlock>
+        ) : (
+          <div className="grid-posters">
+            {matched.slice(0, 60).map((item) => (
+              <Link key={item.ref} to={getSmartItemRoute(item)} className="card">
+                <div className="card-media" style={{ aspectRatio: '2 / 3', display: 'grid', placeItems: 'center', background: 'var(--surface-2)' }}>
+                  {item.posterUrl ? (
+                    <Art src={item.posterUrl} alt={item.title} contentId={item.ref} fitMode="poster" fallbackIcon={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} />
+                  ) : (
+                    <Icon name={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} size={28} />
+                  )}
+                </div>
+                <div className="card-caption">
+                  <strong>{item.title}</strong>
+                  <span>{[item.mediaType, item.year, item.genres[0]].filter(Boolean).join(' · ')}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+        <SmartCollectionModal
+          open={smartModalOpen}
+          onClose={() => { setSmartModalOpen(false); setSmartRev((n) => n + 1) }}
+          allMediaItems={unifiedCatalog}
+          onSelectCollection={(col) => setOpenSmart(col)}
+        />
+      </>
+    )
+  }
+
   return (
     <>
       <div className="lib-toolbar">
-        <p className="faint">{store.library.collections.length} collections</p>
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('new')}><Icon name="plus" size={16} />New collection</button>
+        <p className="faint">{store.library.collections.length} collections{isSmartCollectionsEnabled ? ` · ${smartCollections.length} smart` : ''}</p>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {isSmartCollectionsEnabled && (
+            <button type="button" className="btn btn-secondary btn-small" onClick={() => setSmartModalOpen(true)}>
+              <Icon name="sparkles" size={16} />Smart Collections
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('new')}><Icon name="plus" size={16} />New collection</button>
+        </div>
       </div>
+      {isSmartCollectionsEnabled && smartCollections.length > 0 && (
+        <section style={{ marginBottom: 24 }}>
+          <div className="section-head">
+            <h2 className="section-title"><Icon name="sparkles" size={18} />Dynamic Smart Collections</h2>
+          </div>
+          <ul className="collection-cards">
+            {smartCollections.map((sc) => {
+              const count = evaluateSmartCollection(sc, unifiedCatalog).length
+              return (
+                <li key={sc.id}>
+                  <button type="button" className="card collection-card" onClick={() => setOpenSmart(sc)}>
+                    <div style={{ display: 'grid', placeItems: 'center', aspectRatio: '16 / 9', background: 'var(--surface-2)', borderRadius: 'var(--r-s)', marginBottom: 8 }}>
+                      <Icon name={(sc.icon || 'sparkles') as IconName} size={28} />
+                    </div>
+                    <strong>{sc.name}</strong>
+                    <span className="faint tnum">{count} matching · {sc.rules.length} {sc.rules.length === 1 ? 'rule' : 'rules'}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
       {store.library.collections.length === 0 ? (
         <StateBlock icon="folder" title="No collections yet" action={<button type="button" className="btn btn-primary" onClick={() => startDialog('new')}>Create a collection</button>}>
           Group titles your own way, such as “Rainy Sunday” or “Watch with Dad”.
@@ -786,6 +902,12 @@ function Collections() {
         <CollectionCards collections={store.library.collections} onOpen={setOpen} />
       )}
       {nameDialog}
+      <SmartCollectionModal
+        open={smartModalOpen}
+        onClose={() => { setSmartModalOpen(false); setSmartRev((n) => n + 1) }}
+        allMediaItems={unifiedCatalog}
+        onSelectCollection={(col) => setOpenSmart(col)}
+      />
     </>
   )
 }

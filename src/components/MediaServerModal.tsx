@@ -7,7 +7,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
@@ -38,6 +38,15 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const [transcodeQuality, setTranscodeQuality] = useState<TranscodeQualityPreset>('original')
   const [isTesting, setIsTesting] = useState(false)
   const [isSyncing, setIsSyncing] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    void mediaServerManager.hydrateCredentials().then(() => {
+      if (mediaServerManager.credentialsAreSessionOnly()) {
+        toast('Media-server credentials could not be secured on this device. They are available for this session only.')
+      }
+    }).catch(() => toast('Could not read encrypted media-server credentials.'))
+  }, [open, toast])
   const [testResult, setTestResult] = useState<MediaServerConnectionTest | null>(null)
 
   if (!open) return null
@@ -99,8 +108,16 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
       lastConnected: new Date().toISOString(),
     }
 
-    mediaServerManager.saveServer(newConfig)
+    try {
+      await mediaServerManager.saveServer(newConfig)
+    } catch {
+      toast('Could not securely save media server credentials.')
+      return
+    }
     toast(`Saved ${serverName}`)
+    if (mediaServerManager.credentialsAreSessionOnly()) {
+      toast('Credentials are available for this session only because secure storage is unavailable.')
+    }
 
     // Start background sync
     try {
@@ -137,8 +154,13 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
     }
   }
 
-  const handleRemove = (serverId: string) => {
-    mediaServerManager.removeServer(serverId)
+  const handleRemove = async (serverId: string) => {
+    try {
+      await mediaServerManager.removeServer(serverId)
+    } catch {
+      toast('Could not securely remove media-server credentials.')
+      return
+    }
     setServers(mediaServerManager.loadServers())
     toast('Media server removed.')
     onServerUpdated?.()
@@ -184,13 +206,17 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                         className="input"
                         style={{ padding: '2px 8px', fontSize: '0.75rem', width: 'auto' }}
                         value={srv.transcodeQuality ?? 'original'}
-                        onChange={(e) => {
-                          mediaServerManager.updateServerSettings(srv.id, {
-                            transcodeQuality: e.target.value as TranscodeQualityPreset,
-                          })
-                          setServers(mediaServerManager.loadServers())
-                          toast(`Updated playback profile for ${srv.name}`)
-                          onServerUpdated?.()
+                        onChange={async (e) => {
+                          try {
+                            await mediaServerManager.updateServerSettings(srv.id, {
+                              transcodeQuality: e.target.value as TranscodeQualityPreset,
+                            })
+                            setServers(mediaServerManager.loadServers())
+                            toast(`Updated playback profile for ${srv.name}`)
+                            onServerUpdated?.()
+                          } catch {
+                            toast('Could not save media-server settings securely.')
+                          }
                         }}
                       >
                         <option value="original">Direct Play / Auto</option>

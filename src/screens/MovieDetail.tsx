@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { movieById, movies } from '../data/catalog'
-import { movieRef, runtimeLabel } from '../data/refs'
+import { localMovieRef, mediaServerMovieRef, movieRef, runtimeLabel } from '../data/refs'
+import { mediaServerManager, type MediaServerItem } from '../lib/mediaServer'
+import { useLocalMedia } from '../state/localMedia'
+import { startDownload, type LocalMovie, type XtreamMovieDetails } from '../lib/native'
 import { Icon } from '../components/Icon'
 import { TitleActions } from '../components/TitleActions'
 import { PageHeader } from '../components/PageHeader'
@@ -9,7 +12,6 @@ import { PosterCard, Section, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
 import { Art, ProgressBar, StateBlock } from '../components/ui'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
-import type { XtreamMovieDetails } from '../lib/native'
 import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
@@ -33,9 +35,28 @@ export function MovieDetail() {
   const { id = '' } = useParams()
   const movie = movieById(id)
   const store = useStore()
+  const { catalogue: localCatalogue } = useLocalMedia()
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [trailerOpen, setTrailerOpen] = useState(false)
   const [activeDetailTab, setActiveDetailTab] = useState<'overview' | 'cast' | 'trailers' | 'related'>('overview')
+
+  if (id.startsWith('ms:')) {
+    const [, serverId = '', ...idParts] = id.split(':')
+    const itemId = idParts.join(':')
+    const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'movie')
+    if (msItem) {
+      const serverName = mediaServerManager.loadServers().find((s) => s.id === serverId)?.name ?? msItem.serverType.toUpperCase()
+      return <MediaServerMovieDetail item={msItem} serverName={serverName} />
+    }
+  }
+
+  if (id.startsWith('local-movie:')) {
+    const localId = id.slice('local-movie:'.length)
+    const localMovie = localCatalogue.movies.find((m) => m.id === localId)
+    if (localMovie) {
+      return <LocalMovieDetail movie={localMovie} />
+    }
+  }
 
   if (movie && store.isKidsMode && !isTitleKidSafe(movie)) {
     return (
@@ -134,7 +155,7 @@ export function MovieDetail() {
   const progress = progressOf(store.library, ref)
   const similar = movies.filter((m) => m.id !== movie.id && m.genres.some((g) => movie.genres.includes(g)))
 
-  return <MovieDetailView movie={movie} itemRef={ref} watched={watched} progress={progress} similar={similar} lightboxOpen={lightboxOpen} setLightboxOpen={setLightboxOpen} trailerOpen={trailerOpen} setTrailerOpen={setTrailerOpen} activeDetailTab={activeDetailTab} setActiveDetailTab={setActiveDetailTab} />
+  return <MovieDetailView key={ref} movie={movie} itemRef={ref} watched={watched} progress={progress} similar={similar} lightboxOpen={lightboxOpen} setLightboxOpen={setLightboxOpen} trailerOpen={trailerOpen} setTrailerOpen={setTrailerOpen} activeDetailTab={activeDetailTab} setActiveDetailTab={setActiveDetailTab} />
 }
 
 function MovieDetailView({
@@ -967,6 +988,301 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
           playFullUrl={matchingOpenMovie ? `/watch/${encodeURIComponent(`movie:${matchingOpenMovie.id}`)}` : undefined}
         />
       )}
+    </article>
+  )
+}
+
+function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; serverName: string }) {
+  const store = useStore()
+  const toast = useToast()
+  const [collecting, setCollecting] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const ref = mediaServerMovieRef(item.serverId, item.id)
+  const runtimeMins = item.durationMs ? Math.max(1, Math.round(item.durationMs / 60_000)) : null
+  const progress = progressOf(store.library, ref)
+  const isFav = store.library.favourites.includes(ref)
+  const inWatchlist = store.library.watchlist.includes(ref)
+  const watchPath = `/watch/${encodeURIComponent(ref)}`
+  const resBadge = item.height && item.height >= 2160 ? '4K' : item.height && item.height >= 1080 ? '1080p' : item.height && item.height >= 720 ? '720p' : null
+
+  const handleDownload = async () => {
+    if (downloading) return
+    setDownloading(true)
+    try {
+      let targetUrl = item.streamUrl
+      if (!targetUrl) {
+        const session = await mediaServerManager.startPlaybackSession(item.serverId, item.id, {
+          preferHlsTranscode: false,
+        })
+        targetUrl = session.streamUrl
+      }
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        toast('Download is unavailable: this media server item did not expose a direct HTTP stream.')
+        return
+      }
+      const rawPath = targetUrl.split('?')[0]?.toLowerCase() ?? ''
+      if (rawPath.endsWith('.m3u8') || rawPath.endsWith('.mpd')) {
+        toast('Offline downloads only support direct files right now, not adaptive HLS/DASH streams.')
+        return
+      }
+      const containerExt = item.container?.split(',')[0]?.trim().toLowerCase()
+      const urlExtMatch = rawPath.match(/\.([a-z0-9]{2,5})$/)
+      const ext = (containerExt && /^[a-z0-9]{2,5}$/.test(containerExt) ? containerExt : urlExtMatch?.[1]) ?? 'mp4'
+      const downloaded = await startDownload(
+        targetUrl,
+        item.title,
+        'movie',
+        ext,
+        item.posterUrl || item.backdropUrl || null,
+      )
+      if (downloaded) {
+        toast(`Download started: ${item.title}`, {
+          label: 'View Downloads',
+          run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+        })
+      } else {
+        toast('Offline downloads require the Kinora desktop app.')
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not start download.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <article className="detail">
+      <header className="detail-hero">
+        <Art
+          src={item.backdropUrl || item.posterUrl || ''}
+          alt={item.title}
+          contentId={ref}
+          fitMode="backdrop"
+          eager
+          className="detail-backdrop"
+          fallbackIcon="film"
+          fallbackYear={item.year ?? undefined}
+        />
+        <PageHeader overlay />
+        <div className="detail-hero-content">
+          <div className="detail-hero-layout">
+            {(item.posterUrl || item.backdropUrl) && (
+              <div className="detail-hero-poster-wrap">
+                <Art
+                  src={item.posterUrl || item.backdropUrl || ''}
+                  alt={`${item.title} poster`}
+                  contentId={`${ref}:poster`}
+                  fitMode="poster"
+                  eager
+                  fallbackIcon="film"
+                  fallbackYear={item.year ?? undefined}
+                />
+              </div>
+            )}
+            <div className="detail-hero-meta-col">
+              <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: item.title }]} />
+              <p className="kicker"><Icon name="server" size={16} />{item.serverType.toUpperCase()} · {serverName}</p>
+              <h1 className="title-xl">{item.title}</h1>
+              <div className="detail-meta-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
+                {item.year && <span className="pill">{item.year}</span>}
+                {runtimeMins && <span className="pill">{runtimeLabel(runtimeMins)}</span>}
+                {item.rating && <AgeRatingBadge rating={item.rating} />}
+                {resBadge && <TechnicalBadge format={resBadge} />}
+                {item.videoCodec && <span className="pill">{item.videoCodec.toUpperCase()}</span>}
+                {item.audioCodec && <span className="pill">{item.audioCodec.toUpperCase()}</span>}
+                {item.videoRange && item.videoRange.toUpperCase() !== 'SDR' && <span className="pill">{item.videoRange.toUpperCase()}</span>}
+              </div>
+              {item.overview && <p className="detail-synopsis" style={{ marginTop: 14 }}>{item.overview}</p>}
+              {progress !== null && progress > 0 && (
+                <div style={{ maxWidth: 320, marginTop: 12 }}>
+                  <ProgressBar value={progress} />
+                </div>
+              )}
+              <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
+                <Link to={watchPath} className="btn btn-primary">
+                  <Icon name="play" size={16} />
+                  <span>{progress && progress > 0 ? 'Resume' : 'Play'}</span>
+                </Link>
+                <button
+                  type="button"
+                  className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleWatchlist(ref)
+                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
+                  <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleFavourite(ref)
+                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
+                  }}
+                >
+                  <Icon name="heart" size={15} />
+                  <span>{isFav ? 'Favourited' : 'Favourite'}</span>
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setCollecting(true)}>
+                  <Icon name="folder" size={15} />
+                  <span>Collection</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={handleDownload}
+                  disabled={downloading}
+                >
+                  <Icon name="download" size={15} />
+                  <span>{downloading ? 'Starting...' : 'Download'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div className="detail-body">
+        <section className="detail-body-main" style={{ maxWidth: 860 }}>
+          <h2 className="title-m" style={{ marginBottom: 12 }}>Stream & Server Information</h2>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+            <div className="panel" style={{ padding: 14 }}>
+              <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Media Server</span>
+              <strong>{serverName} ({item.serverType})</strong>
+            </div>
+            <div className="panel" style={{ padding: 14 }}>
+              <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Container / Video</span>
+              <strong>{[item.container?.toUpperCase(), item.videoCodec?.toUpperCase(), resBadge].filter(Boolean).join(' · ') || 'Auto-negotiated'}</strong>
+            </div>
+            <div className="panel" style={{ padding: 14 }}>
+              <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Audio</span>
+              <strong>{item.audioCodec ? item.audioCodec.toUpperCase() : 'Original'}</strong>
+            </div>
+          </div>
+        </section>
+      </div>
+      <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={item.title} />
+    </article>
+  )
+}
+
+function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
+  const store = useStore()
+  const toast = useToast()
+  const [collecting, setCollecting] = useState(false)
+  const ref = localMovieRef(movie.id)
+  const runtimeMins = movie.durationSecs ? Math.max(1, Math.round(movie.durationSecs / 60)) : null
+  const progress = progressOf(store.library, ref)
+  const isFav = store.library.favourites.includes(ref)
+  const inWatchlist = store.library.watchlist.includes(ref)
+  const watchPath = `/watch/${encodeURIComponent(ref)}`
+  const artSrc = movie.artPath ? `kstream://localhost/local-art/${movie.id}` : ''
+  const sizeLabel = movie.fileSizeBytes
+    ? movie.fileSizeBytes >= 1024 ** 3
+      ? `${(movie.fileSizeBytes / 1024 ** 3).toFixed(2)} GB`
+      : `${(movie.fileSizeBytes / 1024 ** 2).toFixed(0)} MB`
+    : null
+
+  return (
+    <article className="detail">
+      <header className="detail-hero">
+        <Art
+          src={artSrc}
+          alt={movie.title}
+          contentId={ref}
+          fitMode="backdrop"
+          eager
+          className="detail-backdrop"
+          fallbackIcon="film"
+          fallbackYear={movie.year ?? undefined}
+        />
+        <PageHeader overlay />
+        <div className="detail-hero-content">
+          <div className="detail-hero-layout">
+            <div className="detail-hero-poster-wrap">
+              <Art
+                src={artSrc}
+                alt={`${movie.title} poster`}
+                contentId={`${ref}:poster`}
+                fitMode="poster"
+                eager
+                fallbackIcon="film"
+                fallbackYear={movie.year ?? undefined}
+              />
+            </div>
+            <div className="detail-hero-meta-col">
+              <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: movie.title }]} />
+              <p className="kicker"><Icon name="hardDrive" size={16} />Local Media Library</p>
+              <h1 className="title-xl">{movie.title}</h1>
+              <div className="detail-meta-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
+                {movie.year && <span className="pill">{movie.year}</span>}
+                {runtimeMins && <span className="pill">{runtimeLabel(runtimeMins)}</span>}
+                {movie.edition && <span className="pill">{movie.edition}</span>}
+                {movie.resolution && <span className="pill">{movie.resolution}</span>}
+                <TechnicalBadge format="Local" />
+              </div>
+              {progress !== null && progress > 0 && (
+                <div style={{ maxWidth: 320, marginTop: 12 }}>
+                  <ProgressBar value={progress} />
+                </div>
+              )}
+              <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
+                <Link to={watchPath} className="btn btn-primary">
+                  <Icon name="play" size={16} />
+                  <span>{progress && progress > 0 ? 'Resume' : 'Play'}</span>
+                </Link>
+                <button
+                  type="button"
+                  className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleWatchlist(ref)
+                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
+                  <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleFavourite(ref)
+                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
+                  }}
+                >
+                  <Icon name="heart" size={15} />
+                  <span>{isFav ? 'Favourited' : 'Favourite'}</span>
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setCollecting(true)}>
+                  <Icon name="folder" size={15} />
+                  <span>Collection</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div className="detail-body">
+        <section className="detail-body-main" style={{ maxWidth: 860 }}>
+          <h2 className="title-m" style={{ marginBottom: 12 }}>Local File Details</h2>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+            <div className="panel" style={{ padding: 14 }}>
+              <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>File Size</span>
+              <strong>{sizeLabel ?? 'Unknown'}</strong>
+            </div>
+            <div className="panel" style={{ padding: 14 }}>
+              <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Container / Resolution</span>
+              <strong>{[movie.container?.toUpperCase(), movie.resolution].filter(Boolean).join(' · ') || 'Local Video'}</strong>
+            </div>
+            <div className="panel" style={{ padding: 14 }}>
+              <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Edition</span>
+              <strong>{movie.edition || 'Standard Release'}</strong>
+            </div>
+          </div>
+        </section>
+      </div>
+      <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={movie.title} />
     </article>
   )
 }

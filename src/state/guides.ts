@@ -196,6 +196,10 @@ export function programmesFor(matches: Map<string, GuideMatch>, answers: GuideAn
       id: `${channelId}@${p.start}`, channelId, start: p.start, stop: p.stop, title: p.title, desc: p.desc ?? '', category: p.category ?? '',
       episode: p.episode, art: undefined, subtitle: p.subtitle, stopEstimated: p.stopEstimated,
       icon: p.icon ?? null,
+      rating: p.rating ?? null,
+      isNew: p.isNew,
+      isRepeat: p.isRepeat,
+      credits: p.credits ?? null,
     })))
   }
   return out

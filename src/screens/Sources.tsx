@@ -21,6 +21,8 @@ import { useFeatureFlag } from '../lib/featureFlags'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { StalkerServerModal } from '../components/StalkerServerModal'
+import { MediaServerModal } from '../components/MediaServerModal'
+import { useMediaServers } from '../state/mediaServers'
 import {
   connectStalker,
   loadStalkerCatalogue,
@@ -30,6 +32,7 @@ import {
   formatMacInput,
   isValidMacAddress,
   saveStalkerPortal,
+  saveStalkerVodItems,
   stalkerToPlaylistReport,
 } from '../lib/stalker'
 import { SourcesPersonalTab } from './SourcesPersonalTab'
@@ -66,8 +69,11 @@ export function Sources() {
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
   const [stalkerModalOpen, setStalkerModalOpen] = useState(false)
+  const [mediaServerModalOpen, setMediaServerModalOpen] = useState(false)
+  const { servers: mediaServers, reload: refreshMediaServers } = useMediaServers()
 
   const isStalkerEnabled = useFeatureFlag('stalkerPortal')
+  const isMediaServersEnabled = useFeatureFlag('mediaServers')
   const isDeadStreamTrackerEnabled = useFeatureFlag('deadStreamTracker')
   const isSourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
 
@@ -99,7 +105,7 @@ export function Sources() {
     setRemoveId(null)
   }
 
-  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length
+  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length + mediaServers.length
   const tabs = (
     <div className="tabs" role="tablist" aria-label="Sources">
       <button type="button" role="tab" className="tab" aria-selected={tab === 'active'} onClick={() => setParams({}, { replace: true })}>
@@ -131,6 +137,16 @@ export function Sources() {
               >
                 <Icon name="activity" size={16} />
                 Check Stream Health
+              </button>
+            )}
+            {isMediaServersEnabled && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setMediaServerModalOpen(true)}
+              >
+                <Icon name="sources" size={16} />
+                Media Servers {mediaServers.length > 0 ? `(${mediaServers.length})` : ''}
               </button>
             )}
             {isStalkerEnabled && (
@@ -308,21 +324,33 @@ export function Sources() {
           onBouquetCreated={(bName) => toast(`Saved verified streams to bouquet "${bName}"`)}
         />
 
+        <MediaServerModal
+          open={mediaServerModalOpen}
+          onClose={() => setMediaServerModalOpen(false)}
+          onServerUpdated={refreshMediaServers}
+        />
+
         <StalkerServerModal
           open={stalkerModalOpen}
           onClose={() => setStalkerModalOpen(false)}
           onPortalConnected={(cat) => {
+            const portalName = cat.profile.name || 'MAG Portal'
             const report = stalkerToPlaylistReport(cat)
             store.addPlaylist(
               {
-                name: cat.profile.name || 'MAG Portal',
+                name: portalName,
                 origin: 'url',
                 url: cat.portalUrl,
                 label: 'Stalker Portal',
               },
               report
             )
-            toast(`Connected Stalker portal with ${report.channels.length} channels.`)
+            const vodSaved = saveStalkerVodItems(cat.portalUrl, portalName, cat)
+            toast(
+              vodSaved.length > 0
+                ? `Connected Stalker portal with ${report.channels.length} channels and ${vodSaved.length} on-demand titles.`
+                : `Connected Stalker portal with ${report.channels.length} channels.`
+            )
           }}
         />
       </div>
@@ -1210,6 +1238,7 @@ export function AddSource() {
         },
         report
       )
+      const vodSaved = saveStalkerVodItems(stalkerPreview.portalUrl, name.trim(), stalkerPreview)
       saveStalkerPortal({
         id: `stalker-${Date.now().toString(36)}`,
         portalUrl: stalkerPreview.portalUrl,
@@ -1217,10 +1246,14 @@ export function AddSource() {
         label: name.trim(),
         lastConnected: new Date().toISOString(),
         channelCount: report.channels.length,
-        vodCount: stalkerPreview.vod.length,
+        vodCount: vodSaved.length,
         expDate: stalkerPreview.profile.expDate,
       })
-      toast(`Added ${name.trim()}: ${report.channels.length} channels from Stalker portal.`)
+      toast(
+        vodSaved.length > 0
+          ? `Added ${name.trim()}: ${report.channels.length} channels and ${vodSaved.length} on-demand titles from Stalker portal.`
+          : `Added ${name.trim()}: ${report.channels.length} channels from Stalker portal.`
+      )
       navigate('/sources')
       return
     }

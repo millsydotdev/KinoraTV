@@ -24,6 +24,9 @@ export interface AudioNowPlayingModalProps {
   currentTime?: number
   duration?: number
   onSeek?: (timeSec: number) => void
+  onSkip?: (deltaSec: number) => void
+  playbackRate?: number
+  onCycleSpeed?: () => void
   onUpdateLyrics?: (lyrics: string) => void
 }
 
@@ -63,6 +66,9 @@ export function AudioNowPlayingModal({
   currentTime = 0,
   duration = 0,
   onSeek,
+  onSkip,
+  playbackRate = 1,
+  onCycleSpeed,
   onUpdateLyrics,
 }: AudioNowPlayingModalProps) {
   const [internalEqPreset, setInternalEqPreset] = useState<EqualizerPreset>('Flat')
@@ -240,8 +246,36 @@ export function AudioNowPlayingModal({
           ))}
         </div>
 
+        {/* Seek Bar for non-live audio */}
+        {track.mediaType !== 'radio' && Number.isFinite(duration) && duration > 0 && onSeek && (
+          <div className="anp-seek-row">
+            <span className="anp-time tnum">{`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')}`}</span>
+            <input
+              type="range"
+              min={0}
+              max={duration}
+              step={1}
+              value={Math.min(currentTime, duration)}
+              onChange={(e) => onSeek(parseFloat(e.target.value))}
+              aria-label="Seek audio position"
+              className="anp-seek-slider"
+            />
+            <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
+          </div>
+        )}
+
         {/* Playback Controls */}
         <div className="anp-controls">
+          {track.mediaType !== 'radio' && onSkip && (
+            <button
+              type="button"
+              className="anp-eq-btn"
+              onClick={() => onSkip(-15)}
+              aria-label="Rewind 15 seconds"
+            >
+              -15s
+            </button>
+          )}
           <button
             type="button"
             className="anp-btn-play"
@@ -251,6 +285,28 @@ export function AudioNowPlayingModal({
           >
             <Icon name={isPlaying ? 'pause' : 'play'} size={28} />
           </button>
+
+          {track.mediaType !== 'radio' && onSkip && (
+            <button
+              type="button"
+              className="anp-eq-btn"
+              onClick={() => onSkip(30)}
+              aria-label="Skip forward 30 seconds"
+            >
+              +30s
+            </button>
+          )}
+
+          {track.mediaType !== 'radio' && onCycleSpeed && (
+            <button
+              type="button"
+              className="anp-eq-btn"
+              onClick={onCycleSpeed}
+              aria-label={`Playback speed ${playbackRate}x`}
+            >
+              {playbackRate}x
+            </button>
+          )}
 
           {hasQueue && onPlayNext && (
             <button

@@ -144,10 +144,12 @@
 
 .virtual-kb-shortcut-btn:hover,
 .virtual-kb-shortcut-btn:focus-visible {
-  background: var(--surface-3, rgba(255, 255, 255, 0.15));
+  background: var(--surface-3);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--text);
   transform: translateY(-1px);
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 /* Key Grid */
@@ -160,6 +162,7 @@
 .virtual-kb-row {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -173,29 +176,28 @@
   font-family: var(--font-mono, monospace);
   font-size: 1.05rem;
   font-weight: 600;
-  color: var(--text, #ffffff);
-  background: var(--surface-elevated, #20242e);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-s, 8px);
   cursor: pointer;
-  transition: transform 100ms ease, background 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
-  outline: none;
+  transition: transform 100ms ease, background-color 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
   user-select: none;
 }
 
 .virtual-kb-key:hover,
 .virtual-kb-key:focus-visible {
-  background: var(--surface-selected, #2b3240);
+  background: var(--surface-3);
   border-color: var(--accent);
-  box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 35%, transparent);
-  transform: scale(1.08);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 35%, transparent);
+  transform: scale(1.06);
   z-index: 2;
 }
 
 .virtual-kb-key.is-active {
   background: var(--accent);
-  color: #ffffff;
-  border-color: #ffffff;
+  color: var(--accent-ink, #ffffff);
+  border-color: var(--accent);
 }
 
 .virtual-kb-key-wide {
@@ -206,13 +208,13 @@
 }
 
 .virtual-kb-key-danger {
-  color: #ff5555;
+  color: var(--bad);
 }
 
 .virtual-kb-key-danger:hover,
 .virtual-kb-key-danger:focus-visible {
-  border-color: #ff5555;
-  box-shadow: 0 0 10px rgba(255, 85, 85, 0.4);
+  border-color: var(--bad);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--bad) 35%, transparent);
 }
 
 /* Action Row */
@@ -231,28 +233,27 @@
   font-size: 0.875rem;
   font-weight: 600;
   border-radius: var(--r-s, 8px);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
-  background: var(--surface-elevated, #20242e);
-  color: var(--text, #ffffff);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
   cursor: pointer;
-  transition: all 120ms ease;
-  outline: none;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
 .virtual-kb-btn-clear {
-  color: #ff6666;
+  color: var(--bad);
 }
 
 .virtual-kb-btn-clear:hover,
 .virtual-kb-btn-clear:focus-visible {
-  border-color: #ff5555;
-  background: rgba(255, 85, 85, 0.15);
+  border-color: var(--bad);
+  background: var(--bad-bg);
 }
 
 .virtual-kb-btn-paste:hover,
 .virtual-kb-btn-paste:focus-visible {
   border-color: var(--accent);
-  background: var(--surface-3, rgba(255, 255, 255, 0.12));
+  background: var(--surface-3);
 }
 
 .virtual-kb-btn-space {
@@ -263,12 +264,12 @@
 .virtual-kb-btn-space:hover,
 .virtual-kb-btn-space:focus-visible {
   border-color: var(--accent);
-  background: var(--surface-3, rgba(255, 255, 255, 0.12));
+  background: var(--surface-3);
 }
 
 .virtual-kb-btn-submit {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink, #ffffff);
   border-color: transparent;
   padding: 0 24px;
   box-shadow: 0 4px 12px color-mix(in oklab, var(--accent) 30%, transparent);
@@ -276,7 +277,23 @@
 
 .virtual-kb-btn-submit:hover,
 .virtual-kb-btn-submit:focus-visible {
-  background: var(--accent-red-hover, #f40612);
+  background: var(--accent-hover);
   transform: scale(1.04);
   box-shadow: 0 6px 16px color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+@media (max-width: 640px) {
+  .virtual-kb-key {
+    min-width: 30px;
+    height: 40px;
+    padding: 0 6px;
+    font-size: 0.9rem;
+  }
+  .virtual-kb-key-wide {
+    min-width: 52px;
+    font-size: 0.78rem;
+  }
+  .virtual-kb-row {
+    gap: 4px;
+  }
 }

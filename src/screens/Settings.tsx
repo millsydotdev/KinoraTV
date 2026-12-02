@@ -31,7 +31,6 @@ import {
   METADATA_ATTRIBUTIONS,
   METADATA_PROVIDERS_REGISTRY,
   clearMetadataCredentials,
-  getEnvironmentTmdbKey,
   getProviderHealth,
   loadMetadataConfig,
   saveMetadataConfig,
@@ -48,7 +47,7 @@ import { TraktSettingsModal } from '../components/TraktSettingsModal'
 import { useCasting } from '../lib/casting/manager'
 import { loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
 import { WhatsNewModal } from '../components/WhatsNewModal'
-import { useAllFeatureFlags, type FlagCategory } from '../lib/featureFlags'
+import { setFeatureFlag, useAllFeatureFlags, useFeatureFlag, type FlagCategory } from '../lib/featureFlags'
 import { KPlayMark } from '../components/KPlayMark'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import './Settings.css'
@@ -114,10 +113,33 @@ function Group({ title, children, defaultOpen = true }: { title: string; childre
 }
 
 function CastingSettings() {
-  const { isScanning, devices, session, startDiscovery, connect, disconnect, setVolume } = useCasting()
+  const { isScanning, devices, session, error, startDiscovery, connect, disconnect, setVolume } = useCasting()
+  const isCastingEnabled = useFeatureFlag('dlnaCasting')
 
   return (
     <div className="settings-panel">
+      {!isCastingEnabled && (
+        <Group title="Casting Feature Flag">
+          <Row
+            title="DLNA / UPnP Casting is currently off"
+            hint="Enable DLNA / UPnP Casting in Settings > Labs to show the Cast trigger in the header and player."
+          >
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={() => setFeatureFlag('dlnaCasting', true)}
+            >
+              Enable Casting
+            </button>
+          </Row>
+        </Group>
+      )}
+      {error && (
+        <div className="notice" role="alert" style={{ marginBottom: 12 }}>
+          <Icon name="warning" size={16} />
+          <span>{error}</span>
+        </div>
+      )}
       {session && (
         <Group title="Active Cast Session">
           <div className="set-row">
@@ -158,7 +180,7 @@ function CastingSettings() {
 
       <Group title="Discovered Receivers">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <span className="faint">Chromecast, Apple AirPlay, and DLNA receivers on your local Wi-Fi</span>
+          <span className="faint">DLNA / UPnP MediaRenderers and Kinora TV receivers on your local Wi-Fi</span>
           <button
             type="button"
             className="btn btn-ghost btn-small"
@@ -215,14 +237,14 @@ function CastingSettings() {
       </Group>
 
       <Group title="Discovery Protocols">
-        <Row title="Google Cast (Chromecast)" hint="Discover Chromecast built-in TVs, Nest Hubs, and Android TV receivers via mDNS / SSDP.">
-          <span className="muted">Supported (mDNS / SSDP)</span>
-        </Row>
-        <Row title="Apple AirPlay" hint="Discover Apple TV, HomePod, and AirPlay 2-compatible smart TVs via Bonjour.">
-          <span className="muted">Supported (Bonjour)</span>
-        </Row>
-        <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers.">
+        <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers on your local network.">
           <span className="muted">Supported (UPnP AV)</span>
+        </Row>
+        <Row title="Google Cast (Chromecast)" hint="Chromecast discovery and receiver streaming are planned for a future release.">
+          <span className="pending-tag">Not yet supported</span>
+        </Row>
+        <Row title="Apple AirPlay" hint="AirPlay discovery and receiver streaming are planned for a future release.">
+          <span className="pending-tag">Not yet supported</span>
         </Row>
       </Group>
     </div>
@@ -266,7 +288,15 @@ export function Settings() {
     }
   }, [routeSection, querySection, highlight, navigate])
 
+  const [settingsSearch, setSettingsSearch] = useState('')
   const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
+  const searchNeedle = settingsSearch.trim().toLowerCase()
+  const filteredSections = searchNeedle
+    ? sections.filter((s) => {
+        if (s.label.toLowerCase().includes(searchNeedle) || s.blurb.toLowerCase().includes(searchNeedle)) return true
+        return SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle)))
+      })
+    : sections
 
   return (
     <>
@@ -285,7 +315,17 @@ export function Settings() {
         <div className="settings-columns-grid">
           {/* COLUMN 1: Category Sub-Navigation */}
           <nav className="settings-nav-col" aria-label="Settings sub navigation">
-            {sections.map((s) => {
+            <div style={{ padding: '0 0 10px' }}>
+              <input
+                type="search"
+                className="input"
+                value={settingsSearch}
+                onChange={(e) => setSettingsSearch(e.target.value)}
+                placeholder="Filter settings..."
+                aria-label="Filter settings sections"
+              />
+            </div>
+            {filteredSections.map((s) => {
               const isActive = s.id === activeSectionId
               return (
                 <button
@@ -300,6 +340,9 @@ export function Settings() {
                 </button>
               )
             })}
+            {filteredSections.length === 0 && (
+              <p className="faint" style={{ padding: '8px 12px', fontSize: '0.8125rem' }}>No matching settings.</p>
+            )}
           </nav>
 
           {/* COLUMN 2: Center Stage Configuration */}
@@ -1281,6 +1324,7 @@ function Section({ id }: { id: string }) {
           <Row title="Open the guide at">
             <Segmented label="Open the guide at" value={prefs.guideStart} onChange={(v) => setPref('guideStart', v)} options={[{ value: 'now', label: 'Now' }, { value: 'day', label: 'Start of day' }]} />
           </Row>
+          {toggle('guideArt', 'Show programme artwork', 'Display programme artwork inside the Live TV details sheet when available.')}
           <Row title="Category & Bouquet Manager" hint="Organise, reorder, or hide channel categories, and curate custom channel bouquets.">
             <Link to="/live" className="text-link">Manage in Live TV</Link>
           </Row>
@@ -1380,7 +1424,7 @@ function DvrSection() {
   const store = useStore()
   const toast = useToast()
   const cfg = store.dvrConfig ?? {
-    storagePath: '/mock/kinora/recordings',
+    storagePath: 'Unavailable (native desktop only)',
     maxStorageBytes: 100 * 1024 * 1024 * 1024,
     minFreeDiskSpaceBytes: 5 * 1024 * 1024 * 1024,
     defaultPaddingStartMins: 2,
@@ -1658,12 +1702,17 @@ function MetadataSection() {
     setTvdbTestState({ testing: false, result: res })
   }
 
-  const handleClearCredentials = () => {
-    clearMetadataCredentials()
-    setConfig(loadMetadataConfig())
-    setTmdbTestState({ testing: false, result: { ok: true, message: 'Saved metadata credentials revoked and cleared.' } })
-    setTvdbTestState({ testing: false })
-    toast('Revoked saved metadata API credentials.')
+  const handleClearCredentials = async () => {
+    try {
+      await clearMetadataCredentials()
+      setConfig(loadMetadataConfig())
+      setTmdbTestState({ testing: false, result: { ok: true, message: 'Saved metadata credentials revoked and cleared.' } })
+      setTvdbTestState({ testing: false })
+      toast('Revoked saved metadata API credentials.')
+    } catch {
+      setTmdbTestState({ testing: false, result: { ok: false, message: 'Could not clear saved metadata credentials.' } })
+      toast('Could not clear saved metadata credentials.')
+    }
   }
 
   const handleRunEnrichment = () => {
@@ -1758,11 +1807,7 @@ function MetadataSection() {
         </Row>
         <Row
           title="TMDB API Key or Bearer Token"
-          hint={
-            getEnvironmentTmdbKey() && config.tmdbApiKey === getEnvironmentTmdbKey()
-              ? "Loaded automatically from environment (.env). Stored in Kinora's encrypted native vault."
-              : "Stored in Kinora's encrypted native vault. Obtain a free personal key from themoviedb.org."
-          }
+          hint="Stored in Kinora's encrypted native vault. In browser use, it stays in memory for this session. Obtain a free personal key from themoviedb.org."
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', maxWidth: 360 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -1783,21 +1828,6 @@ function MetadataSection() {
                 {showKey ? 'Hide' : 'Show'}
               </button>
             </div>
-            {getEnvironmentTmdbKey() && !config.tmdbApiKey && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-small"
-                style={{ alignSelf: 'flex-start', fontSize: '0.78rem' }}
-                onClick={() => updateConfig({ tmdbApiKey: getEnvironmentTmdbKey(), tmdbEnabled: true })}
-              >
-                Use Key from .env
-              </button>
-            )}
-            {getEnvironmentTmdbKey() && config.tmdbApiKey === getEnvironmentTmdbKey() && (
-              <span style={{ fontSize: '0.74rem', color: '#4ade80' }}>
-                Key loaded from environment (.env / CI)
-              </span>
-            )}
           </div>
         </Row>
         <Row title="Connection & Credentials" hint="Verify API key validity against TMDB configuration endpoint, or revoke saved credentials.">
@@ -2055,13 +2085,45 @@ function MetadataSection() {
 }
 
 function ProfilesSection() {
-  const { profiles, activeProfile, switchProfile, addProfile, deleteProfile, parentalPin, setParentalPin, verifyParentalPin } = useProfiles()
+  const { profiles, activeProfile, switchProfile, switchProfileWithPin, addProfile, updateProfile, deleteProfile, parentalPin, setParentalPin, verifyParentalPin } = useProfiles()
   const toast = useToast()
   const [newOpen, setNewOpen] = useState(false)
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
+  const [pinSwitchTarget, setPinSwitchTarget] = useState<{ id: string; name: string } | null>(null)
+  const [pinSwitchInput, setPinSwitchInput] = useState('')
+  const [pinSwitchError, setPinSwitchError] = useState('')
   const [name, setName] = useState('')
   const [isKids, setIsKids] = useState(false)
   const [color, setColor] = useState('#3b82f6')
   const [icon, setIcon] = useState<IconName>('user')
+  const [curfewEnabled, setCurfewEnabled] = useState<boolean>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.kids_curfew.v1') || '{}')
+      return Boolean(saved.enabled)
+    } catch { return false }
+  })
+  const [bedtimeHour, setBedtimeHour] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.kids_curfew.v1') || '{}')
+      return typeof saved.bedtimeHour === 'number' ? saved.bedtimeHour : 20
+    } catch { return 20 }
+  })
+  const [dailyLimitMins, setDailyLimitMins] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('kinora.kids_curfew.v1') || '{}')
+      return typeof saved.dailyLimitMinutes === 'number' ? saved.dailyLimitMinutes : 60
+    } catch { return 60 }
+  })
+
+  const saveCurfew = (next: { enabled: boolean; bedtimeHour: number; dailyLimitMinutes: number }) => {
+    setCurfewEnabled(next.enabled)
+    setBedtimeHour(next.bedtimeHour)
+    setDailyLimitMins(next.dailyLimitMinutes)
+    try {
+      localStorage.setItem('kinora.kids_curfew.v1', JSON.stringify(next))
+    } catch {}
+  }
 
   // Parental PIN management state
   const [pinDialogOpen, setPinDialogOpen] = useState(false)
@@ -2085,11 +2147,42 @@ function ProfilesSection() {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
-    addProfile(name.trim(), isKids, color, icon)
-    toast(`Created profile “${name.trim()}”`)
+    if (editingProfileId) {
+      updateProfile(editingProfileId, { name: name.trim(), isKids, avatarColor: color, avatarIcon: icon })
+      toast(`Updated profile “${name.trim()}”`)
+      setEditingProfileId(null)
+    } else {
+      addProfile(name.trim(), isKids, color, icon)
+      toast(`Created profile “${name.trim()}”`)
+    }
     setName('')
     setIsKids(false)
     setNewOpen(false)
+  }
+
+  const handleRequestSwitch = (target: { id: string; name: string; isKids: boolean }) => {
+    if (activeProfile.isKids && !target.isKids && parentalPin) {
+      setPinSwitchTarget({ id: target.id, name: target.name })
+      setPinSwitchInput('')
+      setPinSwitchError('')
+      return
+    }
+    switchProfile(target.id)
+    toast(`Switched to profile “${target.name}”`)
+  }
+
+  const handlePinSwitchSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!pinSwitchTarget) return
+    const ok = switchProfileWithPin(pinSwitchTarget.id, pinSwitchInput)
+    if (!ok) {
+      setPinSwitchError('Incorrect parental PIN.')
+      return
+    }
+    toast(`Switched to profile “${pinSwitchTarget.name}”`)
+    setPinSwitchTarget(null)
+    setPinSwitchInput('')
+    setPinSwitchError('')
   }
 
   const handlePinSubmit = (e: React.FormEvent) => {
@@ -2101,7 +2194,11 @@ function ProfilesSection() {
         setPinError('Incorrect PIN entered.')
         return
       }
-      setParentalPin(null)
+      const result = setParentalPin(null)
+      if (!result.success) {
+        setPinError(result.error ?? 'Could not remove the parental PIN.')
+        return
+      }
       toast('Parental PIN removed')
       setPinDialogOpen(false)
       setCurrentPinInput('')
@@ -2125,7 +2222,11 @@ function ProfilesSection() {
       return
     }
 
-    setParentalPin(newPinInput)
+    const result = setParentalPin(newPinInput)
+    if (!result.success) {
+      setPinError(result.error ?? 'Could not save the parental PIN.')
+      return
+    }
     toast(pinMode === 'set' ? 'Parental PIN activated' : 'Parental PIN updated')
     setPinDialogOpen(false)
     setCurrentPinInput('')
@@ -2167,21 +2268,34 @@ function ProfilesSection() {
                   </span>
                 )}
                 {!isActive ? (
-                  <button type="button" className="btn btn-ghost btn-small" onClick={() => switchProfile(p.id)}>
+                  <button type="button" className="btn btn-ghost btn-small" onClick={() => handleRequestSwitch(p)}>
                     Switch
                   </button>
                 ) : (
                   <span className="pill pill-healthy">Active</span>
                 )}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Edit profile ${p.name}`}
+                  title={`Edit ${p.name}`}
+                  onClick={() => {
+                    setEditingProfileId(p.id)
+                    setName(p.name)
+                    setIsKids(p.isKids)
+                    setColor(p.avatarColor)
+                    setIcon(p.avatarIcon)
+                    setNewOpen(true)
+                  }}
+                >
+                  <Icon name="edit" size={16} />
+                </button>
                 {profiles.length > 1 && !isActive && (
                   <button
                     type="button"
                     className="icon-btn"
                     aria-label={`Delete profile ${p.name}`}
-                    onClick={() => {
-                      deleteProfile(p.id)
-                      toast(`Deleted profile “${p.name}”`)
-                    }}
+                    onClick={() => setDeleteTarget({ id: p.id, name: p.name })}
                   >
                     <Icon name="trash" size={16} />
                   </button>
@@ -2191,10 +2305,61 @@ function ProfilesSection() {
           )
         })}
         <Row title="Add household profile" hint="Create an independent profile with separate watchlist and ratings.">
-          <button type="button" className="btn btn-primary btn-small" onClick={() => setNewOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-primary btn-small"
+            onClick={() => {
+              setEditingProfileId(null)
+              setName('')
+              setIsKids(false)
+              setColor('#3b82f6')
+              setIcon('user')
+              setNewOpen(true)
+            }}
+          >
             <Icon name="plus" size={16} />New profile
           </button>
         </Row>
+      </Group>
+
+      <Group title="Kids screen time & bedtime curfew">
+        <Row title="Enable Kids bedtime curfew" hint="Restrict playback in Kids profiles during overnight hours (until 06:00).">
+          <Switch
+            checked={curfewEnabled}
+            onChange={(v) => saveCurfew({ enabled: v, bedtimeHour, dailyLimitMinutes: dailyLimitMins })}
+            label="Enable Kids bedtime curfew"
+          />
+        </Row>
+        {curfewEnabled && (
+          <>
+            <Row title="Bedtime starts at" hint="Hour of the evening when Kids Mode curfew begins.">
+              <select
+                className="select select-inline"
+                value={String(bedtimeHour)}
+                onChange={(e) => saveCurfew({ enabled: curfewEnabled, bedtimeHour: Number(e.target.value), dailyLimitMinutes: dailyLimitMins })}
+                aria-label="Bedtime curfew start hour"
+              >
+                {[18, 19, 20, 21, 22, 23].map((h) => (
+                  <option key={h} value={h}>{`${String(h).padStart(2, '0')}:00`}</option>
+                ))}
+              </select>
+            </Row>
+            <Row title="Daily screen-time allowance" hint="Maximum watch minutes per day in Kids Mode (0 = unlimited).">
+              <select
+                className="select select-inline"
+                value={String(dailyLimitMins)}
+                onChange={(e) => saveCurfew({ enabled: curfewEnabled, bedtimeHour, dailyLimitMinutes: Number(e.target.value) })}
+                aria-label="Daily screen-time allowance"
+              >
+                <option value="0">Unlimited</option>
+                <option value="30">30 minutes</option>
+                <option value="60">60 minutes</option>
+                <option value="90">90 minutes</option>
+                <option value="120">2 hours</option>
+              </select>
+            </Row>
+          </>
+        )}
       </Group>
 
       <Group title="Parental controls & PIN protection">
@@ -2336,12 +2501,14 @@ function ProfilesSection() {
 
       <Dialog
         open={newOpen}
-        onClose={() => setNewOpen(false)}
-        title="Add household profile"
+        onClose={() => { setNewOpen(false); setEditingProfileId(null) }}
+        title={editingProfileId ? 'Edit household profile' : 'Add household profile'}
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => setNewOpen(false)}>Cancel</button>
-            <button type="submit" form="new-profile-form" className="btn btn-primary">Create profile</button>
+            <button type="button" className="btn btn-secondary" onClick={() => { setNewOpen(false); setEditingProfileId(null) }}>Cancel</button>
+            <button type="submit" form="new-profile-form" className="btn btn-primary">
+              {editingProfileId ? 'Save changes' : 'Create profile'}
+            </button>
           </>
         }
       >
@@ -2404,6 +2571,63 @@ function ProfilesSection() {
           </label>
         </form>
       </Dialog>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete household profile?"
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setDeleteTarget(null)}>Cancel</button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => {
+                if (!deleteTarget) return
+                const target = deleteTarget
+                setDeleteTarget(null)
+                toast(deleteProfile(target.id)
+                  ? `Deleted profile “${target.name}”`
+                  : `Could not delete profile “${target.name}” or its saved data`)
+              }}
+            >
+              Delete profile
+            </button>
+          </>
+        }
+      >
+        <p className="muted" style={{ margin: 0 }}>
+          Delete profile <strong>{deleteTarget?.name}</strong> and purge its saved watchlist, history, preferences, and ratings from this device?
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(pinSwitchTarget)}
+        onClose={() => setPinSwitchTarget(null)}
+        title={`Unlock to switch to ${pinSwitchTarget?.name ?? 'profile'}`}
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setPinSwitchTarget(null)}>Cancel</button>
+            <button type="submit" form="pin-switch-form" className="btn btn-primary" disabled={pinSwitchInput.length !== 4}>Unlock & Switch</button>
+          </>
+        }
+      >
+        <form id="pin-switch-form" onSubmit={handlePinSwitchSubmit} style={{ display: 'grid', gap: 12 }}>
+          <label className="field">
+            <span>Enter 4-digit Parental PIN</span>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              className="input"
+              value={pinSwitchInput}
+              onChange={(e) => { setPinSwitchInput(e.target.value.replace(/\D/g, '').slice(0, 4)); setPinSwitchError('') }}
+              autoFocus
+            />
+          </label>
+          {pinSwitchError && <p className="field-error" role="alert" style={{ margin: 0 }}>{pinSwitchError}</p>}
+        </form>
+      </Dialog>
     </>
   )
 }
@@ -2414,7 +2638,7 @@ function DataSection() {
   const toast = useToast()
   const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void }>(null)
   const importFileInput = useRef<HTMLInputElement>(null)
-  const [cacheStatus, setCacheStatus] = useState('~64 KB cached')
+  const [cacheStatus, setCacheStatus] = useState('Not measured')
   const [encModalMode, setEncModalMode] = useState<'export' | 'restore' | null>(null)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
   const [traktModalOpen, setTraktModalOpen] = useState(false)

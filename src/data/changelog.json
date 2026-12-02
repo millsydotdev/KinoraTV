@@ -3,6 +3,39 @@
   "product": "Kinora",
   "releases": [
     {
+      "version": "0.6.2",
+      "releaseDate": "2026-12-01",
+      "channel": "stable",
+      "title": "Dependency Refresh and Release Readiness",
+      "summary": "Kinora 0.6.2 refreshes frontend, Rust, container, and GitHub Actions dependencies, fixes a download cancellation race, and blocks release builds while Dependabot updates or dependency audits are outstanding.",
+      "entries": [
+        {
+          "id": "v062-download-cancellation",
+          "category": "Bug Fixes",
+          "title": "Download Cancellation and Late Network Errors",
+          "description": "Cancelled and paused downloads keep their correct status if an in-flight request later fails.",
+          "details": "Persists queued state before starting or resuming workers to close a race that could replace cancellation with Failed.",
+          "audience": "user"
+        },
+        {
+          "id": "v062-dependency-refresh",
+          "category": "Developer and Infrastructure Improvements",
+          "title": "Frontend, Rust, Container, and CI Dependency Refresh",
+          "description": "Updated 11 frontend packages, Tauri and other Rust dependencies, resvg 0.50.0, GitHub Actions, and container bases to Node 24, Ubuntu 26.04, and Python 3.15.",
+          "details": "Frontend updates include React Router 7.18.7, Vite 8.4.0, Vitest 5.1.2, DASH.js 5.3.0, HLS.js 1.7.4, Tauri API 2.12.5, and Tauri CLI 2.12.6. GitHub Actions updates include artifact v8, cache v6, checkout v7, Docker metadata v6, and build-push v7. Refreshed third-party notices and added CI coverage for the Linux builder image.",
+          "audience": "developer"
+        },
+        {
+          "id": "v062-release-dependency-gate",
+          "category": "Developer and Infrastructure Improvements",
+          "title": "Release Dependency Readiness Gate",
+          "description": "Production release builds stop when Dependabot updates remain open or npm and Rust dependency audits fail.",
+          "details": "Keeps the weekly Dependabot and scheduled security audit checks connected to the release workflow.",
+          "audience": "developer"
+        }
+      ]
+    },
+    {
       "version": "0.6.1",
       "releaseDate": "2026-11-28",
       "channel": "stable",

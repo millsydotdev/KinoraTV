@@ -810,12 +810,13 @@ export async function deleteDownload(id: string): Promise<void> {
   }
 }
 
-export async function getDownloads(): Promise<DownloadItem[]> {
+export async function getDownloads(strict = false): Promise<DownloadItem[]> {
   if (!isTauri()) return []
   try {
     const raw = await invoke('get_downloads')
     return Array.isArray(raw) ? raw.map(parseDownloadItem) : []
   } catch {
+    if (strict) throw new Error('Could not read downloads.')
     return []
   }
 }
@@ -1013,6 +1014,7 @@ export async function dvrStartRecording(
     programmeId?: string | null
     description?: string | null
     durationSecs?: number
+    streamUrl?: string | null
   },
 ): Promise<Recording> {
   if (!isTauri()) {
@@ -1050,6 +1052,7 @@ export async function dvrStartRecording(
       title,
       description: opts?.description ?? null,
       durationSecs: opts?.durationSecs ?? null,
+      streamUrl: opts?.streamUrl ?? null,
     })
     return raw as Recording
   } catch (e) {
@@ -1087,6 +1090,7 @@ export async function dvrScheduleRecording(
     paddingStart?: number
     paddingEnd?: number
     seriesRuleId?: string | null
+    streamUrl?: string | null
   },
 ): Promise<Recording> {
   if (!isTauri()) {
@@ -1128,6 +1132,7 @@ export async function dvrScheduleRecording(
       paddingStart: opts?.paddingStart ?? null,
       paddingEnd: opts?.paddingEnd ?? null,
       seriesRuleId: opts?.seriesRuleId ?? null,
+      streamUrl: opts?.streamUrl ?? null,
     })
     return raw as Recording
   } catch (e) {
@@ -1287,6 +1292,8 @@ export interface ProgrammeCandidate {
   description?: string
   startTime: number
   endTime: number
+  isNew?: boolean
+  isRepeat?: boolean
 }
 
 export async function dvrEvaluateSeriesRules(programmes: ProgrammeCandidate[]): Promise<Recording[]> {
@@ -1472,6 +1479,27 @@ export interface MetadataCredentials {
   tmdbApiKey: string
   tvdbApiKey: string
   tvdbPin: string
+}
+
+export async function loadMediaServerTokensVault(): Promise<Record<string, string> | null> {
+  if (!isTauri()) return null
+  try {
+    const raw = await invoke('load_media_server_tokens', {})
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    return Object.fromEntries(Object.entries(raw).filter(([id, token]) => id.length > 0 && typeof token === 'string')) as Record<string, string>
+  } catch {
+    return null
+  }
+}
+
+export async function saveMediaServerTokensVault(tokens: Record<string, string>): Promise<boolean> {
+  if (!isTauri()) return false
+  try {
+    await invoke('save_media_server_tokens', { tokens })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Fetches, caches and validates programme artwork in Rust; returns base64 data URI or null. */
@@ -2013,6 +2041,10 @@ export interface GuideProgramme {
   category: string | null
   episode: string | null
   icon?: string | null
+  rating?: string | null
+  isNew?: boolean
+  isRepeat?: boolean
+  credits?: string[] | null
 }
 
 /** Mirrors `Answer` in guides.rs. */
@@ -2030,10 +2062,21 @@ function parseGuideProgramme(raw: unknown): GuideProgramme {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !isText(v.channel, 1024) || !isTime(v.start) || !isTime(v.stop) || v.stop <= v.start ||
       typeof v.stopEstimated !== 'boolean' || !isText(v.title, 1000) || !isOptText(v.subtitle, 1000) || !isOptText(v.desc, 3000) ||
-      !isOptText(v.category, 300) || !isOptText(v.episode, 200) || (v.icon !== undefined && !isOptText(v.icon, 2048))) {
+      !isOptText(v.category, 300) || !isOptText(v.episode, 200) || (v.icon !== undefined && !isOptText(v.icon, 2048)) ||
+      (v.rating !== undefined && !isOptText(v.rating, 64)) ||
+      (v.isNew !== undefined && typeof v.isNew !== 'boolean') ||
+      (v.isRepeat !== undefined && typeof v.isRepeat !== 'boolean') ||
+      (v.credits !== undefined && v.credits !== null && (!Array.isArray(v.credits) || v.credits.length > 20 || !v.credits.every((c) => isText(c, 160))))) {
     throw new Error('The native shell returned a programme in an unexpected shape.')
   }
-  return { channel: v.channel, start: v.start, stop: v.stop, stopEstimated: v.stopEstimated, title: v.title, subtitle: v.subtitle, desc: v.desc, category: v.category, episode: v.episode, icon: (v.icon as string | undefined) ?? null }
+  return {
+    channel: v.channel, start: v.start, stop: v.stop, stopEstimated: v.stopEstimated, title: v.title, subtitle: v.subtitle,
+    desc: v.desc, category: v.category, episode: v.episode, icon: (v.icon as string | undefined) ?? null,
+    rating: (v.rating as string | undefined) ?? null,
+    isNew: v.isNew as boolean | undefined,
+    isRepeat: v.isRepeat as boolean | undefined,
+    credits: (v.credits as string[] | undefined) ?? null,
+  }
 }
 
 export function parseGuideAnswers(raw: unknown): GuideAnswer[] {
@@ -2100,24 +2143,30 @@ export interface SavedSourceIndex extends SourceIndexReport {
 }
 
 function parseSavedSourceIndex(raw: unknown): SavedSourceIndex {
-  const value = raw as Record<string, unknown> | null
-  if (!value || typeof value.id !== 'string') {
+  const value = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : null
+  if (!value || typeof value.id !== 'string' || value.id.length === 0 || value.id.length > 128) {
     throw new IngestError('not-catalogue', 'A saved source index arrived in an unexpected shape.')
   }
   const report = value as unknown as SourceIndexReport
-  if (typeof report.sourceUrl !== 'string' || typeof report.resolvedUrl !== 'string' ||
-      typeof report.title !== 'string' || typeof report.fetchedAt !== 'number' ||
-      !Number.isFinite(report.fetchedAt) || typeof report.skipped !== 'number' ||
-      !Number.isInteger(report.skipped) || !Array.isArray(report.entries) ||
+  if (typeof report.sourceUrl !== 'string' || report.sourceUrl.length === 0 || report.sourceUrl.length > 2048 ||
+      typeof report.resolvedUrl !== 'string' || report.resolvedUrl.length === 0 || report.resolvedUrl.length > 2048 ||
+      typeof report.title !== 'string' || report.title.length === 0 || report.title.length > 256 ||
+      typeof report.fetchedAt !== 'number' || !Number.isSafeInteger(report.fetchedAt) || report.fetchedAt < 0 ||
+      typeof report.skipped !== 'number' || !Number.isSafeInteger(report.skipped) || report.skipped < 0 ||
+      !Array.isArray(report.entries) ||
       report.entries.length > 5000) {
     throw new IngestError('not-catalogue', 'A saved source index arrived in an unexpected shape.')
   }
   for (const entry of report.entries) {
-    if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string' ||
-        typeof entry.url !== 'string' || (entry.kind !== 'playlist' && entry.kind !== 'guide') ||
-        typeof entry.category !== 'string' ||
-        !(entry.country === null || typeof entry.country === 'string') ||
-        !(entry.channels === null || (typeof entry.channels === 'number' && Number.isInteger(entry.channels)))) {
+    if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128 ||
+        typeof entry.name !== 'string' || entry.name.length === 0 || entry.name.length > 256 ||
+        typeof entry.url !== 'string' || entry.url.length === 0 || entry.url.length > 2048 ||
+        (entry.kind !== 'playlist' && entry.kind !== 'guide') ||
+        typeof entry.category !== 'string' || entry.category.length > 128 ||
+        !(entry.country === null || (typeof entry.country === 'string' && entry.country.length <= 64)) ||
+        !(entry.channels === null || (typeof entry.channels === 'number' && Number.isSafeInteger(entry.channels) && entry.channels >= 0))) {
       throw new IngestError('not-catalogue', 'A saved source index entry arrived in an unexpected shape.')
     }
   }
@@ -2453,7 +2502,9 @@ export async function clearMetadataCredentialsVault(): Promise<void> {
   if (!isTauri()) return
   try {
     await invoke('clear_metadata_credentials', {})
-  } catch {}
+  } catch (e) {
+    throw toIngestError(e, 'Could not clear saved metadata credentials.')
+  }
 }
 
 export interface UpdateCheckResult {
@@ -2671,6 +2722,15 @@ export interface LocalLibrary {
   scanIntervalHours: number
 }
 
+export interface LocalSubtitleTrack {
+  id: string
+  label: string
+  lang: string | null
+  format: string
+  filePath: string
+  url?: string
+}
+
 export interface LocalMovie {
   id: string
   libraryId: string
@@ -2686,6 +2746,7 @@ export interface LocalMovie {
   backdropPath: string | null
   discoveredAt: number
   modifiedAt: number
+  subtitles?: LocalSubtitleTrack[]
 }
 
 export interface LocalEpisode {
@@ -2700,6 +2761,7 @@ export interface LocalEpisode {
   artPath: string | null
   resolution: string | null
   container: string
+  subtitles?: LocalSubtitleTrack[]
 }
 
 export interface LocalSeason {
@@ -2835,10 +2897,23 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
   }
   try {
     const raw = await invoke<any>('get_local_media_catalogue')
+    const mapLocalSubs = (mediaId: string, rawSubs: unknown): LocalSubtitleTrack[] =>
+      Array.isArray(rawSubs)
+        ? rawSubs.map((sub: Record<string, unknown>, idx: number) => ({
+            id: typeof sub.id === 'string' ? sub.id : `${mediaId}-sub-${idx}`,
+            label: typeof sub.label === 'string' ? sub.label : `Subtitle ${idx + 1}`,
+            lang: typeof sub.lang === 'string' ? sub.lang : null,
+            format: typeof sub.format === 'string' ? sub.format : 'vtt',
+            filePath: typeof sub.filePath === 'string' ? sub.filePath : '',
+            url: `kstream://localhost/local/${mediaId}/sub-${idx}`,
+          }))
+        : []
+
     const movies = (Array.isArray(raw?.movies) ? raw.movies : []).map((m: LocalMovie) => ({
       ...m,
       artPath: m.artPath ? (m.artPath.startsWith('kstream://') || m.artPath.startsWith('http') || m.artPath.startsWith('data:') ? m.artPath : `kstream://localhost/local/${m.id}/art`) : null,
       backdropPath: m.backdropPath ? (m.backdropPath.startsWith('kstream://') || m.backdropPath.startsWith('http') || m.backdropPath.startsWith('data:') ? m.backdropPath : `kstream://localhost/local/${m.id}/backdrop`) : null,
+      subtitles: mapLocalSubs(m.id, m.subtitles),
     }))
     const series = (Array.isArray(raw?.series) ? raw.series : Array.isArray(raw?.shows) ? raw.shows : []).map((s: LocalSeries) => ({
       ...s,
@@ -2849,6 +2924,7 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
         episodes: (sn.episodes || []).map((e: LocalEpisode) => ({
           ...e,
           artPath: e.artPath ? (e.artPath.startsWith('kstream://') || e.artPath.startsWith('http') || e.artPath.startsWith('data:') ? e.artPath : `kstream://localhost/local/${e.id}/art`) : null,
+          subtitles: mapLocalSubs(e.id, e.subtitles),
         })),
       })),
     }))
@@ -2974,7 +3050,6 @@ export interface TrustedDevice {
   name: string
   deviceType: DeviceType
   capabilities: DeviceCapability[]
-  authToken: string
   pairedAt: number
   lastSeenAt: number
   ipAddress?: string | null
@@ -3058,7 +3133,7 @@ export async function stopRemoteServer(): Promise<boolean> {
   }
 }
 
-export async function getRemoteServerStatus(): Promise<RemoteServerStatus | null> {
+export async function getRemoteServerStatus(strict = false): Promise<RemoteServerStatus | null> {
   if (!isTauri()) {
     return {
       running: false,
@@ -3075,6 +3150,7 @@ export async function getRemoteServerStatus(): Promise<RemoteServerStatus | null
   try {
     return await invoke<RemoteServerStatus>('get_remote_server_status')
   } catch {
+    if (strict) throw new Error('Could not read remote server status.')
     return null
   }
 }
@@ -3089,11 +3165,12 @@ export async function updateRemotePlaybackState(state: RemotePlaybackState): Pro
   }
 }
 
-export async function getTrustedDevices(): Promise<TrustedDevice[]> {
+export async function getTrustedDevices(strict = false): Promise<TrustedDevice[]> {
   if (!isTauri()) return []
   try {
     return await invoke<TrustedDevice[]>('get_trusted_devices')
   } catch {
+    if (strict) throw new Error('Could not read trusted devices.')
     return []
   }
 }
@@ -3116,7 +3193,7 @@ export async function renameTrustedDevice(deviceId: string, newName: string): Pr
   }
 }
 
-export async function getPlatformMode(): Promise<PlatformModeInfo | null> {
+export async function getPlatformMode(strict = false): Promise<PlatformModeInfo | null> {
   if (!isTauri()) {
     return {
       mode: 'standalone',
@@ -3129,6 +3206,7 @@ export async function getPlatformMode(): Promise<PlatformModeInfo | null> {
   try {
     return await invoke<PlatformModeInfo>('get_platform_mode')
   } catch {
+    if (strict) throw new Error('Could not read platform mode.')
     return null
   }
 }

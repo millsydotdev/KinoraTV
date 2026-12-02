@@ -4,8 +4,8 @@
 .subtitle-modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 110;
-  background: rgba(0, 0, 0, 0.75);
+  z-index: var(--z-modal, 200);
+  background: rgb(var(--scrim) / 0.75);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   display: flex;

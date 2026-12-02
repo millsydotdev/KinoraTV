@@ -22,6 +22,9 @@ export interface AggregatedVodTitle extends XtreamTitle {
   totalSources: number
 }
 
+const qualityRank = (quality: AggregatedVodVariant['quality']) =>
+  ({ '4K': 4, '1080p': 3, '720p': 2, HD: 1, SD: 0 })[quality]
+
 /**
  * Normalizes an on-demand title string into a clean base title, release year, and quality badge.
  */
@@ -86,8 +89,9 @@ export function normalizeVodTitle(rawName: string, fallbackYear?: number | null)
  */
 export function canonicalVodKey(cleanTitle: string, year: number | null): string {
   const normalized = cleanTitle
+    .normalize('NFKC')
     .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '')
     .trim()
   return year ? `${normalized}:${year}` : normalized
 }
@@ -99,11 +103,11 @@ export function aggregateVodTitles(
   titles: XtreamTitle[],
   sourceNames: Record<string, string>,
 ): AggregatedVodTitle[] {
-  const groups = new Map<string, { primary: XtreamTitle; variants: AggregatedVodVariant[] }>()
+  const groups = new Map<string, { primary: XtreamTitle; primaryQuality: AggregatedVodVariant['quality']; variants: AggregatedVodVariant[] }>()
 
   for (const item of titles) {
     const { cleanTitle, year, quality } = normalizeVodTitle(item.name, item.year)
-    const key = canonicalVodKey(cleanTitle, year)
+    const key = `${item.kind}:${canonicalVodKey(cleanTitle, year)}`
     const srcName = sourceNames[item.sourceId] || 'Source'
     const streamId = String(item.id)
     const ext = item.extension || 'mp4'
@@ -128,20 +132,17 @@ export function aggregateVodTitles(
           name: cleanTitle,
           year: year ?? item.year,
         },
+        primaryQuality: quality,
         variants: [variant],
       })
     } else {
-      // Prioritize 4K/1080p over SD for primary item attributes
-      const isHigherQuality =
-        (quality === '4K' && existing.variants[0]?.quality !== '4K') ||
-        (quality === '1080p' && existing.variants[0]?.quality !== '4K' && existing.variants[0]?.quality !== '1080p')
-
-      if (isHigherQuality && item.plot) {
+      if (qualityRank(quality) > qualityRank(existing.primaryQuality)) {
         existing.primary = {
           ...item,
           name: cleanTitle,
           year: year ?? item.year,
         }
+        existing.primaryQuality = quality
       }
       existing.variants.push(variant)
     }
@@ -234,7 +235,7 @@ export function aggregateUniversalMedia(items: UniversalMediaInput[]): Aggregate
 
   for (const item of items) {
     const { cleanTitle, year, quality } = normalizeVodTitle(item.title, item.year)
-    const key = canonicalVodKey(cleanTitle, year)
+    const key = `${item.mediaKind}:${canonicalVodKey(cleanTitle, year)}`
     const ext = item.extension || 'mp4'
 
     const variant: AggregatedVodVariant = {
@@ -274,7 +275,7 @@ export function aggregateUniversalMedia(items: UniversalMediaInput[]): Aggregate
   }
 
   return Array.from(groups.values()).map(({ primary, variants }) => ({
-    canonicalId: `media-${canonicalVodKey(primary.title, primary.year || null)}`,
+    canonicalId: `media-${primary.mediaKind}-${canonicalVodKey(primary.title, primary.year || null)}`,
     title: primary.title,
     year: primary.year ?? null,
     mediaKind: primary.mediaKind,

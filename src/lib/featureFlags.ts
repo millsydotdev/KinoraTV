@@ -65,10 +65,10 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
   {
     key: 'syncPlay',
     name: 'SyncPlay Watch Parties',
-    description: 'Synchronizes playback position, play/pause state, and rooms across connected client devices.',
+    description: 'Synchronizes playback position, play/pause state, and rooms across connected windows on this device.',
     category: 'integrations',
     stability: 'beta',
-    defaultValue: true,
+    defaultValue: false,
   },
   {
     key: 'stalkerPortal',
@@ -92,7 +92,7 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
     description: 'Discovers local network media renderers and streams media to smart televisions and receivers.',
     category: 'integrations',
     stability: 'beta',
-    defaultValue: true,
+    defaultValue: false,
   },
   {
     key: 'traktScrobble',
@@ -100,14 +100,14 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
     description: 'Synchronizes viewing progress, watched status, and ratings with your Trakt account.',
     category: 'integrations',
     stability: 'beta',
-    defaultValue: true,
+    defaultValue: false,
   },
 
   // Discovery & Media Management
   {
     key: 'liveMosaic',
     name: 'Multi-Screen Mosaic Grid',
-    description: 'Enables concurrent multi-channel playback in a 2x2 or 3x3 mosaic grid with quick-tune.',
+    description: 'Enables multi-channel 2x2, 3x3, 1+3, or 2x1 mosaic grids with instant focus-switching and quick-tune.',
     category: 'discovery',
     stability: 'stable',
     defaultValue: true,
@@ -152,7 +152,7 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
     description: 'Uses speech recognition for hands-free query entry across catalogue and guide search fields.',
     category: 'system',
     stability: 'beta',
-    defaultValue: true,
+    defaultValue: false,
   },
   {
     key: 'deadStreamTracker',
@@ -166,6 +166,8 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
 
 export const STORAGE_KEY = 'kinora.feature_flags.v1'
 export const EVENT_CHANGE = 'kinora-feature-flags-changed'
+let inMemoryFlags: Record<FeatureFlagKey, boolean> | null = null
+let persistenceFailed = false
 
 /** Returns default flags mapping */
 export function getDefaultFeatureFlags(): Record<FeatureFlagKey, boolean> {
@@ -179,16 +181,22 @@ export function getDefaultFeatureFlags(): Record<FeatureFlagKey, boolean> {
 /** Reads current flags from storage, falling back to defaults */
 export function getFeatureFlags(): Record<FeatureFlagKey, boolean> {
   const defaults = getDefaultFeatureFlags()
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return defaults
-  }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const storage = getStorage()
+    if (!storage) return inMemoryFlags ?? defaults
+    if (persistenceFailed && inMemoryFlags) return inMemoryFlags
+    const raw = storage.getItem(STORAGE_KEY)
     if (!raw) return defaults
-    const parsed = JSON.parse(raw) as Partial<Record<FeatureFlagKey, boolean>>
-    return { ...defaults, ...parsed }
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return defaults
+    const flags = { ...defaults }
+    for (const meta of FEATURE_FLAGS) {
+      const value = (parsed as Record<string, unknown>)[meta.key]
+      if (typeof value === 'boolean') flags[meta.key] = value
+    }
+    return flags
   } catch {
-    return defaults
+    return inMemoryFlags ?? defaults
   }
 }
 
@@ -199,30 +207,55 @@ export function isFeatureEnabled(key: FeatureFlagKey): boolean {
 }
 
 /** Updates a single feature flag and notifies all listeners */
-export function setFeatureFlag(key: FeatureFlagKey, enabled: boolean): void {
+export function setFeatureFlag(key: FeatureFlagKey, enabled: boolean): boolean {
   const current = getFeatureFlags()
   const updated = { ...current, [key]: enabled }
-  saveAndDispatch(updated)
+  return saveAndDispatch(updated)
 }
 
 /** Batch updates feature flags and notifies all listeners */
-export function setFeatureFlags(partial: Partial<Record<FeatureFlagKey, boolean>>): void {
+export function setFeatureFlags(partial: Partial<Record<FeatureFlagKey, boolean>>): boolean {
   const current = getFeatureFlags()
-  const updated = { ...current, ...partial }
-  saveAndDispatch(updated)
+  const updated = { ...current }
+  for (const meta of FEATURE_FLAGS) {
+    const value = partial[meta.key]
+    if (typeof value === 'boolean') updated[meta.key] = value
+  }
+  return saveAndDispatch(updated)
 }
 
 /** Resets all feature flags to their standard defaults */
-export function resetFeatureFlags(): void {
-  saveAndDispatch(getDefaultFeatureFlags())
+export function resetFeatureFlags(): boolean {
+  return saveAndDispatch(getDefaultFeatureFlags())
 }
 
-function saveAndDispatch(flags: Record<FeatureFlagKey, boolean>): void {
-  if (typeof window === 'undefined' || !window.localStorage) return
+function getStorage(): Storage | null {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(flags))
-  } catch {}
-  window.dispatchEvent(new CustomEvent(EVENT_CHANGE, { detail: flags }))
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function saveAndDispatch(flags: Record<FeatureFlagKey, boolean>): boolean {
+  inMemoryFlags = { ...flags }
+  const storage = getStorage()
+  let persisted = false
+  if (storage) {
+    try {
+      storage.setItem(STORAGE_KEY, JSON.stringify(flags))
+      persisted = true
+      persistenceFailed = false
+    } catch {
+      persistenceFailed = true
+    }
+  } else {
+    persistenceFailed = true
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EVENT_CHANGE, { detail: { ...flags } }))
+  }
+  return persisted
 }
 
 /** React hook for observing a single feature flag */
@@ -233,6 +266,7 @@ export function useFeatureFlag(key: FeatureFlagKey): boolean {
     const onUpdate = () => {
       setEnabled(isFeatureEnabled(key))
     }
+    onUpdate()
     window.addEventListener(EVENT_CHANGE, onUpdate)
     window.addEventListener('storage', onUpdate)
     return () => {

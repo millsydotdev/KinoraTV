@@ -16,6 +16,8 @@ import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useLocalMedia } from '../state/localMedia'
+import { useMediaServers } from '../state/mediaServers'
+import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { isLogoArtwork } from '../components/ResourceCard'
 import type { MediaResource } from '../data/personalLibrary'
 import { HomeCustomizeModal } from '../components/HomeCustomizeModal'
@@ -654,6 +656,14 @@ export function Home() {
   const store = useStore()
   const toast = useToast()
   const { storageSummary, catalogue: localCatalogue } = useLocalMedia()
+  const { items: mediaServerItems } = useMediaServers()
+  const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
+
+  useEffect(() => {
+    const refresh = () => setStalkerVodItems(loadStalkerVodItems())
+    window.addEventListener('kinora:stalker-vod-updated', refresh)
+    return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
+  }, [])
   const {
     library,
     prefs,
@@ -701,6 +711,8 @@ export function Home() {
       xtreamCatalogue,
       mediaLibrary,
       localCatalogue,
+      mediaServerItems,
+      stalkerVodItems,
       userPreferences: {
         ratings: userPreferences?.preferences.ratings,
         dislikeFeedback: userPreferences?.preferences.dislikeFeedback,
@@ -721,6 +733,8 @@ export function Home() {
     xtreamCatalogue,
     mediaLibrary,
     localCatalogue,
+    mediaServerItems,
+    stalkerVodItems,
     userPreferences?.preferences,
     prefs.timeFormat,
   ])
@@ -1118,16 +1132,16 @@ export function Home() {
   const activeSections = useMemo(() => {
     const visibleSections = [...homeSections].filter((s) => s.visible !== false)
 
-    // Ensure series-rail and cultural-vault exist in the list if missing from an older saved profile
-    if (!visibleSections.some((s) => s.id === 'series-rail')) {
+    // Ensure newly introduced sections exist only if absent from an older saved profile (never override explicit hide)
+    if (!homeSections.some((s: { id: string }) => s.id === 'series-rail')) {
       const movieIdx = visibleSections.findIndex((s) => s.id === 'trending-popular')
       const insertAt = movieIdx >= 0 ? movieIdx + 1 : visibleSections.length
       visibleSections.splice(insertAt, 0, { id: 'series-rail', title: 'Series & TV Shows', visible: true, order: 4 })
     }
-    if (!visibleSections.some((s) => s.id === 'cultural-vault')) {
+    if (!homeSections.some((s: { id: string }) => s.id === 'cultural-vault')) {
       visibleSections.push({ id: 'cultural-vault', title: 'Cultural Film Vault & Archives', visible: true, order: 7 })
     }
-    if (!visibleSections.some((s) => s.id === 'explore-genres')) {
+    if (!homeSections.some((s: { id: string }) => s.id === 'explore-genres')) {
       visibleSections.push({ id: 'explore-genres', title: 'Explore Genres', visible: true, order: 8 })
     }
 

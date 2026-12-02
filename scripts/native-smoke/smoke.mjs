@@ -1,6 +1,7 @@
 // Native end-to-end checks (Gate D8). One app launch per phase; see README.md.
 // Usage (via run.sh): node smoke.mjs <binary> <phase> <dev|release>
 import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 const [, , app, phase, kind] = process.argv
 const W = 'http://127.0.0.1:4444'
@@ -36,11 +37,27 @@ const clickSel = (sel) => js(`const el = document.querySelector(arguments[0]); i
 const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
 const text = () => js('return document.body.innerText')
 const pill = (name) => js(`return [...document.querySelectorAll('.source-row')].find(r => r.querySelector('strong')?.textContent.includes(arguments[0]))?.querySelector('.pill')?.textContent ?? ''`, name)
-const rss = () => { try {
-  const rows = execFileSync('ps', ['-eo', 'pid=,ppid=,comm=,rss=']).toString().trim().split('\n').map((l) => l.trim().split(/\s+/))
+const rssSnapshot = () => { try {
+  const rows = execFileSync('ps', ['-eo', 'pid=,ppid=,rss=,args=']).toString().trim().split('\n').map((line) => {
+    const [, pid, ppid, kb, command] = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)/) ?? []
+    return pid ? [pid, ppid, command.split('/').at(-1), kb] : []
+  }).filter((row) => row.length)
   const mine = new Set(rows.filter((r) => r[2] === 'kinora').map((r) => r[0]))
-  return rows.filter((r) => mine.has(r[0]) || mine.has(r[1])).map(([, , c, k]) => `${c} ${Math.round(Number(k) / 1024)} MB`).join(', ')
-} catch { return 'unavailable' } }
+  let added
+  do {
+    added = false
+    for (const [pid, ppid] of rows) if (mine.has(ppid) && !mine.has(pid)) { mine.add(pid); added = true }
+  } while (added)
+  return rows.filter(([pid]) => mine.has(pid)).map(([pid, ppid, process, kb]) => ({ pid: Number(pid), ppid: Number(ppid), process, rssBytes: Number(kb) * 1024 }))
+} catch { return [] } }
+const rss = () => rssSnapshot().map(({ process, rssBytes }) => `${process} ${Math.round(rssBytes / 1048576)} MB`).join(', ') || 'unavailable'
+const rssSummary = (samples) => Object.fromEntries([...new Set(samples.flatMap(({ processes }) => processes.map(({ process }) => process)))].map((name) => {
+  const totals = samples.map(({ processes }) => processes.filter((p) => p.process === name).reduce((sum, p) => sum + p.rssBytes, 0))
+  return [name, { baselineBytes: totals[0], peakBytes: Math.max(...totals), finalBytes: totals.at(-1), growthBytes: totals.at(-1) - totals[0] }]
+}))
+assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100 }] }, { processes: [{ process: 'kinora', rssBytes: 140 }] }]).kinora, {
+  baselineBytes: 100, peakBytes: 140, finalBytes: 140, growthBytes: 40,
+})
 /** Runs `action` in the page and returns ms until `ready` is true (checked every frame), or -1 after 60 s. */
 const timed = (action, ready) => jsAsync(`const done = arguments[arguments.length - 1]; const t0 = performance.now();
   (${action})(); const check = () => { let r = false; try { r = (${ready})() } catch {} if (r) done(Math.round(performance.now() - t0)); else if (performance.now() - t0 > 60000) done(-1); else requestAnimationFrame(check) }; requestAnimationFrame(check)`)
@@ -112,24 +129,32 @@ try {
   }
 
   if (phase === 'soak') {
-    // A published live test stream (Unified Streaming's public demo). KINORA_SOAK_S sets how long.
+    // A local HLS fixture longer than the soak window keeps playback reproducible and offline-safe.
     const secs = Number(process.env.KINORA_SOAK_S ?? 60)
-    await go('/sources/add')
-    await fileInput('soak.m3u', '#EXTM3U\n#EXTINF:-1 group-title="Test",Live test stream\nhttps://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8\n')
-    await until(`document.querySelector('.validate-status.is-ok')`)
-    await setValue('.add-form input.input', 'Soak'); await clickText('button', 'Continue'); await wait(300)
-    await clickText('.add-actions button', 'Add Source'); await wait(800)
-    await watch('Live test stream')
-    ok('the live test stream plays', !!(await playing(45000, 2)), await status())
+    const longPlaylist = fs.readFileSync(`${FX}/long/index.m3u8`, 'utf8')
+    const fixtureSecs = [...longPlaylist.matchAll(/#EXTINF:([\d.]+)/g)].reduce((total, match) => total + Number(match[1]), 0)
+    ok('the local HLS fixture outlasts the requested soak by 30 seconds', fixtureSecs >= secs + 30, `${fixtureSecs.toFixed(0)} s for ${secs} s soak`)
+    if (fixtureSecs < secs + 30) throw new Error('Long playback fixture is shorter than the soak window.')
+    const imported = await addUrl(`${S1}/long.m3u`, 'Soak')
+    ok('the local long HLS fixture is imported', /Playlist read: 1 channels?/.test(imported ?? ''), imported)
+    await watch('Long Fixture Stream')
+    ok('the local long HLS fixture plays', !!(await playing(45000, 2)), await status())
     const v = 'document.querySelector("video.player-video")'
     const start = await js(`return ${v}.currentTime`); const began = Date.now()
     let worst = 0
+    const samples = [{ elapsedSeconds: 0, processes: rssSnapshot() }]
     for (let at = 0; at < secs; at += 30) {
       await wait(30000)
       const t = await js(`return ${v}.currentTime`)
       const lag = (Date.now() - began) / 1000 - (t - start); worst = Math.max(worst, lag)
+      const sample = { elapsedSeconds: Math.round((Date.now() - began) / 1000), processes: rssSnapshot() }
+      samples.push(sample)
       note(`after ${at + 30} s`, `position ${t.toFixed(1)}, behind ${lag.toFixed(1)} s, ${rss()}, status "${await status()}"`)
     }
+    const trace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/soak-${kind}-${Date.now()}.json`
+    fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, samples, memoryByProcess: rssSummary(samples) }, null, 2))
+    note('memory trace', trace)
+    note('memory summary', JSON.stringify(rssSummary(samples)))
     ok(`still playing after ${secs} s, under 30 s behind`, worst < 30 && !(await js(`return ${v}.paused`)), `worst ${worst.toFixed(1)} s`)
   }
 
@@ -493,7 +518,9 @@ try {
     await go('/live')
     ok('release: guide listings match the channel', /Fixture News/.test(await until(`[...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Big Buck Bunny 480p'))?.querySelector('.prog.is-now')?.textContent`) ?? ''))
     await go('/sources?tab=discovery')
-    ok('release: the live catalogue loads', !!(await until(`/playlists · catalogue fetched/.test(document.querySelector('.catalogue-bar')?.textContent ?? '')`, 40000)))
+    ok('release: Discovery shows the empty user-supplied index state', !!(await until(`document.querySelector('.catalogue-mode-bar')?.textContent.includes('Source Indexes') && document.body.textContent.includes('No source indexes added yet')`)))
+    await clickText('.catalogue-mode-bar button', 'All Media Directory')
+    ok('release: the local media directory loads', !!(await until(`document.querySelectorAll('.media-resources-grid .res-card').length > 0`)))
     await noSecrets()
     note('release memory', rss())
   }
@@ -507,7 +534,8 @@ try {
     await go('/live')
     ok('release: cached guide listings shown after restart', /Fixture News/.test(await until(`[...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Big Buck Bunny 480p'))?.querySelector('.prog.is-now')?.textContent`) ?? ''))
     await go('/sources?tab=discovery')
-    ok('release: the catalogue opens from its cache', !!(await until(`document.querySelectorAll('.discovery .source-row').length > 0`)))
+    await clickText('.catalogue-mode-bar button', 'All Media Directory')
+    ok('release: the local media directory opens after restart', !!(await until(`document.querySelectorAll('.media-resources-grid .res-card').length > 0`)))
   }
 
   if (phase === 'recovery') {

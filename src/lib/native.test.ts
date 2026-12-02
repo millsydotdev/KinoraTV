@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, openStream,
+  IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
@@ -332,7 +332,10 @@ describe('guide boundary', () => {
 
   it('validates programme answers', () => {
     const answer = { guide: 'gd-a', loaded: true, matches: [{ id: 'one.uk', channel: 'One.uk' }, { id: 'x', channel: null }], programmes: [programme] }
-    expect(parseGuideAnswers([answer])).toEqual([answer])
+    expect(parseGuideAnswers([answer])).toEqual([{
+      ...answer,
+      programmes: [{ ...programme, credits: null, isNew: undefined, isRepeat: undefined, rating: null }],
+    }])
     for (const bad of [
       { ...answer, loaded: 'yes' }, { ...answer, matches: [{ id: '', channel: null }] }, { ...answer, programmes: [{ ...programme, stop: 1000 }] },
       { ...answer, programmes: [{ ...programme, title: '' }] }, { ...answer, programmes: [{ ...programme, stopEstimated: 1 }] },
@@ -412,6 +415,28 @@ describe('source index boundary', () => {
   it('does nothing outside the native shell', async () => {
     await expect(fetchSourceIndex('https://github.com/example/playlists')).resolves.toBeNull()
     expect(shell.invoke).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed nested entries and invalid source index timestamps at load time', async () => {
+    shell.inside = true
+    vi.stubGlobal('localStorage', { getItem: () => null, removeItem: vi.fn() })
+    const saved = {
+      id: 'saved-1',
+      sourceUrl: 'https://github.com/example/playlists',
+      resolvedUrl: 'https://raw.githubusercontent.com/example/playlists/main/README.md',
+      title: 'Community Index',
+      fetchedAt: 1000,
+      skipped: 0,
+      entries: [sampleReport.entries[0]],
+    }
+    shell.invoke.mockResolvedValueOnce([saved])
+    await expect(loadSourceIndexes()).resolves.toEqual([saved])
+
+    shell.invoke.mockResolvedValueOnce([{ ...saved, fetchedAt: Number.POSITIVE_INFINITY }])
+    await expect(loadSourceIndexes()).rejects.toMatchObject({ code: 'not-catalogue' })
+
+    shell.invoke.mockResolvedValueOnce([{ ...saved, entries: [{ ...sampleReport.entries[0], name: {} }] }])
+    await expect(loadSourceIndexes()).rejects.toMatchObject({ code: 'not-catalogue' })
   })
 
   it('parses valid connection test results and validates categories', () => {
@@ -525,6 +550,15 @@ describe('source index boundary', () => {
 })
 
 describe('platform and device management boundary', () => {
+  it('exposes native status read failures to capability callers when strict reads are requested', async () => {
+    const { getPlatformMode, getRemoteServerStatus, getTrustedDevices, getDownloads } = await import('./native')
+    shell.inside = true
+    for (const read of [getPlatformMode, getRemoteServerStatus, getTrustedDevices, getDownloads]) {
+      shell.invoke.mockRejectedValueOnce(new Error('native failure'))
+      await expect(read(true)).rejects.toThrow()
+    }
+  })
+
   it('handles platform mode queries and updates', async () => {
     const { getPlatformMode, setPlatformMode } = await import('./native')
 

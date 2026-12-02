@@ -38,7 +38,14 @@
 
 /* TV Parental Guidelines */
 .age-rating-tv {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+}
+
+.force-dark .age-rating-tv,
+.card-media .age-rating-tv {
+  background: rgb(var(--scrim) / 0.72);
   color: #f1f5f9;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.25);
 }

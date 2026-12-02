@@ -421,6 +421,44 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.textContent).toContain('Resurfacing')
   })
 
+  it('opens a deep-linked episode in its owning provider season', async () => {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201/episode/3']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes>
+              <Route path="/series/:id/episode/:epId" element={<SeriesDetail />} />
+            </Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+    expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('S02 E01: Resurfacing')
+    expect(Array.from(host.querySelectorAll('[role="tab"]')).find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent).toBe('Season 2')
+  })
+
+  it('shows an explicit error for a missing provider episode deep link', async () => {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201/episode/missing']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes>
+              <Route path="/series/:id/episode/:epId" element={<SeriesDetail />} />
+            </Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+    expect(host.textContent).toContain('Episode not found')
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+  })
+
   it('resolves Xtream movie and episode refs with streamUrl and mounts player', async () => {
     const movieResolved = resolve(
       'movie:xt:src-1:101',

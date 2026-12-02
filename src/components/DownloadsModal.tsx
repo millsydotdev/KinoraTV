@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import {
+  cancelDownload,
   deleteDownload,
   getDownloads,
   pauseDownload,
@@ -86,6 +87,11 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
     await refreshDownloads()
   }
 
+  const handleCancel = async (id: string) => {
+    await cancelDownload(id)
+    await refreshDownloads()
+  }
+
   const handleDelete = async (id: string) => {
     await deleteDownload(id)
     await refreshDownloads()
@@ -107,7 +113,13 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
   const completedCount = items.filter((i) => i.status === 'completed').length
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="downloads-modal-title">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="downloads-modal-title"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
       <div className="downloads-modal">
         <div className="downloads-modal-header">
           <div className="downloads-modal-title-group">
@@ -280,6 +292,18 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                           title="Resume download"
                         >
                           <Icon name="play" size={14} />
+                        </button>
+                      )}
+
+                      {(isDownloading || isPaused || item.status === 'queued') && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          onClick={() => handleCancel(item.id)}
+                          aria-label={`Cancel ${item.title}`}
+                          title="Cancel download"
+                        >
+                          <Icon name="close" size={14} />
                         </button>
                       )}
 

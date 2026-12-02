@@ -364,6 +364,25 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(OPEN_SERIES.length).toBe(0)
   })
 
+  it('does not use custom poster art as a backdrop', () => {
+    saveCustomArtwork({
+      contentId: 'media:role-test',
+      title: 'Role Test',
+      artworkType: 'movie-poster',
+      aspectRatio: '2:3',
+      dataUrl: 'data:image/png;base64,POSTER_ONLY',
+      fileName: 'poster.png',
+      fileSize: 10,
+      width: 400,
+      height: 600,
+      mimeType: 'image/png',
+    })
+
+    const backdrop = resolveArtwork({ contentId: 'media:role-test', title: 'Role Test', type: 'movie-backdrop' })
+    expect(backdrop.provider).not.toBe('custom')
+    expect(backdrop.src).not.toBe('data:image/png;base64,POSTER_ONLY')
+  })
+
   it('tracks playback yielding state in artworkEngine', () => {
     expect(artworkEngine.isPlaybackActive()).toBe(false)
     artworkEngine.setPlaybackActive(true)

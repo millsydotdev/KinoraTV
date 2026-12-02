@@ -105,6 +105,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM3NzgxQjJBN0RCQTE5NDUKUldSRkdicDlLaHQ0TjJGOVQ0WFJrZ1ozdU9CcktibXV1NHNWemJhRGpPeDhoNUJOakVzTXN2VFMK",
+      "requireSignedVersion": true,
       "endpoints": [
         "https://github.com/millsydotdev/KinoraTV/releases/latest/download/latest.json"
       ]

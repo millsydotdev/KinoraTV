@@ -1,13 +1,20 @@
 # Kinora Synthetic Media, EPG & Xtream Codes Fixture Server
 # Lightweight, secure, non-root Alpine container for local and CI testing.
-FROM python:3.15-alpine
+FROM python:3.15-alpine3.24
+
+ARG APP_VERSION=development
 
 LABEL maintainer="millsydotdev" \
       description="Kinora local mock IPTV, EPG and stream fixture server" \
-      version="0.6.0"
+      version="${APP_VERSION}"
 
-# Create non-root user
-RUN addgroup -S kinora && adduser -S kinora -G kinora
+ENV FIXTURE_VERSION=${APP_VERSION}
+
+# Install current security updates and remove pip, which the stdlib-only fixture never uses.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/python3.15/site-packages/pip /usr/local/lib/python3.15/site-packages/pip-*.dist-info /usr/local/lib/python3.15/ensurepip /usr/local/bin/pip* \
+    && addgroup -S kinora \
+    && adduser -S kinora -G kinora
 
 WORKDIR /app
 

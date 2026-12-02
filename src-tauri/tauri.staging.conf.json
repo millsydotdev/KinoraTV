@@ -15,6 +15,7 @@
   },
   "plugins": {
     "updater": {
+      "requireSignedVersion": true,
       "endpoints": [
         "https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json"
       ]

@@ -1,12 +1,29 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalMediaProvider, useLocalMedia } from './localMedia'
+
+const mocks = vi.hoisted(() => ({
+  getLocalLibraries: vi.fn(), saveLocalLibrary: vi.fn(), deleteLocalLibrary: vi.fn(), scanLocalLibrary: vi.fn(),
+  checkLocalMediaChanges: vi.fn(), getLocalMediaCatalogue: vi.fn(), getStorageVolumesInfo: vi.fn(), selectLocalMediaFolder: vi.fn(),
+  listen: vi.fn(),
+}))
+vi.mock('../lib/native', () => mocks)
+vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 describe('LocalMediaProvider and real-time watcher integration', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.getLocalLibraries.mockResolvedValue([])
+    mocks.getLocalMediaCatalogue.mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
+    mocks.getStorageVolumesInfo.mockResolvedValue(null)
+    mocks.checkLocalMediaChanges.mockResolvedValue([])
+    mocks.listen.mockResolvedValue(() => {})
+  })
+
   it('provides default catalogue and exposes checkForChanges', async () => {
     let capturedState: ReturnType<typeof useLocalMedia> | null = null
 
@@ -16,6 +33,7 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
         <div data-testid="consumer">
           <span data-testid="movies-count">{capturedState.catalogue.movies.length}</span>
           <span data-testid="libs-count">{capturedState.libraries.length}</span>
+          <span data-testid="loading">{String(capturedState.loading)}</span>
         </div>
       )
     }
@@ -47,6 +65,57 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     await act(async () => {
       root.unmount()
     })
+    host.remove()
+  })
+
+  it('unlistens when asynchronous listener registration finishes after unmount', async () => {
+    let finishListen: ((fn: () => void) => void) | null = null
+    const unlisten = vi.fn()
+    mocks.listen.mockImplementationOnce(() => new Promise((resolve) => { finishListen = resolve }))
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    await act(async () => { root.render(<LocalMediaProvider><div /></LocalMediaProvider>) })
+    await act(async () => { root.unmount() })
+    await act(async () => { finishListen?.(unlisten); await Promise.resolve() })
+    expect(unlisten).toHaveBeenCalledOnce()
+    delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    host.remove()
+  })
+
+  it('keeps the latest catalogue when older reload responses arrive later', async () => {
+    let resolveOld: ((value: { movies: { id: string }[]; series: []; totalMediaBytes: number }) => void) | null = null
+    let resolveNew: ((value: { movies: { id: string }[]; series: []; totalMediaBytes: number }) => void) | null = null
+    mocks.getLocalMediaCatalogue
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNew = resolve }))
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return <div data-testid="movie-id">{captured.catalogue.movies[0]?.id ?? ''}</div> }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>); await Promise.resolve() })
+    let refreshPromise!: Promise<void>
+    await act(async () => { refreshPromise = captured!.refreshCatalogue(); await Promise.resolve() })
+    await act(async () => { resolveNew?.({ movies: [{ id: 'new' }], series: [], totalMediaBytes: 0 }); await Promise.resolve() })
+    await act(async () => { await refreshPromise })
+    await act(async () => { resolveOld?.({ movies: [{ id: 'old' }], series: [], totalMediaBytes: 0 }); await Promise.resolve() })
+    expect(host.querySelector('[data-testid="movie-id"]')?.textContent).toBe('new')
+    await act(async () => { root.unmount() })
+    host.remove()
+  })
+
+  it('settles startup loading when one native catalogue request rejects', async () => {
+    mocks.getLocalLibraries.mockRejectedValueOnce(new Error('offline'))
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return <div data-testid="loading">{String(captured.loading)}</div> }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>); await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(host.querySelector('[data-testid="loading"]')?.textContent).toBe('false')
+    await act(async () => { root.unmount() })
     host.remove()
   })
 })

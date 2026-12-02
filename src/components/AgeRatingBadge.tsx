@@ -90,7 +90,6 @@ export function AgeRatingBadge({ rating, system = 'auto', className = '', title 
     <span
       className={`age-rating-badge age-rating-tv ${className}`.trim()}
       title={title || resolved.description}
-      role="status"
       aria-label={resolved.description}
     >
       {resolved.badgeText}

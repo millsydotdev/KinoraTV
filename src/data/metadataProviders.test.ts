@@ -4,7 +4,6 @@ import {
   DEFAULT_METADATA_CONFIG,
   METADATA_ATTRIBUTIONS,
   clearMetadataCredentials,
-  getEnvironmentTmdbKey,
   hydrateMetadataCredentialsFromVault,
   loadMetadataConfig,
   saveMetadataConfig,
@@ -18,8 +17,10 @@ import {
 import * as native from '../lib/native'
 
 describe('Metadata Providers & Privacy Guards', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
     localStorage.clear()
+    await clearMetadataCredentials()
   })
 
   it('defaults to all providers disabled with zero credentials stored', () => {
@@ -61,9 +62,10 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(loaded.tmdbApiKey).toBe('test-api-key-12345')
     expect(loaded.tvmazeEnabled).toBe(true)
     expect(loaded.autoEnrichEpg).toBe(true)
+    expect(localStorage.getItem('kinora.metadataConfig.v1')).not.toContain('test-api-key-12345')
   })
 
-  it('revokes credentials and clears keys on demand', () => {
+  it('revokes credentials and clears keys on demand', async () => {
     saveMetadataConfig({
       tmdbEnabled: true,
       tmdbApiKey: 'confidential-token-999',
@@ -72,7 +74,7 @@ describe('Metadata Providers & Privacy Guards', () => {
       preferHighResPosters: true,
     })
 
-    clearMetadataCredentials()
+    await clearMetadataCredentials()
 
     const loaded = loadMetadataConfig()
     expect(loaded.tmdbApiKey).toBe('')
@@ -221,24 +223,69 @@ describe('Metadata Providers & Privacy Guards', () => {
     spy.mockRestore()
   })
 
-  it('reads environment TMDB key when configured', () => {
-    process.env.TEST_WITH_LIVE_TMDB = '1'
-    process.env.VITE_TMDB_API_KEY = 'mock-env-tmdb-key-999'
-    const key = getEnvironmentTmdbKey()
-    expect(key).toBe('mock-env-tmdb-key-999')
-    delete process.env.TEST_WITH_LIVE_TMDB
-    delete process.env.VITE_TMDB_API_KEY
+  it('keeps browser credentials in memory and clears them on reload', async () => {
+    saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'browser-only-key' })
+    expect(localStorage.getItem('kinora.metadataConfig.v1')).not.toContain('browser-only-key')
+    expect(loadMetadataConfig().tmdbApiKey).toBe('browser-only-key')
+    await clearMetadataCredentials()
+    expect(loadMetadataConfig().tmdbApiKey).toBe('')
   })
 
-  it('automatically hydrates TMDB configuration from environment when unconfigured', async () => {
-    process.env.TEST_WITH_LIVE_TMDB = '1'
-    process.env.VITE_TMDB_API_KEY = 'seeded-env-key-456'
+  it('migrates browser legacy credentials to memory and removes unknown stored fields', async () => {
+    localStorage.setItem('kinora.metadataConfig.v1', JSON.stringify({
+      tmdbEnabled: true,
+      tmdbApiKey: 'legacy-browser-key',
+      tvmazeEnabled: true,
+      unexpectedCredential: 'also-sensitive',
+    }))
     await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
-    expect(config.tmdbApiKey).toBe('seeded-env-key-456')
+    expect(config.tmdbApiKey).toBe('legacy-browser-key')
     expect(config.tmdbEnabled).toBe(true)
-    expect(config.tvmazeEnabled).toBe(true)
-    delete process.env.TEST_WITH_LIVE_TMDB
-    delete process.env.VITE_TMDB_API_KEY
+    const stored = localStorage.getItem('kinora.metadataConfig.v1') || ''
+    expect(stored).not.toContain('legacy-browser-key')
+    expect(stored).not.toContain('unexpectedCredential')
+  })
+
+  it('removes unknown legacy fields when no known provider key is present', async () => {
+    localStorage.setItem('kinora.metadataConfig.v1', JSON.stringify({
+      tvmazeEnabled: true,
+      unexpectedCredential: 'unknown-secret',
+    }))
+
+    await hydrateMetadataCredentialsFromVault()
+
+    const stored = localStorage.getItem('kinora.metadataConfig.v1') || ''
+    expect(stored).toContain('"tvmazeEnabled":true')
+    expect(stored).not.toContain('unknown-secret')
+    expect(stored).not.toContain('unexpectedCredential')
+  })
+
+  it('keeps legacy credentials in session memory and scrubs storage when native vault migration fails', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'loadMetadataCredentialsVault').mockResolvedValue(null)
+    vi.spyOn(native, 'saveMetadataCredentialsVault').mockResolvedValue(false)
+    localStorage.setItem('kinora.metadataConfig.v1', JSON.stringify({
+      tmdbEnabled: true,
+      tmdbApiKey: 'legacy-key',
+      tvdbEnabled: true,
+      tvdbApiKey: 'legacy-tvdb-key',
+      tvdbPin: 'legacy-pin',
+      unexpectedCredential: 'unknown-secret',
+    }))
+
+    await hydrateMetadataCredentialsFromVault()
+
+    const stored = localStorage.getItem('kinora.metadataConfig.v1') || ''
+    expect(stored).not.toContain('legacy-key')
+    expect(stored).not.toContain('legacy-tvdb-key')
+    expect(stored).not.toContain('legacy-pin')
+    expect(stored).not.toContain('unknown-secret')
+    expect(loadMetadataConfig()).toMatchObject({
+      tmdbApiKey: 'legacy-key',
+      tvdbApiKey: 'legacy-tvdb-key',
+      tvdbPin: 'legacy-pin',
+    })
+    vi.restoreAllMocks()
   })
 })

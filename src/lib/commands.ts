@@ -12,6 +12,7 @@ export type CommandType =
   | 'searchMedia'
   | 'setVolume'
   | 'toggleMute'
+  | 'setMuted'
   | 'toggleViewMode'
   | 'openSettings'
   | 'openQuickSettings'
@@ -24,9 +25,10 @@ export interface CommandPayloadMap {
   resumePlayback: Record<string, never>
   togglePlayback: Record<string, never>
   changeChannel: { direction?: 'up' | 'down'; channelId?: string; channelNumber?: number }
-  searchMedia: { query: string }
+  searchMedia: { query: string; mediaKind?: string }
   setVolume: { level: number }
   toggleMute: Record<string, never>
+  setMuted: { muted: boolean }
   toggleViewMode: { mode?: 'tv' | 'desktop' }
   openSettings: { section?: string }
   openQuickSettings: Record<string, never>
@@ -43,6 +45,10 @@ export interface KinoraCommand<K extends CommandType = CommandType> {
 type CommandHandler<K extends CommandType = CommandType> = (cmd: KinoraCommand<K>) => void
 
 const handlers = new Map<CommandType, Set<CommandHandler<any>>>()
+
+export function hasCommandHandler(type: CommandType): boolean {
+  return Boolean(handlers.get(type)?.size)
+}
 
 /** Registers a listener for a specific command type. Returns an unregister cleanup function. */
 export function registerCommandHandler<K extends CommandType>(
@@ -64,7 +70,10 @@ export function registerCommandHandler<K extends CommandType>(
 }
 
 /** Dispatches a Kinora application command to registered listeners and global window events. */
-export function dispatchKinoraCommand<K extends CommandType>(command: KinoraCommand<K>): boolean {
+export function dispatchKinoraCommand<K extends CommandType>(
+  command: KinoraCommand<K>,
+  options: { requireHandler?: boolean } = {},
+): boolean {
   const stamped: KinoraCommand<K> = {
     ...command,
     timestamp: command.timestamp ?? Date.now(),
@@ -72,11 +81,14 @@ export function dispatchKinoraCommand<K extends CommandType>(command: KinoraComm
 
   // 1. Notify typed memory listeners
   const bucket = handlers.get(command.type)
+  if (options.requireHandler && !bucket?.size) return false
+  let succeeded = true
   if (bucket && bucket.size > 0) {
     bucket.forEach((fn) => {
       try {
         fn(stamped)
       } catch (err) {
+        succeeded = false
         console.error(`Error in command handler for ${command.type}:`, err)
       }
     })
@@ -93,7 +105,7 @@ export function dispatchKinoraCommand<K extends CommandType>(command: KinoraComm
     }
   }
 
-  return true
+  return succeeded
 }
 
 // Convenience helper wrappers

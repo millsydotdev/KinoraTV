@@ -127,4 +127,58 @@ describe('SubtitleSearchModal', () => {
     )
     expect(handleClose).toHaveBeenCalled()
   })
+
+  it('ignores an older search that resolves after a newer media title search', async () => {
+    let resolveFirst!: (results: openSubtitles.SubtitleSearchResult[]) => void
+    let resolveSecond!: (results: openSubtitles.SubtitleSearchResult[]) => void
+    vi.mocked(openSubtitles.searchOpenSubtitles)
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
+    const result = (id: string, fileName: string): openSubtitles.SubtitleSearchResult => ({
+      id,
+      fileName,
+      language: 'en',
+      format: 'srt',
+      downloadCount: 1,
+      hearingImpaired: false,
+      downloadUrl: `https://dl.opensubtitles.org/${id}.srt`,
+    })
+
+    await act(async () => {
+      root.render(<SubtitleSearchModal open onClose={() => {}} mediaTitle="First title" onApplySubtitle={() => {}} />)
+    })
+    await act(async () => {
+      root.render(<SubtitleSearchModal open onClose={() => {}} mediaTitle="Second title" onApplySubtitle={() => {}} />)
+    })
+    await act(async () => { resolveSecond([result('new', 'Second title.srt')]) })
+    await act(async () => { resolveFirst([result('old', 'First title.srt')]) })
+
+    expect(host.querySelector('.subtitle-file-name')?.textContent).toBe('Second title.srt')
+  })
+
+  it('does not apply a subtitle download after the media changes', async () => {
+    const result: openSubtitles.SubtitleSearchResult = {
+      id: 'sub-stale',
+      fileName: 'Old title.srt',
+      language: 'en',
+      format: 'srt',
+      downloadCount: 1,
+      hearingImpaired: false,
+      downloadUrl: 'https://dl.opensubtitles.org/stale.srt',
+    }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValue([result])
+    let resolveDownload!: (text: string) => void
+    vi.mocked(openSubtitles.downloadSubtitleText).mockReturnValueOnce(new Promise((resolve) => { resolveDownload = resolve }))
+    const apply = vi.fn()
+    const props = { open: true, onClose: () => {}, onApplySubtitle: apply }
+
+    await act(async () => { root.render(<SubtitleSearchModal {...props} mediaTitle="Old title" />) })
+    await act(async () => { await Promise.resolve() })
+    const applyButton = host.querySelector<HTMLButtonElement>('.subtitle-card button')!
+    await act(async () => { applyButton.click() })
+    await act(async () => { root.render(<SubtitleSearchModal {...props} mediaTitle="New title" />) })
+    await act(async () => { resolveDownload('1\n00:00:01,000 --> 00:00:02,000\nOld subtitle\n') })
+
+    expect(apply).not.toHaveBeenCalled()
+  })
 })

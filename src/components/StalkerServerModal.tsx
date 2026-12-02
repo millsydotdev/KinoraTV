@@ -148,7 +148,13 @@ export function StalkerServerModal({
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stalker-modal-title">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="stalker-modal-title"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
       <div className="stalker-modal">
         <div className="stalker-modal-header">
           <div className="stalker-modal-title-group">

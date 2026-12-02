@@ -8,6 +8,9 @@ describe('AudioEnhancer', () => {
   let mockCompressor: any
   let mockSource: any
   let mockDelay: any
+  let mockAudioContext: any
+  let resumeAudioCtxSpy: ReturnType<typeof vi.fn>
+  let closeAudioCtxSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     mockGain = {
@@ -41,6 +44,8 @@ describe('AudioEnhancer', () => {
       connect: vi.fn(),
       disconnect: vi.fn(),
     }
+    resumeAudioCtxSpy = vi.fn().mockResolvedValue(undefined)
+    closeAudioCtxSpy = vi.fn().mockResolvedValue(undefined)
     class MockAudioContext {
       state = 'running'
       destination = {}
@@ -49,8 +54,9 @@ describe('AudioEnhancer', () => {
       createBiquadFilter = vi.fn(() => mockFilter)
       createDynamicsCompressor = vi.fn(() => mockCompressor)
       createMediaElementSource = vi.fn(() => mockSource)
-      resume = vi.fn().mockResolvedValue(undefined)
-      close = vi.fn().mockResolvedValue(undefined)
+      resume = resumeAudioCtxSpy
+      close = closeAudioCtxSpy
+      constructor() { mockAudioContext = this }
     }
 
     vi.stubGlobal('AudioContext', MockAudioContext)
@@ -206,5 +212,45 @@ describe('AudioEnhancer', () => {
     // Applying settings when unattached does not throw
     expect(() => enhancer.apply(DEFAULT_AUDIO_SETTINGS)).not.toThrow()
     expect(() => enhancer.detach()).not.toThrow()
+  })
+
+  it('handles rejected resume and close operations without unhandled promises', async () => {
+    const enhancer = new AudioEnhancer()
+    expect(enhancer.attach(document.createElement('video'))).toBe(true)
+    mockAudioContext.state = 'suspended'
+    resumeAudioCtxSpy.mockRejectedValue(new Error('resume denied'))
+    closeAudioCtxSpy.mockRejectedValue(new Error('close denied'))
+
+    expect(() => enhancer.apply(DEFAULT_AUDIO_SETTINGS)).not.toThrow()
+    expect(() => enhancer.resume()).not.toThrow()
+    expect(() => enhancer.detach()).not.toThrow()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(resumeAudioCtxSpy).toHaveBeenCalled()
+    expect(closeAudioCtxSpy).toHaveBeenCalled()
+    expect(enhancer.isAttached()).toBe(false)
+  })
+
+  it('cleans up nodes when graph attachment fails partway through', () => {
+    const enhancer = new AudioEnhancer()
+    const video = document.createElement('video')
+    const createSource = vi.fn(() => { throw new Error('already connected') })
+    class FailingAudioContext {
+      state = 'running'
+      destination = {}
+      createGain = vi.fn(() => mockGain)
+      createDelay = vi.fn(() => mockDelay)
+      createBiquadFilter = vi.fn(() => mockFilter)
+      createDynamicsCompressor = vi.fn(() => mockCompressor)
+      createMediaElementSource = createSource
+      close = closeAudioCtxSpy
+    }
+    vi.stubGlobal('AudioContext', FailingAudioContext)
+
+    expect(enhancer.attach(video)).toBe(false)
+    expect(createSource).toHaveBeenCalledOnce()
+    expect(mockDelay.disconnect).toHaveBeenCalled()
+    expect(closeAudioCtxSpy).toHaveBeenCalled()
   })
 })

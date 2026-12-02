@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 
 const W = 'http://127.0.0.1:4444';
 const DEV_URL = 'http://localhost:5199';
@@ -60,11 +61,18 @@ function generateSavedSources(count) {
 async function run() {
   const repoRoot = path.resolve(import.meta.dirname, '..');
   const binaryPath = path.resolve(repoRoot, 'src-tauri/target/debug/kinora');
+  if (!fs.existsSync(binaryPath)) throw new Error(`Binary not found at ${binaryPath}`);
+  console.log('Environment:', JSON.stringify({
+    platform: os.platform(),
+    release: os.release(),
+    architecture: os.arch(),
+    cpu: os.cpus()[0]?.model ?? 'unknown',
+    memoryBytes: os.totalmem(),
+    renderer: 'native WebKitGTK debug build',
+    channels: 10000,
+  }));
 
-  const smokeDir = '/tmp/kinora-native-scroll-test';
-  if (fs.existsSync(smokeDir)) {
-    fs.rmSync(smokeDir, { recursive: true, force: true });
-  }
+  const smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-native-scroll-'));
   const sourcesDir = `${smokeDir}/data/io.github.millsydotdev.kinora/sources`;
   fs.mkdirSync(sourcesDir, { recursive: true });
   fs.mkdirSync(`${smokeDir}/cache`, { recursive: true });
@@ -102,13 +110,14 @@ async function run() {
     const S = `/session/${session.sessionId}`;
     const js = (script, ...args) => wd('POST', `${S}/execute/sync`, { script, args });
     const jsAsync = (script, ...args) => wd('POST', `${S}/execute/async`, { script, args });
-    const until = async (cond, ms = 25000) => {
+    let lastReadyError
+    const until = async (cond, ms = 60000) => {
       const end = Date.now() + ms;
       while (Date.now() < end) {
         try {
           const v = await js(`try { return (${cond}) } catch (e) { return null }`);
           if (v) return v;
-        } catch {}
+        } catch (error) { lastReadyError = error; }
         await wait(250);
       }
       return null;
@@ -120,7 +129,11 @@ async function run() {
     const nav = (p) => js(`history.pushState({}, '', arguments[0]); window.dispatchEvent(new PopStateEvent('popstate'))`, p);
     const go = async (p) => { await nav(p); await wait(1500); };
 
-    await until(`location.href !== 'about:blank' && (document.querySelector('.sidebar') || document.querySelector('.setup'))`, 25000);
+    const ready = await until(`location.href !== 'about:blank' && (document.querySelector('.sidebar') || document.querySelector('.setup'))`);
+    if (!ready) {
+      const state = await js(`return { url: location.href, title: document.title, body: document.body?.innerText?.slice(0, 400) ?? '' }`).catch((error) => ({ error: String(error) }));
+      throw new Error(`Native application did not reach its ready screen: ${JSON.stringify(state)}; last WebDriver error: ${String(lastReadyError ?? 'none')}`);
+    }
 
     // Bypass setup if present
     const isSetup = await js(`return Boolean(document.querySelector('.setup'))`);
@@ -132,14 +145,12 @@ async function run() {
       await wait(1500);
     }
 
-    // Ingest the 10,000 channels payload
-    const sourcePayload = generateSavedSources(10000);
-    await js(`
-      if (window.__kinora_native?.saveSources) {
-        window.__kinora_native.saveSources(arguments[0]);
-      }
-    `, sourcePayload);
-    await wait(600);
+    // The native store was pre-seeded from disk; wait for that exact fixture to restore.
+    const loaded = await until(`window.__kinora_store?.channels?.length === 10000`, 15000);
+    if (!loaded) {
+      const actual = await js(`return window.__kinora_store?.channels?.length ?? 0`);
+      throw new Error(`Expected 10,000 seeded channels, loaded ${actual}`);
+    }
 
     // Navigate to /live
     await go('/live');
@@ -147,6 +158,7 @@ async function run() {
     await wait(1000);
 
     const totalChannels = await js(`return window.__kinora_store?.channels?.length ?? 0`);
+    if (totalChannels !== 10000) throw new Error(`Expected 10,000 channels on Live TV, found ${totalChannels}`);
     console.log(`Loaded ${totalChannels} channels in native WebKitGTK.`);
 
     console.log('Measuring vertical scroll frame budget over 2000ms...');
@@ -180,6 +192,9 @@ async function run() {
     `);
 
     console.log('Scroll frame measurement results:');
+    if (!result || result.error || !Number.isInteger(result.frames) || result.frames < 1) {
+      throw new Error(`Scroll measurement did not produce frame samples: ${JSON.stringify(result)}`);
+    }
     console.log(JSON.stringify(result, null, 2));
 
   } finally {

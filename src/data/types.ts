@@ -61,6 +61,12 @@ export interface Movie {
   subtitles: string[]
   /** Optional WebVTT storyboard content for trickplay scrub thumbnails. */
   storyboardVtt?: string
+  /** Optional direct playable/downloadable stream URL for open-access films. */
+  streamUrl?: string
+  /** Optional director name for search and detail views. */
+  director?: string
+  /** Optional cast member names for search and detail views. */
+  cast?: string[]
 }
 
 export interface Episode {
@@ -75,6 +81,12 @@ export interface Episode {
   stillFocus: number
   /** Optional WebVTT storyboard content for trickplay scrub thumbnails. */
   storyboardVtt?: string
+  /** Optional direct playable/downloadable stream URL for open-access films. */
+  streamUrl?: string
+  /** Optional director name for search and detail views. */
+  director?: string
+  /** Optional cast member names for search and detail views. */
+  cast?: string[]
 }
 
 export interface Series {
@@ -98,6 +110,10 @@ export interface Series {
   focus: number
   added: string
   seasons: Episode[][]
+  /** Optional creator or showrunner name for search and detail views. */
+  creator?: string
+  /** Optional cast member names for search and detail views. */
+  cast?: string[]
 }
 
 export type Title = Movie | Series
@@ -199,6 +215,14 @@ export interface Programme {
   stopEstimated?: boolean
   /** Validated XMLTV `<icon src="...">` URL; fetched and cached securely via Rust backend. */
   icon?: string | null
+  /** XMLTV `<rating><value>` content rating, when supplied by the guide. */
+  rating?: string | null
+  /** True when the XMLTV guide marks this broadcast with `<new/>`. */
+  isNew?: boolean
+  /** True when the XMLTV guide marks this broadcast with `<previously-shown/>`. */
+  isRepeat?: boolean
+  /** Cast, director, or presenter credits parsed from XMLTV `<credits>`. */
+  credits?: string[] | null
 }
 
 export type SourceKind = 'm3u' | 'm3u8' | 'xmltv' | 'url-list'

@@ -5,6 +5,9 @@ import { EmbyAdapter } from './emby'
 import { PlexAdapter } from './plex'
 import {
   mediaServerManager,
+  MediaServerManager,
+  MEDIA_SERVERS_STORAGE_KEY,
+  MEDIA_SERVER_ITEMS_STORAGE_KEY,
 } from './manager'
 import type { MediaServerConfig } from './types'
 
@@ -382,18 +385,65 @@ describe('MediaServerManager', () => {
     userId: 'user-1',
   }
 
-  it('saves, loads, and deletes server configurations', () => {
-    mediaServerManager.saveServer(testConfig)
+  it('saves, loads, and deletes server configurations', async () => {
+    await mediaServerManager.saveServer(testConfig)
     const loaded = mediaServerManager.loadServers()
     expect(loaded.length).toBe(1)
     expect(loaded[0]!.name).toBe('Home Jellyfin')
 
-    mediaServerManager.removeServer('srv-test-1')
+    await mediaServerManager.removeServer('srv-test-1')
     expect(mediaServerManager.loadServers().length).toBe(0)
   })
 
+  it('migrates legacy server tokens and tokenized media URLs out of persistent browser storage', async () => {
+    const manager = new MediaServerManager()
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify([testConfig]))
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({
+      [testConfig.id]: [{
+        id: 'movie-1', serverId: testConfig.id, serverType: 'jellyfin', libraryId: 'movies',
+        kind: 'movie', title: 'Film', streamUrl: 'http://media.test/movie?api_key=test-token',
+        posterUrl: 'http://media.test/poster?api_key=test-token',
+      }],
+    }))
+
+    await manager.hydrateCredentials()
+
+    const storedServers = localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY) || ''
+    const storedItems = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY) || ''
+    expect(storedServers).not.toContain('test-token')
+    expect(storedItems).not.toContain('test-token')
+    expect(manager.loadServers()[0]?.authToken).toBe('')
+    expect(manager.getCachedItems(testConfig.id)[0]?.streamUrl).toContain('api_key=test-token')
+  })
+
+  it('scrubs legacy tokens when the native vault cannot be read and keeps them session-only', async () => {
+    const manager = new MediaServerManager()
+    const native = await import('../native')
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'loadMediaServerTokensVault').mockResolvedValue(null)
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify([testConfig]))
+
+    await manager.hydrateCredentials()
+    expect(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)).not.toContain('test-token')
+    expect(manager.credentialsAreSessionOnly()).toBe(true)
+    expect(manager.getCachedItems(testConfig.id)).toEqual([])
+  })
+
+  it('scrubs legacy tokens when the native vault cannot save them', async () => {
+    const manager = new MediaServerManager()
+    const native = await import('../native')
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'loadMediaServerTokensVault').mockResolvedValue({})
+    vi.spyOn(native, 'saveMediaServerTokensVault').mockResolvedValue(false)
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify([testConfig]))
+
+    await manager.hydrateCredentials()
+    expect(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)).not.toContain('test-token')
+    expect(manager.credentialsAreSessionOnly()).toBe(true)
+  })
+
   it('syncs libraries and caches media items', async () => {
-    mediaServerManager.saveServer(testConfig)
+    await mediaServerManager.saveServer(testConfig)
 
     // Mock libraries fetch and items fetch
     global.fetch = vi
@@ -425,6 +475,77 @@ describe('MediaServerManager', () => {
     const cached = mediaServerManager.getCachedItems('srv-test-1')
     expect(cached.length).toBe(1)
     expect(cached[0]!.title).toBe('Dune')
+  })
+
+  it('keeps cached items for failed libraries while refreshing successful libraries', async () => {
+    await mediaServerManager.saveServer({
+      ...testConfig,
+      libraries: [
+        { id: 'lib-a', name: 'Films A', kind: 'movies' },
+        { id: 'lib-b', name: 'Films B', kind: 'movies' },
+      ],
+    })
+    const oldItem = (id: string, libraryId: string) => ({
+      id, serverId: testConfig.id, serverType: 'jellyfin' as const, libraryId,
+      kind: 'movie' as const, title: id, streamUrl: 'https://media.example/old',
+    })
+    localStorage.setItem('kinora.media_server_items.v1', JSON.stringify({
+      [testConfig.id]: [oldItem('old-a', 'lib-a'), oldItem('old-b', 'lib-b')],
+    }))
+    global.fetch = vi.fn()
+      .mockRejectedValueOnce(new Error('library A unavailable'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ Items: [{ Id: 'new-b', Name: 'Updated B', Type: 'Movie' }] }),
+      } as Response)
+
+    await expect(mediaServerManager.syncServer(testConfig.id)).rejects.toThrow('Could not sync 1 of 2 media libraries')
+    expect(mediaServerManager.getCachedItems(testConfig.id).map((item) => item.id)).toEqual(['new-b', 'old-a'])
+  })
+
+  it('preserves the complete cache and last successful sync time when every library fails', async () => {
+    const lastConnected = '2026-01-01T00:00:00.000Z'
+    await mediaServerManager.saveServer({
+      ...testConfig,
+      lastConnected,
+      libraries: [
+        { id: 'lib-a', name: 'Films A', kind: 'movies' },
+        { id: 'lib-b', name: 'Films B', kind: 'movies' },
+      ],
+    })
+    const cached = [{
+      id: 'old-a', serverId: testConfig.id, serverType: 'jellyfin' as const, libraryId: 'lib-a',
+      kind: 'movie' as const, title: 'Cached', streamUrl: 'https://media.example/old',
+    }]
+    localStorage.setItem('kinora.media_server_items.v1', JSON.stringify({ [testConfig.id]: cached }))
+    global.fetch = vi.fn().mockRejectedValue(new Error('offline'))
+
+    await expect(mediaServerManager.syncServer(testConfig.id)).rejects.toThrow('Cached items were kept')
+    expect(mediaServerManager.getCachedItems(testConfig.id).map((item) => item.id)).toEqual(['old-a'])
+    expect(localStorage.getItem('kinora.media_server_items.v1')).not.toContain('test-token')
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBe(lastConnected)
+  })
+
+  it('preserves configuration edits made while library discovery and sync are in flight', async () => {
+    await mediaServerManager.saveServer(testConfig)
+    let resolveLibraries!: (response: Response) => void
+    global.fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLibraries = resolve }))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ Items: [] }) } as Response)
+
+    const syncing = mediaServerManager.syncServer(testConfig.id)
+    await Promise.resolve()
+    await mediaServerManager.saveServer({ ...testConfig, name: 'Renamed while syncing', transcodeQuality: '720p' })
+    resolveLibraries({
+      ok: true,
+      json: async () => ({ Items: [{ Id: 'lib-movies', Name: 'Movies', CollectionType: 'movies' }] }),
+    } as Response)
+    await syncing
+
+    const saved = mediaServerManager.loadServers()[0]!
+    expect(saved.name).toBe('Renamed while syncing')
+    expect(saved.transcodeQuality).toBe('720p')
+    expect(saved.libraries?.map((library) => library.id)).toEqual(['lib-movies'])
   })
 })
 
@@ -533,5 +654,80 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
     const calls = fetchSpy.mock.calls.map(([u, init]) => ({ url: String(u), method: (init as RequestInit)?.method ?? 'GET' }))
     expect(calls.some((c) => c.url.includes('/:/timeline') && c.url.includes('state=stopped'))).toBe(true)
     expect(calls.some((c) => c.url.includes('/video/:/transcode/universal/stop') && c.method === 'DELETE')).toBe(true)
+  })
+
+  it('distinguishes empty media catalogues from malformed successful responses', async () => {
+    const jellyfin = new JellyfinAdapter({ url: 'http://192.168.1.61:8096', authToken: 'jf-token', userId: 'user' })
+    const emby = new EmbyAdapter({ url: 'http://192.168.1.62:8096', authToken: 'emby-token', userId: 'user' })
+    const plex = new PlexAdapter({ url: 'http://192.168.1.63:32400', authToken: 'plex-token' })
+    for (const [adapter, valid] of [
+      [jellyfin, { Items: [] }],
+      [emby, { Items: [] }],
+      [plex, { MediaContainer: { Metadata: [] } }],
+    ] as const) {
+      global.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => valid } as Response)
+      await expect(adapter.getItems('library', 'server')).resolves.toEqual([])
+      global.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({}) } as Response)
+      await expect(adapter.getItems('library', 'server')).rejects.toThrow('invalid library catalogue')
+    }
+  })
+
+  it('extracts Jellyfin tick chapters and Plex chapters/skip markers', async () => {
+    const jf = new JellyfinAdapter({ url: 'http://192.168.1.70:8096', authToken: 'jf-tok', userId: 'u1' })
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        Items: [
+          {
+            Id: 'ep-1',
+            Name: 'Pilot',
+            ParentIndexNumber: 1,
+            IndexNumber: 1,
+            Chapters: [
+              { Name: 'Cold Open', StartPositionTicks: 0 },
+              { Name: 'Intro', StartPositionTicks: 90 * 10_000_000 },
+              { Name: 'Act 1', StartPositionTicks: 150 * 10_000_000 },
+            ],
+          },
+        ],
+      }),
+    } as Response)
+
+    const jfEps = await jf.getEpisodes('series-1', 'season-1')
+    expect(jfEps[0]?.chapters).toEqual([
+      { title: 'Cold Open', startSec: 0 },
+      { title: 'Intro', startSec: 90 },
+      { title: 'Act 1', startSec: 150 },
+    ])
+
+    const px = new PlexAdapter({ url: 'http://192.168.1.71:32400', authToken: 'px-tok' })
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        MediaContainer: {
+          Metadata: [
+            {
+              ratingKey: '404',
+              type: 'episode',
+              title: 'Episode 1',
+              parentIndex: 1,
+              index: 1,
+              Chapter: [{ tag: 'Prologue', startTimeOffset: 0, endTimeOffset: 45_000 }],
+              Marker: [
+                { type: 'intro', startTimeOffset: 45_000, endTimeOffset: 105_000 },
+                { type: 'credits', startTimeOffset: 2400_000, endTimeOffset: 2520_000 },
+              ],
+            },
+          ],
+        },
+      }),
+    } as Response)
+
+    const pxEps = await px.getEpisodes('show-1', 'season-1')
+    expect(pxEps[0]?.chapters).toEqual([
+      { title: 'Prologue', startSec: 0, endSec: 45 },
+      { title: 'Intro', startSec: 45, endSec: 105 },
+      { title: 'Credits', startSec: 2400, endSec: 2520 },
+    ])
   })
 })

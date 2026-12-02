@@ -82,7 +82,7 @@ describe('DLNA & UPnP Discovery and Casting', () => {
     expect(connected).toBe(true)
     const session = castingManager.getSession()
     expect(session).not.toBeNull()
-    expect(session?.state).toBe('connected')
+    expect(session?.state).toBe('playing')
     expect(session?.media?.title).toBe('BBC One News')
 
     // Playback state transitions

@@ -6,6 +6,7 @@
  */
 
 import type { PodcastEpisode, PodcastParseResult } from './types'
+import { htmlToText } from '../htmlText'
 
 export function parsePodcastDuration(raw: string | null | undefined): { text: string; ms: number | null } {
   if (!raw || !raw.trim()) {
@@ -62,16 +63,7 @@ export function isAudioEnclosure(mimeType: string, url: string): boolean {
 }
 
 function cleanHtmlText(raw: string): string {
-  return raw
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, ' ')
-    .trim()
+  return htmlToText(raw).replace(/\s+/g, ' ').trim()
 }
 
 export function parsePodcastXml(xmlText: string, feedUrl: string): PodcastParseResult {

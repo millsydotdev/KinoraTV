@@ -132,7 +132,7 @@
   transition: transform 140ms var(--ease), box-shadow 140ms var(--ease), background 140ms var(--ease);
 }
 .title-actions-primary .btn-primary:hover {
-  background: #FF253B;
+  background: var(--accent-hover);
   box-shadow: 0 6px 24px color-mix(in oklab, var(--accent) 75%, transparent);
   transform: translateY(-1px);
 }

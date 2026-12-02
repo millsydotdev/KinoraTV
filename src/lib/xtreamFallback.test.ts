@@ -4,6 +4,7 @@ import {
   addMirror,
   getAccountFallbackConfig,
   getNextFailoverUrl,
+  loadXtreamFallbackStore,
   normalizeServerUrl,
   removeMirror,
   replaceStreamUrlHost,
@@ -37,6 +38,23 @@ describe('Xtream Multi-DNS / Server Failover Engine', () => {
     expect(config.activeServerUrl).toBe('http://primary.iptv:8080')
     expect(config.mirrors).toHaveLength(0)
     expect(config.autoFailoverEnabled).toBe(true)
+  })
+
+  it('loads safe defaults when persisted account and mirror records are malformed', () => {
+    localStorage.setItem('kinora.xtream_fallback.v1', JSON.stringify({ version: 1, accounts: null }))
+    expect(loadXtreamFallbackStore()).toEqual({ version: 1, accounts: {} })
+
+    localStorage.setItem('kinora.xtream_fallback.v1', JSON.stringify({
+      version: 1,
+      accounts: {
+        'src-bad': {
+          sourceId: 'src-bad', primaryServer: 'https://main.example', activeServerUrl: 'https://main.example',
+          mirrors: [{ id: 'mirror-1', url: 'https://mirror.example', label: 7, status: 'active' }],
+          autoFailoverEnabled: true, failoverTimeoutMs: 6000,
+        },
+      },
+    }))
+    expect(getAccountFallbackConfig('src-bad')).toMatchObject({ sourceId: 'src-bad', mirrors: [], primaryServer: '' })
   })
 
   it('adds and prevents duplicate mirrors', () => {
@@ -161,5 +179,22 @@ describe('Xtream Multi-DNS / Server Failover Engine', () => {
     expect(updated.mirrors[0]?.latencyMs).toBeDefined()
     expect(updated.mirrors[1]?.status).toBe('error')
     expect(updated.mirrors[1]?.errorMessage).toBe('Connection failed')
+  })
+
+  it('keeps failover toggles changed while mirror probes are pending', async () => {
+    let resolvePrimary!: (response: Response) => void
+    globalThis.fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePrimary = resolve }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    addMirror('src-1', 'http://mirror1.iptv:8080', 'Mirror 1', 'http://primary.iptv:8080')
+
+    const checking = testAllAccountMirrors('src-1')
+    toggleAutoFailover('src-1', false)
+    resolvePrimary(new Response('{}', { status: 200 }))
+    const updated = await checking
+
+    expect(updated.autoFailoverEnabled).toBe(false)
+    expect(getAccountFallbackConfig('src-1').autoFailoverEnabled).toBe(false)
+    expect(updated.mirrors[0]?.status).toBe('standby')
   })
 })

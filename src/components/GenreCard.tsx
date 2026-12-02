@@ -66,9 +66,9 @@ export function GenreCard({
           )}
 
           <div className="genre-card-bottom-info">
-            <h3 className="genre-card-title">{effectiveName}</h3>
+            <h3 className="genre-card-title" title={effectiveName}>{effectiveName}</h3>
             {subgenres.length > 0 && (
-              <p className="genre-card-subtitle">{subgenres.join(' • ')}</p>
+              <p className="genre-card-subtitle" title={subgenres.join(' • ')}>{subgenres.join(' • ')}</p>
             )}
           </div>
         </div>

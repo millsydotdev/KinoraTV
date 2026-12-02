@@ -5,6 +5,7 @@ import { classifyMediaResource } from '../data/provenance'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { BookReaderModal } from './BookReaderModal'
+import { OpdsCatalogModal } from './OpdsCatalogModal'
 import { PodcastFeedModal } from './PodcastFeedModal'
 import './ResourceDetailModal.css'
 
@@ -61,6 +62,7 @@ export function ResourceDetailModal({
   const [editingNotes, setEditingNotes] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [readerOpen, setReaderOpen] = useState(false)
+  const [opdsOpen, setOpdsOpen] = useState(false)
   const [podcastFeedOpen, setPodcastFeedOpen] = useState(false)
   const [confirmExternalOpen, setConfirmExternalOpen] = useState(false)
 
@@ -375,14 +377,23 @@ export function ResourceDetailModal({
               </button>
             )}
 
-            {(resource.category === 'books' || resource.category === 'education' || resource.resourceType === 'opds') && (
+            {resource.resourceType === 'opds' ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setOpdsOpen(true)}
+              >
+                <Icon name="library" size={16} />
+                <span>Browse OPDS Catalogue</span>
+              </button>
+            ) : (resource.category === 'books' || resource.category === 'education') && (
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => setReaderOpen(true)}
               >
                 <Icon name="book" size={16} />
-                <span>Read Document</span>
+                <span>Open Book Reader</span>
               </button>
             )}
 
@@ -473,6 +484,13 @@ export function ResourceDetailModal({
           You are about to open <strong>{resource.name}</strong> ({resource.url}) in your external system web browser outside the native Kinora application.
         </p>
       </Dialog>
+    )}
+    {opdsOpen && (
+      <OpdsCatalogModal
+        open={opdsOpen}
+        onClose={() => setOpdsOpen(false)}
+        initialCatalogUrl={resource.url}
+      />
     )}
     {readerOpen && (
       <BookReaderModal

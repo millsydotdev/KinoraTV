@@ -82,4 +82,29 @@ describe('gamepadNav', () => {
     controller.evaluateGamepadState(recallPad)
     expect(actions).toContain('recall')
   })
+
+  it('fires non-repeatable actions only on press edges', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({ onAction: (act) => actions.push(act), repeatIntervalMs: 0 })
+    const pad = { buttons: new Array(16).fill({ pressed: false }), axes: [0, 0] }
+    const select = { buttons: [{ pressed: true }, ...new Array(15).fill({ pressed: false })], axes: [0, 0] }
+
+    controller.evaluateGamepadState(select)
+    controller.evaluateGamepadState(select)
+    controller.evaluateGamepadState(pad)
+    controller.evaluateGamepadState(select)
+
+    expect(actions).toEqual(['select', 'select'])
+  })
+
+  it('keeps held directional input repeatable', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({ onAction: (act) => actions.push(act), repeatIntervalMs: 0 })
+    const down = { buttons: new Array(16).fill({ pressed: false }), axes: [0, 0.8] }
+
+    controller.evaluateGamepadState(down)
+    controller.evaluateGamepadState(down)
+
+    expect(actions).toEqual(['down', 'down'])
+  })
 })

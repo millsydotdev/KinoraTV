@@ -1,11 +1,13 @@
 import type { Movie, Series, Channel, Programme, XtreamTitle } from '../data/types'
 import type { MediaResource } from '../data/personalLibrary'
+import type { MediaServerItem } from './mediaServer'
+import type { StalkerVodEntry } from './stalker'
 import type { Library } from '../state/store'
 import type { Resolved } from '../data/refs'
-import { movieRef, seriesRef, channelRef } from '../data/refs'
+import { mediaServerMovieRef, mediaServerSeriesRef, movieRef, seriesRef, channelRef, stalkerVodRef } from '../data/refs'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { continueWatching } from './library'
-import { isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
+import { isExternalItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
 import {
   selectFeaturedSlides,
   hasGenuineProgrammeArt,
@@ -39,6 +41,8 @@ export interface HomeFeedInputs {
     mySources: Array<{ resource: MediaResource }>
   }
   localCatalogue?: any
+  mediaServerItems?: MediaServerItem[]
+  stalkerVodItems?: StalkerVodEntry[]
   userPreferences?: {
     ratings?: Record<string, any>
     dislikeFeedback?: Record<string, any>
@@ -287,6 +291,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     allMovies,
     allSeries,
     xtreamCatalogue,
+    localCatalogue,
     mediaLibrary,
     userPreferences,
     prefsTimeFormat = '24h',
@@ -341,8 +346,12 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     }
   }
 
-  // 2. Continue Watching (strictly genuine playback progress only)
-  const rawResume = continueWatching(library, demoTitles)
+  // 2. Continue Watching (strictly genuine playback progress only, including Xtream VOD)
+  const findXtMovie = (sourceId: string, id: string) =>
+    safeXtreamMovies.find((m) => m.sourceId === sourceId && m.id === id)
+  const findXtSeries = (sourceId: string, id: string) =>
+    safeXtreamSeries.find((s) => s.sourceId === sourceId && s.id === id)
+  const rawResume = continueWatching(library, demoTitles, findXtMovie, findXtSeries)
   const safeResume = isKidsMode
     ? rawResume.filter((item) => {
         const findTitle = (id: string) => allMovies.find((m) => m.id === id) ?? allSeries.find((s) => s.id === id)
@@ -516,6 +525,84 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     }
   }
 
+  if (!demoTitles && inputs.mediaServerItems?.length) {
+    const msMovieFeedItems: MovieFeedItem[] = []
+    for (const ms of inputs.mediaServerItems) {
+      if (ms.kind !== 'movie') continue
+      if (isKidsMode && !isExternalItemKidSafe(ms.title, ms.rating, ms.overview)) continue
+      const ref = mediaServerMovieRef(ms.serverId, ms.id)
+      const dKey = getMediaDedupeKey(ms.title, ms.year, 'movie')
+      if (seenRefs.has(ref) || (dKey && seenDedupeKeys.has(dKey)) || hiddenItems.includes(ref)) {
+        continue
+      }
+      seenRefs.add(ref)
+      if (dKey) seenDedupeKeys.add(dKey)
+      msMovieFeedItems.push({
+        id: ms.id,
+        ref,
+        title: ms.title,
+        to: `/movies/${encodeURIComponent(`ms:${ms.serverId}:${ms.id}`)}`,
+        art: ms.posterUrl || ms.backdropUrl || '',
+        year: ms.year ?? undefined,
+        genres: [],
+        line: [ms.year, ms.serverType.toUpperCase()].filter(Boolean).join(' · '),
+        sourceLabel: ms.serverType,
+      })
+    }
+    if (msMovieFeedItems.length > 0) {
+      movieItems.unshift(...msMovieFeedItems)
+    }
+  }
+
+  if (!demoTitles && inputs.stalkerVodItems?.length) {
+    const stalkerFeedItems: MovieFeedItem[] = []
+    for (const sv of inputs.stalkerVodItems) {
+      if (isKidsMode && !isExternalItemKidSafe(sv.name)) continue
+      const ref = stalkerVodRef(sv.id)
+      const dKey = getMediaDedupeKey(sv.name, sv.year, 'movie')
+      if (seenRefs.has(ref) || (dKey && seenDedupeKeys.has(dKey)) || hiddenItems.includes(ref)) {
+        continue
+      }
+      seenRefs.add(ref)
+      if (dKey) seenDedupeKeys.add(dKey)
+      stalkerFeedItems.push({
+        id: sv.id,
+        ref,
+        title: sv.name,
+        to: `/watch/${encodeURIComponent(ref)}`,
+        art: sv.poster ?? '',
+        year: sv.year ?? undefined,
+        genres: [],
+        line: [sv.year, sv.portalName].filter(Boolean).join(' · '),
+        sourceLabel: 'Stalker',
+      })
+    }
+    if (stalkerFeedItems.length > 0) {
+      movieItems.unshift(...stalkerFeedItems)
+    }
+  }
+
+  if (!demoTitles && localCatalogue?.movies?.length) {
+    for (const lm of localCatalogue.movies) {
+      const ref = `local-movie:${lm.id}`
+      const dKey = getMediaDedupeKey(lm.title, lm.year, 'movie')
+      if (seenRefs.has(ref) || (dKey && seenDedupeKeys.has(dKey)) || hiddenItems.includes(ref)) {
+        continue
+      }
+      seenRefs.add(ref)
+      if (dKey) seenDedupeKeys.add(dKey)
+      movieItems.unshift({
+        id: lm.id,
+        ref,
+        title: lm.title,
+        to: `/watch/${encodeURIComponent(ref)}`,
+        year: lm.year ?? undefined,
+        genres: ['Local'],
+        line: [lm.year, lm.resolution || 'Local Film'].filter(Boolean).join(' · '),
+      })
+    }
+  }
+
   // 6. Series Rail (excluding series in Hero or Continue Watching)
   const seriesItems: SeriesFeedItem[] = []
   if (demoTitles) {
@@ -603,6 +690,71 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
         genres: s.genres,
         seasonsCount: s.seasons.length,
         line: `${s.seasons.length} ${s.seasons.length === 1 ? 'Season' : 'Seasons'} · ${s.genres[0] || 'Drama'}`,
+      })
+    }
+  }
+
+  if (!demoTitles && inputs.mediaServerItems?.length) {
+    const msSeriesFeedItems: SeriesFeedItem[] = []
+    for (const ms of inputs.mediaServerItems) {
+      if (ms.kind !== 'series') continue
+      if (isKidsMode && !isExternalItemKidSafe(ms.title, ms.rating, ms.overview)) continue
+      const ref = mediaServerSeriesRef(ms.serverId, ms.id)
+      const dKey = getMediaDedupeKey(ms.title, ms.year, 'series')
+      const sNorm = normalizeTitleForDedupe(ms.title)
+      if (
+        seenRefs.has(ref) ||
+        (dKey && seenDedupeKeys.has(dKey)) ||
+        (sNorm && seenSeriesTitles.has(sNorm)) ||
+        hiddenItems.includes(ref)
+      ) {
+        continue
+      }
+      seenRefs.add(ref)
+      if (dKey) seenDedupeKeys.add(dKey)
+      if (sNorm) seenSeriesTitles.add(sNorm)
+      msSeriesFeedItems.push({
+        id: ms.id,
+        ref,
+        title: ms.title,
+        to: `/series/${encodeURIComponent(`ms:${ms.serverId}:${ms.id}`)}`,
+        art: ms.posterUrl || ms.backdropUrl || '',
+        year: ms.year ? String(ms.year) : undefined,
+        genres: [],
+        line: [ms.year, ms.serverType.toUpperCase()].filter(Boolean).join(' · ') || 'Series',
+        sourceLabel: ms.serverType,
+      })
+    }
+    if (msSeriesFeedItems.length > 0) {
+      seriesItems.unshift(...msSeriesFeedItems)
+    }
+  }
+
+  if (!demoTitles && localCatalogue?.series?.length) {
+    for (const ls of localCatalogue.series) {
+      const ref = `local-series:${ls.id}`
+      const dKey = getMediaDedupeKey(ls.title, ls.year, 'series')
+      const sNorm = normalizeTitleForDedupe(ls.title)
+      if (
+        seenRefs.has(ref) ||
+        (dKey && seenDedupeKeys.has(dKey)) ||
+        (sNorm && seenSeriesTitles.has(sNorm)) ||
+        hiddenItems.includes(ref)
+      ) {
+        continue
+      }
+      seenRefs.add(ref)
+      if (dKey) seenDedupeKeys.add(dKey)
+      if (sNorm) seenSeriesTitles.add(sNorm)
+      seriesItems.unshift({
+        id: ls.id,
+        ref,
+        title: ls.title,
+        to: '/library?tab=local',
+        year: ls.year ? String(ls.year) : undefined,
+        genres: ['Local'],
+        seasonsCount: ls.seasons.length,
+        line: `${ls.seasons.length} ${ls.seasons.length === 1 ? 'Season' : 'Seasons'} · Local`,
       })
     }
   }

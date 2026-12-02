@@ -7,6 +7,8 @@ import {
   createSmartCollection,
   updateSmartCollection,
   deleteSmartCollection,
+  buildUnifiedMediaCatalog,
+  getSmartItemRoute,
   type SmartCollection,
   type UnifiedMediaItem,
 } from './smartCollections'
@@ -168,5 +170,37 @@ describe('smartCollections', () => {
     expect(deleted).toBe(true)
     current = loadSmartCollections()
     expect(current.some((c) => c.id === created.id)).toBe(false)
+  })
+
+  it('indexes Xtream movies, Xtream series, and local media with canonical refs and routes', () => {
+    const unified = buildUnifiedMediaCatalog(
+      [],
+      [],
+      {
+        movies: [{ id: '10', sourceId: 'xt1', name: 'Cosmos 4K', year: 2024, categoryName: 'Documentary' }],
+        series: [{ id: '20', sourceId: 'xt1', name: 'Frontier', year: 2023, categoryName: 'Sci-Fi' }],
+      },
+      [
+        { id: 'loc-m1', title: 'Local Film', year: 2021, resolution: '2160p' },
+        { id: 'loc-s1', title: 'Local Show', year: 2022, seasons: [[]] },
+      ],
+      [],
+      ['movie:xt:xt1:10'],
+    )
+
+    const xtMovie = unified.find((i) => i.ref === 'movie:xt:xt1:10')
+    const xtSeries = unified.find((i) => i.ref === 'series:xt:xt1:20')
+    const localMovie = unified.find((i) => i.ref === 'local-movie:loc-m1')
+    const localSeries = unified.find((i) => i.ref === 'local-series:loc-s1')
+
+    expect(xtMovie?.watchedStatus).toBe('watched')
+    expect(xtMovie?.resolution).toBe('4k')
+    expect(getSmartItemRoute(xtMovie!)).toBe('/movies/xt%3Axt1%3A10')
+    expect(xtSeries?.mediaType).toBe('series')
+    expect(getSmartItemRoute(xtSeries!)).toBe('/series/xt%3Axt1%3A20')
+    expect(localMovie?.resolution).toBe('4k')
+    expect(getSmartItemRoute(localMovie!)).toBe('/watch/local-movie%3Aloc-m1')
+    expect(localSeries?.mediaType).toBe('series')
+    expect(getSmartItemRoute(localSeries!)).toBe('/library?tab=local')
   })
 })

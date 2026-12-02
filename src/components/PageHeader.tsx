@@ -12,6 +12,7 @@ import { useNotifications } from './Notifications'
 import { BackgroundTaskTrigger } from './BackgroundTaskCenter'
 import { CastModal } from './CastModal'
 import { useCasting } from '../lib/casting/manager'
+import { useFeatureFlag } from '../lib/featureFlags'
 import { VirtualKeyboard } from './VirtualKeyboard'
 import { QuickSearchModal } from './QuickSearchModal'
 import './PageHeader.css'
@@ -729,6 +730,7 @@ export function PageHeader({
   const [castOpen, setCastOpen] = useState(false)
   const [quickSearchOpen, setQuickSearchOpen] = useState(false)
   const { isConnected, session } = useCasting()
+  const isDlnaCastingEnabled = useFeatureFlag('dlnaCasting')
 
   const openPalette = () => {
     window.dispatchEvent(new CustomEvent('kinora:command-palette'))
@@ -803,15 +805,17 @@ export function PageHeader({
         >
           <Icon name="grid" size={18} />
         </button>
-        <button
-          type="button"
-          className={`icon-btn header-cast-btn ${isConnected ? 'is-connected' : ''}`}
-          aria-label={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
-          title={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
-          onClick={() => setCastOpen(true)}
-        >
-          <Icon name="cast" size={18} />
-        </button>
+        {isDlnaCastingEnabled && (
+          <button
+            type="button"
+            className={`icon-btn header-cast-btn ${isConnected ? 'is-connected' : ''}`}
+            aria-label={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
+            title={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
+            onClick={() => setCastOpen(true)}
+          >
+            <Icon name="cast" size={18} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn header-help-btn"
@@ -827,7 +831,7 @@ export function PageHeader({
       </div>
       </div>
       {tabs && <div className="page-header-tabs-row">{tabs}</div>}
-      {castOpen && typeof document !== 'undefined' && createPortal(
+      {isDlnaCastingEnabled && castOpen && typeof document !== 'undefined' && createPortal(
         <CastModal open={castOpen} onClose={() => setCastOpen(false)} />,
         document.body,
       )}

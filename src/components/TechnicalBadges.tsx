@@ -155,7 +155,6 @@ export function TechnicalBadge({ format, compact = false, className = '', title 
   return (
     <span
       className={`tech-badge ${specificClass} ${compactClass} ${className}`.trim()}
-      role="status"
       title={tooltip}
       aria-label={`Technical format: ${format}`}
     >

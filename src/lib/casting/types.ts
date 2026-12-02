@@ -14,6 +14,8 @@ export interface CastDevice {
   protocol: CastProtocol
   model?: string
   location?: string
+  avTransportUrl?: string
+  renderingControlUrl?: string
   ip?: string
   port?: number
   status: CastDeviceStatus

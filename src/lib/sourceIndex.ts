@@ -32,6 +32,15 @@ export function isSourceIndexStale(index: SavedSourceIndex, now = Date.now()): b
 
 const foldText = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
+function isSourceIndexEntry(entry: unknown): entry is SourceIndexEntry {
+  if (!entry || typeof entry !== 'object') return false
+  const value = entry as Record<string, unknown>
+  return typeof value.id === 'string' && typeof value.name === 'string' && typeof value.url === 'string' &&
+    (value.kind === 'playlist' || value.kind === 'guide') && typeof value.category === 'string' &&
+    (value.country === null || typeof value.country === 'string') &&
+    (value.channels === null || (typeof value.channels === 'number' && Number.isSafeInteger(value.channels)))
+}
+
 export function filterSourceIndexEntries(
   entries: SourceIndexEntry[],
   opts: {
@@ -45,6 +54,7 @@ export function filterSourceIndexEntries(
   const q = foldText((opts.query ?? '').trim())
 
   return entries.filter((entry) => {
+    if (!isSourceIndexEntry(entry)) return false
     if (kind !== 'all' && entry.kind !== kind) return false
     if (category && entry.category !== category) return false
     if (!q) return true
@@ -59,7 +69,7 @@ export function filterSourceIndexEntries(
 export function listSourceIndexCategories(entries: SourceIndexEntry[]): string[] {
   const set = new Set<string>()
   for (const e of entries) {
-    if (e.category) set.add(e.category)
+    if (isSourceIndexEntry(e) && e.category) set.add(e.category)
   }
   return [...set].sort((a, b) => a.localeCompare(b))
 }

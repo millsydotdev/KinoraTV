@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   aggregateVodTitles,
+  aggregateUniversalMedia,
   canonicalVodKey,
   findAlternateVodVariants,
   normalizeVodTitle,
@@ -35,6 +36,12 @@ describe('canonicalVodKey', () => {
     const key2 = canonicalVodKey('dune part two', 2024)
     expect(key1).toBe('duneparttwo:2024')
     expect(key1).toBe(key2)
+  })
+
+  it('retains Unicode letters in canonical title identity', () => {
+    expect(canonicalVodKey('Amélie', 2001)).toBe(canonicalVodKey('AMÉLIE', 2001))
+    expect(canonicalVodKey('Amélie', 2001)).not.toBe(canonicalVodKey('Amlie', 2001))
+    expect(canonicalVodKey('東京物語', 1953)).toBe('東京物語:1953')
   })
 })
 
@@ -94,6 +101,15 @@ describe('aggregateVodTitles', () => {
     expect(oppenheimer?.variants[1]?.sourceName).toBe('UltraStreams Europe')
     expect(oppenheimer?.variants[1]?.quality).toBe('4K')
   })
+
+  it('keeps the highest-quality source as primary regardless of input order', () => {
+    const aggregated = aggregateVodTitles([
+      { ...mockTitles[0]!, id: 'sd', name: 'Oppenheimer 2023 SD', plot: null },
+      { ...mockTitles[0]!, id: '4k', name: 'Oppenheimer 2023 4K', plot: null },
+      { ...mockTitles[1]!, id: '1080', name: 'Oppenheimer 2023 1080p', plot: 'Lower quality' },
+    ], sourceNames)
+    expect(aggregated[0]?.id).toBe('4k')
+  })
 })
 
 describe('findAlternateVodVariants', () => {
@@ -135,5 +151,20 @@ describe('findAlternateVodVariants', () => {
     expect(variants[0]?.streamUrl).toBe('xtream://src-1/movie/movie-1?ext=mp4')
     expect(variants[1]?.name).toBe('Backup Mirror - 4K')
     expect(variants[1]?.streamUrl).toBe('xtream://src-2/movie/movie-2?ext=mkv')
+  })
+})
+
+describe('aggregateUniversalMedia', () => {
+  it('keeps different media kinds separate when titles and years match', () => {
+    const shared = {
+      sourceId: 'src-1', sourceName: 'Source', sourceKind: 'media-server' as const,
+      title: 'The Signal', year: 2024, streamUrl: 'https://example.com/video.mp4',
+    }
+    const groups = aggregateUniversalMedia([
+      { ...shared, id: 'movie-1', mediaKind: 'movie' },
+      { ...shared, id: 'series-1', mediaKind: 'series' },
+    ])
+    expect(groups).toHaveLength(2)
+    expect(new Set(groups.map((group) => group.canonicalId)).size).toBe(2)
   })
 })

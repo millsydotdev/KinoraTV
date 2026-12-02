@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { kinoraCapabilities, callerHasScope } from './capabilities'
 import { parseNaturalLanguageIntent, executeAgentIntent, voiceAndAgentManager } from './voiceAndAgent'
+import { registerCommandHandler } from './commands'
 
 describe('kinoraCapabilities unified service', () => {
   beforeEach(() => {
@@ -24,15 +25,84 @@ describe('kinoraCapabilities unified service', () => {
     expect(callerHasScope(confirmedAdmin, 'admin:sensitive')).toBe(true)
   })
 
-  it('uses registered BrowserRouter navigate delegate instead of mutating location hash', () => {
+  it('routes capability navigation through the command handler exactly once', () => {
     const navSpy = vi.fn()
     const unregister = kinoraCapabilities.registerDelegates({ navigate: navSpy })
+    const commandHandler = vi.fn()
+    const unregisterCommand = registerCommandHandler('navigate', commandHandler)
 
     const res = kinoraCapabilities.navigate('livetv')
     expect(res.ok).toBe(true)
-    expect(navSpy).toHaveBeenCalledWith('/live')
+    expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { to: '/live' } }))
+    expect(navSpy).not.toHaveBeenCalled()
 
     unregister()
+    unregisterCommand()
+  })
+
+  it('dispatches capability search results once and includes media kind', () => {
+    const navSpy = vi.fn()
+    const unregister = kinoraCapabilities.registerDelegates({ navigate: navSpy })
+    const commandHandler = vi.fn()
+    const unregisterCommand = registerCommandHandler('searchMedia', commandHandler)
+
+    const result = kinoraCapabilities.search('volume up', { mediaKind: 'movie' })
+    expect(result.ok).toBe(true)
+    expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { query: 'volume up', mediaKind: 'movie' } }))
+    expect(navSpy).not.toHaveBeenCalled()
+
+    unregister()
+    unregisterCommand()
+  })
+
+  it('preserves explicit add and remove actions for library delegates', () => {
+    const add = vi.fn()
+    const remove = vi.fn()
+    const unregister = kinoraCapabilities.registerDelegates({ toggleWatchlist: add })
+    expect(kinoraCapabilities.updateLibraryList('watchlist', 'add', 'movie:one').ok).toBe(true)
+    expect(add).toHaveBeenCalledWith('movie:one', 'add')
+    unregister()
+
+    const unregisterRemove = kinoraCapabilities.registerDelegates({ toggleWatchlist: remove })
+    expect(kinoraCapabilities.updateLibraryList('watchlist', 'remove', 'movie:one').ok).toBe(true)
+    expect(remove).toHaveBeenCalledWith('movie:one', 'remove')
+    unregisterRemove()
+  })
+
+  it('rejects invalid or unavailable playback commands and reports handler failure', () => {
+    expect(kinoraCapabilities.controlPlayback('seek', Number.NaN).code).toBe('INVALID')
+    expect(kinoraCapabilities.controlPlayback('volume', 0).code).toBe('INVALID')
+    expect(kinoraCapabilities.controlPlayback('play').code).toBe('UNAVAILABLE')
+
+    const unregister = registerCommandHandler('resumePlayback', () => { throw new Error('handler failed') })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(kinoraCapabilities.controlPlayback('play').code).toBe('UNAVAILABLE')
+    unregister()
+  })
+
+  it('sets mute and unmute as explicit desired states', () => {
+    const setMuted = vi.fn()
+    const unregister = registerCommandHandler('setMuted', setMuted)
+    expect(kinoraCapabilities.controlPlayback('mute').ok).toBe(true)
+    expect(kinoraCapabilities.controlPlayback('unmute').ok).toBe(true)
+    expect(setMuted).toHaveBeenNthCalledWith(1, expect.objectContaining({ payload: { muted: true } }))
+    expect(setMuted).toHaveBeenNthCalledWith(2, expect.objectContaining({ payload: { muted: false } }))
+    unregister()
+  })
+
+  it('keeps delegate ownership when registrations overlap and clean up out of order', () => {
+    const oldSearch = vi.fn(() => [])
+    const currentSearch = vi.fn(() => [])
+    const unregisterOld = kinoraCapabilities.registerDelegates({ searchMedia: oldSearch })
+    const unregisterCurrent = kinoraCapabilities.registerDelegates({ searchMedia: currentSearch })
+
+    unregisterOld()
+    expect(kinoraCapabilities.search('test').data?.hits).toEqual([])
+    expect(currentSearch).toHaveBeenCalledOnce()
+
+    unregisterCurrent()
+    expect(kinoraCapabilities.search('test').data?.hits).toEqual([])
+    expect(oldSearch).not.toHaveBeenCalled()
   })
 
   it('queries live EPG through registered delegate and returns structured hits', () => {
@@ -58,12 +128,12 @@ describe('kinoraCapabilities unified service', () => {
   })
 
   it('returns live now playing and continue watching state', () => {
-    const navSpy = vi.fn()
     const unregister = kinoraCapabilities.registerDelegates({
-      navigate: navSpy,
       getNowPlaying: () => ({ active: true, isPlaying: true, title: 'The Cartographer', isLive: false }),
       getContinueWatchingRef: () => ({ ref: 'movie:cartographer', title: 'The Cartographer' }),
     })
+    const commandHandler = vi.fn()
+    const unregisterCommand = registerCommandHandler('navigate', commandHandler)
 
     const np = kinoraCapabilities.getNowPlaying()
     expect(np.ok).toBe(true)
@@ -71,9 +141,10 @@ describe('kinoraCapabilities unified service', () => {
 
     const resume = kinoraCapabilities.controlPlayback('resume_last')
     expect(resume.ok).toBe(true)
-    expect(navSpy).toHaveBeenCalledWith('/watch/movie%3Acartographer')
+    expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { to: '/watch/movie%3Acartographer' } }))
 
     unregister()
+    unregisterCommand()
   })
 
   it('parses extended natural language queries for EPG, recordings, devices, podcasts, and books', async () => {

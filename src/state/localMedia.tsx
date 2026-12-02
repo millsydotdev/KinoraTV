@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, useCallback, useRef, type ReactNode } from 'react'
 import { registerLocalMediaLookups } from '../data/refs'
 import {
   getLocalLibraries,
@@ -47,6 +47,9 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const [scanning, setScanning] = useState<Record<string, boolean>>({})
   const [lastScanResult, setLastScanResult] = useState<LocalScanResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const mounted = useRef(false)
+  const reloadGeneration = useRef(0)
+  const catalogueGeneration = useRef(0)
 
   const refreshStorage = useCallback(async () => {
     try {
@@ -60,9 +63,10 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refreshCatalogue = useCallback(async () => {
+    const generation = ++catalogueGeneration.current
     try {
       const cat = await getLocalMediaCatalogue()
-      if (cat) {
+      if (mounted.current && generation === catalogueGeneration.current && cat) {
         setCatalogue({
           movies: Array.isArray(cat.movies) ? cat.movies : [],
           series: Array.isArray(cat.series) ? cat.series : Array.isArray((cat as any).shows) ? (cat as any).shows : [],
@@ -75,28 +79,39 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const reloadAll = useCallback(async () => {
+    if (!mounted.current) return
+    const generation = ++reloadGeneration.current
+    const catalogueToken = ++catalogueGeneration.current
     setLoading(true)
     try {
-      const [libs, cat, storage] = await Promise.all([
+      const [libs, cat, storage] = await Promise.allSettled([
         getLocalLibraries(),
         getLocalMediaCatalogue(),
         getStorageVolumesInfo(),
       ])
-      if (libs) setLibraries(libs)
-      if (cat) setCatalogue(cat)
-      if (storage) setStorageSummary(storage)
+      if (!mounted.current || generation !== reloadGeneration.current) return
+      if (libs.status === 'fulfilled' && libs.value) setLibraries(libs.value)
+      if (cat.status === 'fulfilled' && cat.value && catalogueToken === catalogueGeneration.current) setCatalogue(cat.value)
+      if (storage.status === 'fulfilled' && storage.value) setStorageSummary(storage.value)
     } finally {
-      setLoading(false)
+      if (mounted.current && generation === reloadGeneration.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    reloadAll()
+    mounted.current = true
+    void reloadAll()
+    return () => {
+      mounted.current = false
+      reloadGeneration.current++
+      catalogueGeneration.current++
+    }
   }, [reloadAll])
 
   // Real-time filesystem watcher listener for newly added, modified, or removed media
   useEffect(() => {
     let unlisten: (() => void) | undefined
+    let disposed = false
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       import('@tauri-apps/api/event')
         .then(({ listen }) => {
@@ -106,13 +121,15 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
             }
           })
             .then((fn) => {
-              unlisten = fn
+              if (disposed) fn()
+              else unlisten = fn
             })
             .catch(() => {})
         })
         .catch(() => {})
     }
     return () => {
+      disposed = true
       if (unlisten) unlisten()
     }
   }, [reloadAll])
@@ -129,6 +146,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
         }
         return undefined
       },
+      (id) => catalogue.series.find((s) => s.id === id),
     )
   }, [catalogue])
 

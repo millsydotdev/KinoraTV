@@ -66,7 +66,8 @@ const BLOCKED_QUERY_TERMS: readonly string[] = [
 export function isTitleKidSafe(title: Title | Movie | Series): boolean {
   if (!title) return false
   const cert = title.certificate ? String(title.certificate).toUpperCase().trim() : ''
-  if (cert && !ALLOWED_KIDS_CERTIFICATES.includes(cert)) {
+  const isUnrated = !cert || cert === 'UNRATED' || cert === 'NR'
+  if (cert && !isUnrated && !ALLOWED_KIDS_CERTIFICATES.includes(cert)) {
     return false
   }
 
@@ -80,7 +81,7 @@ export function isTitleKidSafe(title: Title | Movie | Series): boolean {
   // Explicit policy for unrated content:
   // Unrated content in family/safe categories with zero blocked terms is allowed.
   // Unrated content in adult/crime/horror/mature categories or unclassified content is strictly blocked.
-  if (!cert || cert === 'UNRATED' || cert === 'NR') {
+  if (isUnrated) {
     if (rawGenres.length === 0) {
       return false
     }
@@ -95,6 +96,24 @@ export function isTitleKidSafe(title: Title | Movie | Series): boolean {
     if (text.includes(term)) return false
   }
 
+  return true
+}
+
+/** Checks whether an external catalogue item (MediaServer / Stalker VOD) meets Kids Mode safety guidelines. */
+export function isExternalItemKidSafe(
+  title: string,
+  rating?: string | null,
+  overview?: string | null,
+): boolean {
+  const cert = rating ? rating.toUpperCase().trim() : ''
+  const isUnrated = !cert || cert === 'UNRATED' || cert === 'NR'
+  if (cert && !isUnrated && !ALLOWED_KIDS_CERTIFICATES.includes(cert)) {
+    return false
+  }
+  const text = `${title || ''} ${overview || ''}`.toLowerCase()
+  for (const term of BLOCKED_CHANNEL_TERMS) {
+    if (text.includes(term)) return false
+  }
   return true
 }
 

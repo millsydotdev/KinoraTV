@@ -23,7 +23,12 @@ inner() {
   [ "$PHASE" != offline-all ] && [ "$PHASE" != release-offline ] && until curl -s -o /dev/null http://127.0.0.1:18765/channels.m3u; do sleep 0.5; done
   [ "$KIND" = dev ] && until curl -s -o /dev/null http://localhost:5199/; do sleep 0.5; done
   tauri-driver --port 4444 > $D/tauri-driver.log 2>&1 & DRV=$!; sleep 2
-  KINORA_SMOKE_DIR=$D timeout 600 node $HERE/smoke.mjs "$BIN" "$PHASE" "$KIND"
+  SMOKE_TIMEOUT=${KINORA_SMOKE_TIMEOUT_S:-600}
+  if [ "$PHASE" = soak ] && [ -z "${KINORA_SMOKE_TIMEOUT_S:-}" ]; then
+    # Allow time for app startup, source import, and playback before the requested soak duration.
+    SMOKE_TIMEOUT=$((${KINORA_SOAK_S:-60} + 120))
+  fi
+  KINORA_SMOKE_DIR=$D timeout "$SMOKE_TIMEOUT" node $HERE/smoke.mjs "$BIN" "$PHASE" "$KIND"
   kill $DRV; sleep 2
   if [ "$NS" = ns ]; then [ -n "${VG:-}" ] && kill -- -$VG 2>/dev/null; [ -n "${FX:-}" ] && kill $FX 2>/dev/null; sleep 1; fi
 }

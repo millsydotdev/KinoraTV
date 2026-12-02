@@ -1,0 +1,92 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NotificationProvider, useNotifications } from './Notifications'
+import { ToastProvider, useToast } from './Toast'
+
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+let root: Root
+let host: HTMLDivElement
+let actionRuns = 0
+
+function Harness() {
+  const toast = useToast()
+  const notifications = useNotifications()
+  return (
+    <>
+      <button id="open-center" onClick={notifications.openCenter}>Open center</button>
+      <button id="send-toast" onClick={() => toast('Saved settings', { label: 'Undo', run: () => { actionRuns += 1 } })}>Send toast</button>
+      <button id="send-pausable" onClick={() => notifications.push('Kinora', 'Temporary message', { duration: 1000, inAppOnly: true })}>Send temporary</button>
+    </>
+  )
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  actionRuns = 0
+  vi.useFakeTimers()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  document.body.replaceChildren()
+  vi.useRealTimers()
+})
+
+async function renderProviders() {
+  await act(async () => root.render(
+    <NotificationProvider>
+      <ToastProvider><Harness /></ToastProvider>
+    </NotificationProvider>,
+  ))
+}
+
+describe('unified toast and notification provider', () => {
+  it('stores a legacy toast once and delivers it only in the in-app live region', async () => {
+    await renderProviders()
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-toast')!.click())
+
+    expect(host.querySelectorAll('[role="status"][aria-live="polite"]')).toHaveLength(1)
+    expect(host.querySelector('.toast')?.textContent).toContain('Saved settings')
+    expect(host.querySelector('.ds-toast')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('kinora.notifications.v1') || '[]').some((n: { message: string }) => n.message === 'Saved settings')).toBe(true)
+  })
+
+  it('runs an action once and removes it from persisted notification history', async () => {
+    await renderProviders()
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-toast')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('.toast button')!.click())
+    expect(actionRuns).toBe(1)
+
+    await act(async () => host.querySelector<HTMLButtonElement>('#open-center')!.click())
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(host.textContent).not.toContain('Undo')
+  })
+
+  it('pauses transient dismissal while hovered and restores focus after Escape', async () => {
+    await renderProviders()
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-pausable')!.click())
+    const toast = host.querySelector('.ds-toast')!
+    const pauseTarget = toast.querySelector<HTMLButtonElement>('button')!
+    await act(async () => pauseTarget.focus())
+    await act(async () => vi.advanceTimersByTime(1500))
+    expect(host.querySelector('.ds-toast')).not.toBeNull()
+    await act(async () => pauseTarget.blur())
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(host.querySelector('.ds-toast')).toBeNull()
+
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async () => opener.focus())
+    await act(async () => opener.click())
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+})

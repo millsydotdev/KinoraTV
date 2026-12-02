@@ -79,7 +79,6 @@ The following secrets are configured in repository settings:
 | `APPLE_ID` | Apple ID email for notarization service | macOS releases |
 | `APPLE_PASSWORD` | App-specific password for Apple notarization | macOS releases |
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID | macOS releases |
-| `VITE_TMDB_API_KEY` | The Movie Database API key (optional enrichment) | Metadata searches |
 
 ### Local Development Environment (`.env`)
 Create a local `.env` file based on `.env.example`:

@@ -132,6 +132,37 @@ describe('Kinora Universal Spatial Navigation', () => {
     expect(candidates).not.toContain(btn2)
   })
 
+  it('excludes controls hidden by ancestors, inert, computed styles, or disabled fieldsets', () => {
+    const visible = document.createElement('button')
+    const hiddenParent = document.createElement('div')
+    hiddenParent.style.display = 'none'
+    const hiddenChild = document.createElement('button')
+    hiddenParent.append(hiddenChild)
+    const inertParent = document.createElement('div')
+    inertParent.setAttribute('inert', '')
+    const inertChild = document.createElement('button')
+    inertParent.append(inertChild)
+    const ariaHiddenParent = document.createElement('div')
+    ariaHiddenParent.setAttribute('aria-hidden', 'true')
+    const ariaHiddenChild = document.createElement('button')
+    ariaHiddenParent.append(ariaHiddenChild)
+    const visibilityParent = document.createElement('div')
+    visibilityParent.style.visibility = 'hidden'
+    const visibilityChild = document.createElement('button')
+    visibilityParent.append(visibilityChild)
+    const fieldset = document.createElement('fieldset')
+    fieldset.disabled = true
+    const disabledChild = document.createElement('button')
+    fieldset.append(disabledChild)
+    const unfocusableRole = document.createElement('div')
+    unfocusableRole.setAttribute('role', 'button')
+
+    container.append(visible, hiddenParent, inertParent, ariaHiddenParent, visibilityParent, fieldset, unfocusableRole)
+    vi.spyOn(visible, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+
+    expect(getFocusableCandidates(container)).toEqual([visible])
+  })
+
   it('moves focus spatially between adjacent cards', () => {
     const card1 = document.createElement('button')
     card1.id = 'card-1'
@@ -213,6 +244,7 @@ describe('Kinora Universal Spatial Navigation', () => {
     const homeBtn = document.createElement('button')
     homeBtn.id = 'home-hero-btn'
     container.appendChild(homeBtn)
+    vi.spyOn(homeBtn, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
 
     homeBtn.focus()
     saveRouteFocus('/')
@@ -222,6 +254,29 @@ describe('Kinora Universal Spatial Navigation', () => {
     const restored = restoreRouteFocus('/')
     expect(restored).toBe(true)
     expect(document.activeElement).toBe(homeBtn)
+  })
+
+  it('skips invalid default and stale restored focus targets', () => {
+    const stale = document.createElement('button')
+    stale.id = 'stale-target'
+    const fallback = document.createElement('button')
+    fallback.setAttribute('data-nav-default', 'true')
+    container.append(stale, fallback)
+    vi.spyOn(stale, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    vi.spyOn(fallback, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+
+    stale.focus()
+    saveRouteFocus('/invalid-target-test')
+    stale.disabled = true
+    document.body.focus()
+
+    expect(navigateSpatial('down')).toBe(true)
+    expect(document.activeElement).toBe(fallback)
+
+    stale.focus()
+    stale.disabled = true
+    expect(restoreRouteFocus('/invalid-target-test')).toBe(true)
+    expect(document.activeElement).toBe(fallback)
   })
 
   it('listens to keyboard events and does not crash when unmounted', () => {
@@ -286,5 +341,109 @@ describe('Kinora Universal Spatial Navigation', () => {
 
     delete (window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate
     cleanup()
+  })
+
+  it('allows spatial navigation between main content and sidebar inside .shell and blocks Back on ambient screensaver backdrop', () => {
+    container.remove()
+    const shell = document.createElement('div')
+    shell.className = 'shell'
+    const sidebar = document.createElement('aside')
+    sidebar.className = 'sidebar'
+    const navBtn = document.createElement('button')
+    navBtn.id = 'sidebar-home'
+    sidebar.appendChild(navBtn)
+
+    const main = document.createElement('main')
+    main.id = 'main'
+    const cardBtn = document.createElement('button')
+    cardBtn.id = 'main-card'
+    main.appendChild(cardBtn)
+
+    shell.append(sidebar, main)
+    document.body.appendChild(shell)
+
+    vi.spyOn(navBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 16, right: 200, top: 100, bottom: 144, width: 184, height: 44,
+    } as DOMRect)
+    vi.spyOn(cardBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 260, right: 460, top: 100, bottom: 144, width: 200, height: 44,
+    } as DOMRect)
+
+    cardBtn.focus()
+    expect(navigateSpatial('left')).toBe(true)
+    expect(document.activeElement).toBe(navBtn)
+
+    expect(navigateSpatial('right')).toBe(true)
+    expect(document.activeElement).toBe(cardBtn)
+
+    const navSpy = vi.fn()
+    ;(window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate = navSpy
+    window.history.pushState({}, '', '/movies')
+    const cleanup = initGlobalRemoteNav()
+
+    const screensaver = document.createElement('div')
+    screensaver.className = 'ambient-screensaver-backdrop'
+    document.body.appendChild(screensaver)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(navSpy).not.toHaveBeenCalled()
+
+    screensaver.remove()
+    delete (window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate
+    cleanup()
+    shell.remove()
+  })
+
+  it('jumps vertically to the aligned column in a 2D card grid and moves from column 0 to the active sidebar item on ArrowLeft', () => {
+    container.remove()
+    const shell = document.createElement('div')
+    shell.className = 'shell'
+    const sidebar = document.createElement('aside')
+    sidebar.className = 'sidebar'
+    const sideHome = document.createElement('button')
+    sideHome.id = 'side-home'
+    const sideMovies = document.createElement('button')
+    sideMovies.id = 'side-movies'
+    sideMovies.className = 'is-active'
+    const sideLive = document.createElement('button')
+    sideLive.id = 'side-live'
+    sidebar.append(sideHome, sideMovies, sideLive)
+
+    const main = document.createElement('main')
+    main.id = 'main'
+    const r0c0 = document.createElement('button')
+    const r0c1 = document.createElement('button')
+    const r1c0 = document.createElement('button')
+    const r1c1 = document.createElement('button')
+    main.append(r0c0, r0c1, r1c0, r1c1)
+
+    shell.append(sidebar, main)
+    document.body.appendChild(shell)
+
+    vi.spyOn(sideHome, 'getBoundingClientRect').mockReturnValue({ left: 16, right: 200, top: 60, bottom: 104, width: 184, height: 44 } as DOMRect)
+    vi.spyOn(sideMovies, 'getBoundingClientRect').mockReturnValue({ left: 16, right: 200, top: 120, bottom: 164, width: 184, height: 44 } as DOMRect)
+    vi.spyOn(sideLive, 'getBoundingClientRect').mockReturnValue({ left: 16, right: 200, top: 420, bottom: 464, width: 184, height: 44 } as DOMRect)
+
+    vi.spyOn(r0c0, 'getBoundingClientRect').mockReturnValue({ left: 260, right: 440, top: 180, bottom: 380, width: 180, height: 200 } as DOMRect)
+    vi.spyOn(r0c1, 'getBoundingClientRect').mockReturnValue({ left: 460, right: 640, top: 180, bottom: 380, width: 180, height: 200 } as DOMRect)
+    vi.spyOn(r1c0, 'getBoundingClientRect').mockReturnValue({ left: 260, right: 440, top: 400, bottom: 600, width: 180, height: 200 } as DOMRect)
+    vi.spyOn(r1c1, 'getBoundingClientRect').mockReturnValue({ left: 460, right: 640, top: 400, bottom: 600, width: 180, height: 200 } as DOMRect)
+
+    // 2D vertical jump: row 0 col 1 -> row 1 col 1 -> row 0 col 1
+    r0c1.focus()
+    expect(navigateSpatial('down')).toBe(true)
+    expect(document.activeElement).toBe(r1c1)
+    expect(navigateSpatial('up')).toBe(true)
+    expect(document.activeElement).toBe(r0c1)
+
+    // Left from column 1 moves to column 0 in main (not sidebar)
+    expect(navigateSpatial('left')).toBe(true)
+    expect(document.activeElement).toBe(r0c0)
+
+    // Left from column 0 on row 1 moves to the active sidebar item (sideMovies), even though sideLive is vertically closer
+    r1c0.focus()
+    expect(navigateSpatial('left')).toBe(true)
+    expect(document.activeElement).toBe(sideMovies)
+
+    shell.remove()
   })
 })

@@ -183,7 +183,8 @@ describe('matching playlist channels to guides', () => {
     const m = resolveMatches(channels.slice(0, 1), guides, [], answers)
     expect(programmesFor(m, answers).get('pl-1~a')).toEqual([{
       id: `pl-1~a@${NOW}`, channelId: 'pl-1~a', start: NOW, stop: NOW + HOUR, title: 'News', subtitle: 'Midday', desc: 'Headlines',
-      category: 'News', episode: 'S1 E2', art: undefined, stopEstimated: true, icon: null,
+      category: 'News', episode: 'S1 E2', art: undefined, stopEstimated: true, icon: null, credits: null,
+      isNew: undefined, isRepeat: undefined, rating: null,
     }])
   })
 

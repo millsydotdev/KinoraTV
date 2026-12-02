@@ -235,8 +235,8 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
         )}
         {!hideCaption && (
           <span className="card-caption" aria-hidden="true">
-            <strong>{title}</strong>
-            {line && <span>{line}</span>}
+            <strong title={title}>{title}</strong>
+            {line && <span title={line}>{line}</span>}
           </span>
         )}
       </Link>
@@ -417,7 +417,7 @@ export function XtreamPosterCard({ to, title, artworkKey, line, year, flag }: { 
         fallbackTitle={title}
         fallbackYear={year}
       />
-      <span className="card-caption"><strong>{title}</strong>{line && <span>{line}</span>}</span>
+      <span className="card-caption"><strong title={title}>{title}</strong>{line && <span title={line}>{line}</span>}</span>
     </Link>
   )
 }
@@ -556,7 +556,7 @@ export function EpisodeCard({
                 {episodeTitle}
               </button>
             ) : (
-              <Link to={to} className="episode-title-link">
+              <Link to={to} className="episode-title-link" title={episodeTitle}>
                 {episodeTitle}
               </Link>
             )}
@@ -658,8 +658,8 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
             {playable && <span className="card-play" aria-hidden="true"><Icon name="play" size={18} /></span>}
             {!captionBelow && (
               <span className={`card-overlay${progress != null ? ' has-progress' : ''}`} aria-hidden="true">
-                <strong>{title}</strong>
-                {sub && <span>{sub}</span>}
+                <strong title={title}>{title}</strong>
+                {sub && <span title={sub}>{sub}</span>}
               </span>
             )}
             {progress != null && <ProgressBar value={progress} label={`${Math.round(progress * 100)}% watched`} />}
@@ -676,8 +676,8 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
             {playable && <span className="card-play" aria-hidden="true"><Icon name="play" size={18} /></span>}
             {!captionBelow && (
               <span className={`card-overlay${progress != null ? ' has-progress' : ''}`} aria-hidden="true">
-                <strong>{title}</strong>
-                {sub && <span>{sub}</span>}
+                <strong title={title}>{title}</strong>
+                {sub && <span title={sub}>{sub}</span>}
               </span>
             )}
             {progress != null && <ProgressBar value={progress} label={`${Math.round(progress * 100)}% watched`} />}
@@ -685,8 +685,8 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
         )}
         {captionBelow && (
           <span className="card-caption" aria-hidden="true">
-            <strong>{title}</strong>
-            {sub && <span>{sub}</span>}
+            <strong title={title}>{title}</strong>
+            {sub && <span title={sub}>{sub}</span>}
           </span>
         )}
       </Link>
@@ -748,7 +748,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
           )}
           <span className="card-top">
             <ChannelMark channel={channel} size={32} />
-            <span className="channel-wordmark">{displayName}</span>
+            <span className="channel-wordmark" title={displayName}>{displayName}</span>
             {channel.name !== displayName && <span className="sr-only">{channel.name}</span>}
             <span className="card-top-badges">
               {channel.hd && <span className="badge badge-hd">HD</span>}
@@ -794,7 +794,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
           </span>
           <span className="card-overlay has-progress" aria-hidden="true">
             <span className="channel-card-prog-row">
-              <strong className="channel-prog-title">{now?.title ?? idleLabel(channel)}</strong>
+              <strong className="channel-prog-title" title={now?.title ?? idleLabel(channel)}>{now?.title ?? idleLabel(channel)}</strong>
               {failure ? (
                 <span className="channel-card-time-left channel-card-error-text" title={failure.message}>
                   Offline
@@ -803,7 +803,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
                 <span className="channel-card-time-left">{remainingMins} min left</span>
               ) : null}
             </span>
-            {next && <span className="tnum channel-next-info">Next {clock(next.start, format)} · {next.title}</span>}
+            {next && <span className="tnum channel-next-info" title={`Next ${clock(next.start, format)} · ${next.title}`}>Next {clock(next.start, format)} · {next.title}</span>}
           </span>
           {now && <ProgressBar value={(at - now.start) / (now.stop - now.start)} label="Programme progress" />}
         </div>

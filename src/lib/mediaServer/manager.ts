@@ -10,6 +10,7 @@
 import { JellyfinAdapter } from './jellyfin'
 import { EmbyAdapter } from './emby'
 import { PlexAdapter } from './plex'
+import { inNativeShell, loadMediaServerTokensVault, saveMediaServerTokensVault } from '../native'
 import {
   transcodePresetToBitrate,
   type MediaServerConfig,
@@ -29,6 +30,9 @@ export const MEDIA_SERVER_ITEMS_STORAGE_KEY = 'kinora.media_server_items.v1'
 
 export class MediaServerManager {
   private static instance: MediaServerManager
+  private credentialTokens = new Map<string, string>()
+  private credentialsReady: Promise<void> | null = null
+  private sessionOnlyCredentials = false
 
   static getInstance(): MediaServerManager {
     if (!this.instance) {
@@ -41,26 +45,46 @@ export class MediaServerManager {
    * Retrieves saved media server configurations from persistent storage.
    */
   loadServers(): MediaServerConfig[] {
+    void this.ensureCredentials().catch(() => undefined)
     try {
       const raw = localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)
       if (!raw) return []
       const parsed = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed : []
+      if (!Array.isArray(parsed)) return []
+      const configs = parsed.filter((value): value is MediaServerConfig => Boolean(value && typeof value.id === 'string'))
+      if (configs.some((config) => typeof config.authToken === 'string' && config.authToken)) {
+        void this.ensureCredentials().catch(() => undefined)
+      }
+      return configs.map(({ authToken: _authToken, ...config }) => ({ ...config, authToken: '' }))
     } catch {
       return []
     }
   }
 
+  hydrateCredentials(): Promise<void> {
+    return this.ensureCredentials()
+  }
+
+  credentialsAreSessionOnly(): boolean {
+    return this.sessionOnlyCredentials
+  }
+
   /**
    * Saves or updates a media server configuration.
    */
-  saveServer(config: MediaServerConfig): void {
+  async saveServer(config: MediaServerConfig): Promise<void> {
+    await this.ensureCredentials()
+    const token = config.authToken || this.credentialTokens.get(config.id) || ''
+    const nextTokens = new Map(this.credentialTokens)
+    if (token) nextTokens.set(config.id, token)
+    await this.persistTokens(nextTokens)
     const servers = this.loadServers()
+    const { authToken: _authToken, ...safeConfig } = config
     const idx = servers.findIndex((s) => s.id === config.id)
     if (idx >= 0) {
-      servers[idx] = config
+      servers[idx] = { ...safeConfig, authToken: '' }
     } else {
-      servers.push(config)
+      servers.push({ ...safeConfig, authToken: '' })
     }
     try {
       localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
@@ -72,10 +96,14 @@ export class MediaServerManager {
   /**
    * Removes a media server configuration and purges its cached items.
    */
-  removeServer(serverId: string): void {
+  async removeServer(serverId: string): Promise<void> {
+    await this.ensureCredentials()
     const servers = this.loadServers().filter((s) => s.id !== serverId)
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
+    const nextTokens = new Map(this.credentialTokens)
+    nextTokens.delete(serverId)
+    await this.persistTokens(nextTokens)
     try {
-      localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
       this.clearServerItemsCache(serverId)
     } catch {
       // Storage safety
@@ -141,14 +169,15 @@ export class MediaServerManager {
    * Discovers libraries for a saved server.
    */
   async discoverLibraries(serverId: string): Promise<MediaServerLibrary[]> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
 
-    const adapter = this.getAdapter(server)
+    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     const libs = await adapter.getLibraries()
 
-    server.libraries = libs
-    this.saveServer(server)
+    const current = this.loadServers().find((saved) => saved.id === serverId)
+    if (current) await this.saveServer({ ...current, libraries: libs })
     return libs
   }
 
@@ -156,43 +185,58 @@ export class MediaServerManager {
    * Syncs and caches all items from enabled libraries of a server.
    */
   async syncServer(serverId: string): Promise<MediaServerItem[]> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
 
-    const adapter = this.getAdapter(server)
+    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     const libraries = server.libraries || (await this.discoverLibraries(serverId))
 
+    const eligibleLibraries = libraries.filter((lib) =>
+      lib.enabled !== false && (lib.kind === 'movies' || lib.kind === 'series'),
+    )
     const allItems: MediaServerItem[] = []
-    for (const lib of libraries) {
-      if (lib.enabled !== false && (lib.kind === 'movies' || lib.kind === 'series')) {
-        try {
-          const items = await adapter.getItems(lib.id, server.id)
-          allItems.push(...items)
-        } catch {
-          // Continue syncing other libraries
-        }
+    const failedLibraryIds = new Set<string>()
+    for (const lib of eligibleLibraries) {
+      try {
+        const items = await adapter.getItems(lib.id, server.id)
+        allItems.push(...items)
+      } catch {
+        failedLibraryIds.add(lib.id)
       }
     }
 
-    this.cacheServerItems(serverId, allItems)
-    server.lastConnected = new Date().toISOString()
-    this.saveServer(server)
+    if (eligibleLibraries.length > 0 && failedLibraryIds.size === eligibleLibraries.length) {
+      throw new Error('Could not sync any media libraries. Cached items were kept.')
+    }
 
-    return allItems
+    const retainedItems = this.getCachedItems(serverId).filter((item) => failedLibraryIds.has(item.libraryId))
+    const syncedItems = [...allItems, ...retainedItems]
+    this.cacheServerItems(serverId, syncedItems)
+    if (failedLibraryIds.size > 0) {
+      throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.`)
+    }
+    const current = this.loadServers().find((saved) => saved.id === serverId)
+    if (current) {
+      await this.saveServer({ ...current, lastConnected: new Date().toISOString() })
+    }
+
+    return syncedItems
   }
 
   /**
    * Retrieves cached items for all servers or a specific server.
    */
   getCachedItems(serverId?: string): MediaServerItem[] {
+    void this.ensureCredentials().catch(() => undefined)
     try {
       const raw = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
       if (!raw) return []
       const map: Record<string, MediaServerItem[]> = JSON.parse(raw)
       if (serverId) {
-        return map[serverId] || []
+        return (map[serverId] || []).map((item) => this.restoreItemCredentials(item))
       }
-      return Object.values(map).flat()
+      return Object.values(map).flat().map((item) => this.restoreItemCredentials(item))
     } catch {
       return []
     }
@@ -202,7 +246,7 @@ export class MediaServerManager {
     try {
       const raw = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
       const map: Record<string, MediaServerItem[]> = raw ? JSON.parse(raw) : {}
-      map[serverId] = items
+      map[serverId] = items.map((item) => this.scrubItemCredentials(item))
       localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(map))
     } catch {
       // Storage safety
@@ -225,9 +269,10 @@ export class MediaServerManager {
    * Retrieves seasons for a TV series on a media server.
    */
   async getSeasons(serverId: string, seriesId: string): Promise<MediaServerSeason[]> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
-    const adapter = this.getAdapter(server)
+    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     return adapter.getSeasons(seriesId)
   }
 
@@ -235,26 +280,28 @@ export class MediaServerManager {
    * Retrieves episodes for a TV series and season on a media server.
    */
   async getEpisodes(serverId: string, seriesId: string, seasonId: string): Promise<MediaServerEpisode[]> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
-    const adapter = this.getAdapter(server)
+    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     return adapter.getEpisodes(seriesId, seasonId)
   }
 
   /**
    * Updates transcoding quality preference or library toggle flags for a saved server.
    */
-  updateServerSettings(
+  async updateServerSettings(
     serverId: string,
     patch: { transcodeQuality?: TranscodeQualityPreset; libraries?: MediaServerLibrary[] },
-  ): MediaServerConfig | null {
+  ): Promise<MediaServerConfig | null> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) return null
     const updated: MediaServerConfig = {
       ...server,
       ...patch,
     }
-    this.saveServer(updated)
+    await this.saveServer(updated)
     return updated
   }
 
@@ -266,6 +313,7 @@ export class MediaServerManager {
     itemId: string,
     opts: PlaybackSessionOptions = {},
   ): Promise<MediaServerPlaybackSession> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
 
@@ -277,7 +325,7 @@ export class MediaServerManager {
         (server.transcodeQuality !== undefined && server.transcodeQuality !== 'original'),
     }
 
-    const adapter = this.getAdapter(server)
+    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     if (server.serverType === 'plex') {
       const cached = this.getCachedItems(serverId).find((it) => it.id === itemId)
       return (adapter as PlexAdapter).startPlaybackSession(
@@ -301,10 +349,11 @@ export class MediaServerManager {
     session: MediaServerPlaybackSession,
     positionMs = 0,
   ): Promise<void> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === session.serverId)
     if (!server) return
     try {
-      const adapter = this.getAdapter(server)
+      const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(session.serverId) || '' })
       await adapter.stopPlaybackSession(session, positionMs)
     } catch {
       // Non-fatal
@@ -315,13 +364,106 @@ export class MediaServerManager {
    * Reports playback progress back to the upstream media server.
    */
   async reportProgress(serverId: string, update: PlaybackProgressUpdate): Promise<void> {
+    await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) return
     try {
-      const adapter = this.getAdapter(server)
+      const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
       await adapter.reportProgress(update)
     } catch {
       // Non-fatal
+    }
+  }
+
+  private ensureCredentials(): Promise<void> {
+    if (this.credentialsReady) return this.credentialsReady
+    this.credentialsReady = (async () => {
+      const rawServers = localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)
+      const parsed: unknown = rawServers ? JSON.parse(rawServers) : []
+      const servers = Array.isArray(parsed) ? parsed : []
+      const legacyTokens = new Map<string, string>()
+      for (const server of servers) {
+        if (server && typeof server.id === 'string' && typeof server.authToken === 'string' && server.authToken) {
+          legacyTokens.set(server.id, server.authToken)
+        }
+      }
+      this.credentialTokens = new Map(legacyTokens)
+      if (inNativeShell()) {
+        const saved = await loadMediaServerTokensVault()
+        if (!saved) {
+          if (!legacyTokens.size) throw new Error('Could not load encrypted media-server credentials.')
+          this.sessionOnlyCredentials = true
+        } else {
+          this.credentialTokens = new Map(Object.entries(saved))
+          for (const [id, token] of legacyTokens) this.credentialTokens.set(id, token)
+          if (legacyTokens.size && !(await saveMediaServerTokensVault(Object.fromEntries(this.credentialTokens)))) {
+            this.sessionOnlyCredentials = true
+          }
+        }
+      } else {
+        this.credentialTokens = new Map(legacyTokens)
+      }
+      if (legacyTokens.size) {
+        localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers.map(({ authToken: _token, ...server }) => server)))
+      }
+      const rawItems = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+      if (rawItems) {
+        const itemMap = JSON.parse(rawItems) as Record<string, MediaServerItem[]>
+        const scrubbed = Object.fromEntries(Object.entries(itemMap).map(([id, items]) => [id, items.map((item) => this.scrubItemCredentials(item))]))
+        localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(scrubbed))
+      }
+    })().catch((error) => {
+      this.credentialsReady = null
+      throw error
+    })
+    return this.credentialsReady
+  }
+
+  private async persistTokens(tokens: Map<string, string>): Promise<void> {
+    if (inNativeShell() && !(await saveMediaServerTokensVault(Object.fromEntries(tokens)))) {
+      this.sessionOnlyCredentials = true
+      this.credentialTokens = tokens
+      return
+    }
+    this.credentialTokens = tokens
+    this.sessionOnlyCredentials = false
+  }
+
+  private scrubUrl(url: string | null | undefined): string | null | undefined {
+    if (!url) return url
+    try {
+      const parsed = new URL(url)
+      for (const key of [...parsed.searchParams.keys()]) {
+        if (/^(api_?key|token|access_token|x-plex-token|authorization)$/i.test(key)) parsed.searchParams.delete(key)
+      }
+      return parsed.toString()
+    } catch {
+      return url
+    }
+  }
+
+  private scrubItemCredentials(item: MediaServerItem): MediaServerItem {
+    return { ...item, streamUrl: this.scrubUrl(item.streamUrl) || '', posterUrl: this.scrubUrl(item.posterUrl), backdropUrl: this.scrubUrl(item.backdropUrl) }
+  }
+
+  private restoreItemCredentials(item: MediaServerItem): MediaServerItem {
+    const token = this.credentialTokens.get(item.serverId)
+    if (!token) return item
+    const addToken = (url: string | null | undefined) => {
+      if (!url) return url
+      try {
+        const parsed = new URL(url)
+        parsed.searchParams.set(item.serverType === 'plex' ? 'X-Plex-Token' : 'api_key', token)
+        return parsed.toString()
+      } catch {
+        return url
+      }
+    }
+    return {
+      ...item,
+      streamUrl: addToken(item.streamUrl) || '',
+      ...(item.posterUrl ? { posterUrl: addToken(item.posterUrl) } : {}),
+      ...(item.backdropUrl ? { backdropUrl: addToken(item.backdropUrl) } : {}),
     }
   }
 }

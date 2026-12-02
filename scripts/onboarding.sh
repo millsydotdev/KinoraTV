@@ -61,7 +61,7 @@ fi
 echo ""
 echo "[4/6] Installing frontend dependencies via npm ci and enabling Git hooks..."
 npm ci
-bash scripts/install-hooks.sh
+node scripts/install-hooks.cjs
 echo "  PASS: Node modules and Git hooks installed cleanly"
 
 # 5. Native Linux desktop library checks (Linux only)

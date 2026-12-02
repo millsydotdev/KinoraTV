@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProfileProvider, useProfiles, type UserProfile } from './profiles'
 import { resetPinLockoutStateForTesting } from '../lib/crypto'
 
@@ -52,6 +52,22 @@ describe('ProfileProvider and useProfiles', () => {
     expect(currentContext?.parentalPin).toBeNull()
   })
 
+  it('restores only unique profiles with valid persisted fields and PIN hashes', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'profile-good', name: 'Good', avatarColor: '#3b82f6', avatarIcon: 'gaming', isKids: true, createdAt: 1 },
+      { id: 'profile-bad-icon', name: 'Bad icon', avatarColor: '#3b82f6', avatarIcon: 'missing', isKids: false, createdAt: 2 },
+      { id: 'profile-bad-pin', name: 'Bad PIN', avatarColor: '#3b82f6', avatarIcon: 'user', isKids: false, pin: '{"salt":"x","hash":"x"}', createdAt: 3 },
+      { id: 'profile-good', name: 'Duplicate', avatarColor: '#3b82f6', avatarIcon: 'user', isKids: false, createdAt: 4 },
+      { id: 'profile-bad-date', name: 'Bad date', avatarColor: '#3b82f6', avatarIcon: 'user', isKids: false, createdAt: 'yesterday' },
+    ]))
+
+    await act(async () => {
+      root.render(<ProfileProvider><Harness /></ProfileProvider>)
+    })
+
+    expect(currentContext?.profiles.map((profile) => profile.id)).toEqual(['profile-good'])
+  })
+
   it('adds a new household profile and allows switching to it', async () => {
     await act(async () => {
       root.render(
@@ -76,6 +92,24 @@ describe('ProfileProvider and useProfiles', () => {
 
     expect(currentContext?.activeProfile.name).toBe('Charlie')
     expect(currentContext?.isKidsMode).toBe(true)
+  })
+
+  it('generates distinct profile IDs when profiles are created in the same millisecond', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><Harness /></ProfileProvider>)
+    })
+
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    let first = ''
+    let second = ''
+    await act(async () => {
+      first = currentContext!.addProfile('First').id
+      second = currentContext!.addProfile('Second').id
+    })
+    now.mockRestore()
+
+    expect(first).not.toBe(second)
+    expect(first).toMatch(/^profile-[0-9a-f-]{36}$/)
   })
 
   it('manages parental PIN configuration, salted hashing and verification', async () => {
@@ -155,6 +189,30 @@ describe('ProfileProvider and useProfiles', () => {
     expect(currentContext?.verifyParentalPin('4321')).toBe(false)
   })
 
+  it('keeps parental PIN state unchanged and reports storage failures', async () => {
+    await act(async () => root.render(<ProfileProvider><Harness /></ProfileProvider>))
+
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    let result = currentContext!.setParentalPin('2468')
+    expect(result.success).toBe(false)
+    expect(currentContext?.parentalPin).toBeNull()
+    setItem.mockRestore()
+
+    await act(async () => {
+      currentContext!.setParentalPin('2468')
+    })
+    const removeItem = vi.spyOn(localStorage, 'removeItem').mockImplementation((key) => {
+      if (key === 'kinora.parental_pin_secure.v1') throw new Error('blocked')
+    })
+    result = currentContext!.setParentalPin(null)
+    expect(result.success).toBe(false)
+    expect(currentContext?.parentalPin).toBe('****')
+    expect(localStorage.getItem('kinora.parental_pin_secure.v1')).not.toBeNull()
+    removeItem.mockRestore()
+  })
+
   it('enforces PIN challenge when switching from a Kids profile to an Adult profile', async () => {
     await act(async () => {
       root.render(
@@ -218,6 +276,7 @@ describe('ProfileProvider and useProfiles', () => {
     // Populate scoped storage keys
     localStorage.setItem(`kinora.library.v2.${newProfileId}`, JSON.stringify({ watched: [] }))
     localStorage.setItem(`kinora.personalMediaLibrary.v1.${newProfileId}`, JSON.stringify({ items: {} }))
+    localStorage.setItem(`kinora.binge_settings.v1.${newProfileId}`, JSON.stringify({ enabled: true }))
 
     expect(localStorage.getItem(`kinora.personalMediaLibrary.v1.${newProfileId}`)).not.toBeNull()
 
@@ -229,5 +288,27 @@ describe('ProfileProvider and useProfiles', () => {
     // Scoped keys must be purged
     expect(localStorage.getItem(`kinora.library.v2.${newProfileId}`)).toBeNull()
     expect(localStorage.getItem(`kinora.personalMediaLibrary.v1.${newProfileId}`)).toBeNull()
+    expect(localStorage.getItem(`kinora.binge_settings.v1.${newProfileId}`)).toBeNull()
+  })
+
+  it('keeps a profile and reports failure when scoped storage cleanup fails', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><Harness /></ProfileProvider>)
+    })
+    let profileId = ''
+    await act(async () => {
+      profileId = currentContext!.addProfile('Retained').id
+    })
+    localStorage.setItem(`kinora.test.${profileId}`, 'data')
+    vi.spyOn(localStorage, 'removeItem').mockImplementationOnce(() => { throw new Error('storage blocked') })
+
+    let deleted = true
+    await act(async () => {
+      deleted = currentContext!.deleteProfile(profileId)
+    })
+
+    expect(deleted).toBe(false)
+    expect(currentContext?.profiles.some((profile) => profile.id === profileId)).toBe(true)
+    vi.restoreAllMocks()
   })
 })

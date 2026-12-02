@@ -4,7 +4,7 @@
 # Targets:
 #   1. web-dev: Isolated React 19 + Vite frontend development environment (port 5199)
 #   2. frontend-builder: Compiles production web bundle
-#   3. builder: Full Linux desktop build and CI test environment (Ubuntu 24.04 + Rust + WebKitGTK)
+#   3. builder: Full Linux desktop build and CI test environment (Ubuntu 26.04 + Rust + WebKitGTK)
 
 # ==============================================================================
 # Stage 1: Frontend Base
@@ -24,7 +24,7 @@ RUN chown -R node:node /app
 USER node
 
 COPY --chown=node:node package.json package-lock.json ./
-COPY --chown=node:node scripts/install-hooks.sh ./scripts/install-hooks.sh
+COPY --chown=node:node scripts/install-hooks.cjs ./scripts/install-hooks.cjs
 
 # ==============================================================================
 # Target: web-dev (for developers running React frontend inside container)
@@ -52,7 +52,8 @@ FROM frontend-base AS frontend-builder
 
 ENV NODE_ENV=production
 
-RUN npm ci
+RUN npm ci --include=dev
+RUN npm sbom --sbom-format cyclonedx --sbom-type application > /app/frontend-sbom.cdx.json
 
 COPY --chown=node:node . .
 
@@ -63,9 +64,11 @@ RUN npm run build
 # ==============================================================================
 FROM ubuntu:26.04 AS builder
 
+ARG APP_VERSION
+
 LABEL maintainer="millsydotdev" \
       description="Kinora Linux desktop build and CI quality gate environment" \
-      version="0.6.1"
+      version="${APP_VERSION}"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     RUSTUP_HOME=/usr/local/rustup \
@@ -74,7 +77,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NODE_VERSION=22.x
 
 # Install Linux native dependencies for Tauri 2 & WebKitGTK 4.1
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Ubuntu's minimal image has no CA bundle, and BuildKit cannot reach its HTTP mirrors.
+RUN --mount=type=secret,id=runner-ca,target=/run/secrets/runner-ca,required=true \
+    cp /run/secrets/runner-ca /tmp/runner-ca.pem \
+    && chmod 0644 /tmp/runner-ca.pem \
+    && sed -i \
+      -e 's#http://archive.ubuntu.com/ubuntu/#https://archive.ubuntu.com/ubuntu/#g' \
+      -e 's#http://security.ubuntu.com/ubuntu/#https://security.ubuntu.com/ubuntu/#g' \
+      /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::https::CaInfo=/tmp/runner-ca.pem update \
+    && apt-get -o Acquire::https::CaInfo=/tmp/runner-ca.pem install -y --no-install-recommends \
     ca-certificates \
     curl \
     build-essential \
@@ -88,7 +100,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     file \
     git \
     sudo \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /tmp/runner-ca.pem
 
 # Install Rust stable toolchain
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile default \
@@ -111,11 +123,12 @@ USER developer
 
 # Copy dependencies definitions
 COPY --chown=developer:developer package.json package-lock.json ./
-COPY --chown=developer:developer scripts/install-hooks.sh ./scripts/install-hooks.sh
+COPY --chown=developer:developer scripts/install-hooks.cjs ./scripts/install-hooks.cjs
 COPY --chown=developer:developer src-tauri/Cargo.toml src-tauri/Cargo.lock ./src-tauri/
 
 # Install frontend dependencies
 RUN npm ci
+RUN npm sbom --sbom-format cyclonedx --sbom-type application > /app/frontend-sbom.cdx.json
 
 # Copy full source tree
 COPY --chown=developer:developer . .
@@ -145,9 +158,11 @@ RUN cargo build --manifest-path src-tauri/Cargo.toml --release --no-default-feat
 # ==============================================================================
 FROM debian:bookworm-slim AS server
 
+ARG APP_VERSION
+
 LABEL maintainer="millsydotdev" \
-      description="Kinora Headless Media Server (v0.6.0)" \
-      version="0.6.0"
+      description="Kinora Headless Media Server" \
+      version="${APP_VERSION}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

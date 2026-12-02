@@ -51,10 +51,44 @@ export function loadXtreamFallbackStore(): XtreamFallbackStore {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null
     if (!raw) return { version: 1, accounts: {} }
-    const parsed = JSON.parse(raw) as XtreamFallbackStore
-    if (parsed && parsed.version === 1 && typeof parsed.accounts === 'object') {
-      return parsed
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { version: 1, accounts: {} }
+    const value = parsed as Record<string, unknown>
+    if (value.version !== 1 || !value.accounts || typeof value.accounts !== 'object' || Array.isArray(value.accounts)) {
+      return { version: 1, accounts: {} }
     }
+    const accounts: Record<string, XtreamAccountFallbackConfig> = {}
+    for (const [key, rawAccount] of Object.entries(value.accounts)) {
+      if (!rawAccount || typeof rawAccount !== 'object' || Array.isArray(rawAccount)) continue
+      const account = rawAccount as Record<string, unknown>
+      if (key.length === 0 || key.length > 256 || account.sourceId !== key ||
+          typeof account.primaryServer !== 'string' || account.primaryServer.length > 2048 ||
+          typeof account.activeServerUrl !== 'string' || account.activeServerUrl.length > 2048 ||
+          typeof account.autoFailoverEnabled !== 'boolean' ||
+          typeof account.failoverTimeoutMs !== 'number' || !Number.isSafeInteger(account.failoverTimeoutMs) ||
+          account.failoverTimeoutMs < 1000 || account.failoverTimeoutMs > 60_000 ||
+          !Array.isArray(account.mirrors) || account.mirrors.length > 100) continue
+
+      const mirrors: XtreamMirror[] = []
+      let valid = true
+      for (const rawMirror of account.mirrors) {
+        if (!rawMirror || typeof rawMirror !== 'object' || Array.isArray(rawMirror)) { valid = false; break }
+        const mirror = rawMirror as Record<string, unknown>
+        if (typeof mirror.id !== 'string' || mirror.id.length === 0 || mirror.id.length > 128 ||
+            typeof mirror.url !== 'string' || mirror.url.length === 0 || mirror.url.length > 2048 ||
+            typeof mirror.label !== 'string' || mirror.label.length > 256 ||
+            !['active', 'standby', 'error', 'untested'].includes(String(mirror.status)) ||
+            (mirror.latencyMs !== undefined && (typeof mirror.latencyMs !== 'number' || !Number.isFinite(mirror.latencyMs) || mirror.latencyMs < 0)) ||
+            (mirror.lastChecked !== undefined && (typeof mirror.lastChecked !== 'number' || !Number.isSafeInteger(mirror.lastChecked) || mirror.lastChecked < 0)) ||
+            (mirror.errorMessage !== undefined && (typeof mirror.errorMessage !== 'string' || mirror.errorMessage.length > 200))) {
+          valid = false
+          break
+        }
+        mirrors.push(mirror as unknown as XtreamMirror)
+      }
+      if (valid) accounts[key] = { ...account, mirrors } as unknown as XtreamAccountFallbackConfig
+    }
+    return { version: 1, accounts }
   } catch {
     // Return empty state on parse error
   }
@@ -324,8 +358,9 @@ export async function testMirrorLatency(
 export async function testAllAccountMirrors(
   sourceId: string,
 ): Promise<XtreamAccountFallbackConfig> {
+  const initiallyStored = loadXtreamFallbackStore().accounts[sourceId]
   const config = getAccountFallbackConfig(sourceId)
-  const now = Date.now()
+  const results = new Map<string, { mirrorId: string; url: string; result: Awaited<ReturnType<typeof testMirrorLatency>>; checkedAt: number }>()
 
   // Test primary server
   if (config.primaryServer) {
@@ -335,17 +370,25 @@ export async function testAllAccountMirrors(
   // Test all configured mirrors
   for (const mirror of config.mirrors) {
     const res = await testMirrorLatency(mirror.url)
-    mirror.lastChecked = now
-    mirror.latencyMs = res.latencyMs
-    if (res.ok) {
-      mirror.status = mirror.url === config.activeServerUrl ? 'active' : 'standby'
-      mirror.errorMessage = undefined
-    } else {
-      mirror.status = 'error'
-      mirror.errorMessage = res.error || 'Check failed'
-    }
+    results.set(mirror.id, { mirrorId: mirror.id, url: mirror.url, result: res, checkedAt: Date.now() })
   }
 
-  saveAccountFallbackConfig(config)
-  return config
+  const latestStore = loadXtreamFallbackStore()
+  const latest = latestStore.accounts[sourceId]
+  if (!latest && initiallyStored) return config
+  const merged = latest ?? config
+  merged.mirrors = merged.mirrors.map((mirror) => {
+    const checked = results.get(mirror.id)
+    if (!checked || checked.url !== mirror.url) return mirror
+    return {
+      ...mirror,
+      lastChecked: checked.checkedAt,
+      latencyMs: checked.result.latencyMs,
+      status: checked.result.ok ? (mirror.url === merged.activeServerUrl ? 'active' : 'standby') : 'error',
+      errorMessage: checked.result.ok ? undefined : checked.result.error || 'Check failed',
+    }
+  })
+  latestStore.accounts[sourceId] = merged
+  saveXtreamFallbackStore(latestStore)
+  return merged
 }

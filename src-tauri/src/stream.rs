@@ -567,19 +567,22 @@ impl Streams {
                 return self.reply(status, headers, body);
             }
         }
+        let deadline = tokio::time::Instant::now() + total;
         let work = async {
             // Waiting for a request slot counts towards the request's own time limit.
-            let _slot = tokio::time::timeout(total, requests.acquire_owned())
+            let remaining = deadline.checked_duration_since(tokio::time::Instant::now())?;
+            let _slot = tokio::time::timeout(remaining, requests.acquire_owned())
                 .await
                 .ok()?
                 .ok()?;
+            let remaining = deadline.checked_duration_since(tokio::time::Instant::now())?;
             Some(
                 fetch::fetch_media(
                     &client,
                     &url,
                     &policy,
                     range_header.as_deref(),
-                    total,
+                    remaining,
                     cap,
                     &budget,
                 )
@@ -720,7 +723,9 @@ impl Streams {
         let mut headers = vec![("Content-Type", ctype), ("Accept-Ranges", "bytes".into())];
         let (status, body) = match (range, status) {
             // The server honoured the range: pass its Content-Range on if it is well formed.
-            (Some(_), 206) => match content_range.filter(|c| valid_content_range(c)) {
+            (Some(requested), 206) => match content_range
+                .filter(|c| valid_content_range(c, requested, body.len() as u64))
+            {
                 Some(c) => {
                     headers.push(("Content-Range", c));
                     (206, body)
@@ -745,7 +750,7 @@ impl Streams {
     }
 }
 
-fn valid_content_range(value: &str) -> bool {
+fn valid_content_range(value: &str, requested: (u64, Option<u64>), body_len: u64) -> bool {
     let Some(rest) = value.strip_prefix("bytes ") else {
         return false;
     };
@@ -755,9 +760,16 @@ fn valid_content_range(value: &str) -> bool {
     let Some((a, b)) = span.split_once('-') else {
         return false;
     };
-    a.parse::<u64>().is_ok()
-        && b.parse::<u64>().is_ok()
-        && (total == "*" || total.parse::<u64>().is_ok())
+    let (Ok(start), Ok(end), Ok(total)) =
+        (a.parse::<u64>(), b.parse::<u64>(), total.parse::<u64>())
+    else {
+        return false;
+    };
+    start == requested.0
+        && start <= end
+        && end < total
+        && requested.1.is_none_or(|requested_end| end <= requested_end)
+        && end - start + 1 == body_len
 }
 
 /// Builds the webview response. Only the headers assembled by `Streams` are sent.
@@ -849,6 +861,7 @@ mod tests {
             }
             "/abs/seg2.ts" => http_bytes("200 OK", "Content-Type: text/html\r\n", SEGMENT),
             "/ignores-range.ts" => http_bytes("200 OK", "Content-Type: video/mp2t\r\n", SEGMENT),
+            "/wrong-range.ts" => http_bytes("206 Partial Content", "Content-Type: video/mp2t\r\nContent-Range: bytes 0-5/100\r\n", &SEGMENT[..6]),
             "/big.ts" => http_bytes("200 OK", "Content-Type: video/mp2t\r\n", &vec![0u8; 3000]),
             "/to-private.m3u8" => http("302 Found", "Location: http://10.1.2.3/x.m3u8\r\n", ""),
             "/private-segment.m3u8" => http("200 OK", "", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://192.168.1.1/seg.ts\n"),
@@ -1049,6 +1062,17 @@ mod tests {
             ))
             .status,
             416
+        );
+        let wrong = s
+            .mint(
+                opened.session,
+                Url::parse(&format!("http://127.0.0.1:{port}/wrong-range.ts")).unwrap(),
+                Kind::Segment,
+            )
+            .unwrap();
+        assert_eq!(
+            run(s.serve("GET", &format!("/{wrong}"), Some(ORIGIN), &["bytes=4-9"])).status,
+            502
         );
         let ignoring = s
             .mint(

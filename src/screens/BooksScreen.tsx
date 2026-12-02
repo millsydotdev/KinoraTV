@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { BookReaderModal } from '../components/BookReaderModal'
+import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
 import { useProfiles } from '../state/profiles'
 import { fetchOpdsCatalogue, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
@@ -21,6 +22,7 @@ export function BooksScreen() {
   const [opdsLoading, setOpdsLoading] = useState(false)
   const [opdsError, setOpdsError] = useState<string | null>(null)
   const [opdsOpen, setOpdsOpen] = useState(false)
+  const [opdsModalOpen, setOpdsModalOpen] = useState(false)
 
   const [newCatalogName, setNewCatalogName] = useState('')
   const [newCatalogUrl, setNewCatalogUrl] = useState('')
@@ -119,13 +121,10 @@ export function BooksScreen() {
           <button
             type="button"
             className="btn btn-secondary btn-small"
-            onClick={() => {
-              if (opdsOpen) setOpdsOpen(false)
-              else void handleBrowseOpds()
-            }}
+            onClick={() => setOpdsModalOpen(true)}
           >
             <Icon name="library" size={15} />
-            <span>{opdsOpen ? 'Hide OPDS Browser' : 'Browse OPDS Catalogues'}</span>
+            <span>Browse OPDS Catalogues</span>
           </button>
         </div>
 
@@ -242,6 +241,13 @@ export function BooksScreen() {
         author={activeBook?.author}
         sourceName="Local Book"
         initialBook={activeBook}
+      />
+      <OpdsCatalogModal
+        open={opdsModalOpen}
+        onClose={() => {
+          setOpdsModalOpen(false)
+          setCatalogs(getOpdsCatalogs())
+        }}
       />
     </>
   )

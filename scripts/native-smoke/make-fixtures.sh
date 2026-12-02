@@ -31,6 +31,11 @@ $S/missing/index.m3u8?token=STREAMTOKEN
 #EXTINF:-1 tvg-id="fx.slow" group-title="Fixtures",Fixture Slow
 $S/slow/hls/index.m3u8?token=STREAMTOKEN
 EOF
+cat > "$F/long.m3u" <<EOF
+#EXTM3U
+#EXTINF:-1 group-title="Endurance",Long Fixture Stream
+$S/long/index.m3u8?token=LONGSTREAMTOKEN
+EOF
 # Formats: fMP4/CMAF, HEVC, separate audio and subtitle renditions, a sliding live window (server.py).
 mkdir -p "$F/fmp4" "$F/hevc" "$F/alt/video" "$F/alt/en" "$F/alt/fr"
 ( cd "$F/fmp4" && clip testsrc 500 -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_filename 'seg%02d.m4s' index.m3u8 )
@@ -38,7 +43,7 @@ mkdir -p "$F/fmp4" "$F/hevc" "$F/alt/video" "$F/alt/en" "$F/alt/fr"
 ( cd "$F/alt/video" && ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25 -t 12 -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 50 -f hls -hls_time 2 -hls_list_size 0 -hls_segment_filename 'seg%02d.ts' index.m3u8 )
 for l in en:440 fr:880; do ( cd "$F/alt/${l%%:*}" && ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=${l##*:}:sample_rate=48000" -t 12 -c:a aac -b:a 96k -f hls -hls_time 2 -hls_list_size 0 -hls_segment_filename 'seg%02d.ts' index.m3u8 ); done
 mkdir -p "$F/long" "$F/break"
-( cd "$F/long" && ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=25 -f lavfi -i sine=frequency=500:sample_rate=48000 -t 600 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 50 -c:a aac -b:a 48k -f hls -hls_time 2 -hls_list_size 0 -hls_segment_filename 'seg%03d.ts' index.m3u8 )
+( cd "$F/long" && ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=25 -f lavfi -i sine=frequency=500:sample_rate=48000 -t 900 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 50 -c:a aac -b:a 48k -f hls -hls_time 2 -hls_list_size 0 -hls_segment_filename 'seg%03d.ts' index.m3u8 )
 # Programme, ad break, programme: timestamps restart at the break.
 printf '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n' > "$F/break/index.m3u8"
 for part in 1 2 3; do [ $part -gt 1 ] && echo '#EXT-X-DISCONTINUITY' >> "$F/break/index.m3u8"; for i in 00 01 02; do printf '#EXTINF:2.0,\n/hls/seg%s.ts\n' $i >> "$F/break/index.m3u8"; done; done

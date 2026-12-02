@@ -4,6 +4,7 @@
 //! with `0700` directory / `0600` file permissions using PBKDF2-HMAC-SHA256 key derivation
 //! and AES-256-GCM authenticated encryption. Credentials are never logged or echoed in errors.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -34,6 +35,8 @@ pub struct MetadataCredentials {
     pub tvdb_api_key: String,
     #[serde(default)]
     pub tvdb_pin: String,
+    #[serde(default)]
+    pub media_server_tokens: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,12 +52,25 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>, &'static str> {
-    if !s.len().is_multiple_of(2) {
+    let bytes = s.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
         return Err("Hex string length must be even");
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| "Invalid hex digit"))
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let digit = |byte: u8| match byte {
+                b'0'..=b'9' => Some(byte - b'0'),
+                b'a'..=b'f' => Some(byte - b'a' + 10),
+                b'A'..=b'F' => Some(byte - b'A' + 10),
+                _ => None,
+            };
+            let high = digit(pair[0]).ok_or("Invalid hex digit")?;
+            let low = digit(pair[1]).ok_or("Invalid hex digit")?;
+            Ok((high << 4) | low)
+        })
         .collect()
 }
 
@@ -128,6 +144,7 @@ fn derive_key(dir: &Path) -> Result<[u8; 32], IngestError> {
 pub struct MetadataVault {
     dir: Option<PathBuf>,
     cached: Mutex<Option<MetadataCredentials>>,
+    operation: Mutex<()>,
 }
 
 impl MetadataVault {
@@ -141,10 +158,16 @@ impl MetadataVault {
         Self {
             dir,
             cached: Mutex::new(None),
+            operation: Mutex::new(()),
         }
     }
 
     pub fn load(&self) -> MetadataCredentials {
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        self.load_unlocked()
+    }
+
+    fn load_unlocked(&self) -> MetadataCredentials {
         {
             let guard = self.cached.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(ref c) = *guard {
@@ -193,11 +216,26 @@ impl MetadataVault {
         creds
     }
 
-    pub fn save(&self, creds: MetadataCredentials) -> Result<(), IngestError> {
+    pub fn save_metadata(&self, mut creds: MetadataCredentials) -> Result<(), IngestError> {
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        creds.media_server_tokens = self.load_unlocked().media_server_tokens;
+        self.save_unlocked(creds)
+    }
+
+    fn save_unlocked(&self, creds: MetadataCredentials) -> Result<(), IngestError> {
         let clean = MetadataCredentials {
             tmdb_api_key: creds.tmdb_api_key.trim().to_string(),
             tvdb_api_key: creds.tvdb_api_key.trim().to_string(),
             tvdb_pin: creds.tvdb_pin.trim().to_string(),
+            media_server_tokens: creds
+                .media_server_tokens
+                .into_iter()
+                .filter_map(|(id, token)| {
+                    let id = id.trim().to_string();
+                    let token = token.trim().to_string();
+                    (!id.is_empty() && !token.is_empty()).then_some((id, token))
+                })
+                .collect(),
         };
         if let Some(ref dir) = self.dir {
             let _ = fs::create_dir_all(dir);
@@ -246,18 +284,40 @@ impl MetadataVault {
         Ok(())
     }
 
-    pub fn clear(&self) {
-        if let Some(ref dir) = self.dir {
-            let _ = fs::remove_file(dir.join(VAULT_FILE));
+    pub fn load_media_server_tokens(&self) -> BTreeMap<String, String> {
+        self.load().media_server_tokens
+    }
+
+    pub fn save_media_server_tokens(
+        &self,
+        tokens: BTreeMap<String, String>,
+    ) -> Result<(), IngestError> {
+        if tokens.len() > 256
+            || tokens.iter().any(|(id, token)| {
+                id.trim().is_empty()
+                    || id.len() > 128
+                    || token.trim().is_empty()
+                    || token.len() > 4096
+                    || id.chars().chain(token.chars()).any(char::is_control)
+            })
+        {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Media-server credentials were not in an accepted format.",
+            ));
         }
-        let mut guard = self.cached.lock().unwrap_or_else(|p| p.into_inner());
-        *guard = Some(MetadataCredentials::default());
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        let mut credentials = self.load_unlocked();
+        credentials.media_server_tokens = tokens;
+        self.save_unlocked(credentials)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir =
@@ -268,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn metadata_vault_roundtrip_and_clear() {
+    fn metadata_vault_roundtrip_and_metadata_clear() {
         let dir = temp_dir("roundtrip");
         let vault = MetadataVault::new(Some(dir.clone()));
         assert_eq!(vault.load(), MetadataCredentials::default());
@@ -277,8 +337,9 @@ mod tests {
             tmdb_api_key: "tmdb-secret-123".into(),
             tvdb_api_key: "tvdb-secret-456".into(),
             tvdb_pin: "pin-789".into(),
+            ..Default::default()
         };
-        vault.save(creds.clone()).unwrap();
+        vault.save_metadata(creds.clone()).unwrap();
 
         // Read with a fresh instance (simulates app restart)
         let fresh = MetadataVault::new(Some(dir.clone()));
@@ -289,10 +350,63 @@ mod tests {
         assert!(!raw.contains("tmdb-secret-123"));
         assert!(!raw.contains("tvdb-secret-456"));
 
-        fresh.clear();
+        fresh.save_metadata(MetadataCredentials::default()).unwrap();
         let after_clear = MetadataVault::new(Some(dir.clone()));
         assert_eq!(after_clear.load(), MetadataCredentials::default());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn media_server_tokens_roundtrip_and_survive_metadata_updates() {
+        let dir = temp_dir("media-server-tokens");
+        let vault = MetadataVault::new(Some(dir.clone()));
+        let tokens = BTreeMap::from([("srv-home".to_string(), "server-secret-123".to_string())]);
+        vault.save_media_server_tokens(tokens.clone()).unwrap();
+        vault
+            .save_metadata(MetadataCredentials {
+                tmdb_api_key: "metadata-key".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone())).load_media_server_tokens(),
+            tokens
+        );
+        let fresh = MetadataVault::new(Some(dir.clone()));
+        fresh.save_metadata(MetadataCredentials::default()).unwrap();
+        assert_eq!(fresh.load_media_server_tokens(), tokens);
+
+        let raw = fs::read_to_string(dir.join("sources").join(VAULT_FILE)).unwrap();
+        assert!(!raw.contains("server-secret-123"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_hex_never_panics_on_non_ascii_input() {
+        assert!(hex_decode("é").is_err());
+        assert!(hex_decode("0é").is_err());
+        assert!(hex_decode("abc").is_err());
+    }
+
+    #[test]
+    fn vault_operations_wait_for_prior_cache_and_file_operations() {
+        let vault = Arc::new(MetadataVault::new(None));
+        let operation = vault.operation.lock().unwrap();
+        let worker_vault = Arc::clone(&vault);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            done_tx.send(worker_vault.load()).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_millis(20)).is_err());
+        drop(operation);
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            MetadataCredentials::default()
+        );
+        worker.join().unwrap();
     }
 
     #[test]
@@ -300,7 +414,7 @@ mod tests {
         let dir = temp_dir("tamper");
         let vault = MetadataVault::new(Some(dir.clone()));
         vault
-            .save(MetadataCredentials {
+            .save_metadata(MetadataCredentials {
                 tmdb_api_key: "valid-key".into(),
                 ..Default::default()
             })

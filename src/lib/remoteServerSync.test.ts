@@ -111,10 +111,10 @@ describe('remoteServerSync', () => {
     expect(keydownSpy).toHaveBeenCalledWith(expect.objectContaining({ key: 'a' }))
 
     handleIncomingRemoteCommand({ command: 'seek_forward', timestamp: Date.now() })
-    expect(keydownSpy).toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowRight' }))
+    expect(keydownSpy).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowRight' }))
 
     handleIncomingRemoteCommand({ command: 'seek_backward', timestamp: Date.now() })
-    expect(keydownSpy).toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowLeft' }))
+    expect(keydownSpy).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowLeft' }))
 
     handleIncomingRemoteCommand({
       command: 'digit',
@@ -196,6 +196,23 @@ describe('remoteServerSync', () => {
     expect(updateSpy).toHaveBeenCalledWith(dummyState)
   })
 
+  it('cancels a queued state when playback returns to the last broadcast state', async () => {
+    vi.useFakeTimers()
+    const updateSpy = vi.spyOn(nativeModule, 'updateRemotePlaybackState').mockResolvedValue(true)
+    const baseline: nativeModule.RemotePlaybackState = {
+      title: 'Baseline', isPlaying: true, volume: 1, isMuted: false, durationSec: 100, positionSec: 10,
+    }
+    broadcastRemotePlaybackState(baseline, true)
+    const transient = { ...baseline, positionSec: 11 }
+    broadcastRemotePlaybackState(transient)
+    broadcastRemotePlaybackState(baseline)
+    await vi.runAllTimersAsync()
+
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(updateSpy).toHaveBeenCalledWith(baseline)
+    vi.useRealTimers()
+  })
+
   it('handles seek_to by dispatching kinora:remote_seek and updating active video', () => {
     const video = document.createElement('video')
     Object.defineProperty(video, 'duration', { value: 600, configurable: true })
@@ -261,8 +278,10 @@ describe('remoteServerSync', () => {
     const { dispatchKinoraCommand } = await import('./commands')
     const seekDeltaSpy = vi.fn()
     const volDeltaSpy = vi.fn()
+    const keySpy = vi.fn()
     window.addEventListener('kinora:remote_seek_delta', seekDeltaSpy)
     window.addEventListener('kinora:remote_volume_delta', volDeltaSpy)
+    window.addEventListener('keydown', keySpy)
 
     handleIncomingRemoteCommand({
       command: 'agent_navigate',
@@ -278,15 +297,19 @@ describe('remoteServerSync', () => {
 
     handleIncomingRemoteCommand({ command: 'step_back', timestamp: Date.now() })
     expect(seekDeltaSpy).toHaveBeenCalledWith(expect.objectContaining({ detail: { deltaSec: -10 } }))
+    expect(keySpy).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowLeft' }))
 
     handleIncomingRemoteCommand({ command: 'volume_up', timestamp: Date.now() })
     expect(volDeltaSpy).toHaveBeenCalledWith(expect.objectContaining({ detail: { delta: 0.1 } }))
 
     handleIncomingRemoteCommand({ command: 'volume_down', timestamp: Date.now() })
     expect(volDeltaSpy).toHaveBeenCalledWith(expect.objectContaining({ detail: { delta: -0.1 } }))
+    expect(keySpy).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowRight' }))
+    expect(keySpy).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'ArrowLeft' }))
 
     window.removeEventListener('kinora:remote_seek_delta', seekDeltaSpy)
     window.removeEventListener('kinora:remote_volume_delta', volDeltaSpy)
+    window.removeEventListener('keydown', keySpy)
   })
 
   it('dispatches remote_search, sync_progress, and sync_library events and normalizes sync timestamps', async () => {

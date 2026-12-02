@@ -53,13 +53,13 @@ describe('Programme Reminders and Notification Dispatch (Finding 19)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/live']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider initialDemo={true}>
                 <PageHeader title="Live TV" />
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })
@@ -74,15 +74,15 @@ describe('Programme Reminders and Notification Dispatch (Finding 19)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/notifications']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider>
                 <Routes>
                   <Route path="/settings/:section" element={<Settings />} />
                 </Routes>
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })
@@ -106,15 +106,15 @@ describe('Programme Reminders and Notification Dispatch (Finding 19)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/notifications']}>
-          <ToastProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <ToastProvider>
               <StoreProvider>
                 <Routes>
                   <Route path="/settings/:section" element={<Settings />} />
                 </Routes>
               </StoreProvider>
-            </NotificationProvider>
-          </ToastProvider>
+            </ToastProvider>
+          </NotificationProvider>
         </MemoryRouter>
       )
     })

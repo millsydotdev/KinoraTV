@@ -1275,6 +1275,12 @@
   border-radius: var(--r-s);
 }
 
+.epg-search-input-wrap:focus-within {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .epg-search-input {
   flex: 1;
   background: transparent;

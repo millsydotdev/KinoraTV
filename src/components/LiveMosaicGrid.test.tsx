@@ -133,7 +133,7 @@ describe('LiveMosaicGrid', () => {
     const grid = document.querySelector('.mosaic-grid')
     expect(grid?.classList.contains('layout-2x2')).toBe(true)
 
-    const focusModeBtn = document.querySelectorAll('.mosaic-btn-mode')[1] as HTMLButtonElement
+    const focusModeBtn = document.querySelectorAll('.mosaic-btn-mode')[2] as HTMLButtonElement
     await act(async () => {
       focusModeBtn.click()
     })
@@ -206,7 +206,7 @@ describe('LiveMosaicGrid', () => {
     const grid = document.querySelector('.mosaic-grid')
     expect(grid?.classList.contains('layout-2x2')).toBe(true)
 
-    const dualBtn = document.querySelectorAll('.mosaic-btn-mode')[2] as HTMLButtonElement
+    const dualBtn = document.querySelectorAll('.mosaic-btn-mode')[3] as HTMLButtonElement
     expect(dualBtn?.textContent).toContain('2×1 Dual')
     await act(async () => {
       dualBtn.click()

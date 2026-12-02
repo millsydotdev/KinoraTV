@@ -81,6 +81,7 @@ function UpdaterHarness({ onViewReleaseNotes }: { onViewReleaseNotes?: () => voi
       <div data-testid="stage">{upd.state.stage}</div>
       <div data-testid="message">{upd.state.message}</div>
       <div data-testid="channel">{upd.state.channel}</div>
+      <div data-testid="targetVersion">{upd.state.targetVersion ?? ''}</div>
       <div data-testid="autocheck">{String(upd.state.autoCheckEnabled)}</div>
       <div data-testid="visible">{String(upd.notificationVisible)}</div>
       <button type="button" onClick={() => void upd.checkNow({ force: true, silent: false })}>
@@ -332,6 +333,42 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(textOf('stage')).toBe('failed')
     expect(textOf('message')).toContain('offline')
     expect(nativeMocks.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
+
+  it('discards update results after the selected release channel changes', async () => {
+    let resolveCheck: ((value: UpdateCheckResult) => void) | null = null
+    nativeMocks.checkForUpdates.mockImplementationOnce(() => new Promise((resolve) => { resolveCheck = resolve }))
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+
+    await clickButton('Manual Check')
+    await clickButton('Switch Prerelease')
+    await act(async () => {
+      resolveCheck?.(SIGNED_AVAILABLE)
+      await Promise.resolve()
+    })
+
+    expect(textOf('channel')).toBe('prerelease')
+    expect(textOf('stage')).toBe('idle')
+    expect(textOf('targetVersion')).toBe('')
+    expect(textOf('message')).toContain('channel changed')
+  })
+
+  it('does not start installation while a newer update check is unresolved', async () => {
+    let resolveCheck: ((value: UpdateCheckResult) => void) | null = null
+    nativeMocks.checkForUpdates
+      .mockResolvedValueOnce(SIGNED_AVAILABLE)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveCheck = resolve }))
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+
+    await clickButton('Manual Check')
+    await clickButton('Manual Check')
+    await clickButton('Trigger Install')
+    expect(nativeMocks.installUpdate).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveCheck?.(SIGNED_AVAILABLE)
+      await Promise.resolve()
+    })
   })
 
   it('renders What\'s New offline release history alongside an online update notice and marks version seen', async () => {

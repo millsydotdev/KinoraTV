@@ -43,7 +43,11 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
   } = options
 
   const [revision, setRevision] = useState(0)
-  const [localDataUri, setLocalDataUri] = useState<string | null>(null)
+  const localVariant: 'poster' | 'backdrop' | 'still' =
+    type.includes('backdrop') ? 'backdrop' : type === 'episode-still' ? 'still' : 'poster'
+  const localArtworkKey = localMediaId ? `${localMediaId}:${localVariant}` : null
+  const [loadedLocalArtwork, setLoadedLocalArtwork] = useState<{ key: string; uri: string | null } | null>(null)
+  const localDataUri = loadedLocalArtwork?.key === localArtworkKey ? loadedLocalArtwork.uri : null
 
   // Subscribe to artwork engine, custom artwork, and metadata settings updates
   useEffect(() => {
@@ -66,27 +70,24 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
   useEffect(() => {
     let active = true
     if (!localMediaId) {
-      setLocalDataUri(null)
       return
     }
     if (!inNativeShell()) {
       // Browser preview fallback: only use non-filesystem paths (data:, http:, /)
       if (localArt && (localArt.startsWith('data:') || localArt.startsWith('http') || localArt.startsWith('/art/'))) {
-        setLocalDataUri(localArt)
+        setLoadedLocalArtwork({ key: `${localMediaId}:${localVariant}`, uri: localArt })
       } else {
-        setLocalDataUri(null)
+        setLoadedLocalArtwork({ key: `${localMediaId}:${localVariant}`, uri: null })
       }
       return
     }
-    const variant: 'poster' | 'backdrop' | 'still' =
-      type.includes('backdrop') ? 'backdrop' : type === 'episode-still' ? 'still' : 'poster'
-    void loadLocalMediaArtwork(localMediaId, variant).then((uri) => {
-      if (active) setLocalDataUri(uri)
+    void loadLocalMediaArtwork(localMediaId, localVariant).then((uri) => {
+      if (active) setLoadedLocalArtwork({ key: `${localMediaId}:${localVariant}`, uri })
     })
     return () => {
       active = false
     }
-  }, [localMediaId, localArt, type])
+  }, [localMediaId, localArt, localVariant])
 
   const effectiveLocalArt = localMediaId
     ? localDataUri

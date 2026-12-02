@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Dedicated scalability benchmark for Live TV EPG: 10,000 channels.
-// Verifies two-axis virtualisation performance and memory boundaries.
+// Verifies large-catalogue row bounds; native memory and latency are measured separately.
 // Typography standards: strictly zero em-dashes and zero en-dashes.
 
 import { act } from 'react'
@@ -74,8 +74,8 @@ afterEach(async () => {
   document.body.replaceChildren()
 })
 
-describe('Gate D9: EPG Scalability and Two-Axis Virtualisation Benchmarks', () => {
-  it('renders 10,000 channels source with two-axis virtualisation in under 100ms', async () => {
+describe('Live TV large-catalogue structural smoke checks', () => {
+  it('keeps the initial rendered row count bounded for 10,000 channels', async () => {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -99,7 +99,7 @@ describe('Gate D9: EPG Scalability and Two-Axis Virtualisation Benchmarks', () =
     const t1 = performance.now()
     const renderDurationMs = t1 - t0
 
-    // Verify bounded DOM footprint and ultra-fast initial response (< 100ms target for rendering pipeline)
+    // Happy DOM checks structural bounds, not native rendering latency.
     const rows = document.querySelectorAll('.guide-row')
     expect(rows.length).toBeGreaterThan(0)
     expect(rows.length).toBeLessThanOrEqual(100) // Default initial page / virtual window
@@ -108,11 +108,11 @@ describe('Gate D9: EPG Scalability and Two-Axis Virtualisation Benchmarks', () =
     const summary = document.querySelector('.live-count-summary')
     expect(summary?.textContent).toContain('10000')
 
-    // Performance target: initial mounting with 10,000 channels must complete rapidly
+    // Loose guard catches accidental synchronous hangs in the test environment.
     expect(renderDurationMs).toBeLessThan(5000) // generous upper bound in non-JIT test env under parallel worker load
   })
 
-  it('renders 20,000 channels source with bounded DOM footprint and memory stability', async () => {
+  it('keeps the initial rendered row count bounded for 20,000 channels', async () => {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -149,7 +149,7 @@ describe('Gate D9: EPG Scalability and Two-Axis Virtualisation Benchmarks', () =
     expect(renderDurationMs).toBeLessThan(7500)
   })
 
-  it('tunes channels under 20,000 channels catalog in under 100ms target', async () => {
+  it('selects a channel from the 20,000-channel catalogue', async () => {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -178,7 +178,7 @@ describe('Gate D9: EPG Scalability and Two-Axis Virtualisation Benchmarks', () =
     const t1 = performance.now()
     const tuneDurationMs = t1 - t0
 
-    // Gate D9 target: Under 100ms to tune a channel in real browser (bounded for happy-dom parallel worker contention)
+    // This is only a generous happy-dom hang guard, not a latency budget.
     const tuneLimitMs = process.env.CI ? 3500 : 1500
     expect(tuneDurationMs).toBeLessThan(tuneLimitMs)
 

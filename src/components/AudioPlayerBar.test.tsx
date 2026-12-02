@@ -144,6 +144,68 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(createAnalyserSpy).toHaveBeenCalledTimes(1)
   })
 
+  it('uses the latest play and volume intent after opening a stream', async () => {
+    let resolveOpen!: (value: { url: string; session: number; format: 'direct' }) => void
+    native.openStream.mockImplementation(() => new Promise((resolve) => { resolveOpen = resolve }))
+    const props = {
+      track: sampleTrack,
+      isPlaying: true,
+      volume: 0.8,
+      onTogglePlay: () => {},
+      onStop: () => {},
+      onVolumeChange: () => {},
+    }
+
+    await act(async () => { root.render(<AudioPlayerBar {...props} />) })
+    await act(async () => { root.render(<AudioPlayerBar {...props} isPlaying={false} volume={0.25} />) })
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear()
+    resolveOpen({ url: 'kstream://localhost/audio-handle-1', session: 42, format: 'direct' })
+    await settle()
+
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
+    expect(document.querySelector('audio')?.volume).toBe(0.25)
+  })
+
+  it('closes and clears the Web Audio graph when the track is removed', async () => {
+    const props = {
+      isPlaying: false,
+      volume: 0.8,
+      onTogglePlay: () => {},
+      onStop: () => {},
+      onVolumeChange: () => {},
+    }
+    await act(async () => { root.render(<AudioPlayerBar {...props} track={sampleTrack} />) })
+    await settle()
+    expect(createMediaElementSourceSpy).toHaveBeenCalledTimes(1)
+
+    await act(async () => { root.render(<AudioPlayerBar {...props} track={null} />) })
+    await settle()
+
+    expect(closeAudioCtxSpy).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('audio')).toBeNull()
+  })
+
+  it('shows a rejected play request and reconciles the requested play state', async () => {
+    const onTogglePlay = vi.fn()
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('blocked'))
+    await act(async () => {
+      root.render(
+        <AudioPlayerBar
+          track={sampleTrack}
+          isPlaying
+          volume={0.8}
+          onTogglePlay={onTogglePlay}
+          onStop={() => {}}
+          onVolumeChange={() => {}}
+        />,
+      )
+    })
+    await settle()
+
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('playback unavailable')
+    expect(onTogglePlay).toHaveBeenCalledTimes(1)
+  })
+
   it('portals AudioNowPlayingModal directly to document.body outside .audio-player-bar', async () => {
     await act(async () => {
       root.render(
@@ -242,5 +304,65 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     expect(native.closeStream).toHaveBeenCalledWith(42)
     expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('exposes skip, speed, seek, and auto-advance transport controls for podcast tracks', async () => {
+    const podcastTrack: AudioTrackState = {
+      id: 'ep-podcast-1',
+      streamUrl: 'https://podcast.example.com/episode1.mp3',
+      name: 'Episode 1: Launch',
+      provider: 'Example Cast',
+      mediaType: 'podcast',
+      accentHue: 35,
+    }
+    const onPlayNext = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <AudioPlayerBar
+              track={podcastTrack}
+              isPlaying={true}
+              volume={0.8}
+              onTogglePlay={vi.fn()}
+              onStop={vi.fn()}
+              onVolumeChange={vi.fn()}
+              queue={[sampleTrack]}
+              onPlayNext={onPlayNext}
+            />
+          </PlaybackProvider>
+        </StoreProvider>,
+      )
+    })
+    await settle()
+
+    const audio = document.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 600, configurable: true })
+    await act(async () => {
+      audio.dispatchEvent(new Event('loadedmetadata'))
+    })
+
+    const seekSlider = document.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')
+    expect(seekSlider).not.toBeNull()
+    expect(seekSlider?.max).toBe('600')
+
+    const speedBtn = document.querySelector<HTMLButtonElement>('[aria-label="Playback speed 1x"]')!
+    expect(speedBtn).not.toBeNull()
+    await act(async () => {
+      speedBtn.click()
+    })
+    expect(audio.playbackRate).toBe(1.25)
+
+    const fwdBtn = document.querySelector<HTMLButtonElement>('[aria-label="Skip forward 30 seconds"]')!
+    await act(async () => {
+      fwdBtn.click()
+    })
+    expect(audio.currentTime).toBe(30)
+
+    await act(async () => {
+      audio.dispatchEvent(new Event('ended'))
+    })
+    expect(onPlayNext).toHaveBeenCalledTimes(1)
   })
 })

@@ -6,6 +6,7 @@ import { filterKidSafeTitles, filterKidSafeChannels, filterKidSafeXtreamTitles }
 import { clock } from './time'
 import { categoryLabel } from '../state/playlists'
 import type { MediaResource } from '../data/personalLibrary'
+import { isImgurUrl } from './mediaUrl'
 
 function isHeroEligibleMediaResource(r: MediaResource): boolean {
   const type = (r.resourceType || '').toLowerCase()
@@ -385,7 +386,7 @@ function buildLiveSlide(
     timeStr = `until ${endClock}`
   }
 
-  const rawArt = p?.art || (hasGenuineProgrammeArt(p) && !p?.icon?.includes('imgur.com') ? p?.icon : undefined) || undefined
+  const rawArt = p?.art || (hasGenuineProgrammeArt(p) && p?.icon && !isImgurUrl(p.icon) ? p.icon : undefined) || undefined
   const landscapeStill = normalizeProgrammeArt(rawArt, '16:9')
   const isTransparentWordmark = Boolean(
     rawArt &&

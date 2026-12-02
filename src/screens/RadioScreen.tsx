@@ -1,12 +1,40 @@
+import { useState } from 'react'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useStore } from '../state/store'
+import { useToast } from '../components/Toast'
 import { AudioVisualizer } from '../components/AudioVisualizer'
 
 export function RadioScreen() {
   const { mediaLibrary } = useStore()
-  const { currentAudio, isAudioPlaying } = mediaLibrary
+  const toast = useToast()
+  const { currentAudio, isAudioPlaying, recentlyPlayedStations, playAudio } = mediaLibrary
   const isRadioPlaying = Boolean(isAudioPlaying && currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customName, setCustomName] = useState('')
+  const [customUrl, setCustomUrl] = useState('')
+
+  const handlePlayCustomStation = (e: React.FormEvent) => {
+    e.preventDefault()
+    const url = customUrl.trim()
+    if (!/^https?:\/\//i.test(url)) {
+      toast('Enter a valid http:// or https:// radio stream address.')
+      return
+    }
+    const name = customName.trim() || new URL(url).hostname
+    playAudio({
+      id: `custom-radio-${Date.now()}`,
+      name,
+      provider: 'Custom Radio Stream',
+      streamUrl: url,
+      mediaType: 'radio',
+      accentHue: 205,
+    })
+    setCustomName('')
+    setCustomUrl('')
+    setCustomOpen(false)
+    toast(`Tuning into ${name}`)
+  }
 
   const customHero = (
     <div className="media-hero-banner radio-hero">
@@ -31,6 +59,61 @@ export function RadioScreen() {
             <Icon name="check" size={14} /> <strong>Commercial-Free</strong> High-Fidelity Feeds
           </span>
         </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => setCustomOpen((o) => !o)}
+          >
+            <Icon name="plus" size={15} />
+            <span>{customOpen ? 'Close Custom Stream' : 'Tune Custom Radio URL'}</span>
+          </button>
+        </div>
+
+        {customOpen && (
+          <form onSubmit={handlePlayCustomStation} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+            <input
+              type="text"
+              className="input"
+              placeholder="Station name (optional)"
+              value={customName}
+              onChange={(e) => setCustomName(e.target.value)}
+              style={{ width: 200 }}
+            />
+            <input
+              type="url"
+              className="input"
+              placeholder="https://stream.example.org/radio.mp3"
+              value={customUrl}
+              onChange={(e) => setCustomUrl(e.target.value)}
+              style={{ flex: 1, minWidth: 240 }}
+              required
+            />
+            <button type="submit" className="btn btn-primary btn-small">
+              <Icon name="play" size={14} />
+              <span>Play Stream</span>
+            </button>
+          </form>
+        )}
+
+        {recentlyPlayedStations.length > 0 && (
+          <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span className="faint" style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Recently played:</span>
+            {recentlyPlayedStations.slice(0, 6).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                className="chip"
+                onClick={() => playAudio(st)}
+                title={`Play ${st.name}`}
+              >
+                <Icon name="radio" size={13} />
+                <span>{st.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {isRadioPlaying && currentAudio && (
           <div

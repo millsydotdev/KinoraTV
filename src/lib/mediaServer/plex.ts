@@ -14,15 +14,16 @@
 
 import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
-import type {
-  MediaServerConnectionTest,
-  MediaServerLibrary,
-  MediaServerItem,
-  MediaServerSeason,
-  MediaServerEpisode,
-  MediaServerPlaybackSession,
-  PlaybackProgressUpdate,
-  PlaybackSessionOptions,
+import {
+  extractPlexChaptersAndMarkers,
+  type MediaServerConnectionTest,
+  type MediaServerLibrary,
+  type MediaServerItem,
+  type MediaServerSeason,
+  type MediaServerEpisode,
+  type MediaServerPlaybackSession,
+  type PlaybackProgressUpdate,
+  type PlaybackSessionOptions,
 } from './types'
 
 export class PlexAdapter {
@@ -136,12 +137,13 @@ export class PlexAdapter {
    * Retrieves media items for a specific section.
    */
   async getItems(libraryId: string, serverId: string): Promise<MediaServerItem[]> {
-    const url = `${this.baseUrl}/library/sections/${libraryId}/all`
+    const url = `${this.baseUrl}/library/sections/${libraryId}/all?includeMarkers=1&includeChapters=1`
     const res = await mediaServerFetch(url, { headers: this.headers() })
     if (!res.ok) throw new Error(`Failed to load items for Plex section ${libraryId}: HTTP ${res.status}`)
 
     const data = await res.json()
-    const metadata = data.MediaContainer?.Metadata || []
+    const metadata = data?.MediaContainer?.Metadata
+    if (!Array.isArray(metadata)) throw new Error('Plex returned an invalid library catalogue.')
 
     return metadata.map((it: Record<string, unknown>) => {
       const isSeries = it.type === 'show'
@@ -193,6 +195,7 @@ export class PlexAdapter {
         videoCodec: typeof firstMedia?.videoCodec === 'string' ? firstMedia.videoCodec : null,
         audioCodec: typeof firstMedia?.audioCodec === 'string' ? firstMedia.audioCodec : null,
         container: typeof firstMedia?.container === 'string' ? firstMedia.container : null,
+        chapters: isSeries ? undefined : extractPlexChaptersAndMarkers(it),
       }
     })
   }
@@ -229,7 +232,7 @@ export class PlexAdapter {
    * Retrieves episodes for a TV show season.
    */
   async getEpisodes(seriesId: string, seasonId: string): Promise<MediaServerEpisode[]> {
-    const url = `${this.baseUrl}/library/metadata/${seasonId}/children`
+    const url = `${this.baseUrl}/library/metadata/${seasonId}/children?includeMarkers=1&includeChapters=1`
     const res = await mediaServerFetch(url, { headers: this.headers() })
     if (!res.ok) throw new Error(`Failed to load episodes for Plex season ${seasonId}: HTTP ${res.status}`)
 
@@ -270,6 +273,7 @@ export class PlexAdapter {
         streamUrl,
         isPlayed,
         playbackPositionTicks: viewOffset * 10000,
+        chapters: extractPlexChaptersAndMarkers(ep),
       }
     })
   }

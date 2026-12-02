@@ -46,6 +46,8 @@ fn main() {
             "post_metadata",
             "save_metadata_credentials",
             "load_metadata_credentials",
+            "load_media_server_tokens",
+            "save_media_server_tokens",
             "clear_metadata_credentials",
             "connect_xtream",
             "refresh_xtream",

@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -44,9 +45,10 @@ function render(path: string, element: ReactNode, playlists: PlaylistSource[] = 
     </MemoryRouter>,
   )
 }
-const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/\s+/g, ' ')
-const chips = (html: string) => [...html.matchAll(/<button type="button" class="chip"[^>]*>(.*?)<\/button>/g)].map((m) => text(m[1] ?? '').trim())
-const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => (m[1] ?? '').replace(/&amp;/g, '&'))
+const parseHtml = (html: string) => new DOMParser().parseFromString(html, 'text/html')
+const text = (html: string) => parseHtml(html).body.textContent?.replace(/\s+/g, ' ') ?? ''
+const chips = (html: string) => [...parseHtml(html).querySelectorAll('button.chip')].map((button) => button.textContent?.trim() ?? '')
+const hrefs = (html: string) => [...parseHtml(html).querySelectorAll('a[href]')].map((link) => link.getAttribute('href') ?? '')
 
 describe('Live TV catalogue', () => {
   it('shows the demonstration catalogue when there are no playlist sources', () => {

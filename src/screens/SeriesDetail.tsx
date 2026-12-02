@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { series, seriesById } from '../data/catalog'
-import { episodeRef } from '../data/refs'
+import { episodeRef, localEpisodeRef, localSeriesRef, mediaServerEpisodeRef, mediaServerSeriesRef, registerMediaServerEpisodes } from '../data/refs'
+import { mediaServerManager, type MediaServerEpisode, type MediaServerItem, type MediaServerSeason } from '../lib/mediaServer'
+import { useLocalMedia } from '../state/localMedia'
+import type { LocalSeries } from '../lib/native'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { EpisodeCard, PosterCard, Section, XtreamArt } from '../components/Tiles'
@@ -34,7 +37,27 @@ export function SeriesDetail() {
   const { id = '', epId } = useParams()
   const [params] = useSearchParams()
   const store = useStore()
+  const { catalogue: localCatalogue } = useLocalMedia()
   const s = seriesById(id)
+
+  if (id.startsWith('ms:')) {
+    const [, serverId = '', ...idParts] = id.split(':')
+    const itemId = idParts.join(':')
+    const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'series')
+    if (msItem) {
+      const serverName = mediaServerManager.loadServers().find((srv) => srv.id === serverId)?.name ?? msItem.serverType.toUpperCase()
+      return <MediaServerSeriesDetail item={msItem} serverName={serverName} />
+    }
+  }
+
+  if (id.startsWith('local-series:') || id.startsWith('local-episode:')) {
+    const localSeries = id.startsWith('local-series:')
+      ? localCatalogue.series.find((ls) => ls.id === id.slice('local-series:'.length))
+      : localCatalogue.series.find((ls) => ls.seasons.some((sn) => sn.episodes.some((ep) => ep.id === id.slice('local-episode:'.length))))
+    if (localSeries) {
+      return <LocalSeriesDetail seriesItem={localSeries} />
+    }
+  }
 
   if (s && store.isKidsMode && !isTitleKidSafe(s)) {
     return (
@@ -425,7 +448,7 @@ function CatalogSeriesDetailView({
         seriesGenres={s.genres}
         cast={seriesCast}
         seasonNumber={seasonNo}
-        totalSeasons={s.seasons.length}
+        availableSeasonNumbers={s.seasons.map((season, index) => season[0]?.season ?? index + 1)}
         episodesInSeason={episodes.map((e) => ({
           id: e.id,
           number: e.number,
@@ -436,7 +459,13 @@ function CatalogSeriesDetailView({
         }))}
         currentEpisodeId={selectedEpisodeId || episodes[0]?.id || ''}
         onSelectEpisode={(id) => setSelectedEpisodeId(id)}
-        onSelectSeason={(n) => pickSeason(n)}
+        onSelectSeason={(n) => {
+          const index = s.seasons.findIndex((season, seasonIndex) => (season[0]?.season ?? seasonIndex + 1) === n)
+          if (index >= 0) {
+            pickSeason(index + 1)
+            setSelectedEpisodeId(s.seasons[index]?.[0]?.id ?? null)
+          }
+        }}
       />
 
       {trailerOpen && (
@@ -459,7 +488,8 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const [params, setParams] = useSearchParams()
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
   const [details, setDetails] = useState<ProviderSeriesDetails | null>(store.xtreamSeriesDetails[`${show.sourceId}:${show.id}`] ?? null)
-  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(initialEpisodeId || params.get('episode') || null)
+  const routeEpisodeId = initialEpisodeId ?? params.get('episode') ?? null
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(routeEpisodeId)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [trailerOpen, setTrailerOpen] = useState(false)
@@ -479,10 +509,15 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const seasons = details?.seasons ?? []
   const initialSeasonNo = seasons[0]?.number ?? 1
   const paramSeason = Number(params.get('season'))
-  const activeSeason = seasons.find((s) => s.number === paramSeason) ?? seasons[0]
+  useEffect(() => setSelectedEpisodeId(routeEpisodeId), [routeEpisodeId])
+  const selectedEpisodeSeason = seasons.find((s) => s.episodes.some((episode) => String(episode.id) === String(selectedEpisodeId)))
+  const activeSeason = selectedEpisodeSeason ?? seasons.find((s) => s.number === paramSeason) ?? seasons[0]
   const seasonNo = activeSeason?.number ?? initialSeasonNo
 
-  const pickSeason = (n: number) => setParams({ season: String(n) }, { replace: true })
+  const pickSeason = (n: number) => {
+    setParams({ season: String(n) }, { replace: true })
+    if (selectedEpisodeId) setSelectedEpisodeId(String(seasons.find((season) => season.number === n)?.episodes[0]?.id ?? ''))
+  }
 
   const onTabKey = (e: KeyboardEvent) => {
     if (seasons.length <= 1) return
@@ -499,6 +534,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   }
 
   const episodes = activeSeason?.episodes ?? []
+  const invalidRouteEpisode = Boolean(details && routeEpisodeId && !seasons.some((season) => season.episodes.some((episode) => String(episode.id) === String(routeEpisodeId))) && selectedEpisodeId === routeEpisodeId)
   const seasonRefs = episodes.map((e) => `episode:xt:${show.sourceId}:${show.id}/${e.id}`)
   const seasonWatched = seasonRefs.length > 0 && seasonRefs.every((r) => store.library.watched.includes(r))
 
@@ -692,6 +728,8 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           </StateBlock>
         )}
 
+        {invalidRouteEpisode && <StateBlock icon="warning" title="Episode not found">The requested episode is not available in this series.</StateBlock>}
+
         {!details && !error && (
           <p className="faint" role="status">Loading seasons and episodes...</p>
         )}
@@ -802,7 +840,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
         seriesId={`xt:${show.sourceId}:${show.id}`}
         seriesTitle={show.name}
         seasonNumber={seasonNo}
-        totalSeasons={seasons.length}
+        availableSeasonNumbers={seasons.map((season) => season.number)}
         episodesInSeason={episodes.map((e) => ({
           id: String(e.id),
           number: e.number,
@@ -811,9 +849,9 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           runtime: e.runtimeSeconds != null ? Math.round(e.runtimeSeconds / 60) : undefined,
           artworkKey: e.artworkKey || show.artworkKey || null,
         }))}
-        currentEpisodeId={selectedEpisodeId || String(episodes[0]?.id || '')}
+        currentEpisodeId={selectedEpisodeId || ''}
         onSelectEpisode={(id) => setSelectedEpisodeId(id)}
-        onSelectSeason={(n) => pickSeason(n)}
+        onSelectSeason={pickSeason}
       />
 
       {trailerOpen && (
@@ -1064,7 +1102,7 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
           seriesCertificate={matchingOpenSeries.certificate}
           seriesGenres={matchingOpenSeries.genres}
           seasonNumber={1}
-          totalSeasons={matchingOpenSeries.seasons.length}
+          availableSeasonNumbers={matchingOpenSeries.seasons.map((season, index) => season[0]?.season ?? index + 1)}
           episodesInSeason={openEpisodes.map((e) => ({
             id: e.id,
             number: e.number,
@@ -1088,6 +1126,339 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
           playFullUrl={openEpisodes[0] ? `/watch/${encodeURIComponent(episodeRef(matchingOpenSeries!.id, openEpisodes[0].id))}` : undefined}
         />
       )}
+    </article>
+  )
+}
+
+function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; serverName: string }) {
+  const store = useStore()
+  const toast = useToast()
+  const [seasons, setSeasons] = useState<MediaServerSeason[]>([])
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>('')
+  const [episodes, setEpisodes] = useState<MediaServerEpisode[]>([])
+  const [loadingSeasons, setLoadingSeasons] = useState(true)
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [collecting, setCollecting] = useState(false)
+
+  const ref = mediaServerSeriesRef(item.serverId, item.id)
+  const isFav = store.library.favourites.includes(ref)
+  const inWatchlist = store.library.watchlist.includes(ref)
+
+  useEffect(() => {
+    let active = true
+    setLoadingSeasons(true)
+    setError(null)
+    void mediaServerManager.getSeasons(item.serverId, item.id)
+      .then((list) => {
+        if (!active) return
+        setSeasons(list)
+        if (list[0]) setSelectedSeasonId(list[0].id)
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load seasons from media server.')
+      })
+      .finally(() => {
+        if (active) setLoadingSeasons(false)
+      })
+    return () => { active = false }
+  }, [item.serverId, item.id])
+
+  useEffect(() => {
+    if (!selectedSeasonId) return
+    let active = true
+    setLoadingEpisodes(true)
+    void mediaServerManager.getEpisodes(item.serverId, item.id, selectedSeasonId)
+      .then((list) => {
+        if (!active) return
+        registerMediaServerEpisodes(item.serverId, item.id, list)
+        setEpisodes(list)
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load episodes from media server.')
+      })
+      .finally(() => {
+        if (active) setLoadingEpisodes(false)
+      })
+    return () => { active = false }
+  }, [item.serverId, item.id, selectedSeasonId])
+
+  const firstEpRef = episodes[0] ? mediaServerEpisodeRef(item.serverId, item.id, episodes[0].id) : null
+
+  return (
+    <article className="detail">
+      <header className="detail-hero">
+        <Art
+          src={item.backdropUrl || item.posterUrl || ''}
+          alt={item.title}
+          contentId={ref}
+          fitMode="backdrop"
+          eager
+          className="detail-backdrop"
+          fallbackIcon="series"
+          fallbackYear={item.year ?? undefined}
+        />
+        <PageHeader overlay />
+        <div className="detail-hero-content">
+          <div className="detail-hero-layout">
+            {(item.posterUrl || item.backdropUrl) && (
+              <div className="detail-hero-poster-wrap">
+                <Art
+                  src={item.posterUrl || item.backdropUrl || ''}
+                  alt={`${item.title} poster`}
+                  contentId={`${ref}:poster`}
+                  fitMode="poster"
+                  eager
+                  fallbackIcon="series"
+                  fallbackYear={item.year ?? undefined}
+                />
+              </div>
+            )}
+            <div className="detail-hero-meta-col">
+              <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'TV Shows', to: '/series' }, { label: item.title }]} />
+              <p className="kicker"><Icon name="server" size={16} />{item.serverType.toUpperCase()} · {serverName}</p>
+              <h1 className="title-xl">{item.title}</h1>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
+                {item.year && <span className="pill">{item.year}</span>}
+                {seasons.length > 0 && <span className="pill">{seasons.length} season{seasons.length === 1 ? '' : 's'}</span>}
+                {item.rating && <AgeRatingBadge rating={item.rating} />}
+              </div>
+              {item.overview && <p className="detail-synopsis" style={{ marginTop: 14 }}>{item.overview}</p>}
+              <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
+                {firstEpRef && (
+                  <Link to={`/watch/${encodeURIComponent(firstEpRef)}`} className="btn btn-primary">
+                    <Icon name="play" size={16} />
+                    <span>Play S{episodes[0]?.seasonNumber ?? 1} E{episodes[0]?.episodeNumber ?? 1}</span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleWatchlist(ref)
+                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
+                  <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleFavourite(ref)
+                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
+                  }}
+                >
+                  <Icon name="heart" size={15} />
+                  <span>{isFav ? 'Favourited' : 'Favourite'}</span>
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setCollecting(true)}>
+                  <Icon name="folder" size={15} />
+                  <span>Collection</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <section className="episodes-section" style={{ padding: '24px' }}>
+        {error && <StateBlock icon="info" title="Unable to load episodes">{error}</StateBlock>}
+        {!error && loadingSeasons && <p className="muted">Loading seasons from {serverName}...</p>}
+        {!error && !loadingSeasons && seasons.length > 0 && (
+          <>
+            <div className="chips" role="tablist" aria-label="Seasons" style={{ marginBottom: 16 }}>
+              {seasons.map((sn) => (
+                <button
+                  key={sn.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={sn.id === selectedSeasonId}
+                  className={`chip${sn.id === selectedSeasonId ? ' is-on' : ''}`}
+                  onClick={() => setSelectedSeasonId(sn.id)}
+                >
+                  {sn.name || `Season ${sn.seasonNumber}`}
+                </button>
+              ))}
+            </div>
+            {loadingEpisodes ? (
+              <p className="muted">Loading episodes...</p>
+            ) : episodes.length === 0 ? (
+              <StateBlock icon="series" title="No episodes found">This season does not list any playable episodes.</StateBlock>
+            ) : (
+              <ol className="episodes-grid">
+                {episodes.map((ep) => {
+                  const epRef = mediaServerEpisodeRef(item.serverId, item.id, ep.id)
+                  const prog = progressOf(store.library, epRef)
+                  const watched = Boolean(ep.isPlayed) || store.library.watched.includes(epRef)
+                  return (
+                    <li key={ep.id} className="episode-item">
+                      <EpisodeCard
+                        to={`/watch/${encodeURIComponent(epRef)}`}
+                        seriesId={item.id}
+                        seriesTitle={item.title}
+                        episodeId={ep.id}
+                        episodeTitle={ep.name}
+                        seasonNumber={ep.seasonNumber}
+                        episodeNumber={ep.episodeNumber}
+                        stillUrl={ep.stillUrl || item.backdropUrl || ''}
+                        seriesBackdropUrl={item.backdropUrl || item.posterUrl || ''}
+                        runtimeMin={ep.durationMs ? Math.max(1, Math.round(ep.durationMs / 60_000)) : 45}
+                        synopsis={ep.overview || ''}
+                        progress={prog}
+                        watched={watched}
+                        itemRef={epRef}
+                        onToggleWatched={() => store.setWatched([epRef], !watched)}
+                      />
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+          </>
+        )}
+      </section>
+      <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={item.title} />
+    </article>
+  )
+}
+
+function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
+  const store = useStore()
+  const toast = useToast()
+  const [selectedSeasonNo, setSelectedSeasonNo] = useState<number>(seriesItem.seasons[0]?.seasonNumber ?? 1)
+  const [collecting, setCollecting] = useState(false)
+  const ref = localSeriesRef(seriesItem.id)
+  const isFav = store.library.favourites.includes(ref)
+  const inWatchlist = store.library.watchlist.includes(ref)
+  const activeSeason = seriesItem.seasons.find((sn) => sn.seasonNumber === selectedSeasonNo) ?? seriesItem.seasons[0]
+  const episodes = activeSeason?.episodes ?? []
+  const firstEpRef = episodes[0] ? localEpisodeRef(episodes[0].id) : null
+  const artSrc = seriesItem.artPath ? `kstream://localhost/local-art/${seriesItem.id}` : ''
+
+  return (
+    <article className="detail">
+      <header className="detail-hero">
+        <Art
+          src={artSrc}
+          alt={seriesItem.title}
+          contentId={ref}
+          fitMode="backdrop"
+          eager
+          className="detail-backdrop"
+          fallbackIcon="series"
+          fallbackYear={seriesItem.year ?? undefined}
+        />
+        <PageHeader overlay />
+        <div className="detail-hero-content">
+          <div className="detail-hero-layout">
+            <div className="detail-hero-poster-wrap">
+              <Art
+                src={artSrc}
+                alt={`${seriesItem.title} poster`}
+                contentId={`${ref}:poster`}
+                fitMode="poster"
+                eager
+                fallbackIcon="series"
+                fallbackYear={seriesItem.year ?? undefined}
+              />
+            </div>
+            <div className="detail-hero-meta-col">
+              <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'TV Shows', to: '/series' }, { label: seriesItem.title }]} />
+              <p className="kicker"><Icon name="hardDrive" size={16} />Local Media Library</p>
+              <h1 className="title-xl">{seriesItem.title}</h1>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
+                {seriesItem.year && <span className="pill">{seriesItem.year}</span>}
+                <span className="pill">{seriesItem.seasons.length} season{seriesItem.seasons.length === 1 ? '' : 's'}</span>
+                <TechnicalBadge format="Local" />
+              </div>
+              <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
+                {firstEpRef && episodes[0] && (
+                  <Link to={`/watch/${encodeURIComponent(firstEpRef)}`} className="btn btn-primary">
+                    <Icon name="play" size={16} />
+                    <span>Play S{episodes[0].seasonNumber} E{episodes[0].episodeNumber}</span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleWatchlist(ref)
+                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
+                  <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleFavourite(ref)
+                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
+                  }}
+                >
+                  <Icon name="heart" size={15} />
+                  <span>{isFav ? 'Favourited' : 'Favourite'}</span>
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setCollecting(true)}>
+                  <Icon name="folder" size={15} />
+                  <span>Collection</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <section className="episodes-section" style={{ padding: '24px' }}>
+        {seriesItem.seasons.length > 0 && (
+          <div className="chips" role="tablist" aria-label="Seasons" style={{ marginBottom: 16 }}>
+            {seriesItem.seasons.map((sn) => (
+              <button
+                key={sn.seasonNumber}
+                type="button"
+                role="tab"
+                aria-selected={sn.seasonNumber === (activeSeason?.seasonNumber ?? 1)}
+                className={`chip${sn.seasonNumber === (activeSeason?.seasonNumber ?? 1) ? ' is-on' : ''}`}
+                onClick={() => setSelectedSeasonNo(sn.seasonNumber)}
+              >
+                Season {sn.seasonNumber}
+              </button>
+            ))}
+          </div>
+        )}
+        <ol className="episodes-grid">
+          {episodes.map((ep) => {
+            const epRef = localEpisodeRef(ep.id)
+            const prog = progressOf(store.library, epRef)
+            const watched = store.library.watched.includes(epRef)
+            return (
+              <li key={ep.id} className="episode-item">
+                <EpisodeCard
+                  to={`/watch/${encodeURIComponent(epRef)}`}
+                  seriesId={seriesItem.id}
+                  seriesTitle={seriesItem.title}
+                  episodeId={ep.id}
+                  episodeTitle={ep.title || `Episode ${ep.episodeNumber}`}
+                  seasonNumber={ep.seasonNumber}
+                  episodeNumber={ep.episodeNumber}
+                  stillUrl={ep.artPath ? `kstream://localhost/local-art/${ep.id}` : artSrc}
+                  seriesBackdropUrl={artSrc}
+                  runtimeMin={ep.durationSecs ? Math.max(1, Math.round(ep.durationSecs / 60)) : 45}
+                  synopsis={[ep.resolution, ep.container?.toUpperCase()].filter(Boolean).join(' · ') || 'Local episode file'}
+                  progress={prog}
+                  watched={watched}
+                  itemRef={epRef}
+                  onToggleWatched={() => store.setWatched([epRef], !watched)}
+                />
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+      <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={seriesItem.title} />
     </article>
   )
 }

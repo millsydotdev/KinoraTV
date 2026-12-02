@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
 import './Notifications.css'
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error'
 export type NotificationCategory = 'playback' | 'sources' | 'epg' | 'library' | 'system'
+export type ToastStyle = 'standard' | 'legacy'
 
 export interface AppNotification {
   id: string
@@ -14,6 +15,7 @@ export interface AppNotification {
   message: string
   timestamp: number
   read: boolean
+  toastStyle?: ToastStyle
   action?: {
     label: string
     run: () => void
@@ -32,6 +34,8 @@ interface NotificationContextType {
       action?: { label: string; run: () => void }
       duration?: number
       silent?: boolean
+      inAppOnly?: boolean
+      toastStyle?: ToastStyle
     },
   ) => void
   markRead: (id: string) => void
@@ -57,7 +61,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           return parsed.filter((n) => {
             const match = typeof n?.message === 'string' && n.message.match(/up to date \(v([^)]+)\)/i)
             return !match || match[1] === APP_VERSION
-          })
+          }).map((n) => ({ ...n, action: undefined }))
         }
       }
     } catch {
@@ -78,6 +82,17 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const [toasts, setToasts] = useState<AppNotification[]>([])
   const [isCenterOpen, setIsCenterOpen] = useState(false)
+  const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number }>())
+  const consumedActions = useRef(new Set<string>())
+
+  const scheduleDismiss = useCallback((id: string, remaining: number) => {
+    const entry = timers.current.get(id)
+    if (!entry) return
+    if (entry.timer !== null) window.clearTimeout(entry.timer)
+    entry.remaining = remaining
+    entry.deadline = Date.now() + remaining
+    entry.timer = window.setTimeout(() => dismissToast(id), remaining)
+  }, [])
 
   // Sync notifications to storage
   useEffect(() => {
@@ -89,7 +104,32 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, [notifications])
 
   const dismissToast = useCallback((id: string) => {
+    const entry = timers.current.get(id)
+    if (entry?.timer !== null && entry?.timer !== undefined) window.clearTimeout(entry.timer)
+    timers.current.delete(id)
     setToasts((prev) => prev.filter((t) => t.id !== id))
+  }, [])
+
+  const pauseToast = useCallback((id: string) => {
+    const entry = timers.current.get(id)
+    if (!entry || entry.timer === null) return
+    window.clearTimeout(entry.timer)
+    entry.timer = null
+    entry.remaining = Math.max(0, entry.deadline - Date.now())
+  }, [])
+
+  const resumeToast = useCallback((id: string) => {
+    const entry = timers.current.get(id)
+    if (!entry || entry.timer !== null) return
+    if (entry.remaining <= 0) dismissToast(id)
+    else scheduleDismiss(id, entry.remaining)
+  }, [dismissToast, scheduleDismiss])
+
+  useEffect(() => () => {
+    for (const entry of timers.current.values()) {
+      if (entry.timer !== null) window.clearTimeout(entry.timer)
+    }
+    timers.current.clear()
   }, [])
 
   const push = useCallback(
@@ -102,6 +142,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         action?: { label: string; run: () => void }
         duration?: number
         silent?: boolean
+        inAppOnly?: boolean
+        toastStyle?: ToastStyle
       },
     ) => {
       const notif: AppNotification = {
@@ -113,6 +155,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         timestamp: Date.now(),
         read: false,
         action: options?.action,
+        toastStyle: options?.toastStyle,
       }
 
       setNotifications((prev) => [notif, ...prev.slice(0, 49)])
@@ -120,18 +163,28 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       if (!options?.silent) {
         // Trigger transient toast
         setToasts((prev) => [...prev.slice(-2), notif])
-        window.setTimeout(() => dismissToast(notif.id), options?.duration ?? 4500)
+        timers.current.set(notif.id, { timer: null, deadline: 0, remaining: options?.duration ?? 4500 })
+        scheduleDismiss(notif.id, options?.duration ?? 4500)
 
         // Trigger native desktop notification if supported and granted
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        if (!options?.inAppOnly && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
           try {
             new Notification(title, { body: message })
           } catch {}
         }
       }
     },
-    [dismissToast],
+    [dismissToast, scheduleDismiss],
   )
+
+  const runAction = useCallback((id: string) => {
+    const notification = notifications.find((n) => n.id === id)
+    if (!notification?.action || typeof notification.action.run !== 'function' || consumedActions.current.has(id)) return
+    consumedActions.current.add(id)
+    setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, action: undefined } : n))
+    dismissToast(id)
+    notification.action.run()
+  }, [dismissToast, notifications])
 
   const markRead = useCallback((id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
@@ -142,12 +195,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const clear = useCallback((id: string) => {
+    dismissToast(id)
     setNotifications((prev) => prev.filter((n) => n.id !== id))
-  }, [])
+  }, [dismissToast])
 
   const clearAll = useCallback(() => {
+    for (const id of timers.current.keys()) dismissToast(id)
     setNotifications([])
-  }, [])
+  }, [dismissToast])
+
+  const closeCenter = useCallback(() => setIsCenterOpen(false), [])
 
   const unreadCount = notifications.filter((n) => !n.read).length
 
@@ -163,15 +220,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         clearAll,
         isCenterOpen,
         openCenter: () => setIsCenterOpen(true),
-        closeCenter: () => setIsCenterOpen(false),
+        closeCenter,
       }}
     >
       {children}
 
-      {/* Ephemeral Toast Banners */}
-      <div className="ds-toast-container" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`ds-toast ds-toast-${t.level}`}>
+      <div role="status" aria-live="polite" aria-atomic="false">
+        <div className="toasts">
+          {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
+            <div key={t.id} className="toast" onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocus={() => pauseToast(t.id)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}>
+              <span>{t.message}</span>
+              {t.action && <button type="button" onClick={() => runAction(t.id)}>{t.action.label}</button>}
+            </div>
+          ))}
+        </div>
+        <div className="ds-toast-container">
+          {toasts.filter((t) => t.toastStyle !== 'legacy').map((t) => (
+          <div key={t.id} className={`ds-toast ds-toast-${t.level}`} onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocus={() => pauseToast(t.id)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}>
             <div className="ds-toast-content">
               <strong className="ds-toast-title">{t.title}</strong>
               <span className="ds-toast-msg">{t.message}</span>
@@ -180,10 +245,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 className="ds-toast-action-btn"
-                onClick={() => {
-                  t.action?.run()
-                  dismissToast(t.id)
-                }}
+                onClick={() => runAction(t.id)}
               >
                 {t.action.label}
               </button>
@@ -197,18 +259,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               <Icon name="close" size={14} />
             </button>
           </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       {/* Notification Center Drawer */}
       <NotificationCenterDrawer
         open={isCenterOpen}
-        onClose={() => setIsCenterOpen(false)}
+        onClose={closeCenter}
         notifications={notifications}
         onMarkRead={markRead}
         onMarkAllRead={markAllRead}
         onClear={clear}
         onClearAll={clearAll}
+        onAction={runAction}
       />
     </NotificationContext.Provider>
   )
@@ -240,6 +304,7 @@ function NotificationCenterDrawer({
   onMarkAllRead,
   onClear,
   onClearAll,
+  onAction,
 }: {
   open: boolean
   onClose: () => void
@@ -248,16 +313,39 @@ function NotificationCenterDrawer({
   onMarkAllRead: () => void
   onClear: (id: string) => void
   onClearAll: () => void
+  onAction: (id: string) => void
 }) {
   const [filter, setFilter] = useState<NotificationCategory | 'all'>('all')
+  const drawerRef = useRef<HTMLElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!open) return
+    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    drawerRef.current?.querySelector<HTMLElement>('button')?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+      if (e.key === 'Tab' && drawerRef.current) {
+        const focusable = [...drawerRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last?.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first?.focus()
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      previousFocus.current?.focus()
+    }
   }, [open, onClose])
 
   if (!open) return null
@@ -275,6 +363,7 @@ function NotificationCenterDrawer({
     <div className="ds-notif-backdrop" onClick={onClose}>
       <aside
         className="ds-notif-drawer"
+        ref={drawerRef}
         role="dialog"
         aria-label="Notification Center"
         aria-modal="true"
@@ -351,13 +440,13 @@ function NotificationCenterDrawer({
                       </span>
                     </div>
                     <p className="ds-notif-item-msg">{n.message}</p>
-                    {n.action && (
+                    {n.action && typeof n.action.run === 'function' && (
                       <button
                         type="button"
                         className="ds-notif-item-action"
                         onClick={(e) => {
                           e.stopPropagation()
-                          n.action?.run()
+                          onAction(n.id)
                           onClose()
                         }}
                       >

@@ -55,6 +55,16 @@ describe('sourceIndex', () => {
     expect(listSourceIndexCategories(sampleReport.entries)).toEqual(['Countries', 'EPG Guides'])
   })
 
+  it('skips malformed runtime entries without throwing during filtering', () => {
+    const malformed = [
+      null,
+      { name: {}, category: null },
+      { id: 'valid', name: 'Valid', url: 'https://list.example/movies.m3u', kind: 'playlist', category: 'Movies', country: null, channels: null },
+    ]
+    expect(filterSourceIndexEntries(malformed as unknown as SourceIndexReport['entries'], { query: 'valid' })).toHaveLength(1)
+    expect(listSourceIndexCategories(malformed as unknown as SourceIndexReport['entries'])).toEqual(['Movies'])
+  })
+
   it('detects staleness and produces unique import names within 48 chars', () => {
     const [saved] = saveSourceIndex([], sampleReport)
     expect(isSourceIndexStale(saved!, 10_000 + SOURCE_INDEX_STALE_MS)).toBe(false)

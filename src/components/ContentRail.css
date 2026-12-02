@@ -5,6 +5,8 @@
   margin-bottom: 18px;
   position: relative;
   max-width: 100%;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
 }
 
 .content-rail-header {

@@ -176,12 +176,12 @@ function Shell() {
         if (!recent) return null
         return { ref: recent.ref, title: recent.ref }
       },
-      toggleFavourite: (itemRef) => {
-        store.toggleFavourite(itemRef)
+      toggleFavourite: (itemRef, action = 'toggle') => {
+        store.toggleFavourite(itemRef, action)
         return true
       },
-      toggleWatchlist: (itemRef) => {
-        store.toggleWatchlist(itemRef)
+      toggleWatchlist: (itemRef, action = 'toggle') => {
+        store.toggleWatchlist(itemRef, action)
         return true
       },
       getSourcesSummary: () =>
@@ -251,7 +251,7 @@ function Shell() {
         setScreensaverActive(true)
       }
     }, 180000)
-  }, [mediaActivelyPlaying, hasLiveDomMediaPlaying])
+  }, [isScreensaverEnabled, mediaActivelyPlaying, hasLiveDomMediaPlaying])
 
   useEffect(() => {
     if (mediaActivelyPlaying) {
@@ -437,9 +437,15 @@ function Shell() {
           case 'right':
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
             break
-          case 'select':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+          case 'select': {
+            const active = document.activeElement as HTMLElement | null
+            if (active && active !== document.body && typeof active.click === 'function') {
+              active.click()
+            } else {
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+            }
             break
+          }
           case 'back':
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
             break
@@ -454,6 +460,9 @@ function Shell() {
             break
           case 'channelDown':
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))
+            break
+          case 'home':
+            navigate('/')
             break
         }
       },
@@ -661,7 +670,8 @@ function Shell() {
     })
     const unregSearch = registerCommandHandler('searchMedia', (cmd) => {
       if (cmd.payload?.query) {
-        navigate(`/search?q=${encodeURIComponent(cmd.payload.query)}`)
+        const kind = cmd.payload.mediaKind ? `&type=${encodeURIComponent(cmd.payload.mediaKind)}` : ''
+        navigate(`/search?q=${encodeURIComponent(cmd.payload.query)}${kind}`)
       }
     })
     const unregMode = registerCommandHandler('toggleViewMode', (cmd) => {

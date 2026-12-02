@@ -1,10 +1,15 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  WebSpeechVoiceProvider,
+  AI_VOICE_CONFIG_STORAGE_KEY,
+  loadAiVoiceConfig,
   parseNaturalLanguageIntent,
   executeAgentIntent,
   voiceAndAgentManager,
 } from './voiceAndAgent'
+import { registerCommandHandler } from './commands'
+import { kinoraCapabilities } from './capabilities'
 
 describe('voiceAndAgent natural language parser', () => {
   it('parses playback commands accurately', () => {
@@ -12,6 +17,8 @@ describe('voiceAndAgent natural language parser', () => {
     expect(parseNaturalLanguageIntent('pause')).toEqual({ type: 'playback', action: 'pause' })
     expect(parseNaturalLanguageIntent('toggle play')).toEqual({ type: 'playback', action: 'toggle' })
     expect(parseNaturalLanguageIntent('mute')).toEqual({ type: 'playback', action: 'mute' })
+    expect(parseNaturalLanguageIntent('unmute')).toEqual({ type: 'playback', action: 'unmute' })
+    expect(parseNaturalLanguageIntent('toggle mute')).toEqual({ type: 'playback', action: 'toggle_mute' })
     expect(parseNaturalLanguageIntent('volume up')).toEqual({ type: 'playback', action: 'volume', value: 10 })
     expect(parseNaturalLanguageIntent('volume down')).toEqual({ type: 'playback', action: 'volume', value: -10 })
     expect(parseNaturalLanguageIntent('skip forward 30 seconds')).toEqual({ type: 'playback', action: 'step_forward', value: 30 })
@@ -51,6 +58,14 @@ describe('voiceAndAgent natural language parser', () => {
       type: 'search',
       query: 'Doctor Who',
     })
+    expect(parseNaturalLanguageIntent('search for titles with volume up')).toEqual({
+      type: 'search',
+      query: 'titles with volume up',
+    })
+    expect(parseNaturalLanguageIntent('find me stories about pause')).toEqual({
+      type: 'search',
+      query: 'stories about pause',
+    })
   })
 
   it('parses playback casting and handoff commands', () => {
@@ -68,6 +83,66 @@ describe('voiceAndAgent natural language parser', () => {
     expect(parseNaturalLanguageIntent('')).toBeNull()
     expect(parseNaturalLanguageIntent('   ')).toBeNull()
     expect(parseNaturalLanguageIntent('random gibberish xyz')).toBeNull()
+  })
+})
+
+describe('persisted AI voice preferences', () => {
+  it('accepts only boolean microphone and spoken-response flags', () => {
+    localStorage.setItem(AI_VOICE_CONFIG_STORAGE_KEY, JSON.stringify({ microphoneEnabled: 'false', spokenResponsesEnabled: 1 }))
+    expect(loadAiVoiceConfig().microphoneEnabled).toBe(false)
+    expect(loadAiVoiceConfig().spokenResponsesEnabled).toBe(false)
+    localStorage.setItem(AI_VOICE_CONFIG_STORAGE_KEY, JSON.stringify({ microphoneEnabled: true, spokenResponsesEnabled: false }))
+    expect(loadAiVoiceConfig().microphoneEnabled).toBe(true)
+    expect(loadAiVoiceConfig().spokenResponsesEnabled).toBe(false)
+  })
+})
+
+describe('WebSpeechVoiceProvider push-to-talk lifecycle', () => {
+  it('cancels a pending microphone permission request before recognition starts', async () => {
+    let resolvePermission!: (stream: MediaStream) => void
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>((resolve) => { resolvePermission = resolve }))
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+    const constructor = vi.fn()
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: constructor })
+    const provider = new WebSpeechVoiceProvider()
+    const onError = vi.fn()
+
+    const starting = provider.startListening(vi.fn(), onError)
+    provider.stopListening()
+    resolvePermission({ getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream)
+    await starting
+
+    expect(constructor).not.toHaveBeenCalled()
+    expect(provider.isListening()).toBe(false)
+    expect(onError).not.toHaveBeenCalled()
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition
+  })
+
+  it('reports recognition ending without a transcript so listening state can reset', async () => {
+    class RecognitionStub {
+      lang = ''
+      continuous = false
+      interimResults = false
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onerror: ((event: { error?: string }) => void) | null = null
+      start() { this.onstart?.() }
+      stop() { this.onend?.() }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecognitionStub })
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [{ stop: vi.fn() }] }) },
+    })
+    const provider = new WebSpeechVoiceProvider()
+    const onError = vi.fn()
+    await provider.startListening(vi.fn(), onError)
+    ;(provider as unknown as { recognition: RecognitionStub | null }).recognition?.onend?.()
+
+    expect(provider.isListening()).toBe(false)
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'No voice input was captured. Try again.' }))
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition
   })
 })
 
@@ -99,15 +174,21 @@ describe('executeAgentIntent capability enforcement', () => {
       capabilities: ['AiAgent', 'RemoteControl', 'PlaybackControl'],
     }
 
+    const commandHandler = vi.fn()
+    const unregister = registerCommandHandler('navigate', commandHandler)
     const res = await executeAgentIntent({ type: 'navigate', destination: 'settings' }, agentCaller)
     expect(res.success).toBe(true)
-    expect(window.location.hash).toBe('#/settings')
+    expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { to: '/settings' } }))
+    unregister()
   })
 
-  it('dispatches search intent to location hash', async () => {
+  it('dispatches search intent through the command handler', async () => {
+    const commandHandler = vi.fn()
+    const unregister = registerCommandHandler('searchMedia', commandHandler)
     const res = await executeAgentIntent({ type: 'search', query: 'Cosmos' })
     expect(res.success).toBe(true)
-    expect(window.location.hash).toBe('#/search?q=Cosmos')
+    expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { query: 'Cosmos', mediaKind: undefined } }))
+    unregister()
   })
 
   it('dispatches channel tuning custom event', async () => {
@@ -137,6 +218,14 @@ describe('voiceAndAgentManager lifecycle and provider security', () => {
     expect(res.intentType).toBe('navigate')
     expect(voiceAndAgentManager.getLastTranscript()).toBe('open guide')
     expect(voiceAndAgentManager.getLastResult()?.success).toBe(true)
+  })
+
+  it('publishes a terminal failure when an agent capability rejects', async () => {
+    const unregister = kinoraCapabilities.registerDelegates({ castHandoff: async () => { throw new Error('private failure') } })
+    const result = await voiceAndAgentManager.processNaturalCommand('cast to Living Room TV')
+    expect(result).toMatchObject({ success: false, intentType: 'handoff', message: 'Kinora could not complete that command.' })
+    expect(voiceAndAgentManager.getLastResult()).toEqual(result)
+    unregister()
   })
 
   it('handles unknown commands cleanly without throwing', async () => {

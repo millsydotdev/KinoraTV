@@ -1,7 +1,7 @@
 {
   "name": "kinora",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "engines": {
     "node": ">=22.0.0",
@@ -20,8 +20,8 @@
     "tauri:dev:staging": "tauri dev --config src-tauri/tauri.staging.conf.json",
     "tauri:build:staging": "tauri build --config src-tauri/tauri.staging.conf.json",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "prepare": "bash scripts/install-hooks.sh",
-    "hooks:install": "bash scripts/install-hooks.sh",
+    "prepare": "node scripts/install-hooks.cjs",
+    "hooks:install": "node scripts/install-hooks.cjs",
     "guard": "node scripts/repo-guard.mjs --all",
     "guard:staged": "node scripts/repo-guard.mjs --staged --check-untracked",
     "test:gate": "bash scripts/quality-gate.sh",
@@ -51,7 +51,7 @@
     "@radix-ui/react-tooltip": "^1.4.1",
     "@tabler/icons-react": "^3.53.0",
     "@tanstack/react-virtual": "^3.14.28",
-    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "cmdk": "^1.1.1",
     "dashjs": "5.3.0",
@@ -63,7 +63,7 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.6",
+    "@tauri-apps/cli": "2.13.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

@@ -62,3 +62,6 @@ the public test stream instead.
 
 Each line printed is `PASS`, `FAIL` or `NOTE` (a measurement). Timings depend on the machine and on
 whether React runs in development (Vite) or production (release) mode.
+The `soak` phase also writes a JSON RSS trace under `$KINORA_SMOKE_DIR` with elapsed-time process
+samples and per-process baseline, peak, final, and growth values. It reports measurements only; it
+does not enforce memory limits.

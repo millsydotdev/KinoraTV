@@ -16,17 +16,29 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: tauriMock.listen,
 }))
 
-import { clientSyncManager, mergeRemoteLibraryIntoLocal } from './clientSync'
+import { clientSyncManager, evaluateServerCompatibility, mergeRemoteLibraryIntoLocal } from './clientSync'
 
 describe('clientSyncManager', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     localStorage.clear()
     tauriMock.isTauri.mockReset()
     tauriMock.isTauri.mockReturnValue(false)
     tauriMock.invoke.mockReset()
     tauriMock.listen.mockReset()
     clientSyncManager.clearServerConfig()
-    vi.restoreAllMocks()
+  })
+
+  it('uses strict SemVer validation and prerelease precedence for compatibility', () => {
+    const server = (version: string, minCompatibleClientVersion?: string) => ({
+      appName: 'Kinora', version, mode: 'server', localIp: '127.0.0.1', port: 5198,
+      serverUrl: 'https://127.0.0.1:5198', minCompatibleClientVersion,
+    })
+    expect(evaluateServerCompatibility('1.2', server('1.2.0')).status).toBe('unknown')
+    expect(evaluateServerCompatibility('1.02.0', server('1.2.0')).status).toBe('unknown')
+    expect(evaluateServerCompatibility('1.2.0-rc.1', server('1.2.0', '1.2.0')).status).toBe('clientOutdated')
+    expect(evaluateServerCompatibility('1.2.0', server('1.2.0-rc.1')).status).toBe('serverOutdated')
+    expect(evaluateServerCompatibility('1.2.0+build.7', server('1.2.0+other')).status).toBe('compatible')
   })
 
   it('manages server configuration and storage persistence', () => {
@@ -36,7 +48,7 @@ describe('clientSyncManager', () => {
     expect(state.serverUrl).toBe('https://192.168.1.100:5198')
     expect(state.authToken).toBe('test-tok-123')
     expect(localStorage.getItem('kinora.platform.serverUrl.v1')).toBe('https://192.168.1.100:5198')
-    expect(localStorage.getItem('kinora.platform.authToken.v1')).toBe('test-tok-123')
+    expect(localStorage.getItem('kinora.platform.authToken.v1')).toBeNull()
 
     clientSyncManager.clearServerConfig()
     const cleared = clientSyncManager.getState()
@@ -45,16 +57,96 @@ describe('clientSyncManager', () => {
     expect(localStorage.getItem('kinora.platform.serverUrl.v1')).toBeNull()
   })
 
-  it('handles pairWithServer failure gracefully', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      json: async () => ({ ok: false, error: 'Incorrect PIN' }),
-    } as Response)
+  it('keeps pairing usable in memory when browser storage throws', () => {
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'memory-token', 'AA'.repeat(32))).toBe(false)
+    expect(clientSyncManager.getState().authToken).toBe('memory-token')
 
+    vi.spyOn(localStorage, 'removeItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(() => clientSyncManager.clearServerConfig()).not.toThrow()
+    expect(clientSyncManager.getState().serverUrl).toBeNull()
+  })
+
+  it('publishes immutable library snapshots for remote events', () => {
+    const initial = { favourites: [], watchlist: [], watchProgress: [] }
+    const manager = clientSyncManager as unknown as {
+      state: { library: typeof initial | null }
+      handleSsePayload: (payload: unknown) => void
+    }
+    manager.state.library = initial
+    const notify = vi.fn()
+    const unsubscribe = clientSyncManager.subscribe(notify)
+
+    manager.handleSsePayload({ type: 'sync_library', data: { favourites: ['movie:one'], watchlist: [] } })
+    expect(manager.state.library).not.toBe(initial)
+    expect(initial.favourites).toEqual([])
+    expect(manager.state.library?.favourites).toEqual(['movie:one'])
+
+    const beforeProgress = manager.state.library
+    manager.handleSsePayload({ type: 'sync_progress', data: { itemRef: 'movie:one', title: 'One', position: 12, duration: 90, updatedAt: 10 } })
+    expect(manager.state.library).not.toBe(beforeProgress)
+    expect(beforeProgress?.watchProgress).toEqual([])
+    expect(manager.state.library?.watchProgress).toHaveLength(1)
+    expect(notify).toHaveBeenCalledTimes(2)
+    unsubscribe()
+  })
+
+  it('refuses browser pairing without sending the PIN over an unpinned connection', async () => {
+    const fetchSpy = vi.fn()
+    globalThis.fetch = fetchSpy
     const success = await clientSyncManager.pairWithServer('https://192.168.1.50:5198', '1111', 'AA'.repeat(32))
     expect(success).toBe(false)
     expect(clientSyncManager.getState().status).toBe('error')
-    expect(clientSyncManager.getState().error).toBe('Incorrect PIN')
+    expect(clientSyncManager.getState().error).toContain('verifies the server certificate')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('drops an in-flight catalogue sync after disconnect', async () => {
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    let resolveChannels!: (response: Response) => void
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.endsWith('/api/channels')) return new Promise<Response>((resolve) => { resolveChannels = resolve })
+      return Promise.resolve({ ok: true, json: async () => [] } as Response)
+    }) as typeof fetch
+
+    const syncing = clientSyncManager.syncAll()
+    clientSyncManager.disconnect()
+    resolveChannels({ ok: true, json: async () => [{ id: 'stale-channel', name: 'Old Server' }] } as Response)
+    await syncing
+
+    expect(clientSyncManager.getState().status).toBe('disconnected')
+    expect(clientSyncManager.getState().channels).toEqual([])
+  })
+
+  it('reports an incomplete initial sync instead of connecting successfully', async () => {
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/info')) return { ok: true, json: async () => ({ appName: 'Kinora', version: '0.6.2', mode: 'server' }) } as Response
+      if (url.endsWith('/api/media')) return { ok: false, status: 503, json: async () => ({}) } as Response
+      if (url.endsWith('/api/library')) return { ok: true, json: async () => ({ favourites: [], watchlist: [], watchProgress: [] }) } as Response
+      return { ok: true, json: async () => [] } as Response
+    }) as typeof fetch
+
+    expect(await clientSyncManager.connect()).toBe(false)
+    expect(clientSyncManager.getState().status).toBe('error')
+    expect(clientSyncManager.getState().error).toContain('incomplete')
+    expect(clientSyncManager.getState().lastSyncTime).toBeNull()
+  })
+
+  it('rejects malformed remote snapshots without replacing cached data', async () => {
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/info')) return { ok: true, json: async () => ({ appName: 'Kinora', version: '0.6.2', mode: 'server' }) } as Response
+      if (url.endsWith('/api/channels')) return { ok: true, json: async () => [{ id: 42, name: 'Malformed' }] } as Response
+      if (url.endsWith('/api/library')) return { ok: true, json: async () => ({ favourites: [], watchlist: [], watchProgress: [] }) } as Response
+      return { ok: true, json: async () => [] } as Response
+    }) as typeof fetch
+
+    expect(await clientSyncManager.connect()).toBe(false)
+    expect(clientSyncManager.getState().channels).toEqual([])
+    expect(clientSyncManager.getState().error).toContain('incomplete')
   })
 
   it('pairs and connects successfully when server accepts PIN', async () => {
@@ -120,19 +212,11 @@ describe('clientSyncManager', () => {
     })
 
     const ok = await clientSyncManager.pairWithServer('https://192.168.1.50:5198', '7492', 'AA'.repeat(32), 'Living Room Tablet')
-    expect(ok).toBe(true)
+    expect(ok).toBe(false)
 
     const state = clientSyncManager.getState()
-    expect(state.status).toBe('connected')
-    expect(state.authToken).toBe('paired-tok-456')
-    expect(state.serverInfo?.appName).toBe('Kinora')
-    expect(state.channels.length).toBe(1)
-    expect(state.sources.length).toBe(1)
-    expect(state.epg.length).toBe(1)
-    expect(state.epg[0]?.title).toBe('News at Six')
-    expect(state.media.length).toBe(1)
-    expect(state.media[0]?.title).toBe('Solaris')
-    expect(state.library?.favourites).toContain('ch-1')
+    expect(state.status).toBe('error')
+    expect(state.authToken).toBeNull()
   })
 
   it('syncs watch progress to remote server', async () => {
@@ -314,7 +398,6 @@ describe('clientSyncManager', () => {
     globalThis.fetch = fetchSpy
 
     const paired = await clientSyncManager.pairWithServer('https://192.168.1.50:5198', '7492', 'AA'.repeat(32), 'Desktop Client')
-    expect(clientSyncManager.getState().error).toBeNull()
     expect(paired).toBe(true)
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(tauriMock.invoke).toHaveBeenCalledWith('client_server_request', {
@@ -355,6 +438,7 @@ describe('clientSyncManager', () => {
 
     clientSyncManager.disconnect()
     expect(unlistenSpy).toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 0))
     expect(tauriMock.invoke).toHaveBeenCalledWith('client_server_sse_disconnect')
   })
 

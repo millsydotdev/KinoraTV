@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { closeClientServerStream, closeStream, inNativeShell, IngestError, openClientServerStream, openM3uCatchup, openStream, openXtreamCatchup, type StreamOptions } from './native'
 import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
+import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServer'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error' | 'unsupported'
 
@@ -119,6 +120,7 @@ export interface PlaybackPrefs {
   subtitles: boolean
   subtitleLanguage: string
   streamOptions?: StreamOptions
+  timeshiftBufferMins?: number
 }
 const NO_PREFS: PlaybackPrefs = { quality: 'auto', audioLanguage: 'English', subtitles: false, subtitleLanguage: 'English' }
 
@@ -170,9 +172,11 @@ export async function attachHlsMedia(
   const { default: Hls } = await import('hls.js')
   if (!Hls.isSupported()) return null
   const hls = new Hls({ enableWorker: false, lowLatencyMode: false })
+  let recoveredMediaError = false
   hls.on(Hls.Events.ERROR, (_event, data) => {
     if (!data.fatal) return
-    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaError) {
+      recoveredMediaError = true
       hls.recoverMediaError()
       return
     }
@@ -208,6 +212,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let session: number | null = null
     let isClientServerSession = false
     let remoteProxySessionKey: string | null = null
+    let activeMsSession: MediaServerPlaybackSession | null = null
     let hls: { destroy: () => void } | null = null
     let directCleanup: (() => void) | null = null
     const set = (s: PlaybackState) => { if (live) setCurrent(s) }
@@ -232,6 +237,11 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         void clientSyncManager.closeServerStream(remoteProxySessionKey)
         remoteProxySessionKey = null
       }
+      if (activeMsSession) {
+        const positionMs = Math.max(0, Math.floor((el.currentTime || 0) * 1000))
+        void mediaServerManager.stopPlaybackSession(activeMsSession, positionMs)
+        activeMsSession = null
+      }
       session = null
     }
     const arm = (ms: number, message: () => PlaybackState) => {
@@ -239,6 +249,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       timer = window.setTimeout(() => {
         if (!live) return
         set(message())
+        live = false
         stopAttempt()
       }, ms)
     }
@@ -297,6 +308,23 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           const startTimestamp = parseInt(parts[1] || '0', 10)
           const durationMins = parseInt(parts[2] || '60', 10)
           opened = await openXtreamCatchup(sourceId, streamId, startTimestamp, durationMins)
+        } else if (streamUrl.startsWith('mediaserver://')) {
+          const withoutScheme = streamUrl.slice('mediaserver://'.length)
+          const slashIdx = withoutScheme.indexOf('/')
+          const serverId = decodeURIComponent(slashIdx >= 0 ? withoutScheme.slice(0, slashIdx) : withoutScheme)
+          const itemId = decodeURIComponent(slashIdx >= 0 ? withoutScheme.slice(slashIdx + 1) : '')
+          const msSession = await mediaServerManager.startPlaybackSession(serverId, itemId)
+          if (!live) {
+            void mediaServerManager.stopPlaybackSession(msSession, 0)
+            return
+          }
+          activeMsSession = msSession
+          const isHls = msSession.playMethod === 'transcode' || /\.m3u8(\?|$)/i.test(msSession.streamUrl)
+          if (inNativeShell()) {
+            opened = await openStream(msSession.streamUrl)
+          } else {
+            opened = { url: msSession.streamUrl, session: 0, format: isHls ? ('hls' as const) : ('direct' as const) }
+          }
         } else if (streamUrl.startsWith('client-sync://') || streamUrl.startsWith('client-sync-media://')) {
           const isMedia = streamUrl.startsWith('client-sync-media://')
           const targetId = isMedia
@@ -370,12 +398,26 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       if (opened.format === 'dash') {
         disarm()
-        return set(state('unsupported', 'Kinora currently supports HLS and direct media streams. MPEG-DASH (.mpd) streams are not supported in this player build.'))
+        set(state('unsupported', 'Kinora currently supports HLS and direct media streams. MPEG-DASH (.mpd) streams are not supported in this player build.'))
+        live = false
+        stopAttempt()
+        return
       }
       const { default: Hls } = await import('hls.js')
       if (!live) return
-      if (!Hls.isSupported()) { disarm(); return set(state('unsupported', 'This system cannot play HLS: Media Source Extensions are unavailable.')) }
-      const player = new Hls({ enableWorker: false, lowLatencyMode: false })
+      if (!Hls.isSupported()) {
+        disarm()
+        set(state('unsupported', 'This system cannot play HLS: Media Source Extensions are unavailable.'))
+        live = false
+        stopAttempt()
+        return
+      }
+      const bufferMins = prefsRef.current.timeshiftBufferMins
+      const backBufferLength =
+        typeof bufferMins === 'number' && bufferMins > 0
+          ? Math.min(bufferMins * 60, 1800)
+          : 90
+      const player = new Hls({ enableWorker: false, lowLatencyMode: false, backBufferLength })
       hls = player
       hlsRef.current = player
       const showTracks = () => {

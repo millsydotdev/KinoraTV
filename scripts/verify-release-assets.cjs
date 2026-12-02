@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { spawnSync } = require('child_process');
 
 const args = process.argv.slice(2);
 let distDir = path.resolve(__dirname, '..', 'release-dist');
@@ -123,9 +124,15 @@ if (errors.length === 0) {
         check(Boolean(entry), `latest.json is missing required platform "${plat}".`);
         if (!entry) continue;
 
-        check(typeof entry.url === 'string' && entry.url.startsWith(expectedPrefix), `Platform "${plat}" URL (${entry.url}) does not start with ${expectedPrefix}.`);
-        const filename = typeof entry.url === 'string' ? entry.url.slice(expectedPrefix.length) : '';
-        check(filename.length > 0 && !filename.includes('/'), `Platform "${plat}" URL points to an invalid filename "${filename}".`);
+        if (typeof entry.url !== 'string' || !entry.url.startsWith(expectedPrefix)) {
+          errors.push(`Platform "${plat}" URL (${entry.url}) does not start with ${expectedPrefix}.`);
+          continue;
+        }
+        const filename = entry.url.slice(expectedPrefix.length);
+        if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(filename)) {
+          errors.push(`Platform "${plat}" URL points to an invalid filename "${filename}".`);
+          continue;
+        }
 
         const assetPath = path.join(distDir, filename);
         check(fs.existsSync(assetPath) && fs.statSync(assetPath).size > 0, `Platform "${plat}" asset "${filename}" is missing or empty in ${distDir}.`);
@@ -149,7 +156,7 @@ if (errors.length === 0) {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    check(lines.length >= REQUIRED_PLATFORMS.length + 1, `SHA256SUMS.txt has too few entries (${lines.length}).`);
+    const checksums = new Map();
 
     for (const line of lines) {
       const m = line.match(/^([a-f0-9]{64})\s+\*?(.+)$/i);
@@ -160,6 +167,11 @@ if (errors.length === 0) {
       const expectedHash = m[1].toLowerCase();
       const rawName = m[2].trim();
       const baseName = path.basename(rawName);
+      if (baseName !== rawName || checksums.has(baseName)) {
+        errors.push(`SHA256SUMS.txt contains an invalid or duplicate filename "${rawName}".`);
+        continue;
+      }
+      checksums.set(baseName, expectedHash);
       const targetPath = path.join(distDir, baseName);
       if (!fs.existsSync(targetPath)) {
         errors.push(`SHA256SUMS.txt references missing file "${baseName}" (entry "${rawName}").`);
@@ -168,6 +180,51 @@ if (errors.length === 0) {
       const actualHash = sha256File(targetPath);
       if (actualHash !== expectedHash) {
         errors.push(`SHA-256 mismatch for "${baseName}": expected ${expectedHash}, got ${actualHash}.`);
+      }
+    }
+
+    const expectedFiles = fs.readdirSync(distDir).filter((name) => !['SHA256SUMS.txt', 'latest.json'].includes(name));
+    for (const name of expectedFiles) {
+      if (!checksums.has(name)) errors.push(`SHA256SUMS.txt has no checksum for release asset "${name}".`);
+    }
+    for (const name of checksums.keys()) {
+      if (!expectedFiles.includes(name)) errors.push(`SHA256SUMS.txt includes a non-release file "${name}".`);
+    }
+  }
+
+  const testFixtureMode = process.env.VITEST === 'true' && process.env.KINORA_TEST_SKIP_CRYPTO_VERIFICATION === '1';
+  if (fs.existsSync(manifestPath) && !testFixtureMode) {
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch {
+      manifest = null;
+    }
+    if (manifest) {
+      const built = spawnSync('cargo', [
+        'build', '--locked', '--quiet', '--no-default-features',
+        '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'verify-updater-signature',
+      ], { cwd: rootDir, encoding: 'utf8' });
+      if (built.status !== 0) {
+        errors.push(`Could not build the cryptographic updater signature verifier: ${(built.stderr || '').trim()}`);
+      } else {
+        const verifier = path.join(rootDir, 'src-tauri', 'target', 'debug', 'verify-updater-signature');
+        for (const plat of REQUIRED_PLATFORMS) {
+          const entry = manifest.platforms?.[plat];
+          if (!entry || typeof entry.url !== 'string') continue;
+          const expectedPrefix = `https://github.com/${repoSlug}/releases/download/${tag}/`;
+          if (!entry.url.startsWith(expectedPrefix)) continue;
+          const filename = entry.url.slice(expectedPrefix.length);
+          if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(filename)) continue;
+          const result = spawnSync(verifier, [
+            path.join(distDir, filename),
+            path.join(distDir, `${filename}.sig`),
+            authVersion,
+          ], { encoding: 'utf8' });
+          if (result.status !== 0) {
+            errors.push(`Platform "${plat}" failed cryptographic signature or signed-version verification: ${(result.stderr || '').trim()}`);
+          }
+        }
       }
     }
   }

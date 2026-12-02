@@ -25,16 +25,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy, rustfmt
 
@@ -63,25 +63,25 @@ jobs:
             os: 'windows-latest'
             target: 'x86_64-pc-windows-msvc'
           - platform: 'macos-arm64'
-            os: 'macos-latest'
+            os: 'macos-15'
             target: 'aarch64-apple-darwin'
           - platform: 'macos-x64'
-            os: 'macos-latest'
+            os: 'macos-15-intel'
             target: 'x86_64-apple-darwin'
 
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
@@ -99,7 +99,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || secrets.TAURI_SIGNING_KEY_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || secrets.TAURI_SIGNING_KEY_PASSWORD }}
-          VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
         shell: bash
         run: |
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
@@ -130,7 +129,7 @@ jobs:
           Get-Content "SHA256SUMS-staging-${{ matrix.platform }}.txt"
 
       - name: Upload Platform Staging Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kinora-staging-${{ matrix.platform }}
           path: |
@@ -142,11 +141,11 @@ jobs:
   publish-staging:
     name: Publish Staging Release
     needs: build-staging
-    if: (inputs.dry_run != true) && !cancelled()
+    if: (inputs.dry_run != true) && needs.build-staging.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate version
         id: ver
@@ -157,7 +156,7 @@ jobs:
           echo "short_sha=$SHORT_SHA" >> $GITHUB_OUTPUT
 
       - name: Download all staging artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: staging-artifacts
 
@@ -171,18 +170,18 @@ jobs:
           cat staging-dist/SHA256SUMS-staging.txt
 
       - name: Publish Staging Release on GitHub
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: staging-latest
           name: Kinora Staging v${{ steps.ver.outputs.version }} (${{ steps.ver.outputs.short_sha }})
           body: |
             ### Kinora Staging Release (v${{ steps.ver.outputs.version }})
-            
+
             - Commit: `${{ steps.ver.outputs.short_sha }}`
             - Environment: Staging
             - Bundle Identifier: `io.github.millsydotdev.kinora.staging`
             - Isolated Data Directory: `~/.local/share/io.github.millsydotdev.kinora.staging/`
-            
+
             This staging build is isolated from production. Installing this release will not modify your production Kinora configuration or media library.
           prerelease: true
           draft: false

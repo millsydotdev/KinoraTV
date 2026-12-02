@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { genresOf, movies } from '../data/catalog'
 import { OPEN_MOVIES } from '../data/openCatalogue'
-import { movieRef, runtimeLabel } from '../data/refs'
+import { movieRef, runtimeLabel, stalkerVodRef } from '../data/refs'
+import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import type { Movie } from '../data/types'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -28,6 +29,7 @@ import { GENRES_BY_MEDIA_TYPE, getGenreById, getSubgenresForParent, type GenreDe
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
+import { useMediaServers } from '../state/mediaServers'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import { aggregateVodTitles } from '../lib/vodAggregation'
 import './Browse.css'
@@ -80,6 +82,7 @@ const MOVIE_TABS: NavTabItem[] = [
   { id: 'top-rated', label: 'Top Rated', icon: 'star' },
   { id: 'new-releases', label: 'New Releases', icon: 'calendar' },
   { id: 'genres', label: 'Genres', icon: 'tag' },
+  { id: 'collections', label: 'Collections', icon: 'folder' },
   { id: 'year', label: 'Year', icon: 'calendar' },
   { id: 'a-z', label: 'A-Z', icon: 'sortAsc' },
 ]
@@ -98,6 +101,11 @@ export function Movies() {
   const toast = useToast()
   const navigate = useNavigate()
   const { isKidsMode } = useProfiles()
+  const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
+  const mediaServerMovies = useMemo(
+    () => mediaServerItems.filter((item) => item.kind === 'movie'),
+    [mediaServerItems],
+  )
   const { prefs, library } = store
   const [params, setParams] = useSearchParams()
 
@@ -173,6 +181,12 @@ export function Movies() {
 
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const { catalogue: localCatalogue } = useLocalMedia()
+  const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
+  useEffect(() => {
+    const refresh = () => setStalkerVodItems(loadStalkerVodItems())
+    window.addEventListener('kinora:stalker-vod-updated', refresh)
+    return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
+  }, [])
   const hasXtream = store.xtreamSources.length > 0 && safeXtreamMovies.length > 0
   const hasDemo = (store.demoTitles || isSampleProvider) && safeMovies.length > 0
   const activeCinemaMovies = useMemo(() => hasDemo ? safeMovies : openMovies, [hasDemo, safeMovies, openMovies])
@@ -1032,12 +1046,60 @@ export function Movies() {
                   ))}
             </StreamingRail>
 
+            {mediaServerMovies.length > 0 && (
+              <StreamingRail
+                title={`Personal Media Servers (${mediaServers.length})`}
+                iconName="sources"
+                onSeeAll={() => navigate('/sources')}
+              >
+                {mediaServerMovies.slice(0, 24).map((m) => {
+                  const srvName = mediaServers.find((s) => s.id === m.serverId)?.name ?? m.serverType.toUpperCase()
+                  return (
+                    <StreamingCard
+                      key={`ms-m-${m.serverId}-${m.id}`}
+                      to={`/movies/${encodeURIComponent(`ms:${m.serverId}:${m.id}`)}`}
+                      title={m.title}
+                      sub={[m.year, srvName].filter(Boolean).join(' · ')}
+                      art={m.posterUrl ?? undefined}
+                      badges={[m.serverType.toUpperCase()]}
+                      itemRef={`movie:ms:${m.serverId}:${m.id}`}
+                      layout="poster"
+                    />
+                  )
+                })}
+              </StreamingRail>
+            )}
+
+            {stalkerVodItems.length > 0 && (
+              <StreamingRail
+                title={`Stalker Portal On-Demand (${stalkerVodItems.length})`}
+                iconName="film"
+                onSeeAll={() => navigate('/sources')}
+              >
+                {stalkerVodItems.slice(0, 24).map((v) => {
+                  const refId = stalkerVodRef(v.id)
+                  return (
+                    <StreamingCard
+                      key={`stalker-vod-${v.id}`}
+                      to={`/watch/${encodeURIComponent(refId)}`}
+                      title={v.name}
+                      sub={[v.year, v.portalName].filter(Boolean).join(' · ')}
+                      art={v.poster ?? undefined}
+                      badges={['STALKER VOD']}
+                      itemRef={refId}
+                      layout="poster"
+                    />
+                  )
+                })}
+              </StreamingRail>
+            )}
+
             {/* My List Rail if items saved */}
             {(myListXtream.length > 0 || myListDemo.length > 0 || myListPublicDiscovery.length > 0) && (
               <StreamingRail
                 title="My List"
                 iconName="bookmark"
-                onSeeAll={() => setActiveTab('browse')}
+                onSeeAll={() => navigate('/library?tab=watchlist')}
               >
                 {hasXtream
                   ? myListXtream.map((m) => (

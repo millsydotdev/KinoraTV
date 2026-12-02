@@ -80,6 +80,8 @@ export function Recordings() {
   const [rulePadStart, setRulePadStart] = useState(store.dvrConfig?.defaultPaddingStartMins ?? 2)
   const [rulePadEnd, setRulePadEnd] = useState(store.dvrConfig?.defaultPaddingEndMins ?? 5)
   const [ruleRetention, setRuleRetention] = useState(store.dvrConfig?.retentionDays ?? 30)
+  const [ruleKeepMax, setRuleKeepMax] = useState<number>(0)
+  const [ruleChannelSearch, setRuleChannelSearch] = useState('')
 
   const recordings = store.recordings
   const rules = store.seriesRules
@@ -191,7 +193,7 @@ export function Recordings() {
       paddingStartMins: rulePadStart,
       paddingEndMins: rulePadEnd,
       retentionDays: ruleRetention > 0 ? ruleRetention : null,
-      keepMaxEpisodes: null,
+      keepMaxEpisodes: ruleKeepMax > 0 ? ruleKeepMax : null,
       isActive: true,
       createdAt: now,
     }
@@ -542,16 +544,40 @@ export function Recordings() {
 
             <div className="series-rule-field">
               <label htmlFor="rule-channel-select">Channel Filter</label>
+              <input
+                type="search"
+                className="input"
+                placeholder="Filter channels by name..."
+                value={ruleChannelSearch}
+                onChange={(e) => setRuleChannelSearch(e.target.value)}
+                aria-label="Filter channels for series rule"
+                style={{ marginBottom: 6 }}
+              />
               <select
                 id="rule-channel-select"
                 value={ruleChannelId}
                 onChange={(e) => setRuleChannelId(e.target.value)}
               >
                 <option value="all">All Channels</option>
-                {store.channels.slice(0, 100).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
+                {store.channels
+                  .filter((c) => !ruleChannelSearch.trim() || c.name.toLowerCase().includes(ruleChannelSearch.trim().toLowerCase()))
+                  .slice(0, 200)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
               </select>
+            </div>
+
+            <div className="series-rule-field">
+              <label htmlFor="rule-keep-max">Keep Latest Episodes (0 = unlimited)</label>
+              <input
+                id="rule-keep-max"
+                type="number"
+                min={0}
+                max={100}
+                value={ruleKeepMax}
+                onChange={(e) => setRuleKeepMax(Math.max(0, Number(e.target.value) || 0))}
+              />
             </div>
 
             {ruleChannelId !== 'all' && rules.some((r) => r.isActive && r.channelId === ruleChannelId) && (

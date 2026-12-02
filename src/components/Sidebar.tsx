@@ -1,6 +1,8 @@
-import { useState, useEffect, useLayoutEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../state/store'
+import { mediaServerManager } from '../lib/mediaServer'
+import { loadSavedStalkerPortals } from '../lib/stalker'
 import { Icon, type IconName } from './Icon'
 import { KPlayMark } from './KPlayMark'
 import './Sidebar.css'
@@ -113,6 +115,12 @@ const navGroups: NavGroup[] = [
     title: 'Discover',
     sections: [
       {
+        id: 'genres',
+        label: 'Browse Genres',
+        icon: 'tag',
+        to: '/discover',
+      },
+      {
         id: 'discover',
         label: 'Discover',
         icon: 'compass',
@@ -171,8 +179,59 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(loadSavedSectionState)
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
+  const [isCompactViewport, setIsCompactViewport] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    return window.matchMedia('(min-width: 761px) and (max-width: 1100px)').matches
+  })
+  const [isMobileViewport, setIsMobileViewport] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    return window.matchMedia('(max-width: 760px)').matches
+  })
+  const asideRef = useRef<HTMLElement>(null)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
   const collapsed = desktopCollapsed && !open
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const compactMql = window.matchMedia('(min-width: 761px) and (max-width: 1100px)')
+    const mobileMql = window.matchMedia('(max-width: 760px)')
+    const sync = () => {
+      setIsCompactViewport(compactMql.matches)
+      setIsMobileViewport(mobileMql.matches)
+    }
+    sync()
+    compactMql.addEventListener?.('change', sync)
+    mobileMql.addEventListener?.('change', sync)
+    return () => {
+      compactMql.removeEventListener?.('change', sync)
+      mobileMql.removeEventListener?.('change', sync)
+    }
+  }, [])
+
+  useEffect(() => {
+    const el = asideRef.current
+    if (!el) return
+    const hiddenOffscreen = isMobileViewport && !open
+    if (hiddenOffscreen) {
+      el.setAttribute('inert', '')
+      el.setAttribute('aria-hidden', 'true')
+    } else {
+      el.removeAttribute('inert')
+      el.removeAttribute('aria-hidden')
+    }
+  }, [isMobileViewport, open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
 
   const setCollapsed = (val: boolean | ((c: boolean) => boolean)) => {
     const next = typeof val === 'function' ? val(desktopCollapsed) : val
@@ -257,7 +316,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       return pathname === '/radio' || pathname === '/music' || pathname === '/podcasts' || pathname === '/audiobooks'
     }
     if (section.id === 'discover') {
-      return section.children?.some(isLeafActive) ?? false
+      return pathname === '/discover' || pathname.startsWith('/genres') || (section.children?.some(isLeafActive) ?? false)
     }
     if (section.to) {
       return pathname === section.to || pathname.startsWith(section.to + '/')
@@ -269,12 +328,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   const isSettingsActive = pathname === '/settings' || pathname.startsWith('/settings/')
-  const totalSources = playlists.length + xtreamSources.length + guides.length
+  const mediaServerCount = mediaServerManager.loadServers().length
+  const stalkerCount = loadSavedStalkerPortals().length
+  const totalSources = playlists.length + xtreamSources.length + guides.length + mediaServerCount + stalkerCount
   const isAnyRecording = recordings.some((r) => r.status === 'recording')
 
   return (
     <>
-      <aside className={`sidebar${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`} aria-label="Main navigation">
+      <aside ref={asideRef} className={`sidebar${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`} aria-label="Main navigation">
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
           <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home">
@@ -350,7 +411,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                           type="button"
                           className={`sidebar-root-btn ${isHeaderActive ? 'is-active' : ''}`}
                           onClick={() => {
-                            if (collapsed) {
+                            if (collapsed || (isCompactViewport && !open)) {
                               const target = section.to ?? section.children?.[0]?.to ?? '/'
                               navigate(target)
                             } else {

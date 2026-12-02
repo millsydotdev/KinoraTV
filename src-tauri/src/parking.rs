@@ -53,6 +53,17 @@ impl StreamParking {
             _id: id,
             stream: parked,
         });
+        let slot = Arc::downgrade(&self.slot);
+        let ttl = self.ttl;
+        std::thread::spawn(move || {
+            std::thread::sleep(ttl);
+            if let Some(slot) = slot.upgrade() {
+                let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+                if guard.as_ref().is_some_and(|parked| parked._id == id) {
+                    *guard = None;
+                }
+            }
+        });
     }
 
     /// Takes the parked buffer if it matches `target` and has not expired past `ttl`.
@@ -116,6 +127,7 @@ mod tests {
         parking.park(url.clone(), vec![1, 2, 3], None);
         std::thread::sleep(Duration::from_millis(60));
 
+        assert!(parking.slot.lock().unwrap().is_none());
         assert!(parking.claim(&url).is_none());
     }
 }

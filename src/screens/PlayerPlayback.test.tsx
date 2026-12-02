@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { fromHlsError, levelCap, matchLanguage } from '../lib/playback'
+import { attachHlsMedia, fromHlsError, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
 import { IngestError, type OpenedStream, type PlaylistChannel } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
@@ -311,6 +311,36 @@ describe('switching and leaving', () => {
     expect(text()).not.toContain('not HLS')
   })
 
+  it('closes the Rust session when the opened stream uses unsupported DASH', async () => {
+    native.openStream.mockResolvedValueOnce({ ...opened(9), format: 'dash' })
+    await mount(watch(one.id))
+
+    expect(text()).toContain('MPEG-DASH')
+    expect(native.closeStream).toHaveBeenCalledWith(9)
+  })
+
+  it('closes the Rust session when HLS is unsupported by the system', async () => {
+    vi.spyOn(FakeHls, 'isSupported').mockReturnValue(false)
+    native.openStream.mockResolvedValueOnce({ ...opened(10), format: 'hls' })
+    await mount(watch(one.id))
+
+    expect(text()).toContain('Media Source Extensions are unavailable')
+    expect(native.closeStream).toHaveBeenCalledWith(10)
+  })
+
+  it('recovers from one fatal audio HLS media error, then fails and destroys the player', async () => {
+    const onFatalError = vi.fn()
+    await attachHlsMedia(document.createElement('audio'), 'kstream://localhost/audio', onFatalError)
+    const player = latest()
+    player.emit(FakeHls.Events.ERROR, { fatal: true, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'decode' })
+    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    expect(onFatalError).not.toHaveBeenCalled()
+
+    player.emit(FakeHls.Events.ERROR, { fatal: true, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'decode' })
+    expect(onFatalError).toHaveBeenCalledTimes(1)
+    expect(player.destroyed).toBe(true)
+  })
+
   it('leaving the player preserves playback in the dock; explicit stop destroys hls.js and closes the session', async () => {
     await mount(watch(one.id))
     const player = latest()
@@ -342,6 +372,21 @@ describe('nothing waits forever', () => {
   const later = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); await Promise.resolve() })
   const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it('does not attach a stream that opens after its start timeout', async () => {
+    useTimers()
+    let resolveOpen!: (value: OpenedStream) => void
+    native.openStream.mockReturnValueOnce(new Promise((resolve) => { resolveOpen = resolve }))
+    await mount(watch(one.id))
+    await later(START_TIMEOUT_MS)
+    expect(text()).toContain('did not start within 30 seconds')
+
+    await act(async () => { resolveOpen(opened(88)); await Promise.resolve() })
+    await settle()
+    expect(FakeHls.instances).toHaveLength(0)
+    expect(native.closeStream).toHaveBeenCalledWith(88)
+    expect(text()).toContain('did not start within 30 seconds')
+  })
 
   it('a stream that never starts stops loading, says so, closes its session and can be retried', async () => {
     useTimers()

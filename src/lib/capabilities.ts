@@ -6,7 +6,7 @@
  * Strictly adheres to project typography standards: zero em-dashes.
  */
 
-import { dispatchKinoraCommand } from './commands'
+import { dispatchKinoraCommand, hasCommandHandler } from './commands'
 import { APP_VERSION, getPlatformMode, getRemoteServerStatus, getTrustedDevices, dvrGetRecordings, getDownloads } from './native'
 
 export type CapabilityScope =
@@ -194,13 +194,21 @@ export function callerHasScope(caller: CapabilityCaller | undefined, scope: Capa
 
 class KinoraCapabilityService {
   private delegates: CapabilityRuntimeDelegates = {}
+  private delegateRegistrations = new Map<symbol, CapabilityRuntimeDelegates>()
   private auditLog: CapabilityAuditEntry[] = []
 
   public registerDelegates(delegates: CapabilityRuntimeDelegates): () => void {
-    this.delegates = { ...this.delegates, ...delegates }
+    const registration = Symbol()
+    this.delegateRegistrations.set(registration, delegates)
+    this.refreshDelegates()
     return () => {
-      this.delegates = {}
+      this.delegateRegistrations.delete(registration)
+      this.refreshDelegates()
     }
+  }
+
+  private refreshDelegates(): void {
+    this.delegates = Object.assign({}, ...this.delegateRegistrations.values())
   }
 
   public getAuditLog(): CapabilityAuditEntry[] {
@@ -265,17 +273,6 @@ class KinoraCapabilityService {
     const route = normalizeRoute(destination)
     dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' })
 
-    if (this.delegates.navigate) {
-      this.delegates.navigate(route)
-    } else if (typeof window !== 'undefined') {
-      const win = window as unknown as { __kinora_navigate?: (to: string) => void }
-      if (win.__kinora_navigate) {
-        win.__kinora_navigate(route)
-      } else {
-        window.location.hash = `#${route}`
-      }
-    }
-
     this.recordAudit(caller, 'navigate', 'control:navigation', 'allowed', `Navigated to ${route}`)
     return { ok: true, code: 'OK', message: `Navigated to ${destination}`, data: { route } }
   }
@@ -296,18 +293,7 @@ class KinoraCapabilityService {
     const hits = this.delegates.searchMedia ? this.delegates.searchMedia(trimmed, options?.mediaKind) : []
 
     if (options?.openResults !== false) {
-      const searchRoute = `/search?q=${encodeURIComponent(trimmed)}${options?.mediaKind ? `&type=${encodeURIComponent(options.mediaKind)}` : ''}`
-      dispatchKinoraCommand({ type: 'searchMedia', payload: { query: trimmed }, source: caller ? 'api' : 'voice' })
-      if (this.delegates.navigate) {
-        this.delegates.navigate(searchRoute)
-      } else if (typeof window !== 'undefined') {
-        const win = window as unknown as { __kinora_navigate?: (to: string) => void }
-        if (win.__kinora_navigate) {
-          win.__kinora_navigate(searchRoute)
-        } else {
-          window.location.hash = `#${searchRoute}`
-        }
-      }
+      dispatchKinoraCommand({ type: 'searchMedia', payload: { query: trimmed, mediaKind: options?.mediaKind }, source: caller ? 'api' : 'voice' })
     }
 
     const summary = hits.length > 0
@@ -360,62 +346,64 @@ class KinoraCapabilityService {
   }
 
   public controlPlayback(
-    action: 'play' | 'pause' | 'toggle' | 'seek' | 'volume' | 'mute' | 'step_back' | 'step_forward' | 'resume_last',
+    action: 'play' | 'pause' | 'toggle' | 'seek' | 'volume' | 'mute' | 'unmute' | 'toggle_mute' | 'step_back' | 'step_forward' | 'resume_last',
     value?: number,
     caller?: CapabilityCaller,
   ): CapabilityResult {
     const denied = this.checkScope(caller, `playback:${action}`, 'control:playback', 'Caller lacks playback control capability')
     if (denied) return denied
 
+    const unavailable = (): CapabilityResult => {
+      const message = 'Playback is not available right now.'
+      this.recordAudit(caller, `playback:${action}`, 'control:playback', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
+    if (action === 'seek' && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+      return { ok: false, code: 'INVALID', message: 'Seek position must be a non-negative number.' }
+    }
+    if (action === 'volume' && (typeof value !== 'number' || !Number.isFinite(value) || value === 0)) {
+      return { ok: false, code: 'INVALID', message: 'Volume direction must be a non-zero number.' }
+    }
+
     if (action === 'resume_last') {
       const last = this.delegates.getContinueWatchingRef?.()
       if (last) {
         const route = `/watch/${encodeURIComponent(last.ref)}`
-        if (this.delegates.navigate) {
-          this.delegates.navigate(route)
-        } else if (typeof window !== 'undefined') {
-          const win = window as unknown as { __kinora_navigate?: (to: string) => void }
-          if (win.__kinora_navigate) win.__kinora_navigate(route)
-          else window.location.hash = `#${route}`
-        }
+        if (!dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
         this.recordAudit(caller, 'playback:resume_last', 'control:playback', 'allowed', `Resumed ${last.title}`)
         return { ok: true, code: 'OK', message: `Continuing playback: ${last.title}`, data: last }
       }
-      dispatchKinoraCommand({ type: 'resumePlayback', source: caller ? 'api' : 'voice' })
+      if (!dispatchKinoraCommand({ type: 'resumePlayback', source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
       this.recordAudit(caller, 'playback:resume_last', 'control:playback', 'allowed', 'Resumed active playback')
       return { ok: true, code: 'OK', message: 'Resumed playback.' }
     }
 
     if (action === 'play') {
-      dispatchKinoraCommand({ type: 'resumePlayback', source: caller ? 'api' : 'voice' })
+      if (!dispatchKinoraCommand({ type: 'resumePlayback', source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
     } else if (action === 'pause') {
-      dispatchKinoraCommand({ type: 'pausePlayback', source: caller ? 'api' : 'voice' })
+      if (!dispatchKinoraCommand({ type: 'pausePlayback', source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
     } else if (action === 'toggle') {
-      dispatchKinoraCommand({ type: 'togglePlayback', source: caller ? 'api' : 'voice' })
-    } else if (action === 'mute') {
-      dispatchKinoraCommand({ type: 'toggleMute', source: caller ? 'api' : 'voice' })
+      if (!dispatchKinoraCommand({ type: 'togglePlayback', source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
+    } else if (action === 'mute' || action === 'unmute') {
+      if (!dispatchKinoraCommand({ type: 'setMuted', payload: { muted: action === 'mute' }, source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
+    } else if (action === 'toggle_mute') {
+      if (!dispatchKinoraCommand({ type: 'toggleMute', source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
     } else if (action === 'seek' && typeof value === 'number' && Number.isFinite(value)) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kinora:remote_seek', { detail: { positionSec: Math.max(0, value) } }))
-      }
+      if (typeof window === 'undefined' || !hasCommandHandler('togglePlayback')) return unavailable()
+      window.dispatchEvent(new CustomEvent('kinora:remote_seek', { detail: { positionSec: value } }))
     } else if (action === 'step_forward') {
       const delta = typeof value === 'number' && value > 0 ? value : 30
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: delta } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }))
-      }
+      if (typeof window === 'undefined' || !hasCommandHandler('togglePlayback')) return unavailable()
+      window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: delta } }))
     } else if (action === 'step_back') {
       const delta = typeof value === 'number' && value > 0 ? -value : -10
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: delta } }))
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true }))
-      }
+      if (typeof window === 'undefined' || !hasCommandHandler('togglePlayback')) return unavailable()
+      window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: delta } }))
     } else if (action === 'volume' && typeof value === 'number') {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kinora:remote_volume_delta', { detail: { delta: value > 0 ? 0.1 : -0.1 } }))
-        const key = value > 0 ? 'ArrowUp' : 'ArrowDown'
-        window.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true }))
-      }
+      if (typeof window === 'undefined' || !hasCommandHandler('togglePlayback')) return unavailable()
+      window.dispatchEvent(new CustomEvent('kinora:remote_volume_delta', { detail: { delta: value > 0 ? 0.1 : -0.1 } }))
+    } else {
+      return { ok: false, code: 'INVALID', message: 'Unsupported playback command.' }
     }
 
     this.recordAudit(caller, `playback:${action}`, 'control:playback', 'allowed', `Executed playback action: ${action}`)
@@ -502,7 +490,7 @@ class KinoraCapabilityService {
     if (denied) return denied as CapabilityResult<{ total: number; active: number; completed: number; failed: number }>
 
     try {
-      const list = (await dvrGetRecordings().catch(() => [])) ?? []
+      const list = await dvrGetRecordings()
       const active = list.filter((r) => r.status === 'recording').length
       const completed = list.filter((r) => r.status === 'completed').length
       const failed = list.filter((r) => r.status === 'failed').length
@@ -512,6 +500,7 @@ class KinoraCapabilityService {
       this.recordAudit(caller, 'recordings_status', 'read:recordings', 'allowed', summary)
       return { ok: true, code: 'OK', message: summary, data: { total: list.length, active, completed, failed } }
     } catch {
+      this.recordAudit(caller, 'recordings_status', 'read:recordings', 'error', 'Could not read DVR recording status.')
       return { ok: false, code: 'ERROR', message: 'Could not read DVR recording status.' }
     }
   }
@@ -534,12 +523,23 @@ class KinoraCapabilityService {
       downloadsCount: number
     }>
 
-    const [modeInfo, remoteStatus, devices, downloads] = await Promise.all([
-      getPlatformMode().catch(() => null),
-      getRemoteServerStatus().catch(() => null),
-      getTrustedDevices().catch(() => []),
-      getDownloads().catch(() => []),
-    ])
+    let modeInfo: Awaited<ReturnType<typeof getPlatformMode>>
+    let remoteStatus: Awaited<ReturnType<typeof getRemoteServerStatus>>
+    let devices: Awaited<ReturnType<typeof getTrustedDevices>>
+    let downloads: Awaited<ReturnType<typeof getDownloads>>
+    try {
+      ;[modeInfo, remoteStatus, devices, downloads] = await Promise.all([
+        getPlatformMode(true),
+        getRemoteServerStatus(true),
+        getTrustedDevices(true),
+        getDownloads(true),
+      ])
+      if (!modeInfo || !remoteStatus) throw new Error('Status unavailable')
+    } catch {
+      const message = 'Could not read device and server status.'
+      this.recordAudit(caller, 'device_status', 'read:devices', 'error', message)
+      return { ok: false, code: 'ERROR', message }
+    }
 
     const mode = modeInfo?.mode ?? 'standalone'
     const serverRunning = Boolean(remoteStatus?.running)

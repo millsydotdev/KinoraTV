@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ const REPO_ROOT = resolve(__dirname, '../..')
 const PKG_VERSION = (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }).version
 const GEN_SCRIPT = join(REPO_ROOT, 'scripts/generate-updater-manifest.cjs')
 const VERIFY_SCRIPT = join(REPO_ROOT, 'scripts/verify-release-assets.cjs')
+const fixtureEnv = { ...process.env, KINORA_TEST_SKIP_CRYPTO_VERIFICATION: '1' }
 
 const tempDirs: string[] = []
 
@@ -59,12 +60,10 @@ function buildReleaseFixture(version = PKG_VERSION): string {
     }
   }
 
+  const sbom = Buffer.from(JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', components: [{ name: 'kinora', version }] }))
+  writeFileSync(join(dir, 'kinora-sbom.json'), sbom)
+  checksumLines.push(`${sha256(sbom)}  kinora-sbom.json`)
   writeFileSync(join(dir, 'SHA256SUMS.txt'), `${checksumLines.join('\n')}\n`, 'utf8')
-  writeFileSync(
-    join(dir, 'kinora-sbom.json'),
-    JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', components: [{ name: 'kinora', version }] }),
-    'utf8',
-  )
 
   return dir
 }
@@ -77,6 +76,49 @@ afterEach(() => {
 })
 
 describe('Release manifest generation and asset verification scripts', () => {
+  it('generates an SBOM from exact lockfile versions and transitive dependency edges', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kinora-sbom-fixture-'))
+    tempDirs.push(dir)
+    const pkg = { name: 'fixture-app', version: '1.0.0', dependencies: { direct: '^1.0.0' } }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg))
+    writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({
+      name: pkg.name,
+      version: pkg.version,
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: pkg.name, version: pkg.version, dependencies: pkg.dependencies },
+        'node_modules/direct': {
+          version: '1.2.3',
+          resolved: 'https://registry.npmjs.org/direct/-/direct-1.2.3.tgz',
+          integrity: 'sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==',
+          dependencies: { transitive: '^2.0.0' },
+        },
+        'node_modules/transitive': {
+          version: '2.4.5',
+          resolved: 'https://registry.npmjs.org/transitive/-/transitive-2.4.5.tgz',
+          integrity: 'sha512-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB==',
+        },
+      },
+    }))
+
+    const sbom = JSON.parse(execSync('npm sbom --package-lock-only --sbom-format cyclonedx', {
+      cwd: dir,
+      encoding: 'utf8',
+    })) as {
+      bomFormat: string
+      components: Array<{ name: string; version: string }>
+      dependencies: Array<{ ref: string; dependsOn: string[] }>
+    }
+    expect(sbom.bomFormat).toBe('CycloneDX')
+    expect(sbom.components.map(({ name, version }) => `${name}@${version}`)).toEqual(['direct@1.2.3', 'transitive@2.4.5'])
+    expect(sbom.dependencies).toEqual([
+      { ref: 'fixture-app@1.0.0', dependsOn: ['direct@1.2.3'] },
+      { ref: 'direct@1.2.3', dependsOn: ['transitive@2.4.5'] },
+      { ref: 'transitive@2.4.5', dependsOn: [] },
+    ])
+  })
+
   it('generates and verifies a complete 4-platform signed release bundle', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
 
@@ -101,6 +143,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
+      env: fixtureEnv,
     })
     expect(verifyOut).toContain('[RELEASE VERIFY OK]')
     expect(verifyOut).toContain(`v${PKG_VERSION}`)
@@ -116,7 +159,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8' })
+      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -133,7 +176,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8' })
+      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -150,7 +193,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8' })
+      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -173,5 +216,26 @@ describe('Release manifest generation and asset verification scripts', () => {
     }
     expect(failed).toBe(true)
     expect(stderr).toContain('Minisign')
+  })
+
+  it('rejects updater asset URLs that escape the release directory', () => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    const manifestPath = join(dir, 'latest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { platforms: Record<string, { url: string }> }
+    manifest.platforms['linux-x86_64']!.url = `https://github.com/millsydotdev/KinoraTV/releases/download/v${PKG_VERSION}/../SHA256SUMS.txt`
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+
+    let stderr = ''
+    try {
+      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: fixtureEnv,
+      })
+    } catch (err) {
+      stderr = (err as { stderr?: string }).stderr ?? ''
+    }
+    expect(stderr).toContain('invalid filename')
   })
 })

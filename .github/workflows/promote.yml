@@ -34,6 +34,7 @@ jobs:
       (
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.head_branch != 'main' &&
         (
           startsWith(github.event.workflow_run.head_branch, 'v') ||
@@ -44,35 +45,59 @@ jobs:
     steps:
       - name: Determine source branch and mode
         id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SOURCE_BRANCH: ${{ inputs.source_branch }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            SRC="${{ inputs.source_branch }}"
-            DRY="${{ inputs.dry_run }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SRC="$INPUT_SOURCE_BRANCH"
+            DRY="$INPUT_DRY_RUN"
           else
-            SRC="${{ github.event.workflow_run.head_branch }}"
+            SRC="$RUN_HEAD_BRANCH"
             DRY="false"
           fi
-          if [ "$SRC" = "main" ]; then
-            echo "::error::Source branch cannot be main."
+          if ! git check-ref-format --branch "$SRC" >/dev/null 2>&1 ||
+            [[ ! "$SRC" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|release/[A-Za-z0-9._/-]+)$ ]] ||
+            [[ "$SRC" == *..* || "$SRC" == */./* || "$SRC" == */../* || "$SRC" == */.lock ]]; then
+            echo "::error::Source branch must be a valid version or release branch."
             exit 1
           fi
           echo "source_branch=$SRC" >> "$GITHUB_OUTPUT"
           echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository with full history
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify all required CI checks passed for the exact source commit
         id: verify_ci
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_BRANCH: ${{ steps.target.outputs.source_branch }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
         run: |
-          SRC="${{ steps.target.outputs.source_branch }}"
-          git fetch origin "refs/heads/${SRC}:refs/remotes/origin/${SRC}"
-          SRC_SHA=$(git rev-parse "refs/remotes/origin/${SRC}")
+          SRC="$SOURCE_BRANCH"
+          git fetch --no-tags origin "refs/heads/${SRC}"
+          SRC_SHA=$(git rev-parse FETCH_HEAD)
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}")
+            RUN_OK=$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg branch "$SRC" --arg sha "$WORKFLOW_RUN_HEAD_SHA" \
+              '(.conclusion == "success") and (.event == "push") and (.head_repository.full_name == $repo) and (.head_branch == $branch) and (.head_sha == $sha)' <<<"$RUN")
+            if [ "$RUN_OK" != "true" ] || [ "$WORKFLOW_RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ] || [ "$SRC_SHA" != "$WORKFLOW_RUN_HEAD_SHA" ]; then
+              echo "::error::Workflow run is not a successful same-repository run for the current source branch head."
+              exit 1
+            fi
+            SRC_SHA="$WORKFLOW_RUN_HEAD_SHA"
+          fi
           echo "src_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
           echo "Source branch: $SRC ($SRC_SHA)"
 
@@ -100,15 +125,18 @@ jobs:
           done
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
       - name: Validate release metadata and mergeability against main
         id: validate
+        env:
+          SOURCE_BRANCH: ${{ steps.target.outputs.source_branch }}
+          SOURCE_SHA: ${{ steps.verify_ci.outputs.src_sha }}
         run: |
-          SRC="${{ steps.target.outputs.source_branch }}"
-          SRC_SHA="${{ steps.verify_ci.outputs.src_sha }}"
+          SRC="$SOURCE_BRANCH"
+          SRC_SHA="$SOURCE_SHA"
 
           if git merge-base --is-ancestor "$SRC_SHA" HEAD; then
             echo "already_merged=true" >> "$GITHUB_OUTPUT"
@@ -141,12 +169,15 @@ jobs:
         if: steps.validate.outputs.already_merged == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_BRANCH: ${{ steps.target.outputs.source_branch }}
+          SOURCE_SHA: ${{ steps.verify_ci.outputs.src_sha }}
+          DRY_RUN: ${{ steps.target.outputs.dry_run }}
+          VERSION: ${{ steps.validate.outputs.version }}
         run: |
-          SRC="${{ steps.target.outputs.source_branch }}"
-          SRC_SHA="${{ steps.verify_ci.outputs.src_sha }}"
-          VERSION="${{ steps.validate.outputs.version }}"
+          SRC="$SOURCE_BRANCH"
+          SRC_SHA="$SOURCE_SHA"
 
-          if [ "${{ steps.target.outputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             echo "Dry-run complete: $SRC ($SRC_SHA) passed all required CI checks, version ($VERSION), changelog, and clean-merge verification."
             echo "merged=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -169,14 +200,14 @@ jobs:
           # Allow GitHub to index the newly opened PR against commit status checks
           sleep 5
 
-          if gh pr merge "$PR_NUMBER" --merge; then
+          if gh pr merge "$PR_NUMBER" --merge --match-head-commit "$SRC_SHA"; then
             echo "Protected PR #${PR_NUMBER} merged cleanly into main."
             MERGE_SHA=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid')
             echo "merged=true" >> "$GITHUB_OUTPUT"
             echo "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
           else
             echo "Immediate protected merge is waiting on branch protection requirements (e.g. up-to-date branch or pending checks). Enabling GitHub Auto-Merge."
-            gh pr merge "$PR_NUMBER" --auto --merge
+            gh pr merge "$PR_NUMBER" --auto --merge --match-head-commit "$SRC_SHA"
             echo "merged=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -184,8 +215,9 @@ jobs:
         if: steps.pr.outputs.merged == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGED_SHA: ${{ steps.pr.outputs.merge_sha }}
         run: |
-          MERGE_SHA="${{ steps.pr.outputs.merge_sha }}"
+          MERGE_SHA="$MERGED_SHA"
           git fetch origin main
           echo "Dispatching post-merge CI on main ($MERGE_SHA)..."
           gh workflow run ci.yml --ref main
@@ -206,10 +238,12 @@ jobs:
           gh workflow run release.yml --ref main -f dry_run=false -f publish_release="${PUBLISH_FLAG}"
 
       - name: Write promotion summary
+        env:
+          SOURCE_BRANCH: ${{ steps.target.outputs.source_branch }}
         run: |
           {
             echo "### Kinora Protected Promotion Summary"
-            echo "- **Source Branch:** \`${{ steps.target.outputs.source_branch }}\`"
+            echo "- **Source Branch:** \`${SOURCE_BRANCH}\`"
             echo "- **Source Commit:** \`${{ steps.verify_ci.outputs.src_sha }}\`"
             echo "- **Dry Run:** \`${{ steps.target.outputs.dry_run }}\`"
             echo "- **Already Merged:** \`${{ steps.validate.outputs.already_merged }}\`"

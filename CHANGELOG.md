@@ -5,6 +5,19 @@ All notable changes to Kinora are maintained in `src/data/changelog.json` and re
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-01 (Dependency Refresh and Release Readiness)
+
+Kinora 0.6.2 refreshes frontend, Rust, container, and GitHub Actions dependencies, fixes a download cancellation race, and blocks release builds while Dependabot updates or dependency audits are outstanding.
+
+### Bug Fixes
+- **Download Cancellation and Late Network Errors:** Cancelled and paused downloads keep their correct status if an in-flight request later fails.
+
+### Developer and Infrastructure Improvements
+- **Frontend, Rust, Container, and CI Dependency Refresh:** Updated 11 frontend packages, Tauri and other Rust dependencies, resvg 0.50.0, GitHub Actions, and container bases to Node 24, Ubuntu 26.04, and Python 3.15.
+- **Release Dependency Readiness Gate:** Production release builds stop when Dependabot updates remain open or npm and Rust dependency audits fail.
+
+---
+
 ## [0.6.1] - 2026-11-28 (Universal Discovery, Media Integrations & Full-App Reliability)
 
 Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emby/Plex and Stalker/MAG integration; upgrades the Cinema Player, Live TV dock, and media quality badges; adds Labs feature flags and CSP-safe PDF canvas rendering; and improves updater reliability, backup recovery, artwork loading, privacy, and accessibility.

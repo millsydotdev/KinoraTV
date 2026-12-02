@@ -29,7 +29,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  dependency-readiness:
+    name: Dependency readiness
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Require Dependabot updates to be resolved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pending=$(gh api --paginate -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f base=main --jq '.[] | select(.user.login == "dependabot[bot]") | "#\(.number) \(.title)"')
+          if [ -n "$pending" ]; then
+            echo "::error::Resolve open Dependabot pull requests before building a release:"
+            printf '%s\n' "$pending"
+            exit 1
+          fi
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install Rust security tools
+        run: |
+          command -v cargo-audit >/dev/null 2>&1 || cargo install --locked cargo-audit
+          command -v cargo-deny >/dev/null 2>&1 || cargo install --locked cargo-deny
+
+      - name: Run npm security audit
+        run: npm audit --audit-level=high
+
+      - name: Run Rust advisory and supply-chain audits
+        working-directory: src-tauri
+        run: |
+          cargo audit
+          cargo deny check advisories licenses bans sources
+
   build:
+    needs: dependency-readiness
     strategy:
       fail-fast: false
       matrix:
@@ -41,25 +87,25 @@ jobs:
             os: 'windows-latest'
             target: 'x86_64-pc-windows-msvc'
           - platform: 'macos-arm64'
-            os: 'macos-latest'
+            os: 'macos-15'
             target: 'aarch64-apple-darwin'
           - platform: 'macos-x64'
-            os: 'macos-latest'
+            os: 'macos-15-intel'
             target: 'x86_64-apple-darwin'
 
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
@@ -119,7 +165,6 @@ jobs:
 
       - name: Build Tauri application
         env:
-          VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
         run: npm run tauri:build -- --target ${{ matrix.target }}
 
       - name: Normalise updater artifacts
@@ -141,7 +186,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cd src-tauri/target/${{ matrix.target }}/release/bundle
-          find . -type f \( -name "Kinora*" -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.dmg" -o -name "*.tar.gz" -o -name "*.zip" \) \) -print0 | while IFS= read -r -d '' f; do
+          find . -type f \( -name "Kinora*" -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.dmg" -o -name "*.tar.gz" -o -name "*.zip" -o -name "*.sig" \) \) -print0 | while IFS= read -r -d '' f; do
             hash=$(sha256sum "$f" | awk '{print $1}')
             printf "%s  %s\n" "$hash" "$(basename "$f")"
           done > SHA256SUMS-${{ matrix.platform }}.txt
@@ -152,7 +197,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location -Path "src-tauri/target/${{ matrix.target }}/release/bundle"
-          $files = Get-ChildItem -Recurse -File -Include "*.exe", "*.msi", "*.zip"
+          $files = Get-ChildItem -Recurse -File -Include "*.exe", "*.msi", "*.zip", "*.sig"
           $hashes = foreach ($f in $files) {
             $h = Get-FileHash -Path $f.FullName -Algorithm SHA256
             "$($h.Hash.ToLower())  $($f.Name)"
@@ -161,7 +206,7 @@ jobs:
           Get-Content "SHA256SUMS-${{ matrix.platform }}.txt"
 
       - name: Upload platform artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kinora-${{ matrix.platform }}
           path: |
@@ -178,10 +223,17 @@ jobs:
     environment: production
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust for cryptographic updater signature verification
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Validate version, release notes, and publishing eligibility
         id: ver
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          AUTO_PUBLISH_MAIN_RELEASE: ${{ vars.AUTO_PUBLISH_MAIN_RELEASE }}
         run: |
           node scripts/validate-version.cjs
           node scripts/generate-changelog.cjs --check
@@ -202,18 +254,18 @@ jobs:
           fi
 
           SHOULD_PUBLISH="false"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]] && [[ "${{ inputs.dry_run }}" != "true" ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] && [[ "$INPUT_DRY_RUN" != "true" ]]; then
             SHOULD_PUBLISH="true"
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]] && [[ "${{ github.ref }}" == "refs/heads/main" ]] && [[ "${{ inputs.publish_release }}" == "true" ]] && [[ "${{ inputs.dry_run }}" != "true" ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]] && [[ "$GITHUB_REF" == "refs/heads/main" ]] && [[ "$INPUT_PUBLISH_RELEASE" == "true" ]] && [[ "$INPUT_DRY_RUN" != "true" ]]; then
             SHOULD_PUBLISH="true"
-          elif [[ "${{ github.event_name }}" == "push" ]] && [[ "${{ github.ref }}" == "refs/heads/main" ]] && [[ "${{ vars.AUTO_PUBLISH_MAIN_RELEASE }}" == "true" ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == "push" ]] && [[ "$GITHUB_REF" == "refs/heads/main" ]] && [[ "$AUTO_PUBLISH_MAIN_RELEASE" == "true" ]]; then
             SHOULD_PUBLISH="true"
           fi
           echo "should_publish=$SHOULD_PUBLISH" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION | Commit: $SHORT_SHA | Publish mode: $SHOULD_PUBLISH"
 
       - name: Download all built artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release-artifacts
 
@@ -221,7 +273,7 @@ jobs:
         run: |
           mkdir -p release-dist
           find release-artifacts -type f -name "SHA256SUMS-*.txt" -exec cat {} + > release-dist/SHA256SUMS.txt
-          find release-artifacts -type f \( -name "Kinora*" -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage*" -o -name "*.dmg" -o -name "*.exe*" -o -name "*.msi*" -o -name "*.tar.gz*" -o -name "*.zip*" \) \) -exec cp {} release-dist/ \;
+          find release-artifacts -type f \( -name "Kinora*" -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage*" -o -name "*.dmg" -o -name "*.exe*" -o -name "*.msi*" -o -name "*.tar.gz*" -o -name "*.zip*" -o -name "*.sig" \) \) -exec cp {} release-dist/ \;
           rm -f release-dist/Kinora.app.tar.gz release-dist/Kinora.app.tar.gz.sig
           echo "=== Release distribution contents ==="
           ls -la release-dist
@@ -242,7 +294,7 @@ jobs:
           node scripts/verify-release-assets.cjs --dir release-dist
 
       - name: Upload verified manifest and checksums (audit artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kinora-release-verification-${{ steps.ver.outputs.version }}
           path: |

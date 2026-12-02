@@ -14,15 +14,16 @@
 
 import { APP_VERSION } from '../native'
 import { mediaServerFetch } from './transport'
-import type {
-  MediaServerConnectionTest,
-  MediaServerLibrary,
-  MediaServerItem,
-  MediaServerSeason,
-  MediaServerEpisode,
-  MediaServerPlaybackSession,
-  PlaybackProgressUpdate,
-  PlaybackSessionOptions,
+import {
+  extractTicksChapters,
+  type MediaServerConnectionTest,
+  type MediaServerLibrary,
+  type MediaServerItem,
+  type MediaServerSeason,
+  type MediaServerEpisode,
+  type MediaServerPlaybackSession,
+  type PlaybackProgressUpdate,
+  type PlaybackSessionOptions,
 } from './types'
 
 function extractJellyfinStreamSpecs(it: Record<string, unknown>) {
@@ -193,7 +194,8 @@ export class JellyfinAdapter {
     if (!res.ok) throw new Error(`Failed to load Jellyfin libraries: HTTP ${res.status}`)
 
     const data = await res.json()
-    const items = data.Items || []
+    const items = data?.Items
+    if (!Array.isArray(items)) throw new Error('Jellyfin returned an invalid library catalogue.')
 
     return items.map((view: Record<string, unknown>) => {
       const collectionType = String(view.CollectionType || '').toLowerCase()
@@ -215,12 +217,13 @@ export class JellyfinAdapter {
    * Retrieves media items for a specific library.
    */
   async getItems(libraryId: string, serverId: string): Promise<MediaServerItem[]> {
-    const url = `${this.baseUrl}/Users/${this.userId}/Items?ParentId=${libraryId}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds&SortBy=SortName&SortOrder=Ascending`
+    const url = `${this.baseUrl}/Users/${this.userId}/Items?ParentId=${libraryId}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds,Chapters&SortBy=SortName&SortOrder=Ascending`
     const res = await mediaServerFetch(url, { headers: this.headers() })
     if (!res.ok) throw new Error(`Failed to load items for library ${libraryId}: HTTP ${res.status}`)
 
     const data = await res.json()
-    const items = data.Items || []
+    const items = data?.Items
+    if (!Array.isArray(items)) throw new Error('Jellyfin returned an invalid library catalogue.')
 
     return items.map((it: Record<string, unknown>) => {
       const isSeries = it.Type === 'Series'
@@ -255,6 +258,7 @@ export class JellyfinAdapter {
         playbackPositionTicks: playbackTicks,
         isPlayed: Boolean(userData.Played),
         ...specs,
+        chapters: isSeries ? undefined : extractTicksChapters(it),
       }
     })
   }
@@ -290,7 +294,7 @@ export class JellyfinAdapter {
    * Retrieves episodes for a TV series and season.
    */
   async getEpisodes(seriesId: string, seasonId: string): Promise<MediaServerEpisode[]> {
-    const url = `${this.baseUrl}/Shows/${seriesId}/Episodes?seasonId=${seasonId}&userId=${this.userId}&Fields=Overview,UserData`
+    const url = `${this.baseUrl}/Shows/${seriesId}/Episodes?seasonId=${seasonId}&userId=${this.userId}&Fields=Overview,UserData,Chapters`
     const res = await mediaServerFetch(url, { headers: this.headers() })
     if (!res.ok) throw new Error(`Failed to load episodes for season ${seasonId}: HTTP ${res.status}`)
 
@@ -320,6 +324,7 @@ export class JellyfinAdapter {
         streamUrl,
         isPlayed: Boolean(userData.Played),
         playbackPositionTicks: playbackTicks,
+        chapters: extractTicksChapters(ep),
       }
     })
   }

@@ -5,6 +5,7 @@ import type { Title } from '../data/types'
 import { seriesNextUp } from '../lib/library'
 import { minutesLeft } from '../lib/time'
 import { useStore } from '../state/store'
+import { startDownload } from '../lib/native'
 import { CollectionDialog } from './CollectionDialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
@@ -17,7 +18,37 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
   const toast = useToast()
   const [collecting, setCollecting] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const ref = title.kind === 'movie' ? movieRef(title.id) : seriesRef(title.id)
+  const directStreamUrl = title.kind === 'movie' ? title.streamUrl : undefined
+
+  const handleDownload = async () => {
+    if (!directStreamUrl || downloading) return
+    setDownloading(true)
+    try {
+      const extMatch = directStreamUrl.split('?')[0]?.match(/\.([a-z0-9]{2,5})$/i)
+      const ext = extMatch?.[1]?.toLowerCase() ?? 'mp4'
+      const item = await startDownload(
+        directStreamUrl,
+        title.title,
+        'movie',
+        ext,
+        title.posterUrl || title.art,
+      )
+      if (item) {
+        toast(`Download started: ${title.title}`, {
+          label: 'View Downloads',
+          run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+        })
+      } else {
+        toast('Offline downloads require the Kinora desktop app.')
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not start download.')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   let playRef = ref
   let playLabel = 'Watch now'
@@ -118,6 +149,18 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
           >
             <Icon name="folder" size={18} />
           </button>
+          {directStreamUrl && (
+            <button
+              type="button"
+              className="icon-btn ringed"
+              aria-label={`Download ${title.title} for offline viewing`}
+              title="Download for offline viewing"
+              disabled={downloading}
+              onClick={() => void handleDownload()}
+            >
+              <Icon name="download" size={18} />
+            </button>
+          )}
           <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={title.title} />
         </div>
       )}

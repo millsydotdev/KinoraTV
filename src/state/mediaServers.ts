@@ -26,7 +26,7 @@ export function useMediaServers() {
   }, [])
 
   useEffect(() => {
-    reload()
+    void mediaServerManager.hydrateCredentials().then(reload, reload)
   }, [reload])
 
   const syncAll = useCallback(async () => {
@@ -36,8 +36,8 @@ export function useMediaServers() {
       for (const s of activeServers) {
         await mediaServerManager.syncServer(s.id)
       }
-      reload()
     } finally {
+      reload()
       setIsLoading(false)
     }
   }, [reload])
@@ -46,8 +46,8 @@ export function useMediaServers() {
     setIsLoading(true)
     try {
       await mediaServerManager.syncServer(serverId)
-      reload()
     } finally {
+      reload()
       setIsLoading(false)
     }
   }, [reload])

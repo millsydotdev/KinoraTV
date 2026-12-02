@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 HOST = os.environ.get("FIXTURE_HOST", "0.0.0.0")
 PORT = int(os.environ.get("FIXTURE_PORT", "18765"))
 PUBLIC_URL = os.environ.get("PUBLIC_URL", f"http://127.0.0.1:{PORT}")
+VERSION = os.environ.get("FIXTURE_VERSION", "development")
 
 class FixtureHandler(http.server.BaseHTTPRequestHandler):
     def send_cors_headers(self):
@@ -46,7 +47,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             body = json.dumps({
                 "status": "healthy",
                 "service": "kinora-fixtures",
-                "version": "0.6.0",
+                "version": VERSION,
                 "timestamp": datetime.now(timezone.utc).isoformat()
             }).encode("utf-8")
             self.send_response(200)
@@ -254,7 +255,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         p2_stop = (now + timedelta(hours=3)).strftime(fmt)
 
         return f"""<?xml version="1.0" encoding="UTF-8"?>
-<tv generator-info-name="Kinora Fixture Server 0.6.0">
+<tv generator-info-name="Kinora Fixture Server {VERSION}">
   <channel id="kinora.news">
     <display-name>Kinora News 24/7</display-name>
   </channel>

@@ -25,6 +25,7 @@ import {
   saveMetadataCredentialsVault,
 } from '../lib/native'
 import { canonicalizeTitle, scoreArtworkMatch, type ArtworkAspectRatio, type ArtworkType } from './artworkEngine'
+import { htmlToText } from '../lib/htmlText'
 
 export type ExternalProviderId = 'tmdb' | 'tvmaze' | 'tvdb'
 export type ArtworkSourcePreference = 'local-first' | 'metadata-first' | 'provider-first'
@@ -104,38 +105,6 @@ const providerHealth: Record<ExternalProviderId, ProviderHealthStatus> = {
   tvdb: { provider: 'tvdb' },
 }
 
-/**
- * Reads TMDB API key from environment (VITE_TMDB_API_KEY from .env / Vite client bundle, or TMDB_API_KEY).
- * In automated unit tests, defaults to empty to preserve test isolation unless TEST_WITH_LIVE_TMDB is set.
- */
-export function getEnvironmentTmdbKey(): string {
-  try {
-    if (typeof import.meta !== 'undefined' && import.meta.env) {
-      if (import.meta.env.MODE === 'test' && !process.env.TEST_WITH_LIVE_TMDB) {
-        return ''
-      }
-      if (typeof import.meta.env.VITE_TMDB_API_KEY === 'string') {
-        const k = import.meta.env.VITE_TMDB_API_KEY.trim()
-        if (k) return k
-      }
-    }
-  } catch {
-    // Ignore
-  }
-  try {
-    if (typeof process !== 'undefined' && process.env) {
-      if (process.env.NODE_ENV === 'test' && !process.env.TEST_WITH_LIVE_TMDB) {
-        return ''
-      }
-      const k = (process.env.VITE_TMDB_API_KEY || process.env.TMDB_API_KEY || '').trim()
-      if (k) return k
-    }
-  } catch {
-    // Ignore
-  }
-  return ''
-}
-
 export function getProviderHealth(provider: ExternalProviderId): ProviderHealthStatus {
   return { ...providerHealth[provider] }
 }
@@ -161,31 +130,27 @@ function recordProviderStatus(
 }
 
 export function loadMetadataConfig(): MetadataConfig {
-  const envKey = getEnvironmentTmdbKey()
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<MetadataConfig>
-        const native = inNativeShell()
-        const storedKey =
-          native && vaultMemoryCreds !== null
-            ? vaultMemoryCreds.tmdbApiKey
-            : typeof parsed.tmdbApiKey === 'string'
-              ? parsed.tmdbApiKey
-              : ''
-        const tmdbApiKey = storedKey || envKey
+        const tmdbApiKey = vaultMemoryCreds !== null
+          ? vaultMemoryCreds.tmdbApiKey
+          : typeof parsed.tmdbApiKey === 'string'
+            ? parsed.tmdbApiKey
+            : ''
         const tmdbEnabled = parsed.tmdbEnabled !== undefined
           ? Boolean(parsed.tmdbEnabled)
           : Boolean(tmdbApiKey)
         const tvdbApiKey =
-          native && vaultMemoryCreds !== null
+          vaultMemoryCreds !== null
             ? vaultMemoryCreds.tvdbApiKey
             : typeof parsed.tvdbApiKey === 'string'
               ? parsed.tvdbApiKey
               : ''
         const tvdbPin =
-          native && vaultMemoryCreds !== null
+          vaultMemoryCreds !== null
             ? vaultMemoryCreds.tvdbPin
             : typeof parsed.tvdbPin === 'string'
               ? parsed.tvdbPin
@@ -222,22 +187,14 @@ export function loadMetadataConfig(): MetadataConfig {
   } catch {
     // Fallback on corrupt or unavailable storage
   }
-  if (inNativeShell() && vaultMemoryCreds !== null) {
-    const tmdbApiKey = vaultMemoryCreds.tmdbApiKey || envKey
+  if (vaultMemoryCreds !== null) {
+    const tmdbApiKey = vaultMemoryCreds.tmdbApiKey
     return {
       ...DEFAULT_METADATA_CONFIG,
       tmdbApiKey,
       tmdbEnabled: Boolean(tmdbApiKey),
       tvdbApiKey: vaultMemoryCreds.tvdbApiKey,
       tvdbPin: vaultMemoryCreds.tvdbPin,
-    }
-  }
-  if (envKey) {
-    return {
-      ...DEFAULT_METADATA_CONFIG,
-      tmdbApiKey: envKey,
-      tmdbEnabled: true,
-      tvmazeEnabled: true,
     }
   }
   return { ...DEFAULT_METADATA_CONFIG }
@@ -253,24 +210,22 @@ export function saveMetadataConfig(config: MetadataConfig): void {
   }
 
   const native = inNativeShell()
+  vaultMemoryCreds = {
+    tmdbApiKey: normalized.tmdbApiKey,
+    tvdbApiKey: normalized.tvdbApiKey ?? '',
+    tvdbPin: normalized.tvdbPin ?? '',
+  }
   if (native) {
-    vaultMemoryCreds = {
-      tmdbApiKey: normalized.tmdbApiKey,
-      tvdbApiKey: normalized.tvdbApiKey ?? '',
-      tvdbPin: normalized.tvdbPin ?? '',
-    }
     void saveMetadataCredentialsVault(vaultMemoryCreds)
   }
 
   try {
     if (typeof localStorage !== 'undefined') {
       // In native shell, never store plaintext API credentials in localStorage; Rust vault owns them.
-      const toPersist: MetadataConfig = native
-        ? { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
-        : normalized
+      const toPersist: MetadataConfig = { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist))
     } else {
-      memoryConfig = { ...normalized }
+      memoryConfig = { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
@@ -283,7 +238,7 @@ export function saveMetadataConfig(config: MetadataConfig): void {
 /**
  * Loads encrypted metadata provider credentials from the native Rust vault on startup.
  * Automatically migrates any legacy plaintext key found in localStorage into the encrypted vault,
- * and loads the environment TMDB key (VITE_TMDB_API_KEY) if configured in .env or CI secrets.
+ * Browser credentials stay in memory; native credentials are stored in the Rust vault.
  */
 export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
   const native = inNativeShell()
@@ -311,40 +266,28 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
             tvdbApiKey: vaultMemoryCreds?.tvdbApiKey || legacyTvdb,
             tvdbPin: vaultMemoryCreds?.tvdbPin || legacyPin,
           }
-          if (native && vaultMemoryCreds) {
-            await saveMetadataCredentialsVault(vaultMemoryCreds)
-          }
-          const scrubbed = { ...parsed, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(scrubbed))
+          if (native) await saveMetadataCredentialsVault(vaultMemoryCreds)
         }
+        // Remove the legacy value first so a failed rewrite cannot leave plaintext credentials behind.
+        localStorage.removeItem(STORAGE_KEY)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          tmdbEnabled: Boolean(parsed.tmdbEnabled),
+          tvmazeEnabled: Boolean(parsed.tvmazeEnabled),
+          tvdbEnabled: Boolean(parsed.tvdbEnabled),
+          autoEnrichEpg: Boolean(parsed.autoEnrichEpg),
+          preferHighResPosters: parsed.preferHighResPosters !== false,
+          language: typeof parsed.language === 'string' ? parsed.language : 'en-US',
+          movieProviderPriority: parsed.movieProviderPriority,
+          seriesProviderPriority: parsed.seriesProviderPriority,
+          artworkSourcePreference: parsed.artworkSourcePreference,
+          tmdbApiKey: '',
+          tvdbApiKey: '',
+          tvdbPin: '',
+        }))
       }
     }
   } catch {
     // Ignore storage read issues
-  }
-
-  // Automatically import TMDB key from environment (.env / VITE_TMDB_API_KEY) if not yet configured
-  const envKey = getEnvironmentTmdbKey()
-  if (envKey) {
-    if (native) {
-      if (!vaultMemoryCreds?.tmdbApiKey) {
-        vaultMemoryCreds = {
-          tmdbApiKey: envKey,
-          tvdbApiKey: vaultMemoryCreds?.tvdbApiKey || '',
-          tvdbPin: vaultMemoryCreds?.tvdbPin || '',
-        }
-        await saveMetadataCredentialsVault(vaultMemoryCreds)
-      }
-    }
-    const current = loadMetadataConfig()
-    if (!current.tmdbApiKey || !current.tmdbEnabled) {
-      saveMetadataConfig({
-        ...current,
-        tmdbApiKey: current.tmdbApiKey || envKey,
-        tmdbEnabled: true,
-        tvmazeEnabled: true,
-      })
-    }
   }
 
   if (typeof window !== 'undefined') {
@@ -1279,7 +1222,7 @@ export class TvmazeProvider {
           numericId: show.id,
           title: show.name,
           year: showYear,
-          overview: show.summary ? show.summary.replace(/<[^>]+>/g, '').trim() : undefined,
+          overview: show.summary ? htmlToText(show.summary) : undefined,
           posterUrl: posterUrl || images.posterUrl,
           cardPosterUrl: cardPosterUrl || images.posterUrl,
           backdropUrl: images.backdropUrl,
@@ -1297,7 +1240,7 @@ export class TvmazeProvider {
           numericId: show.id,
           title: show.name,
           year: showYear,
-          overview: show.summary ? show.summary.replace(/<[^>]+>/g, '').trim() : undefined,
+          overview: show.summary ? htmlToText(show.summary) : undefined,
           posterUrl: posterUrl || images.posterUrl,
           backdropUrl: images.backdropUrl,
           imdbId: show.externals?.imdb,
@@ -1375,7 +1318,7 @@ export class TvmazeProvider {
         .map((s) => ({
           seasonNumber: s.number,
           name: s.name?.trim() || `Season ${s.number}`,
-          overview: s.summary ? s.summary.replace(/<[^>]+>/g, '').trim() : undefined,
+          overview: s.summary ? htmlToText(s.summary) : undefined,
           posterUrl: s.image?.original || s.image?.medium,
           episodeCount: s.episodeOrder ?? 0,
           episodes: [],
@@ -1426,7 +1369,7 @@ export class TvmazeProvider {
               numericId: show.id,
               title: show.name,
               year: showYear,
-              overview: show.summary ? show.summary.replace(/<[^>]+>/g, '').trim() : undefined,
+              overview: show.summary ? htmlToText(show.summary) : undefined,
               posterUrl,
               cardPosterUrl,
               imdbId: show.externals?.imdb,
@@ -1510,7 +1453,7 @@ export class TvmazeProvider {
       }
 
       const year = data.premiered ? Number.parseInt(data.premiered.slice(0, 4), 10) : undefined
-      const overview = data.summary ? data.summary.replace(/<[^>]+>/g, '').trim() : undefined
+      const overview = data.summary ? htmlToText(data.summary) : undefined
       const cast = Array.isArray(data._embedded?.cast)
         ? data._embedded!.cast.slice(0, 8).map((c) => c.person.name)
         : []
@@ -1573,7 +1516,7 @@ export class TvmazeProvider {
         title: e.name,
         airDate: e.airdate,
         runtime: e.runtime,
-        overview: e.summary ? e.summary.replace(/<[^>]+>/g, '').trim() : undefined,
+        overview: e.summary ? htmlToText(e.summary) : undefined,
         stillUrl: e.image?.original || e.image?.medium,
       }))
     } catch {
@@ -2040,10 +1983,10 @@ export async function testProviderConnection(
 /**
  * Completely revokes and clears saved metadata credentials (TMDB and TVDB).
  */
-export function clearMetadataCredentials(): void {
+export async function clearMetadataCredentials(): Promise<void> {
+  await clearMetadataCredentialsVault()
   const current = loadMetadataConfig()
   vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
-  void clearMetadataCredentialsVault()
   saveMetadataConfig({
     ...current,
     tmdbApiKey: '',

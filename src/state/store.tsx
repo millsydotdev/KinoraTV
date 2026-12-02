@@ -2,17 +2,18 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { hydrateMetadataCredentialsFromVault, loadMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
 import { addDays, channels as demoChannels, nextProgramme as demoNext, programmeAt as demoAt, scheduleFor as demoSchedule, startOfDay } from '../data/channels'
-import { realLibrary } from '../lib/migrate'
+import { realLibrary, sanitizeLibrary } from '../lib/migrate'
 import { demoSources } from '../data/sources'
 import type { Channel, Collection, Library, Programme, Progress, Ref, Source, StreamVariant, XtreamTitle } from '../data/types'
 import {
   disconnectXtream, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
+  connectStalker, loadStalkerCatalogue,
   removeGuide as forgetGuide, saveSources, loadXtreamVodDetails, loadXtreamEpg, updateRemoteChannels, updateRemoteSources, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, dvrScheduleRecording, dvrCancelRecording, dvrDeleteRecording, dvrProtectRecording,
-  dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo,
+  dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
-  type Recording, type SeriesRule, type DvrConfig, type StorageInfo,
+  type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, THEME_BG, safeHex, type AccentName, type ThemeName } from '../lib/theme'
@@ -25,6 +26,7 @@ import { useProfiles } from './profiles'
 import { filterKidSafeChannels, filterKidSafeProgrammes, filterKidSafeXtreamTitles, isProgrammeKidSafe } from '../lib/kidsMode'
 import { PlaybackProvider } from './playbackContext'
 import { clientSyncManager, mergeRemoteLibraryIntoLocal, useClientSync } from '../lib/clientSync'
+import { loadSavedStalkerPortals, removeStalkerVodForPortal, saveStalkerVodItems, stalkerToPlaylistReport } from '../lib/stalker'
 
 export type { Collection, Library, Progress, Ref, XtreamTitle }
 
@@ -289,10 +291,10 @@ export function loadProfileLibrary(profileId = 'default'): Library {
     let raw = localStorage.getItem(key)
     if (!raw && profileId === 'default') {
       const old = localStorage.getItem('kinora.library.v1')
-      if (old) return realLibrary({ ...emptyLibrary, ...(JSON.parse(old) as Library) })
+      if (old) return realLibrary(sanitizeLibrary(JSON.parse(old)))
     }
     if (raw) {
-      return { ...emptyLibrary, ...(JSON.parse(raw) as Library) }
+      return sanitizeLibrary(JSON.parse(raw))
     }
   } catch {
     // Unreadable: start empty.
@@ -305,8 +307,6 @@ function loadProfilePrefs(profileId: string, initialDemo: boolean): Prefs {
   try {
     const raw = localStorage.getItem(key)
     if (raw) return sanitizePrefs(JSON.parse(raw))
-    const defaultRaw = localStorage.getItem('kinora.prefs.v2')
-    if (defaultRaw) return sanitizePrefs(JSON.parse(defaultRaw))
   } catch {}
   return { ...defaultPrefs, demoMode: initialDemo }
 }
@@ -378,48 +378,53 @@ function useStoreValue(
     }
   }, [])
 
-  const [realLib, setRealLibState] = useState<Library>(() => loadProfileLibrary(profileId))
+  const [realLibState, setRealLibState] = useState(() => ({ profileId, value: loadProfileLibrary(profileId) }))
+  const realLib = realLibState.profileId === profileId ? realLibState.value : loadProfileLibrary(profileId)
 
   useEffect(() => {
-    setRealLibState(loadProfileLibrary(profileId))
+    setRealLibState({ profileId, value: loadProfileLibrary(profileId) })
   }, [profileId])
 
   const setRealLib = useCallback((updater: Library | ((prev: Library) => Library)) => {
-    setRealLibState((prev) => {
+    setRealLibState((state) => {
+      const prev = state.profileId === profileId ? state.value : loadProfileLibrary(profileId)
       const next = typeof updater === 'function' ? updater(prev) : updater
       try {
         const key = profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
         localStorage.setItem(key, JSON.stringify(next))
       } catch {}
-      return next
+      return { profileId, value: next }
     })
   }, [profileId])
 
   useEffect(() => {
+    if (realLibState.profileId !== profileId) return
     try {
       const key = profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
-      localStorage.setItem(key, JSON.stringify(realLib))
+      localStorage.setItem(key, JSON.stringify(realLibState.value))
     } catch {}
-  }, [profileId, realLib])
+  }, [profileId, realLibState])
 
   const [demoLib, setDemoLib] = usePersisted<Library>('kinora.demoLibrary.v1', () => demoLibrary(Date.now()))
-  const [prefs, setPrefsState] = useState<Prefs>(() => loadProfilePrefs(profileId, initialDemo))
+  const [prefsState, setPrefsState] = useState(() => ({ profileId, value: loadProfilePrefs(profileId, initialDemo) }))
+  const prefs = prefsState.profileId === profileId ? prefsState.value : loadProfilePrefs(profileId, initialDemo)
 
   useEffect(() => {
-    setPrefsState(loadProfilePrefs(profileId, initialDemo))
+    setPrefsState({ profileId, value: loadProfilePrefs(profileId, initialDemo) })
   }, [profileId, initialDemo])
 
   const setPrefs = useCallback((updater: Prefs | ((prev: Prefs) => Prefs)) => {
-    setPrefsState((prev) => {
+    setPrefsState((state) => {
+      const prev = state.profileId === profileId ? state.value : loadProfilePrefs(profileId, initialDemo)
       const next = typeof updater === 'function' ? updater(prev) : updater
       const clean = sanitizePrefs(next)
       try {
         const key = profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`
         localStorage.setItem(key, JSON.stringify(clean))
       } catch {}
-      return clean
+      return { profileId, value: clean }
     })
-  }, [profileId])
+  }, [profileId, initialDemo])
   const [setup, setSetup] = usePersisted<{ done: boolean }>('kinora.setup.v1', () => ({ done: false }))
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
   const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }))
@@ -1066,7 +1071,22 @@ function useStoreValue(
         setGuides((l) => includePlaylistsInGuides(l, [id]))
         return id
       },
-      refreshPlaylist: (source: PlaylistSource) => (source.url ? run(source.id, () => fetchPlaylist(source.url ?? '')) : Promise.resolve()),
+      refreshPlaylist: (source: PlaylistSource) => {
+        if (!source.url) return Promise.resolve()
+        const savedStalker = loadSavedStalkerPortals().find((p) => p.portalUrl === source.url)
+        if (source.label === 'Stalker Portal' || savedStalker) {
+          if (!savedStalker) return Promise.resolve()
+          return run(source.id, async () => {
+            const prof = await connectStalker(savedStalker.portalUrl, savedStalker.mac)
+            if (!prof) return null
+            const cat = await loadStalkerCatalogue()
+            if (!cat) return null
+            saveStalkerVodItems(savedStalker.portalUrl, source.name, cat)
+            return stalkerToPlaylistReport(cat)
+          })
+        }
+        return run(source.id, () => fetchPlaylist(source.url ?? ''))
+      },
       cancelRefreshPlaylist: (id: string) => {
         const nextOp = ++lastOp.current
         setPlaylists((l) => l.map((s) => s.id === id ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: 'Refresh cancelled' } : s))
@@ -1076,6 +1096,10 @@ function useStoreValue(
         return run(id, () => readPlaylistFile(file))
       },
       removePlaylist: (id: string) => {
+        const targetSource = playlists.find((s) => s.id === id)
+        if (targetSource?.url && targetSource.label === 'Stalker Portal') {
+          removeStalkerVodForPortal(targetSource.url)
+        }
         const remaining = playlists.filter((s) => s.id !== id)
         const remainingRaw = activeChannels(remaining, demoActive ? demoChannels : [])
         const remainingSources = [
@@ -1353,16 +1377,26 @@ function useStoreValue(
   const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs])
 
   const actions = useMemo(() => ({
-    toggleFavourite: (ref: Ref) => {
-      setLibrary((l) => ({ ...l, favourites: toggleIn(l.favourites, ref) }))
+    toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') => {
+      setLibrary((l) => {
+        const exists = l.favourites.includes(ref)
+        const include = action === 'toggle' ? !exists : action === 'add'
+        return exists === include ? l : { ...l, favourites: include ? [ref, ...l.favourites] : l.favourites.filter((item) => item !== ref) }
+      })
       if (clientSync.status === 'connected') {
-        void clientSync.toggleLibraryItem('toggle_favourite', String(ref))
+        const syncAction = action === 'toggle' ? 'toggle_favourite' : action === 'add' ? 'add_favourite' : 'remove_favourite'
+        void clientSync.toggleLibraryItem(syncAction, String(ref))
       }
     },
-    toggleWatchlist: (ref: Ref) => {
-      setLibrary((l) => ({ ...l, watchlist: toggleIn(l.watchlist, ref) }))
+    toggleWatchlist: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') => {
+      setLibrary((l) => {
+        const exists = l.watchlist.includes(ref)
+        const include = action === 'toggle' ? !exists : action === 'add'
+        return exists === include ? l : { ...l, watchlist: include ? [ref, ...l.watchlist] : l.watchlist.filter((item) => item !== ref) }
+      })
       if (clientSync.status === 'connected') {
-        void clientSync.toggleLibraryItem('toggle_watchlist', String(ref))
+        const syncAction = action === 'toggle' ? 'toggle_watchlist' : action === 'add' ? 'add_watchlist' : 'remove_watchlist'
+        void clientSync.toggleLibraryItem(syncAction, String(ref))
       }
     },
     setWatched: (refs: Ref[], watched: boolean) => {
@@ -1474,15 +1508,60 @@ function useStoreValue(
     void refreshDvrState()
   }, [refreshDvrState])
 
+  const lastRuleEvalSigRef = useRef<string>('')
+  useEffect(() => {
+    const activeRules = seriesRules.filter((r) => r.isActive)
+    if (activeRules.length === 0 || channels.length === 0) return
+    const nowMs = Date.now()
+    const today = startOfDay(nowMs)
+    const sig = `${activeRules.map((r) => `${r.id}:${r.title}:${r.channelId ?? ''}:${r.recordType}`).join('|')}@${days.size}@${channels.length}`
+    if (sig === lastRuleEvalSigRef.current) return
+    lastRuleEvalSigRef.current = sig
+
+    const candidates: ProgrammeCandidate[] = []
+    for (const ch of channels) {
+      const ruleMatchesChannel = activeRules.some((r) => !r.channelId || r.channelId === ch.id)
+      if (!ruleMatchesChannel) continue
+      const progs = [
+        ...guide.schedule(ch, today),
+        ...guide.schedule(ch, addDays(today, 1)),
+      ]
+      for (const p of progs) {
+        if (p.stop <= nowMs) continue
+        candidates.push({
+          channelId: ch.id,
+          channelName: ch.name,
+          channelLogo: ch.logoUrl ?? undefined,
+          programmeId: p.id,
+          title: p.title,
+          description: p.desc || undefined,
+          startTime: Math.floor(p.start / 1000),
+          endTime: Math.floor(p.stop / 1000),
+          isNew: p.isNew,
+          isRepeat: p.isRepeat,
+        })
+      }
+      if (candidates.length >= 2000) break
+    }
+    if (candidates.length === 0) return
+    void dvrEvaluateSeriesRules(candidates).then((scheduled) => {
+      if (scheduled.length > 0) {
+        void refreshDvrState()
+      }
+    }).catch(() => {})
+  }, [seriesRules, channels, days.size, guide, refreshDvrState])
+
   const dvrActions = useMemo(() => ({
     refreshDvrState,
     startRecording: async (
       channelId: string,
       channelName: string,
       title: string,
-      opts?: { channelLogo?: string | null; programmeId?: string | null; description?: string | null; durationSecs?: number },
+      opts?: { channelLogo?: string | null; programmeId?: string | null; description?: string | null; durationSecs?: number; streamUrl?: string | null },
     ) => {
-      const rec = await dvrStartRecording(channelId, channelName, title, opts)
+      const ch = findChannel(channelId)
+      const streamUrl = opts?.streamUrl ?? ch?.streamUrl ?? null
+      const rec = await dvrStartRecording(channelId, channelName, title, { ...opts, streamUrl })
       await refreshDvrState()
       return rec
     },
@@ -1497,9 +1576,11 @@ function useStoreValue(
       title: string,
       startTime: number,
       endTime: number,
-      opts?: { channelLogo?: string | null; programmeId?: string | null; description?: string | null; paddingStart?: number; paddingEnd?: number; seriesRuleId?: string | null },
+      opts?: { channelLogo?: string | null; programmeId?: string | null; description?: string | null; paddingStart?: number; paddingEnd?: number; seriesRuleId?: string | null; streamUrl?: string | null },
     ) => {
-      const rec = await dvrScheduleRecording(channelId, channelName, title, startTime, endTime, opts)
+      const ch = findChannel(channelId)
+      const streamUrl = opts?.streamUrl ?? ch?.streamUrl ?? null
+      const rec = await dvrScheduleRecording(channelId, channelName, title, startTime, endTime, { ...opts, streamUrl })
       await refreshDvrState()
       return rec
     },
@@ -1540,7 +1621,7 @@ function useStoreValue(
         return false
       })
     },
-  }), [refreshDvrState, recordings, clientSync])
+  }), [refreshDvrState, recordings, clientSync, findChannel])
 
   const effectiveLibrary = useMemo(
     () =>

@@ -221,6 +221,21 @@ describe('stalker library', () => {
       expect(progs[0]?.stop).toBe(1795554000000)
     })
 
+    it('preserves explicit time offsets and rejects malformed or reversed schedules', () => {
+      const common = {
+        id: 'offset', channelId: 'stalker-101', name: 'Offset News', duration: 3600,
+      }
+      const programmes = mapStalkerEpgToProgrammes([
+        { ...common, time: '2026-11-24 20:00:00+02:00', timeTo: '2026-11-24 21:00:00+02:00' },
+        { ...common, id: 'invalid', time: 'not-a-date', timeTo: '2026-11-24 21:00:00' },
+        { ...common, id: 'reversed', time: '2026-11-24 21:00:00', timeTo: '2026-11-24 20:00:00' },
+      ], 'stalker-101')
+
+      expect(programmes).toHaveLength(1)
+      expect(programmes[0]?.start).toBe(Date.parse('2026-11-24T18:00:00Z'))
+      expect(programmes[0]?.stop).toBe(Date.parse('2026-11-24T19:00:00Z'))
+    })
+
     it('builds catchup request descriptors and routed stalker-catchup URLs accurately', () => {
       const req = buildStalkerCatchupRequest('ffmpeg http://stream.example/live.m3u8', 1732478400, 3600)
       expect(req.cmd).toBe('ffmpeg http://stream.example/live.m3u8')

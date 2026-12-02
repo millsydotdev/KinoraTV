@@ -25,6 +25,7 @@ import { LiveMosaicGrid } from '../components/LiveMosaicGrid'
 import { CatchupBrowserModal } from '../components/CatchupBrowserModal'
 import { EpgStatusModal } from '../components/EpgStatusModal'
 import { EpgMappingModal } from '../components/EpgMappingModal'
+import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { loadBouquetConfig, applyCategoryPreferences, type BouquetConfig } from '../lib/bouquetManager'
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
@@ -33,6 +34,8 @@ import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { playChannelSwitchSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
+import { getStalkerEpg } from '../lib/native'
+import { mapStalkerEpgToProgrammes } from '../lib/stalker'
 import './LiveTV.css'
 
 // Guide row height per density setting (px), mirrored by --guide-row in global.css.
@@ -89,6 +92,9 @@ export function LiveTV() {
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false)
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const isLiveMosaicEnabled = useFeatureFlag('liveMosaic')
+  const isEpgMappingEnabled = useFeatureFlag('epgChannelMapping')
+  const isDeadStreamTrackerEnabled = useFeatureFlag('deadStreamTracker')
+  const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
   const [catchupModalOpen, setCatchupModalOpen] = useState(false)
   const [epgStatusOpen, setEpgStatusOpen] = useState(false)
   const [openMenu, setOpenMenu] = useState<'time' | 'filters' | 'tools' | null>(null)
@@ -141,7 +147,21 @@ export function LiveTV() {
   )
   const [countryFilter, setCountryFilter] = useState<string>('All')
   const [sourceFilter, setSourceFilter] = useState<string>('All')
-  const [sortMode, setSortMode] = useState<ChannelSortMode>('default')
+  const [sortMode, setSortMode] = useState<ChannelSortMode>(() => {
+    try {
+      const saved = localStorage.getItem('kinora.epg_sort.v1') as ChannelSortMode | null
+      if (saved && ['default', 'number', 'name-asc', 'name-desc', 'favorites-first'].includes(saved)) {
+        return saved
+      }
+    } catch {}
+    return 'default'
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('kinora.epg_sort.v1', sortMode)
+    } catch {}
+  }, [sortMode])
 
   const favIds = library.favourites.filter((r) => r.startsWith('channel:')).map((r) => r.slice(8))
   const recentChannelIds = useMemo(
@@ -665,12 +685,39 @@ export function LiveTV() {
     </span>
   )
 
+  const [stalkerEpg, setStalkerEpg] = useState<Record<string, Programme[]>>({})
+  const fetchedStalkerEpgRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (!playing || !playing.streamUrl?.startsWith('stalker://')) return
+    const existing = store.schedule(playing, dayStart)
+    if (existing.length > 0 || fetchedStalkerEpgRef.current.has(playing.id)) return
+    const rawId = playing.tvgId?.startsWith('stalker:')
+      ? playing.tvgId.slice('stalker:'.length)
+      : playing.id.replace(/^.*stalker-/, '').split('-')[0]
+    if (!rawId) return
+    fetchedStalkerEpgRef.current.add(playing.id)
+    let active = true
+    void getStalkerEpg(rawId).then((entries) => {
+      if (!active || entries.length === 0) return
+      const mapped = mapStalkerEpgToProgrammes(entries, playing.id)
+      if (mapped.length > 0) {
+        setStalkerEpg((prev) => ({ ...prev, [playing.id]: mapped }))
+      }
+    })
+    return () => { active = false }
+  }, [playing, store, dayStart])
+
   const renderedRows = useMemo(() => {
-    return renderedChannels.map((c) => ({
-      channel: c,
-      programmes: filterKidSafeProgrammes(store.schedule(c, dayStart), isKidsMode),
-    }))
-  }, [renderedChannels, store, dayStart, isKidsMode])
+    return renderedChannels.map((c) => {
+      const base = store.schedule(c, dayStart)
+      const list = base.length > 0 ? base : (stalkerEpg[c.id] ?? [])
+      return {
+        channel: c,
+        programmes: filterKidSafeProgrammes(list, isKidsMode),
+      }
+    })
+  }, [renderedChannels, store, dayStart, isKidsMode, stalkerEpg])
 
   // Roving focus across the grid: arrows move between programmes, like a remote.
   const effectiveFocus = useMemo(() => {
@@ -1241,6 +1288,21 @@ export function LiveTV() {
                       <kbd>Alt+M</kbd>
                     </button>
                   )}
+                  {isDeadStreamTrackerEnabled && channels.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-menu-item"
+                      onClick={() => {
+                        setOpenMenu(null)
+                        setStreamCheckerOpen(true)
+                      }}
+                      aria-label="Check stream health"
+                    >
+                      <Icon name="activity" size={15} />
+                      <span>Check Stream Health</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -1713,7 +1775,7 @@ export function LiveTV() {
           {panel}
         </Dialog>
 
-        {matchingChannel && (
+        {isEpgMappingEnabled && matchingChannel && (
           <EpgMappingModal
             open={Boolean(matchingChannel)}
             channel={matchingChannel}
@@ -1729,6 +1791,14 @@ export function LiveTV() {
             }}
           />
         )}
+
+        <StreamCheckerModal
+          open={streamCheckerOpen}
+          onClose={() => setStreamCheckerOpen(false)}
+          channels={channels}
+          profileId={profileId}
+          onBouquetCreated={(bName) => toast(`Saved verified streams to bouquet "${bName}"`)}
+        />
 
         {contextChannel && (
           <MediaContextMenu
@@ -1892,16 +1962,13 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
   )
 
   const rating = useMemo(() => {
+    if (p.rating) return p.rating
     const matchM = movies.find((m) => m.title.toLowerCase() === p.title.toLowerCase())
     if (matchM?.certificate) return matchM.certificate
     const matchS = series.find((s) => s.title.toLowerCase() === p.title.toLowerCase())
     if (matchS?.certificate) return matchS.certificate
-    const cat = (p.category || channel?.group || '').toLowerCase()
-    if (cat.includes('kids') || cat.includes('animation') || cat.includes('family')) return 'U'
-    if (cat.includes('horror') || cat.includes('crime') || cat.includes('adult')) return '18'
-    if (cat.includes('action') || cat.includes('thriller')) return '15'
-    return '12'
-  }, [p.title, p.category, channel?.group])
+    return null
+  }, [p.rating, p.title])
 
   const panelBadges = deriveChannelBadges(channel, p, { onNow, canCatchup })
 
@@ -1929,7 +1996,9 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
       {p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
 
       <div className="panel-badges">
-        <AgeRatingBadge rating={rating} />
+        {rating && <AgeRatingBadge rating={rating} />}
+        {p.isNew && <span className="pill badge-new">NEW</span>}
+        {p.isRepeat && <span className="pill">Repeat</span>}
         {panelBadges.map((b) => (
           <TechnicalBadge key={b} format={b} compact />
         ))}
@@ -1948,6 +2017,11 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
       {p.stopEstimated && <p className="faint">The guide gives no end time; this is when the next programme starts.</p>}
       {onNow && <ProgressBar value={(now - p.start) / (p.stop - p.start)} label="Programme progress" />}
       {p.desc && <p className="panel-desc">{p.desc}</p>}
+      {p.credits && p.credits.length > 0 && (
+        <p className="faint" style={{ fontSize: '0.82rem', marginTop: 6 }}>
+          <strong>Credits:</strong> {p.credits.join(', ')}
+        </p>
+      )}
 
       {channel?.streamOptions && channel.streamOptions.length > 1 && (
         <div className="panel-servers-section">
@@ -2013,6 +2087,18 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
           ) : (
             <span className="faint">Catch-up unavailable for this broadcast</span>
           )
+        )}
+        {onNow && channel && channel.tvArchive === 1 && channel.sourceId && (channel.xtreamStreamId || (channel.streamUrl && (channel.catchupType || channel.catchupSource))) && (
+          <Link
+            to={`/watch/${encodeURIComponent(
+              channel.xtreamStreamId
+                ? catchupRef(channel.sourceId, channel.xtreamStreamId, Math.floor(p.start / 1000), Math.max(1, mins))
+                : m3uCatchupRef(channel.id, Math.floor(p.start / 1000), Math.max(1, mins), Math.floor(p.stop / 1000))
+            )}`}
+            className="btn btn-secondary"
+          >
+            <Icon name="rotateCw" size={16} />Start Over
+          </Link>
         )}
         {onNow && channel && (
           existingRec?.status === 'recording' ? (

@@ -316,3 +316,25 @@
   accent-color: #fff;
   cursor: pointer;
 }
+
+.anp-seek-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(460px, 100%);
+}
+
+.anp-time {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.78);
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+  text-align: center;
+}
+
+.anp-seek-slider {
+  flex: 1;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

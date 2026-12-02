@@ -47,7 +47,7 @@
 }
 
 .cast-modal-title svg {
-  color: var(--accent, #ff1a2a);
+  color: var(--accent);
 }
 
 .cast-close-btn {
@@ -146,9 +146,34 @@
   flex-direction: column;
   gap: 12px;
   padding: 14px;
-  background: rgba(255, 26, 42, 0.05);
-  border: 1px solid rgba(255, 26, 42, 0.3);
+  background: var(--accent-soft, color-mix(in oklab, var(--accent) 8%, transparent));
+  border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
   border-radius: var(--r-m);
+}
+
+.cast-transport-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cast-error-banner {
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--bad-bg, rgba(229, 9, 20, 0.14));
+  border: 1px solid color-mix(in oklab, var(--bad, #e50914) 40%, transparent);
+  color: var(--text);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.cast-ready-media {
+  padding: 8px 12px;
+  border-radius: var(--r-s);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.8125rem;
+  color: var(--text-2);
 }
 
 .cast-volume-slider {
@@ -159,7 +184,7 @@
 
 .cast-volume-slider input[type='range'] {
   flex: 1;
-  accent-color: var(--accent, #ff1a2a);
+  accent-color: var(--accent);
 }
 
 .cast-modal-footer {

@@ -38,7 +38,7 @@ export interface TuneIntent {
 
 export interface PlaybackIntent {
   type: 'playback'
-  action: 'play' | 'pause' | 'toggle' | 'seek' | 'volume' | 'mute' | 'step_back' | 'step_forward' | 'resume_last'
+  action: 'play' | 'pause' | 'toggle' | 'seek' | 'volume' | 'mute' | 'unmute' | 'toggle_mute' | 'step_back' | 'step_forward' | 'resume_last'
   value?: number
 }
 
@@ -148,8 +148,8 @@ export function loadAiVoiceConfig(): AiVoiceConfig {
     const parsed = JSON.parse(raw) as Partial<AiVoiceConfig>
     const validProviders: AiProviderKind[] = ['none', 'local-ollama', 'openai-compatible', 'custom-agent']
     return {
-      microphoneEnabled: Boolean(parsed.microphoneEnabled),
-      spokenResponsesEnabled: Boolean(parsed.spokenResponsesEnabled),
+      microphoneEnabled: typeof parsed.microphoneEnabled === 'boolean' ? parsed.microphoneEnabled : DEFAULT_AI_VOICE_CONFIG.microphoneEnabled,
+      spokenResponsesEnabled: typeof parsed.spokenResponsesEnabled === 'boolean' ? parsed.spokenResponsesEnabled : DEFAULT_AI_VOICE_CONFIG.spokenResponsesEnabled,
       voiceLanguage: typeof parsed.voiceLanguage === 'string' && parsed.voiceLanguage.trim() ? parsed.voiceLanguage.trim() : DEFAULT_AI_VOICE_CONFIG.voiceLanguage,
       providerKind: parsed.providerKind && validProviders.includes(parsed.providerKind) ? parsed.providerKind : 'none',
       providerEndpoint: typeof parsed.providerEndpoint === 'string' ? parsed.providerEndpoint.trim() : '',
@@ -180,6 +180,13 @@ export function parseNaturalLanguageIntent(transcript: string): AgentIntent | nu
   const original = transcript.trim()
   const text = original.toLowerCase().replace(/[?!.]+$/, '').trim()
   if (!text) return null
+
+  const podcastSearch = original.match(/(?:find|search)\s+podcasts?\s+(?:about|for)?\s*(.+)/i)
+  if (podcastSearch?.[1]) return { type: 'search', query: podcastSearch[1].trim(), mediaKind: 'podcast' }
+  const bookSearch = original.match(/(?:find|search)\s+books?\s+(?:about|for|by)?\s*(.+)/i)
+  if (bookSearch?.[1]) return { type: 'search', query: bookSearch[1].trim(), mediaKind: 'book' }
+  const explicitSearch = original.match(/(?:search for|find me|find|look up|search)\s+(.+)/i)
+  if (explicitSearch?.[1]) return { type: 'search', query: explicitSearch[1].trim() }
 
   // 1. Live EPG & now-playing status queries
   if (
@@ -235,9 +242,9 @@ export function parseNaturalLanguageIntent(transcript: string): AgentIntent | nu
   if (text === 'toggle play' || text === 'play pause') {
     return { type: 'playback', action: 'toggle' }
   }
-  if (text === 'mute' || text === 'unmute' || text === 'silence') {
-    return { type: 'playback', action: 'mute' }
-  }
+  if (text === 'unmute') return { type: 'playback', action: 'unmute' }
+  if (text === 'toggle mute') return { type: 'playback', action: 'toggle_mute' }
+  if (text === 'mute' || text === 'silence') return { type: 'playback', action: 'mute' }
   if (text.includes('volume up') || text === 'louder') {
     return { type: 'playback', action: 'volume', value: 10 }
   }
@@ -297,29 +304,13 @@ export function parseNaturalLanguageIntent(transcript: string): AgentIntent | nu
     return { type: 'navigate', destination: 'settings' }
   }
 
-  // 6. Media-kind specific searches (podcasts / books)
-  const podcastSearchMatch = original.match(/(?:find|search)\s+podcasts?\s+(?:about|for)?\s*(.+)/i)
-  if (podcastSearchMatch && podcastSearchMatch[1]) {
-    return { type: 'search', query: podcastSearchMatch[1].trim(), mediaKind: 'podcast' }
-  }
-  const bookSearchMatch = original.match(/(?:find|search)\s+books?\s+(?:about|for|by)?\s*(.+)/i)
-  if (bookSearchMatch && bookSearchMatch[1]) {
-    return { type: 'search', query: bookSearchMatch[1].trim(), mediaKind: 'book' }
-  }
-
-  // 7. Generic Search
-  const searchMatch = original.match(/(?:search for|find me|find|look up|search)\s+(.+)/i)
-  if (searchMatch && searchMatch[1]) {
-    return { type: 'search', query: searchMatch[1].trim() }
-  }
-
-  // 8. Cast / Handoff
+  // 6. Cast / Handoff
   const castMatch = original.match(/(?:cast to|play on|send to|handoff to)\s+(.+)/i)
   if (castMatch && castMatch[1]) {
     return { type: 'handoff', targetDeviceId: castMatch[1].trim() }
   }
 
-  // 9. Favourites & Watchlist
+  // 7. Favourites & Watchlist
   const favMatch = original.match(/add\s+(.+?)\s+to\s+(?:my\s+)?favou?rites/i)
   if (favMatch && favMatch[1]) {
     return { type: 'favourites', action: 'add', itemRef: favMatch[1].trim() }
@@ -461,6 +452,8 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     stop: () => void
   } | null = null
   private listening = false
+  private starting = false
+  private generation = 0
   private lang: string
 
   constructor(lang = 'en-GB') {
@@ -482,7 +475,9 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
       onError(new Error('Speech recognition is not supported by this desktop runtime.'))
       return
     }
-    if (this.listening) return
+    if (this.listening || this.starting) return
+    const generation = ++this.generation
+    this.starting = true
 
     // Request explicit microphone permission if MediaDevices API is available
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
@@ -491,27 +486,36 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
         // Release raw stream immediately; SpeechRecognition manages its own bounded capture
         stream.getTracks().forEach((t) => t.stop())
       } catch {
+        if (generation !== this.generation) return
+        this.starting = false
         onError(new Error('Microphone permission was denied. Enable microphone access to use push-to-talk.'))
         return
       }
     }
+    if (generation !== this.generation) return
 
     const w = window as unknown as { SpeechRecognition?: new () => NonNullable<WebSpeechVoiceProvider['recognition']>; webkitSpeechRecognition?: new () => NonNullable<WebSpeechVoiceProvider['recognition']> }
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition
     if (!Ctor) {
+      this.starting = false
       onError(new Error('Speech recognition engine unavailable.'))
       return
     }
 
     try {
       const rec = new Ctor()
+      let receivedTranscript = false
+      let reportedError = false
       rec.lang = this.lang
       rec.continuous = false // Single-utterance push-to-talk only, never always-on
       rec.interimResults = false
       rec.onstart = () => {
+        if (generation !== this.generation) return
+        this.starting = false
         this.listening = true
       }
       rec.onresult = (event) => {
+        if (generation !== this.generation) return
         let finalTranscript = ''
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const item = event.results[i]
@@ -521,33 +525,45 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
         }
         this.listening = false
         if (finalTranscript.trim()) {
+          receivedTranscript = true
           onTranscript(finalTranscript.trim())
         }
       }
       rec.onerror = (ev) => {
+        if (generation !== this.generation) return
+        reportedError = true
+        this.starting = false
         this.listening = false
         const code = ev?.error || 'recognition-error'
         onError(new Error(`Voice input stopped (${code}).`))
       }
       rec.onend = () => {
+        if (generation !== this.generation) return
+        this.starting = false
         this.listening = false
+        if (!receivedTranscript && !reportedError) onError(new Error('No voice input was captured. Try again.'))
       }
       this.recognition = rec
       rec.start()
     } catch (e) {
+      if (generation !== this.generation) return
+      this.starting = false
       this.listening = false
       onError(e instanceof Error ? e : new Error('Could not start speech recognition.'))
     }
   }
 
   public stopListening(): void {
-    if (this.recognition && this.listening) {
+    this.generation++
+    this.starting = false
+    if (this.recognition) {
       try {
         this.recognition.stop()
       } catch {
         // Safe ignore
       }
     }
+    this.recognition = null
     this.listening = false
   }
 }
@@ -577,6 +593,7 @@ class VoiceAndAgentManager {
   private lastError: string | null = null
   private config: AiVoiceConfig = loadAiVoiceConfig()
   private listeners = new Set<() => void>()
+  private commandSequence = 0
 
   public setProvider(provider: VoiceProvider): void {
     if (this.isListening) {
@@ -690,6 +707,7 @@ class VoiceAndAgentManager {
   }
 
   public async processNaturalCommand(text: string, caller?: AgentCallerContext): Promise<IntentExecutionResult> {
+    const sequence = ++this.commandSequence
     this.lastTranscript = text
     this.lastError = null
     const intent = parseNaturalLanguageIntent(text)
@@ -704,7 +722,13 @@ class VoiceAndAgentManager {
       return fail
     }
 
-    const result = await executeAgentIntent(intent, caller)
+    let result: IntentExecutionResult
+    try {
+      result = await executeAgentIntent(intent, caller)
+    } catch {
+      result = { success: false, message: 'Kinora could not complete that command.', intentType: intent.type }
+    }
+    if (sequence !== this.commandSequence) return result
     this.lastResult = result
     if (result.success) {
       speakTextIfEnabled(result.message, this.config)

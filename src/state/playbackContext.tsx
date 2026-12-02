@@ -42,7 +42,27 @@ import { useStore } from './store'
 import { artworkEngine } from '../data/artworkEngine'
 import { broadcastRemotePlaybackState } from '../lib/remoteServerSync'
 import { scrobbleMedia } from '../lib/trakt'
+import { isFeatureEnabled } from '../lib/featureFlags'
+import { mediaServerManager } from '../lib/mediaServer'
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
+
+function parseMediaServerRef(ref: string | undefined): { serverId: string; itemId: string } | null {
+  if (!ref) return null
+  if (ref.startsWith('movie:ms:')) {
+    const rest = ref.slice('movie:ms:'.length)
+    const idx = rest.indexOf(':')
+    if (idx <= 0) return null
+    return { serverId: rest.slice(0, idx), itemId: rest.slice(idx + 1) }
+  }
+  if (ref.startsWith('episode:ms:')) {
+    const rest = ref.slice('episode:ms:'.length)
+    const slashIdx = rest.indexOf('/')
+    const colonIdx = rest.indexOf(':')
+    if (colonIdx <= 0 || slashIdx <= colonIdx) return null
+    return { serverId: rest.slice(0, colonIdx), itemId: rest.slice(slashIdx + 1) }
+  }
+  return null
+}
 
 export interface ActiveStreamItem {
   ref?: string
@@ -211,6 +231,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [retryAttempt, setRetryAttempt] = useState(0)
   const [retryTimerRemaining, setRetryTimerRemaining] = useState<number | null>(null)
   const retryIntervalRef = useRef<number>(0)
+  const retryGenerationRef = useRef(0)
 
   const [watchdogState, setWatchdogState] = useState<'healthy' | 'buffering' | 'stalled'>('healthy')
   const stallTimerRef = useRef<number | null>(null)
@@ -233,7 +254,8 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const combinedPrefs = useMemo(() => ({
     ...prefs,
     streamOptions,
-  }), [prefs, streamOptions])
+    timeshiftBufferMins: store.dvrConfig?.timeshiftBufferMins,
+  }), [prefs, streamOptions, store.dvrConfig?.timeshiftBufferMins])
 
   const playback = useStreamPlayback(
     activeStream?.streamUrl ?? null,
@@ -299,6 +321,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const clearTimers = useCallback(() => {
+    retryGenerationRef.current++
     if (retryIntervalRef.current) {
       window.clearInterval(retryIntervalRef.current)
       retryIntervalRef.current = 0
@@ -360,11 +383,23 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const cur = currentTimeRef.current
     if (stream && !stream.isLive && dur > 0) {
       const progress = Math.max(0, Math.min(100, (cur / dur) * 100))
-      void scrobbleMedia('stop', {
-        movie: stream.ref?.includes('movie') ? { title: stream.title } : undefined,
-        show: !stream.ref?.includes('movie') ? { title: stream.title } : undefined,
-        progress,
-      })
+      if (isFeatureEnabled('traktScrobble')) {
+        void scrobbleMedia('stop', {
+          movie: stream.ref?.includes('movie') ? { title: stream.title } : undefined,
+          show: !stream.ref?.includes('movie') ? { title: stream.title } : undefined,
+          progress,
+        })
+      }
+      const msRef = parseMediaServerRef(stream.ref)
+      if (msRef) {
+        void mediaServerManager.reportProgress(msRef.serverId, {
+          itemId: msRef.itemId,
+          positionMs: Math.floor(cur * 1000),
+          durationMs: Math.floor(dur * 1000),
+          isPaused: true,
+          isCompleted: progress >= 90,
+        })
+      }
     }
     artworkEngine.setPlaybackActive(false)
     clearTimers()
@@ -491,32 +526,37 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    if (playback.state.status === 'error' && playback.state.canRetry && retryAttempt < MAX_RETRY_ATTEMPTS) {
-      const backoffSecs = Math.min(16, Math.pow(2, retryAttempt))
-      setRetryTimerRemaining(backoffSecs)
-      if (retryIntervalRef.current) {
-        window.clearInterval(retryIntervalRef.current)
-      }
-
-      retryIntervalRef.current = window.setInterval(() => {
-        setRetryTimerRemaining((prev) => {
-          if (prev === null || prev <= 1) {
-            window.clearInterval(retryIntervalRef.current)
-            retryIntervalRef.current = 0
-            setRetryAttempt((a) => a + 1)
-            playbackRef.current.retry()
-            return null
-          }
-          return prev - 1
-        })
-      }, 1000)
+    if (playback.state.status !== 'error' || !playback.state.canRetry || retryAttempt >= MAX_RETRY_ATTEMPTS) {
+      setRetryTimerRemaining(null)
+      return
     }
+
+    const generation = ++retryGenerationRef.current
+    const backoffSecs = Math.min(16, Math.pow(2, retryAttempt))
+    setRetryTimerRemaining(backoffSecs)
+    if (retryIntervalRef.current) window.clearInterval(retryIntervalRef.current)
+
+    retryIntervalRef.current = window.setInterval(() => {
+      if (generation !== retryGenerationRef.current) return
+      setRetryTimerRemaining((prev) => {
+        if (generation !== retryGenerationRef.current) return prev
+        if (prev === null || prev <= 1) {
+          window.clearInterval(retryIntervalRef.current)
+          retryIntervalRef.current = 0
+          setRetryAttempt((a) => a + 1)
+          playbackRef.current.retry()
+          return null
+        }
+        return prev - 1
+      })
+    }, 1000)
 
     return () => {
       if (retryIntervalRef.current) {
         window.clearInterval(retryIntervalRef.current)
         retryIntervalRef.current = 0
       }
+      if (retryGenerationRef.current === generation) retryGenerationRef.current++
     }
   }, [playback.state.status, playback.state.canRetry, retryAttempt])
 
@@ -633,12 +673,31 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
       }
       const stream = activeStreamRef.current
+      if (stream?.isLive && el.buffered.length > 0) {
+        const liveEdge = el.seekable.length > 0
+          ? el.seekable.end(el.seekable.length - 1)
+          : el.buffered.end(el.buffered.length - 1)
+        const lagSecs = Math.max(0, Math.round(liveEdge - nextTime))
+        setTimeshiftOffsetSecs(lagSecs > 4 ? lagSecs : 0)
+      }
       if (stream?.ref && !stream.isLive && el.duration > 0) {
         const pos = Math.floor(nextTime)
         const dur = Math.floor(el.duration)
         if (pos > 0 && pos % 5 === 0 && pos !== lastSavedProgressSecRef.current) {
           lastSavedProgressSecRef.current = pos
           storeRef.current.setProgress(stream.ref, pos, dur)
+          if (pos % 15 === 0) {
+            const msRef = parseMediaServerRef(stream.ref)
+            if (msRef) {
+              void mediaServerManager.reportProgress(msRef.serverId, {
+                itemId: msRef.itemId,
+                positionMs: pos * 1000,
+                durationMs: dur * 1000,
+                isPaused: el.paused,
+                isCompleted: dur > 0 && pos / dur >= 0.9,
+              })
+            }
+          }
         }
       }
     }
@@ -740,18 +799,26 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const maxTimeshiftSecs = (store.dvrConfig?.timeshiftBufferMins ?? 60) * 60
 
   const seekTimeshift = useCallback((deltaSecs: number) => {
-    setTimeshiftOffsetSecs((prev) => Math.max(0, Math.min(maxTimeshiftSecs, prev - deltaSecs)))
     const v = videoRef.current
-    if (v) {
+    if (v && (v.buffered.length > 0 || v.seekable.length > 0)) {
       try {
-        const bufferedStart = v.buffered.length > 0 ? v.buffered.start(0) : 0
-        const minTime = bufferedStart + 0.5
-        const target = Math.max(minTime, v.currentTime + deltaSecs)
-        v.currentTime = target
+        const minBuffered = v.seekable.length > 0
+          ? v.seekable.start(0)
+          : (v.buffered.length > 0 ? v.buffered.start(0) : 0)
+        const liveEdge = v.seekable.length > 0
+          ? v.seekable.end(v.seekable.length - 1)
+          : v.buffered.end(v.buffered.length - 1)
+        const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
+        const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
+        v.currentTime = clampedTarget
+        const lag = Math.max(0, Math.round(liveEdge - clampedTarget))
+        setTimeshiftOffsetSecs(lag > 3 ? lag : 0)
+        return
       } catch {
-        // Ignore if seek not available
+        // Fallback to synthetic offset calculation if media element rejects seek
       }
     }
+    setTimeshiftOffsetSecs((prev) => Math.max(0, Math.min(maxTimeshiftSecs, prev - deltaSecs)))
   }, [maxTimeshiftSecs])
 
   const jumpToLiveEdge = useCallback(() => {
@@ -814,6 +881,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const unregMute = registerCommandHandler('toggleMute', () => {
       playbackRef.current.toggleMute()
     })
+    const unregSetMuted = registerCommandHandler('setMuted', (cmd) => {
+      if (playbackRef.current.muted !== cmd.payload?.muted) playbackRef.current.toggleMute()
+    })
 
     const unregPip = registerCommandHandler('togglePiP', (cmd) => {
       if (cmd.payload?.state) {
@@ -853,6 +923,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       unregResume()
       unregVol()
       unregMute()
+      unregSetMuted()
       unregPip()
       window.removeEventListener('kinora:remote_seek', onRemoteSeek)
       window.removeEventListener('kinora:remote_seek_delta', onRemoteSeekDelta)
@@ -887,6 +958,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   // Trakt scrobbling on start/pause transitions
   useEffect(() => {
     if (!activeStream || activeStream.isLive || duration <= 0) return
+    if (!isFeatureEnabled('traktScrobble')) return
 
     const progress = Math.max(0, Math.min(100, (currentTime / duration) * 100))
     const status = playback.state.status

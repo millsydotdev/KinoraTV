@@ -18,6 +18,59 @@ use crate::ingest::{ErrorCode, IngestError};
 const DOWNLOADS_FILE: &str = "downloads.json";
 const MAX_DOWNLOAD_SIZE_BYTES: u64 = 50 * 1024 * 1024 * 1024; // 50 GB
 
+fn validate_content_range(
+    value: &str,
+    expected_start: u64,
+    content_length: Option<u64>,
+) -> Option<u64> {
+    let value = value.strip_prefix("bytes ")?;
+    let (range, total) = value.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.parse::<u64>().ok()?;
+    let end = end.parse::<u64>().ok()?;
+    let total = total.parse::<u64>().ok()?;
+    let length = end.checked_sub(start)?.checked_add(1)?;
+    (start == expected_start && end < total && content_length.is_none_or(|len| len == length))
+        .then_some(total)
+}
+
+fn checked_download_progress(current: u64, chunk: u64, total: u64) -> Option<u64> {
+    current
+        .checked_add(chunk)
+        .filter(|next| *next <= MAX_DOWNLOAD_SIZE_BYTES && (total == 0 || *next <= total))
+}
+
+fn is_adaptive_manifest_extension(ext: &str) -> bool {
+    matches!(ext.to_ascii_lowercase().as_str(), "m3u8" | "mpd" | "m3u")
+}
+
+fn is_adaptive_manifest_url(url: &str) -> bool {
+    let path = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .trim()
+        .to_ascii_lowercase();
+    path.ends_with(".m3u8") || path.ends_with(".mpd")
+}
+
+fn is_adaptive_manifest_content_type(content_type: &str) -> bool {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        mime.as_str(),
+        "application/vnd.apple.mpegurl"
+            | "application/x-mpegurl"
+            | "audio/mpegurl"
+            | "audio/x-mpegurl"
+            | "application/dash+xml"
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DownloadStatus {
@@ -60,6 +113,7 @@ pub struct DownloadEngine {
     data_dir: Option<PathBuf>,
     items: Mutex<Vec<DownloadItem>>,
     cancel_transmitters: Mutex<HashMap<String, broadcast::Sender<()>>>,
+    persist_lock: Mutex<()>,
 }
 
 impl DownloadEngine {
@@ -89,6 +143,7 @@ impl DownloadEngine {
             data_dir: downloads_dir,
             items: Mutex::new(loaded_items),
             cancel_transmitters: Mutex::new(HashMap::new()),
+            persist_lock: Mutex::new(()),
         })
     }
 
@@ -111,6 +166,7 @@ impl DownloadEngine {
             Some(ref d) => d,
             None => return,
         };
+        let _commit = self.persist_lock.lock().unwrap_or_else(|p| p.into_inner());
 
         let _ = fs::create_dir_all(dir);
         let items = match self.items.lock() {
@@ -169,6 +225,13 @@ impl DownloadEngine {
             safe_ext
         };
 
+        if is_adaptive_manifest_extension(&clean_ext) || is_adaptive_manifest_url(url) {
+            return Err(IngestError::new(
+                ErrorCode::UnsupportedStream,
+                "Adaptive streams (HLS/DASH) cannot be downloaded as single files yet.",
+            ));
+        }
+
         let item = DownloadItem {
             id: id.clone(),
             url: url.to_string(),
@@ -224,28 +287,33 @@ impl DownloadEngine {
     }
 
     pub fn resume_download(self: &Arc<Self>, id: &str) -> Result<DownloadItem, IngestError> {
-        let result = self.queue_resume(id)?;
-        self.spawn_worker(id.to_string());
+        let (result, start_worker) = self.queue_resume(id)?;
+        if start_worker {
+            self.spawn_worker(id.to_string());
+        }
         Ok(result)
     }
 
-    fn queue_resume(&self, id: &str) -> Result<DownloadItem, IngestError> {
+    fn queue_resume(&self, id: &str) -> Result<(DownloadItem, bool), IngestError> {
         let mut guard = self.items.lock().unwrap();
         let item = guard
             .iter_mut()
             .find(|i| i.id == id)
             .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
 
-        if item.status == DownloadStatus::Completed || item.status == DownloadStatus::Downloading {
-            return Ok(item.clone());
+        if matches!(
+            item.status,
+            DownloadStatus::Completed | DownloadStatus::Downloading | DownloadStatus::Queued
+        ) {
+            return Ok((item.clone(), false));
         }
 
-        item.status = DownloadStatus::Queued;
+        item.status = DownloadStatus::Downloading;
         item.error_message = None;
         let result = item.clone();
         drop(guard);
         self.persist();
-        Ok(result)
+        Ok((result, true))
     }
 
     pub fn cancel_download(&self, id: &str) -> Result<(), IngestError> {
@@ -266,18 +334,25 @@ impl DownloadEngine {
         item.speed_bps = 0;
         item.eta_seconds = None;
 
-        // Clean up partial file
-        if let Some(ref path) = item.file_path {
-            let _ = fs::remove_file(path);
-        }
+        let file_path = item.file_path.clone();
 
         drop(guard);
         self.persist();
+        if let Some(path) = file_path {
+            if let Err(error) = fs::remove_file(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Could not remove the partial download file.",
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
     pub fn delete_download(&self, id: &str) -> Result<(), IngestError> {
-        let _ = self.cancel_download(id);
+        self.cancel_download(id)?;
 
         let mut guard = self.items.lock().unwrap();
         let idx = guard
@@ -285,19 +360,41 @@ impl DownloadEngine {
             .position(|i| i.id == id)
             .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
 
-        let item = guard.remove(idx);
+        let item = guard[idx].clone();
 
         if let Some(ref path) = item.file_path {
             let p = Path::new(path);
-            let _ = fs::remove_file(p);
+            if let Err(error) = fs::remove_file(p) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Could not delete the downloaded file.",
+                    ));
+                }
+            }
             if let Some(parent) = p.parent() {
-                let _ = fs::remove_dir(parent);
+                if let Err(error) = fs::remove_dir(parent) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(IngestError::new(
+                            ErrorCode::Storage,
+                            "Could not remove the download folder.",
+                        ));
+                    }
+                }
             }
         } else if let Some(ref dir) = self.data_dir {
             let item_dir = dir.join(id);
-            let _ = fs::remove_dir_all(item_dir);
+            if let Err(error) = fs::remove_dir_all(item_dir) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Could not remove the download folder.",
+                    ));
+                }
+            }
         }
 
+        guard.remove(idx);
         drop(guard);
         self.persist();
         Ok(())
@@ -383,8 +480,22 @@ impl DownloadEngine {
                 return;
             }
 
-            let content_len = res.content_length().unwrap_or(0);
-            if content_len > MAX_DOWNLOAD_SIZE_BYTES {
+            if let Some(ct) = res
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+            {
+                if is_adaptive_manifest_content_type(ct) {
+                    engine.mark_failed(
+                        &id,
+                        "Server returned an HLS/DASH manifest rather than a progressive media file.",
+                    );
+                    return;
+                }
+            }
+
+            let content_len = res.content_length();
+            if content_len.is_some_and(|len| len > MAX_DOWNLOAD_SIZE_BYTES) {
                 engine.mark_failed(
                     &id,
                     "Download exceeds maximum permitted file size of 50 GB.",
@@ -392,10 +503,22 @@ impl DownloadEngine {
                 return;
             }
             let total_bytes = if is_partial {
-                existing_bytes + content_len
+                let range = res
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| validate_content_range(value, existing_bytes, content_len));
+                match range {
+                    Some(total) if total <= MAX_DOWNLOAD_SIZE_BYTES => total,
+                    _ => {
+                        engine
+                            .mark_failed(&id, "Server returned an invalid byte range for resume.");
+                        return;
+                    }
+                }
             } else {
                 existing_bytes = 0; // Server doesn't support ranges; overwrite from 0
-                content_len
+                content_len.unwrap_or(0)
             };
 
             let mut file = match OpenOptions::new()
@@ -433,12 +556,16 @@ impl DownloadEngine {
                         match chunk {
                             Ok(Some(bytes)) => {
                                 let len = bytes.len() as u64;
+                                let Some(next_downloaded) = checked_download_progress(current_downloaded, len, total_bytes) else {
+                                    engine.mark_failed(&id, "Download exceeded its declared or maximum size.");
+                                    return;
+                                };
                                 if let Err(e) = file.write_all(&bytes) {
                                     engine.mark_failed(&id, &format!("File write error: {e}"));
                                     return;
                                 }
 
-                                current_downloaded += len;
+                                current_downloaded = next_downloaded;
                                 bytes_since_last += len;
 
                                 if last_instant.elapsed() >= Duration::from_millis(500) {
@@ -464,6 +591,10 @@ impl DownloadEngine {
                             Ok(None) => {
                                 // Stream completed
                                 let _ = file.flush();
+                                if total_bytes > 0 && current_downloaded != total_bytes {
+                                    engine.mark_failed(&id, "Download ended before its declared size.");
+                                    return;
+                                }
                                 engine.mark_completed(&id, &target_path_str, current_downloaded);
                                 return;
                             }
@@ -514,6 +645,9 @@ impl DownloadEngine {
             Err(_) => return,
         };
         if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
+            if item.status != DownloadStatus::Downloading {
+                return;
+            }
             item.downloaded_bytes = downloaded;
             item.total_bytes = total;
             item.speed_bps = speed_bps;
@@ -527,6 +661,12 @@ impl DownloadEngine {
             Err(_) => return,
         };
         if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
+            if matches!(
+                item.status,
+                DownloadStatus::Cancelled | DownloadStatus::Completed | DownloadStatus::Paused
+            ) {
+                return;
+            }
             item.status = DownloadStatus::Completed;
             item.file_path = Some(file_path.to_string());
             item.downloaded_bytes = total_bytes;
@@ -746,6 +886,29 @@ pub fn into_response(reply: DownloadReply) -> tauri::http::Response<Vec<u8>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn validates_resume_content_range_start_length_and_total() {
+        assert_eq!(
+            validate_content_range("bytes 10-19/100", 10, Some(10)),
+            Some(100)
+        );
+        assert_eq!(validate_content_range("bytes 9-19/100", 10, Some(11)), None);
+        assert_eq!(validate_content_range("bytes 10-19/100", 10, Some(9)), None);
+        assert_eq!(validate_content_range("bytes 10-19/*", 10, Some(10)), None);
+        assert_eq!(validate_content_range("bytes 10-9/100", 10, None), None);
+    }
+
+    #[test]
+    fn bounds_cumulative_download_progress() {
+        assert_eq!(checked_download_progress(8, 2, 10), Some(10));
+        assert_eq!(checked_download_progress(8, 3, 10), None);
+        assert_eq!(
+            checked_download_progress(MAX_DOWNLOAD_SIZE_BYTES, 1, 0),
+            None
+        );
+        assert_eq!(checked_download_progress(u64::MAX, 1, 0), None);
+    }
+
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(name: &str) -> Self {
@@ -797,6 +960,52 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_persistence_writes_snapshot_latest_download_state() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let temp = TempDir::new("persist-race");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "http://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let commit = engine.persist_lock.lock().unwrap();
+        let worker_engine = Arc::clone(&engine);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            worker_engine.persist();
+            done_tx.send(()).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_millis(20)).is_err());
+        engine
+            .items
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry.id == item.id)
+            .unwrap()
+            .status = DownloadStatus::Paused;
+        drop(commit);
+        done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        worker.join().unwrap();
+
+        let saved: Vec<DownloadItem> = serde_json::from_slice(
+            &fs::read(temp.path().join("downloads").join(DOWNLOADS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved[0].status, DownloadStatus::Paused);
+    }
+
+    #[test]
     fn pause_and_cancel_state_transitions() {
         let temp = TempDir::new("lifecycle");
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
@@ -814,16 +1023,21 @@ mod tests {
         let paused = engine.pause_download(&item.id).unwrap();
         assert_eq!(paused.status, DownloadStatus::Paused);
 
-        let resumed = engine.queue_resume(&item.id).unwrap();
-        assert!(
-            resumed.status == DownloadStatus::Queued
-                || resumed.status == DownloadStatus::Downloading
-        );
+        let (resumed, start_worker) = engine.queue_resume(&item.id).unwrap();
+        assert_eq!(resumed.status, DownloadStatus::Downloading);
+        assert!(start_worker);
+        let (_, duplicate_worker) = engine.queue_resume(&item.id).unwrap();
+        assert!(!duplicate_worker);
 
         engine.cancel_download(&item.id).unwrap();
         engine.mark_failed(&item.id, "Late network failure.");
         let cancelled = engine.get(&item.id).unwrap();
         assert_eq!(cancelled.status, DownloadStatus::Cancelled);
+        engine.mark_completed(&item.id, "/tmp/late-completion", 1);
+        engine.update_progress(&item.id, 1, 1, 1, None);
+        let still_cancelled = engine.get(&item.id).unwrap();
+        assert_eq!(still_cancelled.status, DownloadStatus::Cancelled);
+        assert_eq!(still_cancelled.downloaded_bytes, 0);
     }
 
     #[test]
@@ -846,6 +1060,43 @@ mod tests {
         assert_eq!(engine.list().len(), 0);
     }
 
+    #[test]
+    fn failed_download_file_deletion_keeps_metadata_and_reports_error() {
+        let temp = TempDir::new("delete-failure");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "http://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let path = engine
+            .data_dir
+            .as_ref()
+            .unwrap()
+            .join(&item.id)
+            .join("video.mp4");
+        fs::create_dir_all(&path).unwrap();
+        engine
+            .items
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry.id == item.id)
+            .unwrap()
+            .file_path = Some(path.to_string_lossy().into_owned());
+
+        assert!(engine.delete_download(&item.id).is_err());
+        assert!(engine.get(&item.id).is_some());
+        assert_eq!(
+            engine.get(&item.id).unwrap().status,
+            DownloadStatus::Cancelled
+        );
+    }
+
     #[tokio::test]
     async fn serve_handles_range_requests_accurately() {
         let temp = TempDir::new("serve");
@@ -861,7 +1112,7 @@ mod tests {
             )
             .unwrap();
 
-        let _ = engine.pause_download(&item.id);
+        engine.update_status(&item.id, DownloadStatus::Downloading, None);
 
         // Create sample file on disk
         let data_dir = engine.data_dir.as_ref().unwrap();
@@ -893,5 +1144,39 @@ mod tests {
         let bad_path = format!("/downloads/{}/../secret.txt", item.id);
         let bad_res = engine.serve("GET", &bad_path, None, &[]).await;
         assert_eq!(bad_res.status, 403);
+    }
+
+    #[test]
+    fn queue_download_rejects_adaptive_manifests() {
+        let temp = TempDir::new("reject-hls");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+
+        let hls_err = engine
+            .queue_download(
+                "http://example.com/live/master.m3u8?token=abc",
+                "HLS Stream",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(hls_err.code, ErrorCode::UnsupportedStream);
+
+        let dash_err = engine
+            .queue_download(
+                "http://example.com/stream/manifest",
+                "DASH Stream",
+                "movie",
+                "mpd",
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(dash_err.code, ErrorCode::UnsupportedStream);
+
+        assert!(is_adaptive_manifest_content_type(
+            "application/vnd.apple.mpegurl; charset=utf-8"
+        ));
+        assert!(is_adaptive_manifest_content_type("application/dash+xml"));
+        assert!(!is_adaptive_manifest_content_type("video/mp4"));
     }
 }

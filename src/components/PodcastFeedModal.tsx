@@ -5,6 +5,7 @@ import { Icon } from './Icon'
 import { Art } from './ui'
 import { useToast } from './Toast'
 import { useStore } from '../state/store'
+import { startDownload } from '../lib/native'
 import { fetchPodcastFeed, type PodcastEpisode as RealPodcastEpisode } from '../lib/podcast'
 import {
   getEpisodePlaybackProgress,
@@ -199,7 +200,9 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
 
   const handlePlayEpisode = (ep: DisplayEpisode) => {
     const prev = getEpisodePlaybackProgress(ep.id)
-    saveEpisodePlaybackProgress(ep.id, prev?.positionMs ?? 1000, false)
+    if (prev?.isFinished) {
+      saveEpisodePlaybackProgress(ep.id, 0, false)
+    }
     setProgressRev((n) => n + 1)
     store.mediaLibrary.playAudio({
       id: ep.id,
@@ -210,7 +213,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
       accentHue: podcast.accentHue ?? 25,
       mediaType: 'podcast',
     })
-    toast(`Playing: ${ep.title}`)
+    toast(prev && !prev.isFinished && prev.positionMs > 2000 ? `Resuming: ${ep.title}` : `Playing: ${ep.title}`)
   }
 
   const handleToggleEpisodeFinished = (ep: DisplayEpisode) => {
@@ -232,6 +235,25 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
       mediaType: 'podcast',
     })
     toast(`Added to queue: ${ep.title}`)
+  }
+
+  const handleDownloadEpisode = async (ep: DisplayEpisode) => {
+    if (!ep.audioUrl) return
+    try {
+      const extMatch = ep.audioUrl.split('?')[0]?.match(/\.([a-z0-9]{2,5})$/i)
+      const ext = extMatch?.[1]?.toLowerCase() ?? 'mp3'
+      const item = await startDownload(ep.audioUrl, ep.title, 'audio', ext, podcast.artworkUrl)
+      if (item) {
+        toast(`Downloading episode: ${ep.title}`, {
+          label: 'View Downloads',
+          run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+        })
+      } else {
+        toast('Offline downloads require the Kinora desktop app.')
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not start episode download.')
+    }
   }
 
   const copyFeedUrl = () => {
@@ -378,6 +400,17 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
                     >
                       <Icon name="plus" size={14} />
                     </button>
+                    {ep.audioUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => void handleDownloadEpisode(ep)}
+                        aria-label={`Download ${ep.title}`}
+                        title="Download episode for offline playback"
+                      >
+                        <Icon name="download" size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
 

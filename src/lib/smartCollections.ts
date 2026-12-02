@@ -258,6 +258,15 @@ export function deleteSmartCollection(id: string, profileId?: string): boolean {
   return true
 }
 
+export function getSmartItemRoute(item: UnifiedMediaItem): string {
+  if (item.ref.startsWith('channel:')) return `/watch/${encodeURIComponent(item.ref)}`
+  if (item.ref.startsWith('local-movie:')) return `/watch/${encodeURIComponent(item.ref)}`
+  if (item.ref.startsWith('local-series:')) return '/library?tab=local'
+  if (item.ref.startsWith('movie:')) return `/movies/${encodeURIComponent(item.ref.slice('movie:'.length))}`
+  if (item.ref.startsWith('series:')) return `/series/${encodeURIComponent(item.ref.slice('series:'.length))}`
+  return item.mediaType === 'series' ? `/series/${encodeURIComponent(item.id)}` : `/movies/${encodeURIComponent(item.id)}`
+}
+
 export function buildUnifiedMediaCatalog(
   demoMovies: any[] = [],
   demoSeries: any[] = [],
@@ -283,8 +292,8 @@ export function buildUnifiedMediaCatalog(
       resolution: m.tags?.includes('4K') ? '4k' : 'hd',
       watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
       overview: m.synopsis,
-      posterUrl: m.poster,
-      bannerUrl: m.backdrop,
+      posterUrl: m.posterUrl || m.poster || m.art,
+      bannerUrl: m.backdropUrl || m.backdrop,
       runtimeMinutes: m.runtime,
     })
   }
@@ -298,26 +307,27 @@ export function buildUnifiedMediaCatalog(
       title: s.title,
       mediaType: 'series',
       genres: s.genres || [],
-      year: s.year,
+      year: s.year ?? (typeof s.years === 'string' ? parseInt(s.years, 10) || undefined : undefined),
       rating: s.rating ? parseFloat(String(s.rating)) : undefined,
       resolution: s.tags?.includes('4K') ? '4k' : 'hd',
       watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
       overview: s.synopsis,
-      posterUrl: s.poster,
-      bannerUrl: s.backdrop,
+      posterUrl: s.posterUrl || s.poster || s.art,
+      bannerUrl: s.backdropUrl || s.backdrop,
     })
   }
 
   // 3. Xtream Movies
   if (xtreamCatalogue?.movies) {
     for (const xm of xtreamCatalogue.movies) {
-      const ref = `xtream-movie:${xm.stream_id || xm.id}`
+      const rawId = String(xm.stream_id || xm.id)
+      const ref = xm.sourceId ? `movie:xt:${xm.sourceId}:${rawId}` : `xtream-movie:${rawId}`
       items.push({
-        id: String(xm.stream_id || xm.id),
+        id: rawId,
         ref,
         title: xm.name || xm.title || 'Movie',
         mediaType: 'movie',
-        genres: xm.category_name ? [xm.category_name] : ['Movies'],
+        genres: xm.categoryName ? [xm.categoryName] : xm.category_name ? [xm.category_name] : ['Movies'],
         year: xm.year ? parseInt(String(xm.year), 10) : undefined,
         rating: xm.rating ? parseFloat(String(xm.rating)) : undefined,
         resolution: (xm.name && xm.name.toLowerCase().includes('4k')) ? '4k' : 'hd',
@@ -327,10 +337,30 @@ export function buildUnifiedMediaCatalog(
     }
   }
 
+  // 3b. Xtream Series
+  if (xtreamCatalogue?.series) {
+    for (const xs of xtreamCatalogue.series) {
+      const rawId = String(xs.series_id || xs.id)
+      const ref = xs.sourceId ? `series:xt:${xs.sourceId}:${rawId}` : `xtream-series:${rawId}`
+      items.push({
+        id: rawId,
+        ref,
+        title: xs.name || xs.title || 'Series',
+        mediaType: 'series',
+        genres: xs.categoryName ? [xs.categoryName] : xs.category_name ? [xs.category_name] : ['Series'],
+        year: xs.year ? parseInt(String(xs.year), 10) : undefined,
+        rating: xs.rating ? parseFloat(String(xs.rating)) : undefined,
+        resolution: (xs.name && xs.name.toLowerCase().includes('4k')) ? '4k' : 'hd',
+        watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
+        posterUrl: xs.cover || xs.stream_icon,
+      })
+    }
+  }
+
   // 4. Local media items
   for (const l of localItems) {
-    const isSeries = l.kind === 'series' || l.kind === 'episode'
-    const ref = `local:${l.id}`
+    const isSeries = l.kind === 'series' || l.kind === 'episode' || Array.isArray(l.seasons)
+    const ref = isSeries ? `local-series:${l.id}` : `local-movie:${l.id}`
     items.push({
       id: l.id,
       ref,
@@ -338,7 +368,7 @@ export function buildUnifiedMediaCatalog(
       mediaType: isSeries ? 'series' : 'movie',
       genres: l.genres || ['Local'],
       year: l.year,
-      resolution: l.resolution === '4k' ? '4k' : 'hd',
+      resolution: String(l.resolution || '').toLowerCase().includes('4k') || String(l.resolution || '').includes('2160') ? '4k' : 'hd',
       watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
     })
   }
