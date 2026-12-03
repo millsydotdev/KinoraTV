@@ -42,38 +42,33 @@ Everything stays local on your own machine. Network requests, HLS stream proxyin
 
 ## Features
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Live TV &amp; Virtualised EPG</strong><br />
-      2D row- and time-virtualised guide built for 10,000+ channels, multi-tier XMLTV matching (exact ID, <code>@feed</code>, country-verified loose key, and manual overrides), custom bouquets, catch-up playback, and DVR series rules.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Movies &amp; TV Series</strong><br />
-      Unified browsing across Xtream Codes providers, guarded Jellyfin/Emby/Plex servers, local folders, and open preservation archives with cross-source deduplication, per-profile progress, and cast metadata.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Guarded Playback &amp; Real Telemetry</strong><br />
-      Memory-only Rust <code>kstream://</code> HLS proxy with 128-bit handles, live-detected resolution/HDR/codec/audio quality badges, persistent Picture-in-Picture dock, audio/subtitle track switching, and honest system codec diagnostics.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Audio, Podcasts &amp; Built-In Reader</strong><br />
-      Live internet radio directory, guarded RSS/Atom podcast subscriptions with resume and played state, persistent mini audio bar, OPDS catalogue browsing, and an EPUB, Markdown, HTML, plain text, and CSP-safe PDF.js canvas reader.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Desktop, 10-Foot TV Mode &amp; Remote</strong><br />
-      Switch between Desktop and living-room TV Mode with <code>Ctrl+Shift+T</code> (<code>Cmd+Shift+T</code> on macOS), navigate via keyboard, D-pad, or gamepad, or pair any phone/tablet over LAN with a 6-digit PIN or QR code.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Server Mode, Backups &amp; Signed Updates</strong><br />
-      Deploy headless <code>kinora-server</code> (Linux, Raspberry Pi, systemd, Docker) with SSE LAN sync, export AES-256-GCM encrypted backups with SHA-256 rollback, and verify updates via Minisign signatures.
-    </td>
-  </tr>
-</table>
+### What We Have
+
+- **Live TV and programme guide - Complete:** M3U playlists, XMLTV guides, channel browsing, guide matching, catch-up, bouquets, and DVR rules.
+- **Movies and series - Complete:** Browse and play media from Xtream providers, Jellyfin, Emby, Plex, and local libraries, with watch progress and per-profile data.
+- **Guarded playback - Complete:** HLS, MPEG-DASH, direct media, and MPEG-TS playback through the Rust network boundary, with stream telemetry, audio and subtitle selection, and a persistent player dock.
+- **Audio, podcasts, and books - Complete:** Internet radio, RSS/Atom podcasts, OPDS catalogues, and an EPUB, Markdown, HTML, text, and PDF reader.
+- **TV mode and remote control - Complete:** Keyboard, D-pad, and gamepad navigation, plus phone or tablet pairing over the local network.
+- **Headless server, backups, and updates - Complete:** Run `kinora-server` on Linux or Docker, create encrypted backups, and verify signed desktop updates.
+
+### Coming Soon
+
+- **Apple AirPlay:** Discovery and receiver streaming are planned for a future release. No release date is set.
+- **KinoraTV Android support:** Android builds exist, but full feature parity and device acceptance are still in progress. See the [Android apps plan](docs/ANDROID-APPS-PLAN.md).
+
+### Missing or Not Yet Available
+
+- **DRM playback:** DRM-protected streams are not supported.
+- **Private LAN tuners and proxy-only networks:** The guarded public fetch path blocks private network destinations and disables proxies.
+- **Built-in channels or media:** Kinora does not bundle or host content. Add sources and media you are authorised to use.
+
+### Not Yet Verified
+
+- KinoraTV and Kinora Remote acceptance on physical Android devices and TVs.
+- fMP4/CMAF, HEVC, sliding-window live streams, and alternate audio or subtitle tracks across supported platforms.
+- Installation and playback on a broad range of Linux distributions, Windows PCs, and Macs.
+
+See [release readiness](docs/RELEASE-READINESS.md) for the current verification coverage and limitations.
 
 ---
 
