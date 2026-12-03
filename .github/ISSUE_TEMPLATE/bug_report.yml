@@ -1,0 +1,78 @@
+name: Bug report
+description: Report a reproducible problem in Kinora or Kinora Remote.
+title: "[Bug]: "
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not include private playlist, guide, server, or stream addresses,
+        passwords, PINs, tokens, or unredacted diagnostics.
+  - type: input
+    id: version
+    attributes:
+      label: App and version
+      description: Include the app name and version shown in Settings > About.
+      placeholder: Kinora 0.6.2 or Kinora Remote 0.6.2
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux desktop
+        - Windows desktop
+        - macOS desktop
+        - KinoraTV for Android
+        - Kinora Remote for Android
+        - Headless server or Docker
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Playback
+        - Live TV and guide
+        - Sources and media servers
+        - Library and profiles
+        - Remote control
+        - Android app
+        - Server and Docker
+        - Installation or updates
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the screen or action and what you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Choose ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Optional screenshots or scrubbed diagnostics
+      description: Remove addresses, credentials, tokens, PINs, and personal information before sharing.
+    validations:
+      required: false

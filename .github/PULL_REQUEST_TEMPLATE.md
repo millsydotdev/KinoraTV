@@ -1,37 +1,18 @@
-## Summary
+# Pull request
 
-Provide a concise description of the change, motivation, and context.
+## What changed?
 
-Fixes #(issue)
+<!-- State the user-visible change and why it is needed. -->
 
-## Type of Change
+## Related issue
 
-- [ ] Bug fix (non-breaking change fixing an issue)
-- [ ] New feature (non-breaking change adding functionality)
-- [ ] Breaking change (fix or feature causing existing behaviour to change)
-- [ ] Documentation update
-- [ ] Performance improvement
-- [ ] Security hardening
+<!-- Link an issue, or write "None". -->
 
-## Architectural Compliance
+## Verification
 
-Before submitting, verify that this change satisfies Kinora's core architecture rules:
+- [ ] `npm run guard`
+- [ ] `npm run lint:markdown` (for Markdown changes)
+- [ ] Relevant tests and checks pass
+- [ ] No secrets, private media addresses, or credentials are included
 
-- [ ] React owns UI, routing, and preferences; Rust owns native tasks, persistence, and network.
-- [ ] Logic is not duplicated across React and Rust.
-- [ ] `src/lib/native.ts` is the sole React-to-Rust bridge; all responses are typed and validated.
-- [ ] Outbound network access routes strictly through `fetch.rs` with guarded resolution and SSRF checks.
-- [ ] Stream URLs, credentials, and tokens are never rendered in plain text or leaked into logs/DOM.
-- [ ] Media playback routes through the guarded `kstream://localhost/` boundary (no DRM; no upstream stream URLs exposed to the webview).
-- [ ] No em-dashes exist across code, comments, documentation, or UI text (use hyphens, colons, or parentheses).
-- [ ] All colours adhere to CSS tokens in `global.css`; no hard-coded palette values.
-
-## Verification Checklist
-
-- [ ] `git status --short` shows zero untracked source or config files.
-- [ ] `npm run guard` passes with zero errors (secrets, CSP, IPC parity, Rust SSRF guards, em-dashes).
-- [ ] `npm run typecheck` passes with zero errors.
-- [ ] `npm test` (Vitest) passes completely.
-- [ ] `npm run test:rust` (Cargo test) passes completely (if `src-tauri/` was touched).
-- [ ] Tests have been added or updated to cover the changes.
-- [ ] I agree that this contribution is licensed under Kinora's [MIT License](LICENSE).
+<!-- For Rust changes, include Rust checks. For UI changes, add a screenshot when useful. -->

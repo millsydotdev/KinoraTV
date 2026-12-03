@@ -33,7 +33,7 @@ function isValidMinisign(sig) {
   }
 }
 
-function findAssetAndSig(patterns) {
+function findOptionalAssetAndSig(patterns) {
   for (const pattern of patterns) {
     const asset = files.find(f => pattern.test(f) && !f.endsWith('.sig'));
     if (asset) {
@@ -54,23 +54,52 @@ function findAssetAndSig(patterns) {
       }
     }
   }
+  return null;
+}
+
+function findAssetAndSig(patterns) {
+  const found = findOptionalAssetAndSig(patterns);
+  if (found) return found;
   throw new Error(`Missing asset or signature matching patterns: ${patterns.map(p => p.toString()).join(', ')}`);
 }
 
 const platforms = {};
 
-// 1. linux-x86_64: AppImage or AppImage tar.gz
+// 1. linux-x86_64: amd64 / x86_64 AppImage or AppImage tar.gz
 platforms['linux-x86_64'] = findAssetAndSig([
-  /\.AppImage\.tar\.gz$/i,
-  /\.AppImage$/i
+  /(?:amd64|x86_64).*\.AppImage\.tar\.gz$/i,
+  /(?:amd64|x86_64).*\.AppImage$/i,
+  /^(?!.*(?:aarch64|arm64)).*\.AppImage\.tar\.gz$/i,
+  /^(?!.*(?:aarch64|arm64)).*\.AppImage$/i
 ]);
 
-// 2. windows-x86_64: setup exe or nsis zip or msi
-platforms['windows-x86_64'] = findAssetAndSig([
-  /\.nsis\.zip$/i,
-  /setup\.exe$/i,
-  /\.exe$/i
+// 1b. linux-aarch64 (optional when present in release-dist): aarch64 / arm64 AppImage
+const linuxArm64 = findOptionalAssetAndSig([
+  /(?:aarch64|arm64).*\.AppImage\.tar\.gz$/i,
+  /(?:aarch64|arm64).*\.AppImage$/i
 ]);
+if (linuxArm64) {
+  platforms['linux-aarch64'] = linuxArm64;
+}
+
+// 2. windows-x86_64: x64 setup exe or nsis zip
+platforms['windows-x86_64'] = findAssetAndSig([
+  /x64.*\.nsis\.zip$/i,
+  /x64.*setup\.exe$/i,
+  /^(?!.*(?:arm64|aarch64)).*\.nsis\.zip$/i,
+  /^(?!.*(?:arm64|aarch64)).*setup\.exe$/i,
+  /^(?!.*(?:arm64|aarch64)).*\.exe$/i
+]);
+
+// 2b. windows-aarch64 (optional when present in release-dist): arm64 / aarch64 setup exe or nsis zip
+const windowsArm64 = findOptionalAssetAndSig([
+  /(?:arm64|aarch64).*\.nsis\.zip$/i,
+  /(?:arm64|aarch64).*setup\.exe$/i,
+  /(?:arm64|aarch64).*\.exe$/i
+]);
+if (windowsArm64) {
+  platforms['windows-aarch64'] = windowsArm64;
+}
 
 // 3. darwin-aarch64: aarch64 app tar.gz
 platforms['darwin-aarch64'] = findAssetAndSig([

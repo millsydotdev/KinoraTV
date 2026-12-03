@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,8 +20,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import java.io.File
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -39,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private var updateBanner: LinearLayout? = null
     private var discoveredUpdate: RemoteUpdateInfo? = null
     private var updateCheckInFlight = false
+    private var updateDownloadInFlight = false
+    private var updateProgressText: String? = null
 
     companion object {
         private const val UPDATE_PREFS = "kinora_remote_updater_prefs"
@@ -138,6 +143,69 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun installVerifiedApk(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            showToast("Allow installing updates from Kinora Remote in Android settings, then tap Install Update again.", longDuration = true)
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            )
+            runCatching { startActivity(permIntent) }
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.updateprovider", apkFile)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(installIntent) }
+            .onFailure {
+                showToast("Could not launch Android package installer. Opening GitHub Release instead.", longDuration = true)
+                discoveredUpdate?.releaseUrl?.takeIf(ReleaseUpdateChecker::isTrustedReleaseLink)?.let { url ->
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            }
+    }
+
+    private fun startVerifiedApkInstall(update: RemoteUpdateInfo) {
+        if (updateDownloadInFlight) return
+        updateDownloadInFlight = true
+        updateProgressText = "Downloading verified APK (0%)..."
+        renderUpdateBanner()
+        showToast("Downloading Kinora Remote v${update.latestVersion}...")
+        updateWorker.execute {
+            val result = runCatching {
+                ReleaseUpdateChecker.downloadAndVerifyApk(update, cacheDir) { pct ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        updateProgressText = if (pct >= 100) {
+                            "SHA-256 verified. Launching Android installer..."
+                        } else {
+                            "Downloading verified APK ($pct%)..."
+                        }
+                        renderUpdateBanner()
+                    }
+                }
+            }
+            runOnUiThread {
+                updateDownloadInFlight = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result.isSuccess) {
+                    updateProgressText = "SHA-256 verified. Ready to install."
+                    renderUpdateBanner()
+                    showToast("Update verified. Launching Android installer...", longDuration = true)
+                    installVerifiedApk(result.getOrThrow())
+                } else {
+                    val err = result.exceptionOrNull()?.message ?: "Could not verify downloaded APK."
+                    updateProgressText = "Install failed: $err"
+                    renderUpdateBanner()
+                    showToast("Update failed: $err", longDuration = true)
+                }
+            }
+        }
+    }
+
     private fun renderUpdateBanner() {
         val banner = updateBanner ?: return
         banner.removeAllViews()
@@ -148,21 +216,33 @@ class MainActivity : AppCompatActivity() {
         }
         banner.visibility = View.VISIBLE
         banner.addView(label("Update available: Kinora Remote v${update.latestVersion} (installed v${currentVersionName()})"))
+        updateProgressText?.let { progress ->
+            banner.addView(label(progress))
+        }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        actions.addView(button("Download Update") {
-            if (ReleaseUpdateChecker.isTrustedReleaseLink(update.downloadUrl)) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)))
+        if (update.sha256 != null) {
+            actions.addView(button(if (updateDownloadInFlight) "Downloading..." else "Install Update") {
+                startVerifiedApkInstall(update)
+            }.apply { isEnabled = !updateDownloadInFlight })
+        }
+        actions.addView(button(if (update.sha256 != null) "Release" else "Download Update") {
+            val target = if (update.sha256 != null) update.releaseUrl else update.downloadUrl
+            if (ReleaseUpdateChecker.isTrustedReleaseLink(target)) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
             }
         })
-        actions.addView(button("Dismiss") {
-            saveDismissedUpdateVersion(update.latestVersion)
-            discoveredUpdate = null
-            renderUpdateBanner()
-            showToast("Dismissed update v${update.latestVersion} until next release.")
-        })
+        if (!updateDownloadInFlight) {
+            actions.addView(button("Dismiss") {
+                saveDismissedUpdateVersion(update.latestVersion)
+                discoveredUpdate = null
+                updateProgressText = null
+                renderUpdateBanner()
+                showToast("Dismissed update v${update.latestVersion} until next release.")
+            })
+        }
         banner.addView(actions)
     }
 

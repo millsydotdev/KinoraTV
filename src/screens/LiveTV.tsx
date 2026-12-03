@@ -5,6 +5,7 @@ import { movies, series } from '../data/catalog'
 import { catchupRef, channelRef, m3uCatchupRef, recordingRef } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
+import { DropdownSelect } from '../components/design-system/DropdownSelect'
 import { Icon } from '../components/Icon'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
@@ -583,6 +584,7 @@ export function LiveTV() {
   // Channel up/down and previous channel from anywhere on the page.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented) return
       const t = e.target as HTMLElement
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || document.querySelector('dialog[open]')) return
       if (e.key === 'PageUp') { e.preventDefault(); step(-1) }
@@ -627,8 +629,25 @@ export function LiveTV() {
         }
       }
     }
+    const onRecallChannel = () => {
+      if (prevChannelRef.current) {
+        tune(prevChannelRef.current)
+      }
+    }
+    const onChangeChannelCmd = (e: Event) => {
+      const detail = (e as CustomEvent<{ payload?: { direction?: 'up' | 'down' } }>).detail
+      const dir = detail?.payload?.direction
+      if (dir === 'up') step(-1)
+      else if (dir === 'down') step(1)
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('kinora:recall-channel', onRecallChannel)
+    window.addEventListener('kinora:command:changeChannel', onChangeChannelCmd)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('kinora:recall-channel', onRecallChannel)
+      window.removeEventListener('kinora:command:changeChannel', onChangeChannelCmd)
+    }
   })
 
   const lastFocusedProgRef = useRef<HTMLElement | null>(null)
@@ -852,16 +871,19 @@ export function LiveTV() {
     <div className="guide-actions">
       <div className="guide-date-group">
         <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.max(-6, d - 1))} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={16} /></button>
-        <select className="date-select" value={dayOffset} onChange={(e) => setDayOffset(Number(e.target.value))} aria-label="Guide day">
-          {Array.from({ length: GUIDE_DAYS + 6 }, (_, idx) => {
+        <DropdownSelect
+          variant="ghost"
+          className="date-select-dropdown"
+          value={String(dayOffset)}
+          onChange={(val) => setDayOffset(Number(val))}
+          ariaLabel="Guide day"
+          options={Array.from({ length: GUIDE_DAYS + 6 }, (_, idx) => {
             const offset = idx - 6
             const formatted = new Date(addDays(startOfDay(now), offset)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
             const suffix = offset === 0 ? ' (Today)' : offset === -1 ? ' (Yesterday)' : offset === 1 ? ' (Tomorrow)' : ''
-            return (
-              <option key={offset} value={offset}>{formatted}{suffix}</option>
-            )
+            return { value: String(offset), label: `${formatted}${suffix}` }
           })}
-        </select>
+        />
         <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.min(GUIDE_DAYS - 1, d + 1))} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={16} /></button>
       </div>
 
@@ -1497,16 +1519,21 @@ export function LiveTV() {
               <div className="guide-inner" style={{ width: innerW }} role="grid" aria-label={`Programme guide, ${dayLabel(dayStart, now)}`} aria-rowcount={(isVirtualised ? visible.length : shown.length) + 1} onKeyDown={onGridKey}>
                 <div className="guide-head" role="row">
                   <div className="guide-corner" role="columnheader">
-                    <select className="corner-select" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Channel category">
-                      {allSelectableGroups.map((g) => {
+                    <DropdownSelect
+                      variant="ghost"
+                      className="corner-select-dropdown"
+                      value={group}
+                      onChange={(val) => setGroup(val)}
+                      ariaLabel="Channel category"
+                      options={allSelectableGroups.map((g) => {
                         let label = g === 'All' ? 'Channels' : g
                         if (g.startsWith('bouquet:')) {
                           const bId = g.replace('bouquet:', '')
                           label = bouquetConfig.bouquets.find((b) => b.id === bId)?.name ?? 'Bouquet'
                         }
-                        return <option key={g} value={g}>{label}</option>
+                        return { value: g, label }
                       })}
-                    </select>
+                    />
                   </div>
                   <div className="guide-ticks" role="presentation">
                     {ticks.map((t) => {

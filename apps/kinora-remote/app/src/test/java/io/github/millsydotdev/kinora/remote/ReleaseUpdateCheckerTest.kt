@@ -1,9 +1,14 @@
 package io.github.millsydotdev.kinora.remote
 
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,5 +82,55 @@ class ReleaseUpdateCheckerTest {
         assertFalse(ReleaseUpdateChecker.isTrustedFetchUrl("https://evil.example/latest.json"))
         assertTrue(ReleaseUpdateChecker.isTrustedFetchUrl(ReleaseUpdateChecker.MANIFEST_URL))
         assertTrue(ReleaseUpdateChecker.isTrustedFetchUrl("https://objects.githubusercontent.com/github-production-release-asset/123"))
+    }
+
+    @Test fun verifiesApkSha256AtomicallyAndRejectsTamperedOrOversizedStreams() {
+        val payload = "SIGNED-KINORA-REMOTE-APK-BYTES".toByteArray(Charsets.UTF_8)
+        val expectedSha = MessageDigest.getInstance("SHA-256")
+            .digest(payload)
+            .joinToString("") { "%02x".format(it) }
+        val tempDir = Files.createTempDirectory("kinora-remote-upd-").toFile()
+        try {
+            val target = File(tempDir, "KinoraRemote_0.6.3.apk")
+            val progressMarks = mutableListOf<Int>()
+            val written = ReleaseUpdateChecker.verifyStreamAndWrite(
+                input = ByteArrayInputStream(payload),
+                expectedSha256 = expectedSha,
+                targetFile = target,
+                expectedTotalBytes = payload.size.toLong(),
+                onProgress = { progressMarks.add(it) },
+            )
+            assertEquals(target, written)
+            assertTrue(target.exists())
+            assertEquals(payload.size.toLong(), target.length())
+            assertTrue(progressMarks.contains(100))
+
+            // Tampered payload fails closed with SecurityException and deletes temp file
+            val tamperedTarget = File(tempDir, "KinoraRemote_tampered.apk")
+            assertThrows(SecurityException::class.java) {
+                ReleaseUpdateChecker.verifyStreamAndWrite(
+                    input = ByteArrayInputStream("TAMPERED-APK".toByteArray(Charsets.UTF_8)),
+                    expectedSha256 = expectedSha,
+                    targetFile = tamperedTarget,
+                )
+            }
+            assertFalse(tamperedTarget.exists())
+            assertFalse(File(tempDir, "KinoraRemote_tampered.apk.tmp").exists())
+
+            // Oversized stream aborts and removes temp file
+            val oversizedTarget = File(tempDir, "KinoraRemote_big.apk")
+            assertThrows(IllegalArgumentException::class.java) {
+                ReleaseUpdateChecker.verifyStreamAndWrite(
+                    input = ByteArrayInputStream(ByteArray(1024)),
+                    expectedSha256 = expectedSha,
+                    targetFile = oversizedTarget,
+                    maxBytes = 128L,
+                )
+            }
+            assertFalse(oversizedTarget.exists())
+            assertFalse(File(tempDir, "KinoraRemote_big.apk.tmp").exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

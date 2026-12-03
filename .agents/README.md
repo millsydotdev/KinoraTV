@@ -39,6 +39,7 @@ npm run hooks:install
 ```
 
 This enables:
+
 - `pre-commit`: `node scripts/repo-guard.mjs --staged --check-untracked`, version/changelog check, `npm run typecheck`, related Vitest tests, `cargo fmt --check`
 - `commit-msg`: Conventional Commits + zero em-dash enforcement
 - `pre-push`: full `repo-guard --all --check-untracked`, version/changelog check, `typecheck`, full Vitest suite, `cargo fmt`, `cargo clippy -D warnings`, and `cargo test`

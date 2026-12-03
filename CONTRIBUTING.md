@@ -21,17 +21,21 @@ All participants agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md). To r
 
 1. Fork [millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV) on GitHub.
 2. Clone your fork and add the upstream remote:
+
    ```bash
    git clone https://github.com/<your-username>/KinoraTV.git
    cd KinoraTV
    git remote add upstream https://github.com/millsydotdev/KinoraTV.git
    ```
+
 3. Run the onboarding script (or install dependencies directly):
+
    ```bash
    make setup
    # Or directly:
    npm install
    ```
+
    `npm install` also activates the repository Git hooks in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`). See [DEVELOPMENT.md](DEVELOPMENT.md) for OS build dependencies on Linux, macOS, and Windows.
 
 ### Common Commands
@@ -82,26 +86,32 @@ Before editing code, read [AGENTS.md](AGENTS.md) for the full technical specific
 ## 4. Submitting a Pull Request
 
 1. **Create a focused branch** from `main` (or the target branch requested on the issue):
+
    ```bash
    git fetch upstream
    git checkout -b fix/my-change upstream/main
    ```
+
 2. **Write tests for your change:**
    - Add or update Vitest tests (`src/**/*.test.ts(x)`) or Cargo tests (`src-tauri/src/*.rs`).
    - Tests must never make live network requests.
 3. **Use Conventional Commits:**
    - Prefix commit messages with `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `perf:`, or `ci:`.
 4. **Run verification locally before opening your PR:**
+
    ```bash
    npm run guard
    npm run typecheck
    npm test
    ```
+
    If you modified anything under `src-tauri/`, also run:
+
    ```bash
    (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
    npm run test:rust
    ```
+
 5. **Keep working files clean:**
    - Keep temporary screenshots, notes, or debug artefacts inside `.local/` (gitignored). Verify `git status --short` has no unintended untracked files.
 6. **Open the pull request:**

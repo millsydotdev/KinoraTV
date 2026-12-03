@@ -446,4 +446,33 @@ describe('Kinora Universal Spatial Navigation', () => {
 
     shell.remove()
   })
+
+  it('handles Firestick, Android TV, and PC remote transport, menu, and back keys cleanly', () => {
+    const cleanup = initGlobalRemoteNav()
+    const seekDeltas: number[] = []
+    let paletteOpened = 0
+    let stopped = 0
+
+    const onSeek = (e: Event) => seekDeltas.push((e as CustomEvent<{ deltaSec: number }>).detail.deltaSec)
+    const onPalette = () => { paletteOpened += 1 }
+    const onStop = () => { stopped += 1 }
+
+    window.addEventListener('kinora:remote_seek_delta', onSeek)
+    window.addEventListener('kinora:command-palette', onPalette)
+    window.addEventListener('kinora:remote_stop', onStop)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaRewind', bubbles: true, cancelable: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaFastForward', bubbles: true, cancelable: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaStop', bubbles: true, cancelable: true }))
+
+    expect(seekDeltas).toEqual([-10, 10])
+    expect(paletteOpened).toBe(1)
+    expect(stopped).toBe(1)
+
+    window.removeEventListener('kinora:remote_seek_delta', onSeek)
+    window.removeEventListener('kinora:command-palette', onPalette)
+    window.removeEventListener('kinora:remote_stop', onStop)
+    cleanup()
+  })
 })

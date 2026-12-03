@@ -57,11 +57,8 @@ describe('Live TV with a large playlist', () => {
     await click(button('Show 50 more of 50 channels')!)
     expect(document.querySelectorAll('.guide-row')).toHaveLength(250)
     expect(button('more of')).toBeUndefined()
-    await act(async () => {
-      const select = document.querySelector<HTMLSelectElement>('.corner-select')!
-      select.value = 'Odd'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await click(document.querySelector('.corner-select-dropdown [role="combobox"]')!)
+    await click([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent === 'Odd')!)
     expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
     expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 1')
   })

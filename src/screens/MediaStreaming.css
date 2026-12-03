@@ -38,10 +38,10 @@
 .streaming-icon-badge {
   width: 38px;
   height: 38px;
-  border-radius: 8px;
+  border-radius: 10px;
   background: color-mix(in oklab, var(--accent) 12%, transparent);
   border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent);
-  color: #ff253b;
+  color: var(--accent-text, var(--accent));
   display: grid;
   place-items: center;
   flex: none;
@@ -108,13 +108,17 @@
   box-shadow: 0 2px 14px var(--accent-glow, color-mix(in oklab, var(--accent) 55%, transparent));
 }
 
-/* Featured Hero Stage */
+/* Featured Hero Stage (Direction B sculpted floating theatrical container) */
 .streaming-hero {
   position: relative;
-  width: 100%;
-  min-height: clamp(480px, 54vh, 620px);
-  max-height: 640px;
-  height: clamp(480px, 54vh, 620px);
+  width: auto;
+  margin: 16px var(--gutter, 24px) 0;
+  min-height: clamp(460px, 52vh, 600px);
+  max-height: 620px;
+  height: clamp(460px, 52vh, 600px);
+  border-radius: var(--shell-radius, 20px);
+  border: 1px solid var(--line);
+  box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top);
   overflow: hidden;
   background: #08090b;
   display: flex;

@@ -46,17 +46,22 @@ CLI flags override environment variables:
 ## Option 3: Linux `systemd` Service
 
 1. Create a dedicated system user and install the binary:
+
    ```bash
    sudo useradd --system --home /var/lib/kinora --shell /usr/sbin/nologin kinora
    sudo install -m 0755 src-tauri/target/release/kinora-server /usr/local/bin/kinora-server
    sudo install -m 0644 deploy/kinora-server.service /etc/systemd/system/kinora-server.service
    ```
+
 2. (Optional) Configure a fixed 6-digit pairing PIN in `/etc/kinora/server.env` (`chmod 0600`):
+
    ```ini
    KINORA_PIN=847291
    KINORA_PORT=5198
    ```
+
 3. Enable and start the service:
+
    ```bash
    sudo systemctl daemon-reload
    sudo systemctl enable --now kinora-server
@@ -81,19 +86,25 @@ Versioned server images are published to GitHub Container Registry as `ghcr.io/m
 Persistent volumes (`kinora-server-data` mounted at `/data`) store `sources.json`, `devices.json`, `library_sync.json`, `platform_config.json`, and cached EPG/artwork files. Never run `docker compose down -v` during an upgrade, as `-v` deletes named volumes.
 
 1. **Back up the persistent data volume before upgrading:**
+
    ```bash
    docker run --rm -v kinora-server-data:/data -v "$PWD":/backup debian:bookworm-slim \
      tar czf "/backup/kinora-server-data-$(date +%Y%m%d).tar.gz" -C /data .
    ```
+
 2. **Pull or rebuild the target versioned image and recreate only the container:**
+
    ```bash
    docker compose build server
    docker compose up -d --no-deps server
    ```
+
 3. **Verify health, version, and client compatibility:**
+
    ```bash
    curl -fsS http://127.0.0.1:5198/api/info
    ```
+
    Confirm `"health": "ok"`, `"version": "0.6.0"`, `"apiVersion": "1.0"`, and `"minCompatibleClientVersion"`. Desktop clients display compatibility status automatically in **Settings > About > Kinora Server compatibility**.
 
 ### Rollback Procedure
@@ -101,8 +112,10 @@ Persistent volumes (`kinora-server-data` mounted at `/data`) store `sources.json
 If an upgrade introduces a regression on your host:
 
 1. Stop the upgraded container without deleting volumes:
+
    ```bash
    docker compose stop server
    ```
+
 2. Restore the previous image tag or binary (`git checkout v0.5.0` or prior tagged image) and, if schema migration occurred, restore the tarball backup created in step 1 into `/data`.
 3. Restart the service and re-verify `GET /api/info`.

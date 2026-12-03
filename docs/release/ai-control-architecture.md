@@ -28,7 +28,7 @@ This specification establishes the architectural foundation for enabling externa
 
 External assistants must be paired before accessing any Kinora resources:
 
-```
+```text
 +-------------------+                   +------------------+                   +--------------------+
 | External Agent    |                   | Kinora Shell     |                   | Kinora UI          |
 | (Jarvis / MCP)    |                   | (Local Loopback) |                   | (User Screen)      |
@@ -51,6 +51,7 @@ External assistants must be paired before accessing any Kinora resources:
 ```
 
 ### Pairing Rules
+
 - **Pairing Ritual:** A 6-digit pairing PIN is displayed on the Kinora screen upon initial connection request. The external client must supply this PIN along with a descriptive client name (e.g. `HomeAssistant-LivingRoom`).
 - **Cryptographic Tokens:** Kinora issues a 256-bit cryptographically secure random bearer token stored in `<app data>/security/paired_agents.json` (permissions `0600`).
 - **Immediate Revocation:** The Settings > Security menu provides a live list of paired clients with an instant "Revoke" button that purges the token and disconnects active sockets.
@@ -78,6 +79,7 @@ Every operation is classified into a strict permission tier:
 The `kinora-mcp` service exposes the following structured tools:
 
 ### Read and Discovery Tools
+
 - `kinora_search_catalog`: Search across all imported channels, films, series, and EPG listings.
 - `kinora_get_now_playing`: Retrieve the active playing title, channel, elapsed time, and duration.
 - `kinora_get_schedule`: Retrieve current and upcoming TV listings for a specific channel.
@@ -85,11 +87,13 @@ The `kinora-mcp` service exposes the following structured tools:
 - `kinora_get_recording_status`: Inspect DVR active recordings, rules, and remaining storage quota.
 
 ### Playback Control Tools
+
 - `kinora_tune_channel`: Tune directly to a channel by name or key (e.g. `{ "query": "BBC One HD" }`).
 - `kinora_play_vod`: Start playback of a film or series episode by identifier.
 - `kinora_playback_control`: Send transport commands (`pause`, `resume`, `stop`, `seek_relative`).
 
 ### Library and Source Tools
+
 - `kinora_watchlist_toggle`: Add or remove an item from the personal library.
 - `kinora_refresh_source`: Trigger an asynchronous background refresh for a named source.
 - `kinora_request_source_add`: Request permission to import a new playlist URL (gated by UI prompt).
@@ -99,6 +103,7 @@ The `kinora-mcp` service exposes the following structured tools:
 ## 5. Audit Logging Architecture
 
 All external AI actions are written to `<app data>/audit/ai_actions.log`:
+
 - Timestamp (ISO 8601 UTC).
 - Client ID and Client Name.
 - Operation invoked and input arguments (sanitized: passwords, tokens, and credentials scrubbed).

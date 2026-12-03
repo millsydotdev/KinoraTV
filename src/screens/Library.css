@@ -61,7 +61,8 @@
   padding: 20px 24px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-m);
+  border-radius: 16px;
+  box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top);
   margin-bottom: 24px;
   display: flex;
   flex-direction: column;

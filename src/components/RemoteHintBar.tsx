@@ -17,9 +17,9 @@ export interface RemoteHintBarProps {
   back?: string
   info?: string
   playPause?: string
+  customHints?: RemoteCustomHint[]
   profile?: ResolvedInputProfile
   swapConfirmBack?: boolean
-  customHints?: RemoteCustomHint[]
   className?: string
   visible?: boolean
 }
@@ -33,14 +33,20 @@ export function RemoteHintBar({
   back = 'Back',
   info,
   playPause,
-  profile,
-  swapConfirmBack = false,
   customHints = [],
+  profile = 'firestick',
+  swapConfirmBack = false,
   className = '',
   visible = true,
 }: RemoteHintBarProps) {
   if (!visible) return null
-  const glyphs = profile ? getProfileHintGlyphs(profile, swapConfirmBack) : null
+
+  const glyphs = getProfileHintGlyphs(profile, swapConfirmBack)
+  const isGamepadProfile =
+    profile === 'xbox' ||
+    profile === 'playstation' ||
+    profile === 'nintendo' ||
+    profile === 'generic-gamepad'
 
   return (
     <div
@@ -48,10 +54,21 @@ export function RemoteHintBar({
       role="region"
       aria-label="Remote Control Navigation Legend"
       data-testid="remote-hint-bar"
+      data-input-profile={profile}
     >
       <div className="remote-hint-container">
-        {/* Color buttons group */}
-        {(red || green || yellow || blue) && (
+        {/* Active controller badge when using a gamepad */}
+        {isGamepadProfile && (
+          <div className="remote-hint-group remote-hint-device" data-testid="remote-hint-device">
+            <span className="remote-hint-item">
+              <Icon name="gaming" size={13} />
+              <span className="remote-hint-label">{glyphs.profileLabel}</span>
+            </span>
+          </div>
+        )}
+
+        {/* Color buttons group (shown for TV / Firestick / PC remotes) */}
+        {!isGamepadProfile && (red || green || yellow || blue) && (
           <div className="remote-hint-group remote-hint-colors">
             {red && (
               <div className="remote-hint-item" data-testid="remote-hint-red">
@@ -80,28 +97,45 @@ export function RemoteHintBar({
           </div>
         )}
 
-        {/* Divider if both color keys and action keys exist */}
-        {(red || green || yellow || blue) && (ok || back || info || playPause || customHints.length > 0) && (
-          <div className="remote-hint-divider" aria-hidden="true" />
-        )}
+        {/* Divider if both leading group and action keys exist */}
+        {((!isGamepadProfile && (red || green || yellow || blue)) || isGamepadProfile) &&
+          (ok || back || info || playPause || customHints.length > 0) && (
+            <div className="remote-hint-divider" aria-hidden="true" />
+          )}
 
         {/* Navigation action buttons group */}
         <div className="remote-hint-group remote-hint-actions">
           {ok && (
             <div className="remote-hint-item" data-testid="remote-hint-ok">
-              <span className="remote-badge-key">{glyphs?.ok ?? 'OK'}</span>
+              <span className="remote-badge-key">{glyphs.ok}</span>
               <span className="remote-hint-label">{ok}</span>
             </div>
           )}
           {back && (
             <div className="remote-hint-item" data-testid="remote-hint-back">
-              <span className="remote-badge-key">{glyphs?.back ?? 'BACK'}</span>
+              <span className="remote-badge-key">{glyphs.back}</span>
               <span className="remote-hint-label">{back}</span>
             </div>
           )}
+          {isGamepadProfile && (
+            <>
+              <div className="remote-hint-item" data-testid="remote-hint-guide">
+                <span className="remote-badge-key">{glyphs.guide}</span>
+                <span className="remote-hint-label">Guide</span>
+              </div>
+              <div className="remote-hint-item" data-testid="remote-hint-channel">
+                <span className="remote-badge-key">{glyphs.channel}</span>
+                <span className="remote-hint-label">Channels</span>
+              </div>
+              <div className="remote-hint-item" data-testid="remote-hint-play">
+                <span className="remote-badge-key">{glyphs.playPause}</span>
+                <span className="remote-hint-label">Play / Pause</span>
+              </div>
+            </>
+          )}
           {info && (
             <div className="remote-hint-item" data-testid="remote-hint-info">
-              <span className="remote-badge-key">INFO</span>
+              <span className="remote-badge-key">{glyphs.info}</span>
               <span className="remote-hint-label">{info}</span>
             </div>
           )}

@@ -531,25 +531,37 @@
 }
 
 @media (max-width: 760px) {
+  .page-header {
+    padding: 8px 12px;
+  }
   .menu-btn {
     display: inline-grid;
-    margin-left: -4px;
+    margin-left: 0;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
     order: 1;
     flex: none;
   }
   .page-header-main-row {
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px 8px;
+    gap: 6px;
     align-items: center;
   }
   .page-header-right {
     order: 2;
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-width: 0;
     margin-left: 0;
     gap: 6px;
     justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+  .page-header-right .icon-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
   }
   .page-header-left {
     order: 3;
@@ -566,25 +578,26 @@
     display: none;
   }
   .header-search-container {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-width: 0;
-    max-width: 210px;
+    max-width: none;
   }
   .search-pill,
   .search-pill-form {
     width: 100%;
-    max-width: 210px;
-    min-width: 96px;
+    max-width: none;
+    min-width: 0;
     height: 36px;
     padding: 0 10px;
+    gap: 6px;
   }
   .search-pill-form:focus-within {
     width: 100%;
-    max-width: 220px;
+    max-width: none;
   }
   .header-search-popover {
-    width: calc(100vw - 32px);
-    right: 16px !important;
+    width: calc(100vw - 24px);
+    right: 12px !important;
   }
 }
 

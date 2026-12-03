@@ -95,7 +95,7 @@ describe('Phase 1 Visual Regression Recovery Suite', () => {
     expect(head).not.toBeNull()
 
     // Guide corner sits at the head and contains the channel filter dropdown
-    const cornerSelect = corner?.querySelector('.corner-select')
+    const cornerSelect = corner?.querySelector('.corner-select-dropdown [role="combobox"]')
     expect(cornerSelect).not.toBeNull()
 
     // Time ruler contains hour and half-hour ticks

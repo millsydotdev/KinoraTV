@@ -7,7 +7,7 @@ This document details Kinora's media playback architecture, required video/audio
 Kinora runs within a native desktop shell using WebKitGTK and Media Source Extensions (MSE).
 Video decoding is performed through GStreamer plugins installed on the host operating system:
 
-```
+```text
 [ HLS Stream / Direct Stream ]
               │
               ▼
@@ -39,6 +39,7 @@ Video decoding is performed through GStreamer plugins installed on the host oper
 Kinora bundles packaging configuration for RPM (Fedora, RHEL, openSUSE) and DEB (Debian, Ubuntu, Linux Mint) targets in `src-tauri/tauri.conf.json`:
 
 ### Fedora / RPM Package (`rpm.depends`)
+
 * `webkit2gtk4.1`: WebKitGTK web rendering runtime.
 * `libayatana-appindicator3`: System tray icon and menu integration.
 * `librsvg2`: Scalable vector graphic rasterizer.
@@ -48,6 +49,7 @@ Kinora bundles packaging configuration for RPM (Fedora, RHEL, openSUSE) and DEB 
 * `gstreamer1-plugins-bad-free`: Free/libre format parsers and demuxers.
 
 ### Debian / Ubuntu Package (`deb.depends`)
+
 * `libwebkit2gtk-4.1-0`: WebKitGTK runtime.
 * `libayatana-appindicator3-1`: Tray indicator library.
 * `librsvg2-2`: SVG rendering support.
@@ -61,6 +63,7 @@ Kinora bundles packaging configuration for RPM (Fedora, RHEL, openSUSE) and DEB 
 Clean Fedora Workstation installs come with standard free codecs only. Fedora includes the `fedora-cisco-openh264` repository enabled by default, which provides binary OpenH264 packages licensed by Cisco (covering MPEG LA patent royalties on pre-compiled binaries):
 
 ### Recommended Fedora Setup
+
 ```bash
 # Enable Cisco OpenH264 decoder (shipped in standard Fedora repository)
 sudo dnf install -y gstreamer1-plugin-openh264 gstreamer1-plugins-good
@@ -72,12 +75,14 @@ sudo dnf install -y gstreamer1-plugin-libav gstreamer1-plugins-ugly
 ```
 
 ### Debian / Ubuntu Setup
+
 ```bash
 sudo apt-get update
 sudo apt-get install -y gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
 ```
 
 ### Arch Linux Setup
+
 ```bash
 sudo pacman -S --needed gst-plugins-good gst-plugins-bad gst-libav openh264
 ```
@@ -88,6 +93,7 @@ Users can verify their current host decoder availability at any time by navigati
 **Settings > Playback > What this system can play**
 
 If H.264 is missing, Kinora will:
+
 1. Shorten stream start timeouts from 30 seconds to 12 seconds so users are not left waiting.
 2. Display an inline alert with distribution-specific installation commands.
 3. Show missing status badges next to the affected codecs.

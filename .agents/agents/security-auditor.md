@@ -66,5 +66,6 @@ Verify each invariant directly in source:
 ## 5. Completion Criterion
 
 Output a structured verdict:
+
 - **PASS** (zero `CRITICAL` or `HIGH` issues; every command above executed and cited), OR
 - **FAIL** (numbered findings with `file:line`, severity, and concrete remediation steps).

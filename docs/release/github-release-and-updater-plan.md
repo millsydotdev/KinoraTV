@@ -11,6 +11,7 @@ This document specifies the continuous release pipeline, packaging automation, a
 ## 1. Release Automation Overview
 
 The release pipeline is codified in `.github/workflows/release.yml`. It activates upon:
+
 1. Pushing a version tag matching `v*` (e.g. `v1.0.0-rc1`, `v1.0.0`).
 2. Manual execution via `workflow_dispatch` (with an optional dry-run parameter for build validation without publishing).
 
@@ -28,13 +29,16 @@ The release pipeline is codified in `.github/workflows/release.yml`. It activate
 ## 2. Integrity and Checksum Verification
 
 Every platform build produces an autonomous checksum manifest:
+
 - On Linux and macOS: `sha256sum <files> > SHA256SUMS-<platform>.txt`
 - On Windows: `Get-FileHash -Algorithm SHA256` exported to `SHA256SUMS-<platform>.txt`
 
 During the final consolidation phase:
+
 1. All individual `SHA256SUMS-*.txt` files are concatenated into a single authoritative `SHA256SUMS.txt`.
 2. The consolidated checksum file is published directly alongside the release artifacts.
 3. Users and package managers can verify artifact integrity with:
+
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
    ```
@@ -44,6 +48,7 @@ During the final consolidation phase:
 ## 3. Automatic Updater Architecture
 
 Kinora incorporates a dual-layer updater architecture:
+
 1. **Application-Level Manifest Evaluation:**
    - Powered by `src-tauri/src/updater.rs`.
    - Fetches the official release manifest via `fetch::fetch_updater_manifest`.

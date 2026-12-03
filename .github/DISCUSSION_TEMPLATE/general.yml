@@ -1,0 +1,9 @@
+title: ""
+body:
+  - type: textarea
+    id: topic
+    attributes:
+      label: What would you like to discuss?
+      description: Share context so the community can follow along.
+    validations:
+      required: true

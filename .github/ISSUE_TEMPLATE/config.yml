@@ -2,7 +2,7 @@ blank_issues_enabled: false
 contact_links:
   - name: GitHub Discussions
     url: https://github.com/millsydotdev/KinoraTV/discussions
-    about: Ask questions, share ideas, or discuss architecture before opening a pull request.
+    about: Ask questions, explore ideas, and share Kinora projects.
   - name: Contributing Guide
     url: https://github.com/millsydotdev/KinoraTV/blob/main/CONTRIBUTING.md
     about: Fork-and-PR workflow, local setup commands, architecture boundaries, and testing guidelines.
@@ -11,4 +11,4 @@ contact_links:
     about: Please report security vulnerabilities privately. Do not open public issues.
   - name: Support & Troubleshooting Guide
     url: https://github.com/millsydotdev/KinoraTV/blob/main/docs/SUPPORT.md
-    about: Check setup steps, codec help, EPG troubleshooting, and log-scrubbing rules before opening a bug report.
+    about: Check setup, codecs, playback, guides, and safe diagnostics before reporting a bug.

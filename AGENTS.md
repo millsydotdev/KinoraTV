@@ -214,6 +214,7 @@ Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are 
 ## Skill-Manager
 
 MANDATORY: Before planning, editing, debugging, or reviewing any non-trivial task, you MUST query Skill-Manager for matching reusable, task-specific instructions and state which trusted skill IDs were applied (or confirm none matched).
+
 - Prefer MCP: call `skill_resolve` first; if there is no clear fit, use `skill_search` (up to 20 trusted candidates), compare by meaning, then `skill_load` only selected exact IDs. Do not select by rank alone. Read a listed resource only with `skill_read_resource` when needed.
 - Without MCP, use `skill-manager resolve "<task>" --json`, `skill-manager search "<query>" --json`, and `skill-manager get "<id>" --json`; load only runtime-trusted instructions.
 - Use `memory_search` only for relevant approved memory, with the `user` or `project` scope. Propose concise durable facts or preferences with `memory_propose`; never include raw prompts, transcripts, secrets, or credentials. Proposals require local approval.

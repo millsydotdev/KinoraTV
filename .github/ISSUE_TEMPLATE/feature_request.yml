@@ -1,0 +1,47 @@
+name: Feature idea
+description: Suggest a focused improvement to Kinora.
+title: "[Idea]: "
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        For questions or early discussion, use GitHub Discussions. Do not include
+        private source addresses, credentials, PINs, or tokens.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Desktop app
+        - KinoraTV for Android
+        - Kinora Remote
+        - Live TV and guide
+        - Playback
+        - Sources and media servers
+        - Headless server or Docker
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation and who it affects.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good outcome look like?
+      description: Focus on the user-visible result. Implementation details are optional.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Examples or context
+      description: Add a screenshot or a link to a discussion if it helps.
+    validations:
+      required: false

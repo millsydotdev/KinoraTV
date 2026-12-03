@@ -32,5 +32,5 @@ Third-party libraries, crates, and fonts bundled with or linked by Kinora remain
 ## 5. Contact
 
 - Original Creator and Maintainer: **millsydotdev**
-- GitHub Profile: https://github.com/millsydotdev
-- Repository: https://github.com/millsydotdev/KinoraTV
+- GitHub Profile: <https://github.com/millsydotdev>
+- Repository: <https://github.com/millsydotdev/KinoraTV>

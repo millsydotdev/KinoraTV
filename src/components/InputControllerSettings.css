@@ -1,0 +1,269 @@
+/* Styles for Kinora Remotes, Gamepads, and Input Remapping panel.
+   Uses only theme tokens from global.css for Dark and Light parity. */
+
+.input-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.input-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.input-device-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.input-device-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.input-device-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--text);
+  flex: none;
+}
+
+.input-device-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.input-device-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.input-device-sub {
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+
+.input-device-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--text);
+  flex: none;
+}
+
+.input-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok, #22c55e);
+}
+
+.input-empty-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px dashed var(--line-strong);
+  color: var(--text-2);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.input-tester-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.input-tester-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.input-tester-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.input-tester-pill strong {
+  font-weight: 700;
+}
+
+.input-remap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.input-remap-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface-2));
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
+.input-remap-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.input-remap-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.input-remap-row:last-child {
+  border-bottom: none;
+}
+
+.input-remap-row.is-listening {
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface-2));
+}
+
+.input-remap-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+  flex: 1;
+}
+
+.input-remap-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.input-remap-desc {
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+
+.input-remap-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-kbd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+
+.input-kbd-chip.is-custom {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.input-select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
+.input-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .input-device-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .input-remap-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .input-remap-controls {
+    width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .input-select,
+  .input-remap-controls button {
+    min-height: 44px;
+  }
+}

@@ -29,7 +29,8 @@
 }
 
 .sidebar.is-collapsed {
-  width: calc(var(--side-w, 76px) - 10px);
+  width: 66px;
+  max-width: 66px;
   margin: 12px 4px 12px 6px;
   padding: 10px 4px;
 }
@@ -537,7 +538,8 @@
 /* Responsive auto-collapse between 761px and 1100px: mirrors explicit collapsed rail geometry */
 @media (max-width: 1100px) and (min-width: 761px) {
   .sidebar {
-    width: calc(var(--side-w, 76px) - 10px) !important;
+    width: 66px !important;
+    max-width: 66px !important;
     margin: 12px 4px 12px 6px !important;
     padding: 10px 4px !important;
   }

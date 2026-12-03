@@ -27,6 +27,7 @@ import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
 import { Input } from '../components/design-system/Input'
+import { DropdownSelect } from '../components/design-system/DropdownSelect'
 import {
   METADATA_ATTRIBUTIONS,
   METADATA_PROVIDERS_REGISTRY,
@@ -50,6 +51,7 @@ import { WhatsNewModal } from '../components/WhatsNewModal'
 import { setFeatureFlag, useAllFeatureFlags, useFeatureFlag, type FlagCategory } from '../lib/featureFlags'
 import { KPlayMark } from '../components/KPlayMark'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
+import { InputControllerSettings } from '../components/InputControllerSettings'
 import './Settings.css'
 
 // Categories follow the mockup's Settings list (Playback, Interface, EPG, Sources, Library, Advanced),
@@ -68,7 +70,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'metadata', label: 'Metadata & Art', icon: 'sparkles', blurb: 'TMDb and TVMaze enrichment providers, artwork and posters' },
   { id: 'genres', label: 'Genres & Discovery Art', icon: 'tag', blurb: 'Canonical genre taxonomy, artwork library, provenance, and provider category mappings' },
   { id: 'notifications', label: 'Notifications', icon: 'bell', blurb: 'System notifications, episode reminders, recordings' },
-  { id: 'shortcuts', label: 'Shortcuts & Remote', icon: 'keyboard', blurb: 'Keyboard shortcuts and remote control mapping' },
+  { id: 'shortcuts', label: 'Remotes, Gamepads & Shortcuts', icon: 'gaming', blurb: 'Firestick, TV, PC remotes, Xbox / PS4 / Switch controllers, and custom key mapping' },
   { id: 'profiles', label: 'User Profile', icon: 'user', blurb: 'Household profiles, Kids mode, avatar, parental lock' },
   { id: 'privacy', label: 'Privacy & Security', icon: 'shield', blurb: 'Telemetry, permissions, security policies' },
   { id: 'data', label: 'Advanced', icon: 'adjustments', blurb: 'Data backup, export, reset, performance' },
@@ -1045,6 +1047,8 @@ function NotificationsSection() {
 function ShortcutsSection() {
   return (
     <>
+      <InputControllerSettings />
+
       <Group title="Playback & Navigation Shortcuts">
         <Row title="Play / Pause" hint="Toggle active playback.">
           <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>Space</kbd>
@@ -1186,9 +1190,20 @@ function Section({ id }: { id: string }) {
         <>
           <Group title="Picture">
             <Row title="Streaming quality" hint="Auto picks the best your connection can hold. A lower choice caps it, for streams that offer several qualities." htmlFor="quality">
-              <select id="quality" className="select" value={prefs.quality} onChange={(e) => setPref('quality', e.target.value as Prefs['quality'])}>
-                <option value="auto">Auto</option><option value="2160p">4K (2160p)</option><option value="1080p">1080p</option><option value="720p">720p</option><option value="480p">480p, saves data</option>
-              </select>
+              <DropdownSelect
+                id="quality"
+                align="right"
+                value={prefs.quality}
+                onChange={(val) => setPref('quality', val as Prefs['quality'])}
+                ariaLabel="Streaming quality"
+                options={[
+                  { value: 'auto', label: 'Auto' },
+                  { value: '2160p', label: '4K (2160p)' },
+                  { value: '1080p', label: '1080p' },
+                  { value: '720p', label: '720p' },
+                  { value: '480p', label: '480p, saves data' },
+                ]}
+              />
             </Row>
           </Group>
           <SystemVideo />

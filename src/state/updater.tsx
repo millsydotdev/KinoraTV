@@ -57,6 +57,12 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const channelRef = useRef<UpdateChannel>(state.channel)
   channelRef.current = state.channel
   const announcedKeysRef = useRef(new Set<string>())
+  const stateStageRef = useRef(state.stage)
+  stateStageRef.current = state.stage
+  const lastSuccessfulCheckRef = useRef(state.lastSuccessfulCheckAt)
+  lastSuccessfulCheckRef.current = state.lastSuccessfulCheckAt
+  const checkNowRef = useRef<(opts?: { force?: boolean; silent?: boolean }) => Promise<void>>(async () => {})
+  const downloadAndInstallRef = useRef<() => Promise<{ success: boolean; error?: string }>>(async () => ({ success: false }))
 
   const confirmInstalledVersion = useCallback((versionLabel: string, note: string) => {
     recordUpdateHistory({
@@ -115,7 +121,18 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         notificationsRef.current.push(
           'Update check failed',
           'Device is currently offline.',
-          { level: 'error', category: 'system', inAppOnly: true, dedupeKey: 'update-check-status' },
+          {
+            level: 'error',
+            category: 'system',
+            inAppOnly: true,
+            dedupeKey: 'update-check-status',
+            action: {
+              label: 'Retry Check',
+              run: () => {
+                void checkNowRef.current({ force: true, silent: false })
+              },
+            },
+          },
         )
       }
       return
@@ -171,7 +188,18 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
           notificationsRef.current.push(
             'Update check failed',
             'No response received from the update service.',
-            { level: 'error', category: 'system', inAppOnly: true, dedupeKey: 'update-check-status' },
+            {
+              level: 'error',
+              category: 'system',
+              inAppOnly: true,
+              dedupeKey: 'update-check-status',
+              action: {
+                label: 'Retry',
+                run: () => {
+                  void checkNowRef.current({ force: true, silent: false })
+                },
+              },
+            },
           )
         }
         return
@@ -216,7 +244,18 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
           notificationsRef.current.push(
             'Update check failed',
             res.error ?? 'Could not reach update service.',
-            { level: 'error', category: 'system', inAppOnly: true, dedupeKey: 'update-check-status' },
+            {
+              level: 'error',
+              category: 'system',
+              inAppOnly: true,
+              dedupeKey: 'update-check-status',
+              action: {
+                label: 'Retry',
+                run: () => {
+                  void checkNowRef.current({ force: true, silent: false })
+                },
+              },
+            },
           )
         }
       }
@@ -234,15 +273,27 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         notificationsRef.current.push(
           'Update check failed',
           msg,
-          { level: 'error', category: 'system', inAppOnly: true, dedupeKey: 'update-check-status' },
+          {
+            level: 'error',
+            category: 'system',
+            inAppOnly: true,
+            dedupeKey: 'update-check-status',
+            action: {
+              label: 'Retry Check',
+              run: () => {
+                void checkNowRef.current({ force: true, silent: false })
+              },
+            },
+          },
         )
       }
     } finally {
       checkInFlightRef.current = false
     }
   }, [confirmInstalledVersion])
+  checkNowRef.current = checkNow
 
-  // Startup delayed check + periodic 6-hour background check inside Tauri desktop shell
+  // Startup delayed check + periodic 6-hour background check + automatic reconnect recovery
   useEffect(() => {
     if (!state.autoCheckEnabled || !inNativeShell()) return
 
@@ -254,9 +305,17 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
       void checkNow({ force: false, silent: true })
     }, PERIODIC_CHECK_INTERVAL_MS)
 
+    const onOnline = () => {
+      if (stateStageRef.current === 'failed' || !lastSuccessfulCheckRef.current) {
+        void checkNow({ force: false, silent: true })
+      }
+    }
+    window.addEventListener('online', onOnline)
+
     return () => {
       window.clearTimeout(startupTimer)
       window.clearInterval(periodicTimer)
+      window.removeEventListener('online', onOnline)
     }
   }, [state.autoCheckEnabled, state.channel, checkNow])
 
@@ -448,6 +507,12 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
           category: 'system',
           duration: 7500,
           dedupeKey: 'update-install-error',
+          action: {
+            label: 'Retry Install',
+            run: () => {
+              void downloadAndInstallRef.current()
+            },
+          },
         },
       )
       return { success: false, error: err }
@@ -473,6 +538,12 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
           category: 'system',
           duration: 7500,
           dedupeKey: 'update-install-error',
+          action: {
+            label: 'Retry Install',
+            run: () => {
+              void downloadAndInstallRef.current()
+            },
+          },
         },
       )
       return { success: false, error: err }
@@ -490,6 +561,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     state.sameVersionRefresh,
     state.buildCommit,
   ])
+  downloadAndInstallRef.current = downloadAndInstall
 
   const restartNow = useCallback(async () => {
     await restartApp()

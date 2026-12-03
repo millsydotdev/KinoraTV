@@ -319,6 +319,7 @@ Remaining items from the audit:
 Verified on 2026-11-19 against `v0.6.0` baseline.
 
 ### Key Milestones Delivered
+
 1. **UI Layout and Interpretation Corrections**:
    - Eliminated permanent split-column right-hand menus in `Movies.tsx` and `LiveTV.tsx`. Both now operate as contextual overlay drawers with backdrop blur, preventing page content shifting and eliminating placeholder empty states.
    - Resolved tablet/desktop breakpoint mismatch between `Sidebar.css` (previously 900px) and `global.css` (760px), eliminating phantom empty columns on the left.

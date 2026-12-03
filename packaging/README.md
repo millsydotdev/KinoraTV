@@ -21,6 +21,7 @@ node scripts/generate-store-manifests.mjs \
 Automated AUR pushes are gated by the GitHub Actions repository variable `AUR_PUBLISH_ENABLED=true` (disabled by default while AUR registrations/submissions are temporarily closed). Even while paused, every release generates verified `PKGBUILD` and `.SRCINFO` files so Arch Linux users can install directly with `makepkg -si` inside `packaging/aur/`.
 
 When AUR reopens:
+
 1. Create or log into your AUR account at `https://aur.archlinux.org/`.
 2. Open your AUR account profile and paste the generated deploy public key (`~/.config/kinora-release-keys/aur_ed25519.pub`) into the **SSH Public Key** field.
 3. Confirm the matching private key is saved in GitHub Actions secret `AUR_SSH_PRIVATE_KEY`.

@@ -1,0 +1,15 @@
+title: "Show and tell: "
+body:
+  - type: textarea
+    id: project
+    attributes:
+      label: What did you make or configure?
+      description: Tell us how you use Kinora. Remove private addresses and credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Screenshots or details
+    validations:
+      required: false

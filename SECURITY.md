@@ -20,22 +20,27 @@ If you discover a security vulnerability or security bug in Kinora, please repor
 **Do not disclose security vulnerabilities through public GitHub issues, discussions, or pull requests.**
 
 ### Preferred Reporting Method
+
 Use GitHub's Private Vulnerability Reporting:
+
 1. Navigate to the repository's **Security** tab.
 2. Select **Advisories** and click **Report a vulnerability**.
 3. Provide a detailed summary, proof of concept, and affected platforms.
 
 ### Alternative Reporting Method
+
 If GitHub Private Vulnerability Reporting is unavailable, email security details to:
 `security@millsy.dev`
 
 Please include:
+
 - A clear description of the vulnerability.
 - Steps to reproduce or a minimal proof-of-concept.
 - Affected platforms (Windows, macOS, Linux).
 - Potential impact and risk assessment.
 
 ### Response Timeline
+
 - **Initial Acknowledgement:** Within 48 hours.
 - **Assessment and Triage:** Within 5 business days.
 - **Remediation and Release:** Prioritized according to severity. We request that reporters maintain coordinated disclosure until an official patch is published.

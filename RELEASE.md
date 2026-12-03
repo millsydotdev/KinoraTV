@@ -9,11 +9,13 @@ For the developer and staging workflows, see [DEVELOPMENT-AND-RELEASE-WORKFLOW.m
 ## 1. Release Philosophy and Versioning
 
 Kinora strictly follows [Semantic Versioning (SemVer 2.0.0)](https://semver.org/):
+
 - **MAJOR (`X.0.0`)**: Incompatible API, architecture, or storage breaking changes.
 - **MINOR (`0.X.0`)**: Backwards-compatible feature additions, layout redesigns, and new capabilities.
 - **PATCH (`0.0.X`)**: Backwards-compatible bug fixes and security remediations.
 
 The single authoritative source of truth for the project version is `package.json`. Version synchronization across `src-tauri/Cargo.toml` and documentation is maintained via:
+
 ```bash
 node scripts/sync-version.cjs <new-version>
 node scripts/validate-version.cjs
@@ -25,7 +27,7 @@ node scripts/validate-version.cjs
 
 A release build must pass all automated quality gates before tag creation:
 
-```
+```text
 [ Gate 0: Version Check ] -> [ Gate 1: TypeScript ] -> [ Gate 2: Vitest 476 Tests ]
                                                                    |
 [ Gate 5: Supply Chain ]  <- [ Gate 4: Rust Engine ] <- [ Gate 3: Multi-Timezone ]
@@ -58,6 +60,7 @@ A release build must pass all automated quality gates before tag creation:
    - Licensing compliance verified via `cargo deny check`.
 
 Run the full gate suite locally with a single command:
+
 ```bash
 npm run test:gate
 ```
@@ -96,6 +99,7 @@ Production packages are built for the following target architectures:
 ## 5. Production Release Procedure
 
 1. Verify that the working tree is clean and all quality gates pass:
+
    ```bash
    npm run test:gate
    ```
@@ -103,6 +107,7 @@ Production packages are built for the following target architectures:
 2. Confirm that staging testing is approved and documented in `docs/RELEASE-READINESS.md`.
 
 3. Create and push the release git tag:
+
    ```bash
    git tag -a v0.6.0 -m "Release v0.6.0"
    git push origin v0.6.0

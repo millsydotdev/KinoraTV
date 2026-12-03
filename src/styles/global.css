@@ -721,19 +721,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .input:focus-visible, .input-text:focus-visible, .select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .input[aria-invalid='true'], .input-text[aria-invalid='true'] { border-color: var(--bad); }
 .select {
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  padding-right: 34px;
+  padding-right: 12px;
   cursor: pointer;
   font-weight: 500;
   font-size: 0.875rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23858a93' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-position: right 10px center;
-  background-size: 13px 13px;
-  background-repeat: no-repeat;
 }
-.select::picker-icon { display: none; }
 .select option { background: var(--raised); color: var(--text); }
 .select-inline { width: auto; }
 .select:hover { border-color: var(--text-3); }
@@ -1188,6 +1180,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   border-radius: 4px;
 }
 .badge-hd { background: color-mix(in oklab, var(--surface) 70%, transparent); border: 1px solid var(--line-strong); color: var(--text-2); font-size: 0.625rem; }
+.card-media .badge-hd {
+  background: rgba(14, 17, 25, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f5f5f5;
+}
 .badge-offline { background: color-mix(in oklab, var(--warn) 20%, transparent); color: var(--warn); border: 1px solid color-mix(in oklab, var(--warn) 40%, transparent); font-size: 0.625rem; }
 .channel-card-offline-badge {
   display: inline-flex;

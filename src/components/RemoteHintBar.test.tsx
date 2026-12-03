@@ -119,4 +119,21 @@ describe('RemoteHintBar component', () => {
     expect(mainBlock).toContain('<RemoteHintBar')
     expect(appTsx).toContain('!anyOverlayOpen')
   })
+
+  it('adapts button legends for PlayStation and Xbox controller profiles', () => {
+    act(() => {
+      root!.render(<RemoteHintBar profile="playstation" ok="Select" back="Back" />)
+    })
+    expect(document.querySelector('[data-testid="remote-hint-device"]')?.textContent).toContain('PlayStation')
+    expect(document.querySelector('[data-testid="remote-hint-ok"]')?.textContent).toContain('Cross')
+    expect(document.querySelector('[data-testid="remote-hint-back"]')?.textContent).toContain('Circle')
+    expect(document.querySelector('[data-testid="remote-hint-channel"]')?.textContent).toContain('L1 / R1')
+
+    act(() => {
+      root!.render(<RemoteHintBar profile="xbox" ok="Select" back="Back" swapConfirmBack />)
+    })
+    expect(document.querySelector('[data-testid="remote-hint-device"]')?.textContent).toContain('Xbox')
+    expect(document.querySelector('[data-testid="remote-hint-ok"]')?.textContent).toContain('B')
+    expect(document.querySelector('[data-testid="remote-hint-back"]')?.textContent).toContain('A')
+  })
 })

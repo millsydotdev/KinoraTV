@@ -15,10 +15,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px 20px;
+  padding: 18px 22px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 16px;
+  box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top);
 }
 
 .dvr-storage-banner.is-low-disk {

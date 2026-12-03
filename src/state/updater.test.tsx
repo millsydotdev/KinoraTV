@@ -490,4 +490,45 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(androidBanner?.querySelector('a')?.textContent).toBe('Download APK')
     expect(androidBanner?.querySelector('a')?.getAttribute('href')).toContain('KinoraTV_0.6.5_android-universal.apk')
   })
+
+  it('provides actionable Retry on failed check/install toasts and auto-checks on network reconnect', async () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    nativeMocks.checkForUpdates
+      .mockResolvedValueOnce(SIGNED_AVAILABLE)
+      .mockResolvedValueOnce(SIGNED_AVAILABLE)
+    nativeMocks.installUpdate
+      .mockResolvedValueOnce({ success: false, error: 'Transient download timeout.' })
+      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5' })
+
+    await mount(
+      <NotificationProvider>
+        <UpdaterProvider>
+          <UpdaterHarness />
+        </UpdaterProvider>
+      </NotificationProvider>,
+    )
+
+    // 1. Offline manual check fails with assertive error toast + Retry Check button
+    await clickButton('Manual Check')
+    const errToast = document.querySelector('.ds-toast-error')
+    expect(errToast?.getAttribute('role')).toBe('alert')
+    expect(errToast?.textContent).toContain('Retry Check')
+
+    // 2. Network reconnect automatically triggers a silent background check and surfaces update
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(nativeMocks.checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(textOf('stage')).toBe('available')
+
+    // 3. Install failure toast offers Retry Install which re-runs installUpdate and succeeds
+    await clickButton('Download & Install')
+    expect(textOf('stage')).toBe('failed')
+    await clickButton('Retry Install')
+    expect(nativeMocks.installUpdate).toHaveBeenCalledTimes(2)
+    expect(textOf('stage')).toBe('restartRequired')
+  })
 })

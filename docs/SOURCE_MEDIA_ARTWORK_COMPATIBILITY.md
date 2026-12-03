@@ -10,6 +10,7 @@
 ## 1. Architectural Vision and Compatibility Goals
 
 Kinora is a media-centre operating environment designed to ingest, organise, enrich, and play back media from a diverse array of source types. Different media sources supply metadata and imagery at vastly different levels of quality, completeness, and structure:
+
 - Some providers supply authentic 16:9 photographic stills of live broadcasts.
 - Others supply generic stock graphics (e.g. 3D chrome "NEWS" ring graphics or generic category banners).
 - Others supply broadcaster promotional cards with embedded text and dates (e.g. "Aastha Special" or "Grand Premiere").
@@ -17,6 +18,7 @@ Kinora is a media-centre operating environment designed to ingest, organise, enr
 - Guide identifiers can collide across domestic and international feeds if channel suffix stripping is overly aggressive (e.g. stripping "International" causing `AasthaInternational.in@SD` to collide with `Aastha.in`).
 
 The goal of the Source, Media, and Artwork Compatibility Architecture is to make these failures structurally impossible. Rather than relying on individual workarounds for specific programmes or channels, Kinora implements a universal, extensible compatibility layer composed of:
+
 1. **Source Capability Matrix:** Explicit registration of source capabilities, supported media kinds, artwork roles, and protocol constraints.
 2. **Canonical Media and Asset Model:** Clear separation of content types (`MediaKind`), media identities (`MediaIdentity`), and visual assets (`ArtworkAsset`).
 3. **Artwork Suitability and Validation Engine:** Rigorous filtering of candidate imagery by aspect ratio boundaries, content classification, and generic graphic detection.
@@ -43,6 +45,7 @@ The source capability matrix is defined in [src/data/sourceCompatibility.ts](../
 | **OPDS Library** | OPDS / Atom XML | Books, Audiobooks, Comics | `book-cover`, `audiobook-cover`, `comic-page` | None, HTTP Basic |
 
 Every source integration exports helper functions:
+
 - `getSourceCapability(sourceType: SourceType)`: Returns full capabilities, limitations, and authentication model.
 - `doesSourceSupportMedia(sourceType: SourceType, mediaKind: MediaKind)`: Validates media compatibility before ingestion.
 - `doesSourceProvideArtworkRole(sourceType: SourceType, role: ArtworkRole)`: Ensures components only request roles a source is capable of providing.
@@ -54,7 +57,9 @@ Every source integration exports helper functions:
 The canonical media and asset model is defined in [src/data/mediaAssetModel.ts](../src/data/mediaAssetModel.ts).
 
 ### 3.1 Media Kinds
+
 Kinora establishes 20 distinct `MediaKind` definitions:
+
 - **Video:** `movie`, `series`, `season`, `episode`, `live-channel`, `live-programme`, `catchup-item`, `recording`, `music-video`, `home-video`, `clip`.
 - **Audio:** `audio-track`, `music-album`, `artist`, `radio-station`, `podcast-show`, `podcast-episode`, `audiobook`.
 - **Text / Interactive:** `book`, `comic-issue`.
@@ -62,14 +67,18 @@ Kinora establishes 20 distinct `MediaKind` definitions:
 `classifyMediaKind(item)` inspects item properties (e.g. `seasonNumber`, `episodeNumber`, `streamUrl`, `category`) to deterministically classify any content entity into its canonical `MediaKind`.
 
 ### 3.2 Canonical Media Identifiers
+
 Media identities are structured with:
+
 - `canonicalId`: Deterministic global identifier formatted as `<mediaKind>:<sourceType>:<sourceIdentifier>:<entityId>`.
 - `title`: Primary canonical title.
 - `releaseYear`: Verified release year for disambiguation.
 - `externalIds`: Mappings to TMDb, IMDB, TVDb, TVMaze, and MusicBrainz.
 
 ### 3.3 Artwork Roles and Specifications
+
 Kinora enforces 33 distinct `ArtworkRole` definitions across 5 orientations:
+
 1. **Portrait (2:3 Aspect Ratio):** `movie-poster`, `series-poster`, `season-poster`, `book-cover`, `audiobook-cover`, `comic-cover`. Allowed aspect ratio: 0.60 to 0.75.
 2. **Landscape (16:9 Aspect Ratio):** `movie-backdrop`, `series-backdrop`, `episode-still`, `programme-still`, `video-thumbnail`, `banner`. Allowed aspect ratio: 1.50 to 2.40.
 3. **Square (1:1 Aspect Ratio):** `channel-logo`, `station-logo`, `album-art`, `artist-avatar`, `podcast-cover`, `profile-avatar`. Allowed aspect ratio: 0.85 to 1.15.
@@ -93,17 +102,21 @@ export function validateArtworkSuitability(
 ```
 
 ### 4.1 Security Destination Verification
+
 - Private, loopback, and multicast addresses (`127.0.0.1`, `localhost`, `10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`) are strictly rejected.
 - Non-HTTP/HTTPS/data URLs are refused.
 
 ### 4.2 Generic Category and Promotional Graphics Filtering
+
 Broadcasters often reuse generic stock cards for unbilled programmes or daily categories:
+
 - **Generic Category Banners:** Stock category titles such as "News", "Breaking News", "Weather", "Special", or "Teleshopping" accompanied by generic stock CDN images are rejected from programme still roles.
 - **JioTV 3D Silver "NEWS" Ring Graphic:** Detected by CDN hash `fef7d9e050359f02bbc034eb3ecef417` and blocked.
 - **Aastha Broadcaster Promotional Cards:** Detected by promotional CDN hashes (`a1fdd5b63f0433c2b9f0ec27a8e14698`, `f68b7a646049941d1dbaeb2d8e4be5e4`, etc.) and blocked from masquerading as authentic programme stills.
 - **Franchise Promotional Backdrops:** Promotional graphics bearing giant milestone text (such as `49KZ0pe0n6E3AapZmOx94oAmWMl` representing the "NCISverse 1,000" graphic) are rejected from hero and backdrop roles.
 
 ### 4.3 Aspect Ratio and Content Boundaries
+
 - **Posters in Backdrops:** 2:3 portrait posters are blocked from being stretched into 16:9 cinematic backdrops.
 - **Logos as Stills:** Broadcaster channel logos (1:1 or transparent bugs) are rejected from being stretched into card media backgrounds.
 - **Isolated Title Logos:** Wordmarks and clearart graphics are refused as background wallpapers and restricted to dedicated title containers.
@@ -115,7 +128,7 @@ Broadcasters often reuse generic stock cards for unbilled programmes or daily ca
 
 The resolution pipeline is implemented in [src/lib/artworkResolver.ts](../src/lib/artworkResolver.ts) and consumed via [src/lib/useArtwork.ts](../src/lib/useArtwork.ts):
 
-```
+```text
 +-------------------------------------------------------------+
 | Priority 1: User Custom Override (customArtwork.ts)        |
 +-------------------------------------------------------------+
@@ -150,7 +163,9 @@ The resolution pipeline is implemented in [src/lib/artworkResolver.ts](../src/li
 ```
 
 ### 5.1 Matching and Disambiguation Rules
+
 In [src/data/artworkEngine.ts](../src/data/artworkEngine.ts):
+
 - **Word-Boundary Matching:** Substring matching requires explicit word boundaries (`[\s:\-,._()\[\]]`). Prefix searches ensure that `"NCIS"` matches `"NCIS: Hawaii"` or `"NCIS: Origins"` but strictly rejects `"NCISverse: The First 1,000"`.
 - **Release Year Disambiguation:** Subtitles or spin-offs lacking confirmed release years are scored as ambiguous (`confidence: 0.45`) and will not overwrite authentic source broadcast stills.
 - **Channel Scoping for EPG Artwork:** EPG programme icons are registered with their parent `channelId`. When querying `findArtwork`, cross-channel leaking of generic titles (e.g. "News" or "Special") is blocked.
@@ -160,6 +175,7 @@ In [src/data/artworkEngine.ts](../src/data/artworkEngine.ts):
 ## 6. Real-Source Defect Resolutions
 
 ### 6.1 Defect 1: NCIS Hero Artwork (5USA)
+
 - **Defect:** When 5USA broadcast *NCIS: Hawaii*, the Home hero billboard was dominated by an enormous promotional graphic reading "NCISVERSE / THE FIRST 1,000" rather than a genuine scene still.
 - **Root Cause:**
   1. Live slides in `Home.tsx` defaulted `heroArtType` to `'movie-backdrop'` rather than series backdrop.
@@ -174,6 +190,7 @@ In [src/data/artworkEngine.ts](../src/data/artworkEngine.ts):
 - **Result:** Hero displays the authentic 16:9 broadcast still of the cast with crisp application typography.
 
 ### 6.2 Defect 2: Aaj Tak Live TV Card
+
 - **Defect:** Aaj Tak's card in Live TV Right Now displayed a giant 3D silver "NEWS" ring graphic in the card's media visual.
 - **Root Cause:** JioTV XMLTV EPG supplied `dare_images/shows/epgdata/fef7d9e050359f02bbc034eb3ecef417.jpg` for the generic slot `न्यूज़`. This image is a low-res stock 3D ring graphic with English text "NEWS", violating role suitability and branding.
 - **Resolution:**
@@ -183,6 +200,7 @@ In [src/data/artworkEngine.ts](../src/data/artworkEngine.ts):
 - **Result:** Aaj Tak displays its authentic broadcast visual and clean branded badge.
 
 ### 6.3 Defect 3: Aastha UK and Aastha International Duplicate Promotional Cards
+
 - **Defect:** Both Aastha UK and Aastha International displayed identical promotional cards with gold Sanskrit typography and "Special" text, even though their programmes were different.
 - **Root Cause:**
   1. In `src-tauri/src/xmltv.rs`, `alias_keys` stripped `"international"` as a common suffix. This caused `AasthaInternational.in@SD` to map to domestic `Aastha.in`.
@@ -200,6 +218,7 @@ In [src/data/artworkEngine.ts](../src/data/artworkEngine.ts):
 ## 7. Diagnostics and User Customization Controls
 
 To empower users and provide full operational visibility, Kinora integrates `ArtworkDiagnosticsModal` ([src/components/ArtworkDiagnosticsModal.tsx](../src/components/ArtworkDiagnosticsModal.tsx)):
+
 1. **Context Menu Access:** Right-clicking any card (or pressing Options / Menu on a remote) provides **Artwork Details and Diagnostics...**.
 2. **Provenance Metadata Display:**
    - Media Title, Canonical ID, and Classified `MediaKind`.

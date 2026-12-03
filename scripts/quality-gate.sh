@@ -20,6 +20,7 @@ echo "=========================================================="
 echo ""
 echo "=== GATE 0: REPO GUARD, VERSION CONSISTENCY & CHANGELOG INTEGRITY ==="
 node scripts/repo-guard.mjs --all
+npm run lint:markdown
 npm run version:check
 npm run changelog:validate
 echo "PASS: Security/IPC/CSP guard, authoritative version, and changelog are valid."

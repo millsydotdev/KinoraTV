@@ -15,6 +15,11 @@ fi
 echo "==> [pre-commit] Running Kinora Repo Guard (staged + untracked check)..."
 node scripts/repo-guard.mjs --staged --check-untracked
 
+if echo "$STAGED" | grep -qE '\.md$'; then
+  echo "==> [pre-commit] Checking Markdown formatting..."
+  npm run lint:markdown
+fi
+
 # Version consistency when manifests or changelog change
 if echo "$STAGED" | grep -qE '^(package\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|CHANGELOG\.md|changelog/|src/lib/changelog\.ts)'; then
   echo "==> [pre-commit] Checking version and changelog sync..."

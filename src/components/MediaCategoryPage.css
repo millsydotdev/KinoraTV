@@ -5,10 +5,11 @@
 }
 
 .media-hero-banner {
-  padding: 20px 24px;
-  background: linear-gradient(135deg, color-mix(in oklab, var(--raised) 90%, black), var(--surface));
+  padding: 22px 26px;
+  background: linear-gradient(135deg, var(--surface-2), var(--surface));
   border: 1px solid var(--line);
-  border-radius: var(--r-m, 8px);
+  border-radius: 18px;
+  box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top);
   position: relative;
   overflow: hidden;
 }

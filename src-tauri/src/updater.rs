@@ -1385,6 +1385,65 @@ mod tests {
     }
 
     #[test]
+    fn evaluates_full_six_platform_desktop_arm64_and_android_manifest() {
+        let raw = r#"{
+          "version": "0.6.3",
+          "notes": "Full 6-platform desktop plus Android release",
+          "pub_date": "2026-12-04T00:00:00Z",
+          "release_url": "https://github.com/millsydotdev/KinoraTV/releases/tag/v0.6.3",
+          "build_commit": "feedface",
+          "build_timestamp": 1796342400,
+          "platforms": {
+            "linux-x86_64": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_amd64.AppImage", "signature": "sig" },
+            "linux-aarch64": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_aarch64.AppImage", "signature": "sig" },
+            "windows-x86_64": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_x64-setup.exe", "signature": "sig" },
+            "windows-aarch64": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_arm64-setup.exe", "signature": "sig" },
+            "darwin-aarch64": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_aarch64.app.tar.gz", "signature": "sig" },
+            "darwin-x86_64": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_x64.app.tar.gz", "signature": "sig" }
+          },
+          "android": {
+            "kinora-tv": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/KinoraTV_0.6.3_android-universal.apk", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+            "kinora-remote": { "url": "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/KinoraRemote_0.6.3_android.apk", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+          }
+        }"#;
+        let manifest: UpdateManifest = serde_json::from_str(raw).unwrap();
+
+        let linux_arm = evaluate_manifest_for_target(
+            &manifest,
+            "0.6.2",
+            false,
+            None,
+            None,
+            "linux-aarch64",
+            detect_install_capabilities("linux", true, false, Some("/tmp/Kinora.AppImage")),
+        );
+        assert_eq!(linux_arm.status, "available");
+        assert_eq!(linux_arm.can_self_install, Some(true));
+        assert!(linux_arm
+            .download_url
+            .as_deref()
+            .unwrap()
+            .contains("_aarch64.AppImage"));
+
+        let win_arm = evaluate_manifest_for_target(
+            &manifest,
+            "0.6.2",
+            false,
+            None,
+            None,
+            "windows-aarch64",
+            detect_install_capabilities("windows", false, false, Some("C:\\Kinora.exe")),
+        );
+        assert_eq!(win_arm.status, "available");
+        assert_eq!(win_arm.can_self_install, Some(true));
+        assert!(win_arm
+            .download_url
+            .as_deref()
+            .unwrap()
+            .contains("_arm64-setup.exe"));
+    }
+
+    #[test]
     fn github_releases_selector_distinguishes_stable_and_prerelease_channels() {
         let releases_json = r#"[
           {

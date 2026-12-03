@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 node scripts/repo-guard.mjs --all
+npm run lint:markdown
 npm run version:check
 npm run typecheck
 npm run test:perf-budget

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { nextEpisode } from '../data/catalog'
@@ -77,7 +77,16 @@ import {
   PlayerGestureManager,
   type GestureState,
 } from '../lib/gestures'
-import { PlayerNowNextBar } from '../components/PlayerNowNextBar'
+import {
+  allowsTransientFeedback,
+  hasOverlayToUnwind,
+  INITIAL_PLAYER_OVERLAY_STATE,
+  reducePlayerOverlay,
+  shouldAutoHideHud,
+  type PlayerDrawerKind,
+} from '../lib/playerOverlayController'
+import { BroadcastHub } from '../components/BroadcastHub'
+import { PlayerControlHub } from '../components/PlayerControlHub'
 import { LiveMosaicGrid } from '../components/LiveMosaicGrid'
 import { SubtitleSearchModal } from '../components/SubtitleSearchModal'
 import { CastModal } from '../components/CastModal'
@@ -114,7 +123,7 @@ function MenuOption({ selected, onSelect, children }: { selected: boolean; onSel
 }
 
 const INTERACTIVE_PLAYER_SELECTOR =
-  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud'
+  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .broadcast-hub, .pch-root, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud'
 
 function readStoredSubtitleStyles(): SubtitleStyleSettings {
   if (typeof window === 'undefined') return DEFAULT_SUBTITLE_STYLES
@@ -175,14 +184,36 @@ export function Player() {
   const previewArt = (item?.kind === 'movie' || item?.kind === 'episode') ? item.art : null
   const [shutterFlash, setShutterFlash] = useState(false)
 
-  // Drawer states & deterministic overlay mode
-  const [activeDrawer, setActiveDrawer] = useState<'none' | 'servers' | 'diagnostics' | 'epg' | 'channels'>('none')
-  const [cinemaMode, setCinemaMode] = useState(false)
-  const [controlsVisible, setControlsVisible] = useState(true)
+  // Centralised deterministic overlay state controller (12 modes, 6 layers, coordinated timers)
+  const [overlay, dispatchOverlay] = useReducer(reducePlayerOverlay, INITIAL_PLAYER_OVERLAY_STATE)
+  const overlayRef = useRef(overlay)
+  overlayRef.current = overlay
+  const activeDrawer = overlay.drawer
+  const cinemaMode = overlay.mode === 'cinema'
+  const controlsVisible = overlay.controlsVisible
+  const nowNextBarOpen = overlay.hubLevel !== 'hidden'
+  const setActiveDrawer = useCallback((next: PlayerDrawerKind | ((prev: PlayerDrawerKind) => PlayerDrawerKind)) => {
+    const resolved = typeof next === 'function' ? next(overlayRef.current.drawer) : next
+    if (resolved === 'none') {
+      dispatchOverlay({ type: 'CLOSE_DRAWER' })
+    } else {
+      dispatchOverlay({ type: 'OPEN_DRAWER', drawer: resolved })
+    }
+  }, [])
+  const setNowNextBarOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    const prevOpen = overlayRef.current.hubLevel !== 'hidden'
+    const resolved = typeof next === 'function' ? next(prevOpen) : next
+    if (resolved) {
+      dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })
+    } else {
+      dispatchOverlay({ type: 'CLOSE_HUB' })
+    }
+  }, [])
   const hideTimerRef = useRef<number>(0)
   const playerTopRef = useRef<HTMLDivElement | null>(null)
   const playerBottomRef = useRef<HTMLDivElement | null>(null)
   const playerDrawerRef = useRef<HTMLElement | null>(null)
+  const broadcastHubHostRef = useRef<HTMLDivElement | null>(null)
 
   // Player capabilities expansion: sleep timer, diagnostics HUD, delay persistence flag, up next
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null)
@@ -198,7 +229,6 @@ export function Player() {
   const profileId = store.activeProfile?.id ?? 'default'
   const [bingeSettings] = useState(() => loadBingeSettings(profileId))
   const [zappingVisible, setZappingVisible] = useState(false)
-  const [nowNextBarOpen, setNowNextBarOpen] = useState(false)
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const [subtitleSearchOpen, setSubtitleSearchOpen] = useState(false)
   const [syncPlayOpen, setSyncPlayOpen] = useState(false)
@@ -279,29 +309,35 @@ export function Player() {
   }, [subStyles])
 
   const showControls = useCallback(() => {
-    setControlsVisible(true)
+    dispatchOverlay({ type: 'SHOW_HUD' })
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
-    if (activeDrawer === 'none') {
+    if (shouldAutoHideHud(overlayRef.current)) {
       hideTimerRef.current = window.setTimeout(() => {
-        setControlsVisible(false)
+        dispatchOverlay({ type: 'AUTO_HIDE_HUD' })
       }, 3500)
     }
-  }, [activeDrawer])
+  }, [])
 
   useEffect(() => {
-    showControls()
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
+    if (shouldAutoHideHud(overlay) && overlay.controlsVisible) {
+      hideTimerRef.current = window.setTimeout(() => {
+        dispatchOverlay({ type: 'AUTO_HIDE_HUD' })
+      }, 3500)
+    }
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
     }
-  }, [showControls])
+  }, [overlay])
 
-  // Deterministic mutual exclusivity between right contextual drawers (Layer 4) and Broadcast Hub (Layer 3)
+  // Sync Layer 6 blocking modal state into the centralised overlay controller
   useEffect(() => {
-    if (activeDrawer !== 'none') {
-      setNowNextBarOpen(false)
-      setCinemaMode(false)
+    if (inactivityPromptOpen) {
+      dispatchOverlay({ type: 'SET_BLOCKING_MODAL', modal: 'inactivity' })
+    } else if (overlayRef.current.blockingModal === 'inactivity') {
+      dispatchOverlay({ type: 'SET_BLOCKING_MODAL', modal: 'none' })
     }
-  }, [activeDrawer])
+  }, [inactivityPromptOpen])
 
   // Live ResizeObserver-driven overlay and subtitle-safe geometry (zero fixed drawer or caption offsets)
   useEffect(() => {
@@ -317,8 +353,11 @@ export function Player() {
       const drawerW = (activeDrawer !== 'none' && playerDrawerRef.current)
         ? Math.round(playerDrawerRef.current.getBoundingClientRect().width)
         : 0
-      const nowNextBonus = nowNextBarOpen ? 104 : 0
-      const safeBottom = Math.max(28, bottomH + nowNextBonus + 18)
+      const hubEl = broadcastHubHostRef.current?.firstElementChild as HTMLElement | null
+      const hubH = (nowNextBarOpen && hubEl)
+        ? Math.round(hubEl.getBoundingClientRect().height)
+        : (nowNextBarOpen ? 116 : 0)
+      const safeBottom = Math.max(28, bottomH + hubH + 18)
       stageEl.style.setProperty('--measured-top-hud-h', `${topH || 76}px`)
       stageEl.style.setProperty('--measured-bottom-hud-h', `${bottomH || 24}px`)
       stageEl.style.setProperty('--measured-drawer-w', `${drawerW}px`)
@@ -330,9 +369,10 @@ export function Player() {
     if (playerTopRef.current) ro.observe(playerTopRef.current)
     if (playerBottomRef.current) ro.observe(playerBottomRef.current)
     if (playerDrawerRef.current) ro.observe(playerDrawerRef.current)
+    if (broadcastHubHostRef.current) ro.observe(broadcastHubHostRef.current)
     ro.observe(stageEl)
     return () => ro.disconnect()
-  }, [activeDrawer, cinemaMode, controlsVisible, nowNextBarOpen])
+  }, [activeDrawer, cinemaMode, controlsVisible, nowNextBarOpen, overlay.hubLevel])
 
 
   // Stop background audio playback when video player mounts
@@ -1135,17 +1175,8 @@ export function Player() {
 
       if (e.key === 'Escape') {
         e.preventDefault()
-        if (cinemaMode) {
-          setCinemaMode(false)
-          showControls()
-          return
-        }
-        if (nowNextBarOpen) {
-          setNowNextBarOpen(false)
-          return
-        }
-        if (activeDrawer !== 'none') {
-          setActiveDrawer('none')
+        if (hasOverlayToUnwind(overlayRef.current)) {
+          dispatchOverlay({ type: 'UNWIND' })
           return
         }
         if (document.fullscreenElement) {
@@ -1164,15 +1195,14 @@ export function Player() {
       }
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'h' || e.key === 'H')) {
         e.preventDefault()
-        setCinemaMode((prev) => {
-          const next = !prev
-          if (next) {
-            setActiveDrawer('none')
-            setNowNextBarOpen(false)
-          }
-          showTransientNotice(next ? 'Cinema Mode (Shift+H to exit)' : 'Standard HUD restored')
-          return next
-        })
+        const enteringCinema = overlayRef.current.mode !== 'cinema'
+        dispatchOverlay({ type: 'TOGGLE_CINEMA' })
+        showTransientNotice(enteringCinema ? 'Cinema Mode (Shift+H to exit)' : 'Standard HUD restored')
+        return
+      }
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'o' || e.key === 'O')) {
+        e.preventDefault()
+        setActiveDrawer((d) => (d === 'controls' ? 'none' : 'controls'))
         return
       }
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
@@ -1338,6 +1368,185 @@ export function Player() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // Unified hardware remote & gamepad actions (Firestick, Xbox, PS4/PS5, Nintendo, PC MCE/CEC, custom binds)
+  useEffect(() => {
+    if (isRestricted || !item) return
+    const onInputAction = (ev: Event) => {
+      const custom = ev as CustomEvent<{
+        action?: string
+        source?: string
+        rawInput?: string
+      }>
+      const action = custom.detail?.action
+      const source = custom.detail?.source
+      if (!action) return
+      if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
+
+      showControls()
+
+      switch (action) {
+        case 'back': {
+          // Let Player's own keydown handler process raw keyboard Escape to avoid double-handling
+          if (source === 'keyboard' && custom.detail?.rawInput === 'Escape') return
+          ev.preventDefault()
+          if (hasOverlayToUnwind(overlayRef.current)) {
+            dispatchOverlay({ type: 'UNWIND' })
+            return
+          }
+          if (document.fullscreenElement) {
+            void document.exitFullscreen()
+            return
+          }
+          leave()
+          return
+        }
+        case 'stop': {
+          ev.preventDefault()
+          leave()
+          return
+        }
+        case 'playPause': {
+          ev.preventDefault()
+          if (hasRealStream && playback.ready) {
+            playback.togglePlay()
+          }
+          return
+        }
+        case 'seekBack': {
+          ev.preventDefault()
+          if (channelItem && hasRealStream) seekTimeshift(-10)
+          else if (durationSec) seek(pos - 10)
+          return
+        }
+        case 'seekForward': {
+          ev.preventDefault()
+          if (channelItem && hasRealStream) seekTimeshift(10)
+          else if (durationSec) seek(pos + 10)
+          return
+        }
+        case 'volumeUp': {
+          ev.preventDefault()
+          if (hasRealStream && playback.ready) playback.setVolume(Math.min(1, playback.volume + 0.05))
+          else setVolume((v) => Math.min(100, v + 5))
+          return
+        }
+        case 'volumeDown': {
+          ev.preventDefault()
+          if (hasRealStream && playback.ready) playback.setVolume(Math.max(0, playback.volume - 0.05))
+          else setVolume((v) => Math.max(0, v - 5))
+          return
+        }
+        case 'mute': {
+          ev.preventDefault()
+          if (hasRealStream && playback.ready) playback.toggleMute()
+          else setMuted((m) => !m)
+          return
+        }
+        case 'subtitles': {
+          ev.preventDefault()
+          if (hasRealStream && playback.tracks.subtitles.length > 0) {
+            playback.setSubtitleTrack(playback.tracks.subtitleId >= 0 ? -1 : playback.tracks.subtitles[0]?.id ?? -1)
+          } else {
+            store.setPref('subtitles', !prefs.subtitles)
+          }
+          return
+        }
+        case 'fullscreen': {
+          ev.preventDefault()
+          toggleFullscreen()
+          return
+        }
+        case 'info': {
+          ev.preventDefault()
+          if (channelItem) {
+            setActiveDrawer('none')
+            setNowNextBarOpen((prev) => !prev)
+          } else {
+            setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
+          }
+          return
+        }
+        case 'guide': {
+          ev.preventDefault()
+          if (nowNextBarOpen) {
+            setNowNextBarOpen(false)
+            setActiveDrawer('epg')
+          } else {
+            setActiveDrawer((d) => (d === 'epg' ? 'none' : 'epg'))
+          }
+          return
+        }
+        case 'menu':
+        case 'channelsDrawer': {
+          ev.preventDefault()
+          const targetDrawer = channelItem ? 'channels' : 'servers'
+          setActiveDrawer((d) => (d === targetDrawer ? 'none' : targetDrawer))
+          return
+        }
+        case 'channelUp': {
+          if (channelItem && source !== 'keyboard') {
+            ev.preventDefault()
+            stepChannel(1)
+          }
+          return
+        }
+        case 'channelDown': {
+          if (channelItem && source !== 'keyboard') {
+            ev.preventDefault()
+            stepChannel(-1)
+          }
+          return
+        }
+        case 'recall': {
+          if (channelItem) {
+            ev.preventDefault()
+            recallPreviousChannel()
+          }
+          return
+        }
+        case 'left': {
+          if (source === 'keyboard' || activeDrawer !== 'none' || nowNextBarOpen) return
+          ev.preventDefault()
+          if (channelItem && hasRealStream) seekTimeshift(-10)
+          else if (durationSec) seek(pos - 10)
+          return
+        }
+        case 'right': {
+          if (source === 'keyboard' || activeDrawer !== 'none' || nowNextBarOpen) return
+          ev.preventDefault()
+          if (channelItem && hasRealStream) seekTimeshift(10)
+          else if (durationSec) seek(pos + 10)
+          return
+        }
+        case 'up': {
+          if (source === 'keyboard' || activeDrawer !== 'none' || nowNextBarOpen) return
+          ev.preventDefault()
+          if (hasRealStream && playback.ready) playback.setVolume(Math.min(1, playback.volume + 0.05))
+          else setVolume((v) => Math.min(100, v + 5))
+          return
+        }
+        case 'down': {
+          if (source === 'keyboard' || activeDrawer !== 'none' || nowNextBarOpen) return
+          ev.preventDefault()
+          if (hasRealStream && playback.ready) playback.setVolume(Math.max(0, playback.volume - 0.05))
+          else setVolume((v) => Math.max(0, v - 5))
+          return
+        }
+        case 'select': {
+          if (source === 'keyboard' || activeDrawer !== 'none') return
+          const active = document.activeElement as HTMLElement | null
+          if (!controlsVisible || !active || active === document.body || active.tagName === 'VIDEO') {
+            ev.preventDefault()
+            if (hasRealStream && playback.ready) playback.togglePlay()
+          }
+          return
+        }
+      }
+    }
+    window.addEventListener('kinora:input-action', onInputAction)
+    return () => window.removeEventListener('kinora:input-action', onInputAction)
   })
 
   // Active schedule for quick EPG (placed before conditional returns to satisfy Rules of Hooks)
@@ -1582,8 +1791,39 @@ export function Player() {
     }, 1500)
   }
 
+  const bufferedPct = useMemo(() => {
+    const video = videoRef.current
+    if (!video || !durationSec || !video.buffered || video.buffered.length === 0) return 0
+    try {
+      const end = video.buffered.end(video.buffered.length - 1)
+      return Math.max(0, Math.min(100, (end / durationSec) * 100))
+    } catch {
+      return 0
+    }
+  }, [durationSec, pos, videoRef])
+
+  const liveProgPct = useMemo(() => {
+    if (!channelItem || !programme || programme.stop <= programme.start) return 0
+    return Math.max(0, Math.min(100, ((now - programme.start) / (programme.stop - programme.start)) * 100))
+  }, [channelItem, programme, now])
+
+  const liveViewerPct = useMemo(() => {
+    if (!channelItem || !programme || programme.stop <= programme.start) return 0
+    const viewerTs = isTimeshiftDelayed ? now - timeshiftOffsetSecs * 1000 : now
+    return Math.max(0, Math.min(liveProgPct, ((viewerTs - programme.start) / (programme.stop - programme.start)) * 100))
+  }, [channelItem, programme, now, isTimeshiftDelayed, timeshiftOffsetSecs, liveProgPct])
+
   const drawerTabs = (
     <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeDrawer === 'controls'}
+        className={`player-drawer-tab ${activeDrawer === 'controls' ? 'is-active' : ''}`}
+        onClick={() => setActiveDrawer('controls')}
+      >
+        Controls
+      </button>
       {channelItem && (
         <button
           type="button"
@@ -1982,8 +2222,8 @@ export function Player() {
           />
         ))}
 
-      {/* Unified Single OSD Notice Slot (prevents overlapping HUD banners) */}
-      {(subNudgeNotice || transientNotice) && (
+      {/* Unified Single OSD Notice Slot (Layer 5: suppressed while Layer 6 blocking modals are active) */}
+      {allowsTransientFeedback(overlay) && (subNudgeNotice || transientNotice) && (
         <div className="player-osd-transient-hud" role="status" aria-live="polite">
           {subNudgeNotice && <Icon name="subtitles" size={16} />}
           <span>{subNudgeNotice ?? transientNotice}</span>
@@ -1992,9 +2232,54 @@ export function Player() {
 
       {/* Bottom Controls Bar */}
       <div className="player-bottom" ref={playerBottomRef}>
+        {/* Live TV Dual-Track Broadcast Progress & Timeshift Timeline */}
+        {channelItem && programme && (
+          <div className="live-dual-timeline" data-testid="live-dual-timeline" aria-label="Live broadcast and timeshift timeline">
+            <span className="live-dual-clock tnum">{clock(programme.start, prefs.timeFormat)}</span>
+            <div className="live-dual-rail">
+              <div
+                className="live-dual-broadcast-fill"
+                style={{ width: `${liveProgPct}%` }}
+                title={`Broadcast live edge (${Math.round(liveProgPct)}%)`}
+              />
+              <div
+                className={`live-dual-viewer-fill${isTimeshiftDelayed ? ' is-delayed' : ''}`}
+                style={{ width: `${liveViewerPct}%` }}
+              />
+              <span
+                className="live-dual-edge-pin"
+                style={{ left: `${liveProgPct}%` }}
+                aria-hidden="true"
+              />
+              {isTimeshiftDelayed && (
+                <span
+                  className="live-dual-viewer-pin"
+                  style={{ left: `${liveViewerPct}%` }}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+            <span className="live-dual-clock tnum">{clock(programme.stop, prefs.timeFormat)}</span>
+            {isTimeshiftDelayed ? (
+              <button
+                type="button"
+                className="live-dual-pill is-delayed"
+                onClick={jumpToLiveEdge}
+                title="Jump back to live broadcast edge (Shift+L)"
+              >
+                -{timecode(timeshiftOffsetSecs)} · Live
+              </button>
+            ) : (
+              <span className="live-dual-pill is-live">LIVE</span>
+            )}
+          </div>
+        )}
+
+        {/* VOD / Recording Dual-Layer Timeline (Buffered + A-B Repeat Loop + Chapters + Preview) */}
         {durationSec > 0 && (
           <div
             className="scrub"
+            data-testid="vod-dual-timeline"
             onMouseMove={(e) => {
               const rect = e.currentTarget.getBoundingClientRect()
               const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
@@ -2017,6 +2302,24 @@ export function Player() {
               </div>
             )}
             <div className="scrub-track-wrapper" style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}>
+              {bufferedPct > 0 && (
+                <div
+                  className="scrub-buffered-bar"
+                  style={{ width: `${bufferedPct}%` }}
+                  aria-hidden="true"
+                />
+              )}
+              {abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a && (
+                <div
+                  className="scrub-ab-bracket"
+                  data-testid="scrub-ab-bracket"
+                  style={{
+                    left: `${Math.max(0, Math.min(100, (abLoop.a / durationSec) * 100))}%`,
+                    width: `${Math.max(1, Math.min(100, ((abLoop.b - abLoop.a) / durationSec) * 100))}%`,
+                  }}
+                  title={`A-B Repeat: ${timecode(abLoop.a)} to ${timecode(abLoop.b)}`}
+                />
+              )}
               <input
                 type="range"
                 className="range"
@@ -2711,6 +3014,17 @@ export function Player() {
               )}
             </Menu>
 
+            <button
+              type="button"
+              className={`icon-btn ${activeDrawer === 'controls' ? 'is-active' : ''}`}
+              onClick={() => setActiveDrawer((d) => (d === 'controls' ? 'none' : 'controls'))}
+              aria-label="Playback Control Hub"
+              data-tip="Control Hub (O)"
+              data-testid="player-control-hub-btn"
+            >
+              <Icon name="adjustments" />
+            </button>
+
             <button type="button" className="icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip="Full screen (F)">
               <Icon name="fullscreen" />
             </button>
@@ -2718,49 +3032,259 @@ export function Player() {
         </div>
       </div>
 
-      {/* Unified Right-Side Tabbed Context Drawer: Servers, Info, Guide */}
-      {(activeDrawer === 'servers' || activeDrawer === 'diagnostics' || (activeDrawer === 'epg' && channelItem)) && (
+      {/* Unified Right-Side Tabbed Context Drawer: Control Hub (11 Categories), Servers, Info, Guide */}
+      {(activeDrawer === 'controls' || activeDrawer === 'servers' || activeDrawer === 'diagnostics' || (activeDrawer === 'epg' && channelItem)) && (
         <aside
           ref={playerDrawerRef}
           className="player-drawer"
           role="region"
           aria-label={
-            activeDrawer === 'servers'
-              ? 'Stream Server Selector'
-              : activeDrawer === 'diagnostics'
-                ? 'Playback Diagnostics and Technical Info'
-                : 'Channel Broadcast Schedule'
+            activeDrawer === 'controls'
+              ? 'Playback Control Hub'
+              : activeDrawer === 'servers'
+                ? 'Stream Server Selector'
+                : activeDrawer === 'diagnostics'
+                  ? 'Playback Diagnostics and Technical Info'
+                  : 'Channel Broadcast Schedule'
           }
         >
-          <div className="player-drawer-header">
-            <h3>
-              <Icon name={activeDrawer === 'servers' ? 'sources' : activeDrawer === 'diagnostics' ? 'activity' : 'guide'} size={20} />
-              {activeDrawer === 'servers'
-                ? `Stream Servers (${streamOptions.length})`
-                : activeDrawer === 'diagnostics'
-                  ? 'Stream Information'
-                  : `${channelItem?.cleanName || (channelItem ? cleanChannelTitle(channelItem.name) : '')} Schedule`}
-            </h3>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setActiveDrawer('none')}
-              aria-label={
-                activeDrawer === 'servers'
-                  ? 'Close server selector'
+          {activeDrawer !== 'controls' && (
+            <div className="player-drawer-header">
+              <h3>
+                <Icon name={activeDrawer === 'servers' ? 'sources' : activeDrawer === 'diagnostics' ? 'activity' : 'guide'} size={20} />
+                {activeDrawer === 'servers'
+                  ? `Stream Servers (${streamOptions.length})`
                   : activeDrawer === 'diagnostics'
-                    ? 'Close diagnostics'
-                    : 'Close guide'
-              }
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </div>
+                    ? 'Stream Information'
+                    : `${channelItem?.cleanName || (channelItem ? cleanChannelTitle(channelItem.name) : '')} Schedule`}
+              </h3>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setActiveDrawer('none')}
+                aria-label={
+                  activeDrawer === 'servers'
+                    ? 'Close server selector'
+                    : activeDrawer === 'diagnostics'
+                      ? 'Close diagnostics'
+                      : 'Close guide'
+                }
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          )}
           {drawerTabs}
+          {activeDrawer === 'controls' && (
+            <PlayerControlHub
+              activeCategory={overlay.controlCategory}
+              onSelectCategory={(cat) => dispatchOverlay({ type: 'OPEN_CONTROL_CATEGORY', category: cat })}
+              onClose={() => dispatchOverlay({ type: 'CLOSE_DRAWER' })}
+              isLive={Boolean(channelItem)}
+              hasRealStream={hasRealStream}
+              qualityLabel={
+                playback.tracks.levelId >= 0
+                  ? (playback.tracks.levels.find((l) => l.id === playback.tracks.levelId)?.name || `${playback.tracks.levels.find((l) => l.id === playback.tracks.levelId)?.height ?? 1080}p`)
+                  : 'Auto'
+              }
+              qualityLevels={playback.tracks.levels.map((l) => ({
+                id: l.id,
+                label: l.name || `${l.height}p`,
+              }))}
+              activeQualityId={playback.tracks.levelId}
+              onSelectQuality={(id) => {
+                playback.setLevel(id)
+                toast(id === -1 ? 'Quality set to Auto' : 'Quality updated')
+              }}
+              aspectRatio={aspectRatio}
+              onSelectAspectRatio={(mode) => {
+                setAspectRatio(mode)
+                showTransientNotice(`Aspect Ratio: ${mode}`)
+              }}
+              pictureSettings={pictureSettings}
+              onChangePictureSettings={(next) => setPictureSettings(next)}
+              isAudioEnhancerEnabled={isAudioEnhancerEnabled}
+              audioTracks={
+                hasRealStream
+                  ? playback.tracks.audio.map((t) => ({ id: t.id, label: t.label }))
+                  : audioTracks.map((label, idx) => ({ id: idx, label }))
+              }
+              activeAudioTrackId={
+                hasRealStream
+                  ? playback.tracks.audioId
+                  : Math.max(0, audioTracks.findIndex((t) => t === prefs.audioLanguage || t.startsWith(prefs.audioLanguage)))
+              }
+              onSelectAudioTrack={(id) => {
+                if (hasRealStream) {
+                  playback.setAudioTrack(id)
+                } else if (audioTracks[id]) {
+                  store.setPref('audioLanguage', audioTracks[id]!)
+                }
+              }}
+              eqPreset={eqPreset}
+              onSelectEqPreset={(preset) => {
+                setEqPreset(preset)
+                if (preset === 'flat') setEqBands({ eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 })
+                else if (preset === 'vocal') setEqBands({ eqBass: -2, eqLowMid: 1, eqMid: 4, eqPresence: 5, eqTreble: 1 })
+                else if (preset === 'bass_boost') setEqBands({ eqBass: 6, eqLowMid: 3, eqMid: 0, eqPresence: 0, eqTreble: 1 })
+                else if (preset === 'treble') setEqBands({ eqBass: 0, eqLowMid: 0, eqMid: 1, eqPresence: 4, eqTreble: 6 })
+              }}
+              eqBands={eqBands}
+              onChangeEqBand={(band, val) => {
+                setEqPreset('flat')
+                setEqBands((prev) => ({ ...prev, [band]: val }))
+              }}
+              dialogueBoost={dialogueBoost}
+              onToggleDialogueBoost={() => setDialogueBoost((v) => !v)}
+              nightMode={nightMode}
+              onToggleNightMode={() => setNightMode((v) => !v)}
+              autoLoudness={autoLoudness}
+              onToggleAutoLoudness={() => setAutoLoudness((v) => !v)}
+              volumeBoost={volumeBoost}
+              onChangeVolumeBoost={(val) => setVolumeBoost(val)}
+              audioDelayMs={audioDelayMs}
+              onChangeAudioDelayMs={(ms) => saveOffsets(ms, subDelaySecs, rememberOffsets)}
+              subtitleTracks={
+                hasRealStream
+                  ? playback.tracks.subtitles.map((t) => ({ id: t.id, label: t.label }))
+                  : subtitleTracks.map((label, idx) => ({ id: idx, label }))
+              }
+              activeSubtitleTrackId={
+                hasRealStream
+                  ? playback.tracks.subtitleId
+                  : (prefs.subtitles ? Math.max(0, subtitleTracks.indexOf(prefs.subtitleLanguage)) : -1)
+              }
+              onSelectSubtitleTrack={(id) => {
+                if (hasRealStream) {
+                  playback.setSubtitleTrack(id)
+                  if (id < 0) clearExternalSubtitleTrack()
+                  store.setPref('subtitles', id >= 0)
+                } else {
+                  if (id < 0) {
+                    store.setPref('subtitles', false)
+                  } else if (subtitleTracks[id]) {
+                    store.setPref('subtitles', true)
+                    store.setPref('subtitleLanguage', subtitleTracks[id]!)
+                  }
+                }
+              }}
+              subtitlesFallbackOn={prefs.subtitles}
+              onToggleFallbackSubtitles={() => store.setPref('subtitles', !prefs.subtitles)}
+              subStyles={subStyles}
+              onChangeSubStyles={(next) => {
+                setSubStyles(next)
+                try {
+                  localStorage.setItem(subtitleColorStorageKey, next.color)
+                  localStorage.setItem(subtitleOpacityStorageKey, String(next.backgroundOpacity))
+                } catch {}
+              }}
+              subtitleSyncOffset={subDelaySecs}
+              onNudgeSubtitleSync={(delta) => nudgeSubtitleSync(delta)}
+              onOpenSubtitleSearch={() => setSubtitleSearchOpen(true)}
+              onLoadExternalSubtitle={() => subFileInputRef.current?.click()}
+              playbackRate={playbackSpeed}
+              onSelectPlaybackRate={(rate) => {
+                setPlaybackSpeed(rate)
+                if (videoRef.current) {
+                  try { videoRef.current.playbackRate = rate } catch {}
+                }
+                toast(`Playback speed set to ${rate}x`)
+              }}
+              abLoop={abLoop}
+              onSetLoopA={() => {
+                const t = hasRealStream ? contextCurrentTime : pos
+                setAbLoop({ ...abLoop, a: t })
+                toast(`A-B Loop: Point A set at ${timecode(t)}`)
+              }}
+              onSetLoopB={() => {
+                const t = hasRealStream ? contextCurrentTime : pos
+                setAbLoop({ ...abLoop, b: t })
+                toast(`A-B Loop: Point B set at ${timecode(t)}`)
+              }}
+              onClearLoop={() => {
+                setAbLoop(DEFAULT_AB_LOOP)
+                toast('A-B Loop cleared')
+              }}
+              chapters={mediaChapters}
+              onSeekTo={(secs) => {
+                seek(secs)
+                if (videoRef.current) {
+                  try { videoRef.current.currentTime = secs } catch {}
+                }
+              }}
+              sleepTimerMinutes={sleepTimerMinutes}
+              onSelectSleepTimer={(mins, mode = 'minutes') => {
+                if (mins === null) {
+                  setSleepTimerMinutes(null)
+                  setSleepTimerRemaining(null)
+                  setSleepTimerMode(null)
+                  toast('Sleep timer turned off')
+                } else {
+                  setSleepTimerMinutes(mins)
+                  setSleepTimerRemaining(mins * 60)
+                  setSleepTimerMode(mode)
+                  toast(`Sleep timer set for ${mins} minutes`)
+                }
+              }}
+              isTimeshiftDelayed={isTimeshiftDelayed}
+              timeshiftOffsetSecs={timeshiftOffsetSecs}
+              onJumpToLive={() => {
+                jumpToLiveEdge()
+                showTransientNotice('Jumped to Live Edge')
+              }}
+              onRecallPreviousChannel={recallPreviousChannel}
+              onOpenBroadcastHub={() => dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })}
+              onOpenMiniGuide={() => setActiveDrawer('epg')}
+              isRecording={Boolean(activeChannelRecording)}
+              onToggleRecord={channelItem ? async () => {
+                if (activeChannelRecording) {
+                  await store.stopRecording(activeChannelRecording.id)
+                  toast(`Stopped recording "${activeChannelRecording.title}"`)
+                } else {
+                  const title = programme?.title ?? `${channelItem.name} Live Broadcast`
+                  await store.startRecording(channelItem.id, channelItem.name, title, {
+                    channelLogo: channelItem.logoUrl,
+                    programmeId: programme?.id,
+                    description: programme?.desc,
+                  })
+                  toast(`Started recording "${title}"`)
+                }
+              } : undefined}
+              streamOptions={streamOptions}
+              onOpenServersDrawer={() => setActiveDrawer('servers')}
+              cinemaMode={cinemaMode}
+              onToggleCinemaMode={() => dispatchOverlay({ type: 'TOGGLE_CINEMA' })}
+              fullscreen={fullscreen}
+              onToggleFullscreen={toggleFullscreen}
+              onTogglePip={() => void togglePip()}
+              isLiveMosaicEnabled={isLiveMosaicEnabled}
+              onToggleMosaic={() => setMosaicOpen((o) => !o)}
+              isDlnaCastingEnabled={isDlnaCastingEnabled}
+              onOpenCast={() => setCastOpen(true)}
+              isSyncPlayEnabled={isSyncPlayEnabled}
+              onOpenSyncPlay={() => setSyncPlayOpen(true)}
+              statsHudOpen={statsHudOpen}
+              onToggleStatsHud={() => setStatsHudOpen((v) => !v)}
+              onOpenDiagnostics={() => setActiveDrawer('diagnostics')}
+              onTakeSnapshot={() => void takeScreenshot()}
+              onFrameStep={(delta) => {
+                const exactTime = videoRef.current?.currentTime ?? pos
+                if (videoRef.current && !videoRef.current.paused) {
+                  videoRef.current.pause()
+                }
+                const step = computeFrameStep(exactTime, durationSec, delta)
+                seek(step.newTime)
+                if (videoRef.current) {
+                  try { videoRef.current.currentTime = step.newTime } catch {}
+                }
+                showTransientNotice(`Step: ${delta > 0 ? '+1' : '-1'} Frame (${step.newTime.toFixed(2)}s)`)
+              }}
+            />
+          )}
           {activeDrawer === 'servers' && (
           <div className="player-drawer-body">
             <p style={{ fontSize: '0.8125rem', color: 'var(--text-2)', margin: '0 0 6px 0' }}>
-              Select an alternative stream provider or broadcast feed for <strong>{channelItem?.name}</strong>.
+              Select an alternative stream provider or broadcast feed for <strong>{channelItem?.cleanName || channelItem?.name || heading}</strong>.
             </p>
 
             {streamOptions.map((variant, index) => {
@@ -3198,28 +3722,66 @@ export function Player() {
         </div>
       )}
 
-      {/* Interactive Now & Next Live EPG Mini-Bar */}
-      {nowNextBarOpen && channelItem && (
-        <PlayerNowNextBar
-          currentChannel={channelItem}
-          allChannels={channelList}
-          currentProgramme={programme}
-          nextProgramme={nextProg}
-          getProgramme={(ch) => store.programmeAt(ch, now)}
-          getNextProgramme={(ch) => store.nextProgramme(ch, now)}
-          now={now}
-          timeFormat={prefs.timeFormat}
-          onTuneChannel={(targetChan) => {
-            setNowNextBarOpen(false)
-            setZappingVisible(true)
-            navigate(`/watch/${encodeURIComponent(channelRef(targetChan.id))}`)
-          }}
-          onClose={() => setNowNextBarOpen(false)}
-          onOpenGuide={() => {
-            setNowNextBarOpen(false)
-            setActiveDrawer('epg')
-          }}
-        />
+      {/* Progressive 30-State Intelligent Broadcast Hub (Layer 3) */}
+      {overlay.hubLevel !== 'hidden' && channelItem && (
+        <div ref={broadcastHubHostRef}>
+          <BroadcastHub
+            level={overlay.hubLevel}
+            activeChannel={channelItem}
+            channels={channelList}
+            recentChannelIds={recallHistoryRef.current}
+            favouriteIds={store.library.favourites}
+            isConnecting={hasRealStream && playback.state.status === 'loading'}
+            isRecording={Boolean(activeChannelRecording)}
+            isDelayed={isTimeshiftDelayed}
+            timeshiftOffsetLabel={isTimeshiftDelayed ? `-${timecode(timeshiftOffsetSecs)}` : undefined}
+            now={now}
+            timeFormat={prefs.timeFormat}
+            programmeAt={(ch, at) => store.programmeAt(ch, at)}
+            nextProgramme={(ch, at) => store.nextProgramme(ch, at)}
+            scheduleFor={(ch, dayStart) => store.schedule(ch, dayStart)}
+            hasReminder={(progId) => store.library.reminders.includes(progId)}
+            onToggleReminder={(_ch, prog) => {
+              const active = store.library.reminders.includes(prog.id)
+              store.toggleReminder(prog.id)
+              toast(active ? `Removed reminder for "${prog.title}"` : `Reminder set for "${prog.title}"`)
+            }}
+            onToggleFavourite={(ch) => {
+              const chRef = channelRef(ch.id)
+              const wasFav = store.library.favourites.includes(chRef)
+              store.toggleFavourite(chRef)
+              toast(wasFav ? `Removed ${ch.cleanName || cleanChannelTitle(ch.name)} from favourites` : `Added ${ch.cleanName || cleanChannelTitle(ch.name)} to favourites`)
+            }}
+            onToggleRecord={async (ch, prog) => {
+              const existing = store.recordings.find((r) => r.channelId === ch.id && r.status === 'recording')
+              if (existing) {
+                await store.stopRecording(existing.id)
+                toast(`Stopped recording "${existing.title}"`)
+              } else {
+                const title = prog?.title ?? `${ch.name} Live Broadcast`
+                await store.startRecording(ch.id, ch.name, title, {
+                  channelLogo: ch.logoUrl,
+                  programmeId: prog?.id,
+                  description: prog?.desc,
+                })
+                toast(`Started recording "${title}"`)
+              }
+            }}
+            onTuneChannel={(targetChan) => {
+              dispatchOverlay({ type: 'CLOSE_HUB' })
+              setZappingVisible(true)
+              navigate(`/watch/${encodeURIComponent(channelRef(targetChan.id))}`)
+            }}
+            onOpenFullGuide={() => {
+              dispatchOverlay({ type: 'OPEN_DRAWER', drawer: 'epg' })
+            }}
+            onOpenSources={() => {
+              dispatchOverlay({ type: 'OPEN_DRAWER', drawer: 'servers' })
+            }}
+            onSetLevel={(nextLevel) => dispatchOverlay({ type: 'OPEN_HUB', level: nextLevel })}
+            onClose={() => dispatchOverlay({ type: 'CLOSE_HUB' })}
+          />
+        </div>
       )}
 
       {/* Multi-Screen Mosaic Grid Overlay */}

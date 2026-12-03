@@ -8,7 +8,7 @@ This document establishes the authoritative standard for developing, testing, st
 
 Kinora combines a high-performance web frontend with a memory-safe, network-guarded desktop shell.
 
-```
+```text
 +-------------------------------------------------------------+
 |                React 19 + TypeScript (src/)                 |
 |   Screens, UI components, state management, client routing   |
@@ -25,6 +25,7 @@ Kinora combines a high-performance web frontend with a memory-safe, network-guar
 ```
 
 ### Core Architecture Rules
+
 1. **Clear Division of Responsibility**:
    - **React** owns the user interface, routing, component hierarchy, themes, animations, and in-memory UI preferences.
    - **Rust (`src-tauri/`)** owns native operating system capabilities, network fetch policies, stream session routing, file persistence, XMLTV/M3U parsing, and DVR operations.
@@ -56,6 +57,7 @@ To ensure stability and protect user data, Kinora defines four distinct environm
 | **Production** | Live end-user desktop release packages | `npm run tauri:build` | `io.github.millsydotdev.kinora` |
 
 ### Staging Isolation Guarantees
+
 - **Separate Bundle Identifier**: Staging builds use `io.github.millsydotdev.kinora.staging` specified in `src-tauri/tauri.staging.conf.json`.
 - **Isolated Data Directory**: Operating system application data directories are keyed by bundle identifier. On Linux:
   - Production data: `~/.local/share/io.github.millsydotdev.kinora/`
@@ -86,6 +88,7 @@ To ensure stability and protect user data, Kinora defines four distinct environm
 ## 4. UI Architecture and Layout Standards
 
 ### Conceptual Hierarchy
+
 Mockup images represent visual targets and state compositions, not instructions to render every element as permanent on-screen fixtures. The application distinguishes clearly between:
 
 1. **Global Navigation (`Sidebar.tsx`)**:
@@ -111,6 +114,7 @@ Mockup images represent visual targets and state compositions, not instructions 
    - Closing a drawer (via Escape key, backdrop click, or close button) returns the view to full width with zero layout shift.
 
 ### Responsive Breakpoints
+
 - **Desktop (Expanded)**: > 1100px width. Full sidebar (`--side-w`), multi-column grids.
 - **Desktop / Tablet (Compact)**: 761px to 1100px width. Sidebar collapses to 76px icon rail. Gutter narrows gracefully.
 - **Mobile / Narrow Window**: <= 760px width. Shell switches to single column (`minmax(0, 1fr)`). Sidebar becomes off-canvas drawer with hamburger menu button in the header.
@@ -122,6 +126,7 @@ Mockup images represent visual targets and state compositions, not instructions 
 Kinora enforces a strict multi-gate validation pipeline:
 
 ### Automated Gates
+
 1. **Gate 0: Version Consistency**:
    - Validates that `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock` agree on SemVer 2.0.0.
    - Command: `npm run version:check`
@@ -151,7 +156,9 @@ Kinora enforces a strict multi-gate validation pipeline:
    - Third-party notices validation: `python3 scripts/third-party-notices.py --check`
 
 ### Local Quality Gate Runner
+
 Run the full gate suite locally before committing:
+
 ```bash
 npm run test:gate
 # or full CI parity script:
@@ -163,12 +170,15 @@ npm run ci
 ## 6. Release Management and Deployment
 
 ### Versioning Rules
+
 - All releases follow strict Semantic Versioning (`MAJOR.MINOR.PATCH`).
 - Pre-releases append channel tags: e.g. `0.6.0-rc.1`, `0.6.0-beta.2`.
 - Version updates are executed via `node scripts/sync-version.cjs <new-version>` to synchronize all project manifests atomically.
 
 ### Developer Staging Workflow
+
 Developers promote features through this verified pipeline:
+
 1. **Feature Branch:** Create a branch from `staging` (e.g. `git checkout -b feature/playback-cache`).
 2. **Local Gate Verification:** Ensure `npm run test:gate` and `npm run tauri:build:staging -- --no-sign` succeed.
 3. **Pull Request:** Open PR targeting the `staging` branch. CI runs the automated quality gate.
@@ -178,26 +188,32 @@ Developers promote features through this verified pipeline:
 7. **Production Release:** Once approved, fast-forward merge `staging` into `main`, tag the release (`git tag -a v0.6.0 -m "Release v0.6.0"`), and push to trigger `.github/workflows/release.yml`.
 
 ### Staging Verification Procedure
+
 1. Create staging build:
+
    ```bash
    npm run build:staging
    npm run tauri:build:staging
    # Or unsigned local build:
    npm run tauri:build:staging -- --no-sign
    ```
+
 2. Verify package installation in clean test container or isolated Linux user.
 3. Validate that existing production data in `~/.local/share/io.github.millsydotdev.kinora/` is untouched.
 4. Verify playback, channel tuning, and XMLTV matching against staging endpoints.
 5. Verify About screen displays `Kinora Staging`, version, build profile, commit hash, and isolated data directory.
 
 ### Production Release Procedure
+
 1. Confirm all quality gates pass on `main`: `npm run test:gate`.
 2. Check release readiness checklist in `docs/RELEASE-READINESS.md`.
 3. Create git tag matching authoritative version:
+
    ```bash
    git tag -a v0.6.0 -m "Release v0.6.0"
    git push origin v0.6.0
    ```
+
 4. GitHub Actions `release.yml` triggers automatically:
    - Rejects tags that do not match `package.json` or point to a commit on `main`.
    - Waits for CI and security workflows to pass on the tagged commit and blocks while Dependabot PRs remain open.
@@ -209,6 +225,7 @@ Developers promote features through this verified pipeline:
 Android is validated in CI by building a universal debug APK for all four Android ABIs. Android release signing and store publication remain separate because they require owner-managed signing credentials.
 
 ### Rollback Procedures
+
 - **Desktop Application Rollback**:
   If a critical bug is discovered in a production release:
   1. Re-publish the previous stable release manifest `latest.json` pointing to the prior version binaries.
@@ -221,9 +238,11 @@ Android is validated in CI by building a universal debug APK for all four Androi
 ## 7. Developer Quickstart
 
 ### Prerequisites
+
 - Node.js 22+ and npm
 - Rust 1.85+ stable (`rustup default stable`)
 - Linux system libraries:
+
   ```bash
   sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
   # Or on Fedora:
@@ -231,6 +250,7 @@ Android is validated in CI by building a universal debug APK for all four Androi
   ```
 
 ### Common Commands
+
 ```bash
 npm install          # Install frontend dependencies
 npm run dev          # Run Vite development server (http://localhost:5199)

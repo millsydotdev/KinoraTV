@@ -1,8 +1,12 @@
 package io.github.millsydotdev.kinora.remote
 
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.Proxy
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
@@ -20,6 +24,7 @@ internal object ReleaseUpdateChecker {
     private const val REPO_RELEASES_PREFIX =
         "https://github.com/millsydotdev/KinoraTV/releases/"
     private const val MAX_RESPONSE_BYTES = 256 * 1024
+    private const val MAX_APK_BYTES = 150L * 1024L * 1024L
     private const val MAX_REDIRECTS = 4
 
     private val ALLOWED_FETCH_HOSTS = setOf(
@@ -130,6 +135,151 @@ internal object ReleaseUpdateChecker {
     fun fetchLatestUpdate(currentVersion: String): RemoteUpdateInfo? {
         val json = fetchManifestJson(MANIFEST_URL)
         return parseManifestForRemote(json, currentVersion)
+    }
+
+    /**
+     * Downloads a signed Kinora Remote APK from official GitHub Releases over HTTPS (no proxy,
+     * strict redirect host allowlist), verifies its exact SHA-256 digest in constant time, and
+     * writes it atomically into `<cacheDir>/updates/`.
+     */
+    fun downloadAndVerifyApk(
+        update: RemoteUpdateInfo,
+        cacheDir: File,
+        onProgress: (Int) -> Unit = {},
+    ): File {
+        val expectedSha = update.sha256?.trim()?.lowercase()
+            ?.takeIf { it.matches(Regex("^[a-f0-9]{64}$")) }
+            ?: throw SecurityException("Release manifest is missing a valid SHA-256 digest for the APK.")
+        require(isTrustedReleaseLink(update.downloadUrl) && update.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+            "Refused to download non-official APK address."
+        }
+
+        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+        // Remove stale APK installers before staging the new release.
+        updatesDir.listFiles()?.forEach { old ->
+            if (old.isFile && (old.name.endsWith(".apk") || old.name.endsWith(".apk.tmp"))) {
+                old.delete()
+            }
+        }
+        val safeVersion = update.latestVersion.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val finalFile = File(updatesDir, "KinoraRemote_${safeVersion}.apk")
+
+        var currentUrl = update.downloadUrl
+        val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
+
+        for (hop in 0..MAX_REDIRECTS) {
+            require(isTrustedFetchUrl(currentUrl)) { "Untrusted APK download host." }
+            val connection = (URL(currentUrl).openConnection(Proxy.NO_PROXY) as HttpsURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 20000
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream")
+                setRequestProperty("User-Agent", "KinoraRemote")
+            }
+            try {
+                val status = connection.responseCode
+                if (status in listOf(301, 302, 303, 307, 308)) {
+                    val location = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("Redirect missing Location header.")
+                    val resolved = URL(URL(currentUrl), location).toString()
+                    require(isTrustedFetchUrl(resolved)) { "Blocked APK redirect to untrusted host." }
+                    currentUrl = resolved
+                    continue
+                }
+                require(status in 200..299) { "APK download failed (HTTP $status)." }
+                val totalLength = connection.contentLengthLong.takeIf { it > 0L }
+                if (totalLength != null && totalLength > MAX_APK_BYTES) {
+                    throw IllegalArgumentException("APK exceeds the maximum allowed size limit.")
+                }
+                return connection.inputStream.use { input ->
+                    verifyStreamAndWrite(
+                        input = input,
+                        expectedSha256 = expectedSha,
+                        targetFile = finalFile,
+                        expectedTotalBytes = totalLength,
+                        maxBytes = MAX_APK_BYTES,
+                        deadlineNanos = deadline,
+                        onProgress = onProgress,
+                    )
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw IllegalStateException("Too many redirects while downloading update APK.")
+    }
+
+    internal fun verifyStreamAndWrite(
+        input: InputStream,
+        expectedSha256: String,
+        targetFile: File,
+        expectedTotalBytes: Long? = null,
+        maxBytes: Long = MAX_APK_BYTES,
+        deadlineNanos: Long = System.nanoTime() + TimeUnit.MINUTES.toNanos(3),
+        onProgress: (Int) -> Unit = {},
+    ): File {
+        val normalizedExpected = expectedSha256.trim().lowercase()
+        require(normalizedExpected.matches(Regex("^[a-f0-9]{64}$"))) {
+            "Expected SHA-256 digest is invalid."
+        }
+        targetFile.parentFile?.mkdirs()
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        var written = 0L
+        var lastPercent = -1
+
+        try {
+            FileOutputStream(tempFile).use { out ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (System.nanoTime() > deadlineNanos) {
+                        throw IllegalStateException("APK download exceeded the time limit.")
+                    }
+                    written += count
+                    if (written > maxBytes) {
+                        throw IllegalArgumentException("APK download exceeded the size limit.")
+                    }
+                    digest.update(buffer, 0, count)
+                    out.write(buffer, 0, count)
+                    if (expectedTotalBytes != null && expectedTotalBytes > 0L) {
+                        val pct = ((written * 100L) / expectedTotalBytes).toInt().coerceIn(0, 100)
+                        if (pct != lastPercent) {
+                            lastPercent = pct
+                            onProgress(pct)
+                        }
+                    }
+                }
+                out.flush()
+            }
+
+            if (written == 0L) {
+                throw IllegalStateException("Downloaded APK file is empty.")
+            }
+            val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!MessageDigest.isEqual(
+                    actualHex.toByteArray(Charsets.US_ASCII),
+                    normalizedExpected.toByteArray(Charsets.US_ASCII),
+                )
+            ) {
+                throw SecurityException("Downloaded APK SHA-256 verification failed.")
+            }
+
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            onProgress(100)
+            return targetFile
+        } catch (err: Throwable) {
+            tempFile.delete()
+            throw err
+        }
     }
 
     private fun fetchManifestJson(initialUrl: String): String {

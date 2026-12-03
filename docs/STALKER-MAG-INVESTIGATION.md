@@ -18,6 +18,7 @@ While Xtream Codes provides a stateless, REST-like JSON API where authentication
 ## 2. Protocol Architecture and Handshake Mechanism
 
 Stalker portals are hosted on standard web servers (Apache or Nginx) running PHP backends. The primary entry point for STB interactions is typically located at:
+
 - `/stalker_portal/server/load.php`
 - `/server/load.php`
 - `/c/` (rewrite rule redirecting to `load.php`)
@@ -28,7 +29,7 @@ All operations use HTTP GET or POST queries targeting `load.php` with parameter 
 
 A client cannot fetch channels or initiate playback without first acquiring an active session token.
 
-```
+```text
 +--------+                                         +----------------+
 | Client |                                         | Stalker Server |
 +--------+                                         +----------------+
@@ -50,7 +51,9 @@ A client cannot fetch channels or initiate playback without first acquiring an a
 ```
 
 #### Step 1: Initialization Handshake
+
 The client issues an initial request to acquire a session token:
+
 ```http
 GET /stalker_portal/server/load.php?type=stb&action=handshake&token=&mac=00%3A1A%3A79%3AB1%3A22%3A33 HTTP/1.1
 Host: portal.example.com
@@ -61,7 +64,9 @@ Accept: */*
 ```
 
 #### Step 2: Token Issuance
+
 The portal responds with a JSON-wrapped JavaScript response:
+
 ```json
 {
   "js": {
@@ -72,7 +77,9 @@ The portal responds with a JSON-wrapped JavaScript response:
 ```
 
 #### Step 3: Profile Verification
+
 Using the issued session token, the client requests its active subscriber profile:
+
 ```http
 GET /stalker_portal/server/load.php?type=stb&action=get_profile&hd=1&ver=ImageDescription:%200.2.18-r14-pub-250&num_banks=2&sn=012015B012345&stb_type=MAG250&image_version=218 HTTP/1.1
 Host: portal.example.com
@@ -120,10 +127,13 @@ Once authenticated, the client queries `load.php` to discover categories, live s
 ### Live TV Channels and Categories
 
 #### 1. Live Categories (Genres)
+
 ```http
 GET /stalker_portal/server/load.php?type=itv&action=get_genres HTTP/1.1
 ```
+
 Response:
+
 ```json
 {
   "js": [
@@ -135,10 +145,13 @@ Response:
 ```
 
 #### 2. All Channels
+
 ```http
 GET /stalker_portal/server/load.php?type=itv&action=get_all_channels HTTP/1.1
 ```
+
 Response:
+
 ```json
 {
   "js": {
@@ -164,12 +177,14 @@ Response:
 ### Video on Demand (Movies) and Series
 
 #### Movies Discovery
+
 ```http
 GET /stalker_portal/server/load.php?type=vod&action=get_categories HTTP/1.1
 GET /stalker_portal/server/load.php?type=vod&action=get_ordered_list&category=10&p=1 HTTP/1.1
 ```
 
 Returns paginated records with media attributes:
+
 - `id`: Unique VOD identifier
 - `name`: Film title
 - `o_name`: Original / international title
@@ -179,6 +194,7 @@ Returns paginated records with media attributes:
 - `screenshot_uri`: Promotional poster artwork
 
 #### TV Series Discovery
+
 ```http
 GET /stalker_portal/server/load.php?type=series&action=get_ordered_list&category=20&p=1 HTTP/1.1
 GET /stalker_portal/server/load.php?type=series&action=get_episodes&series_id=5001 HTTP/1.1
@@ -203,7 +219,7 @@ The response formats programme schedules with UNIX timestamps (`time`, `time_to`
 
 The most distinct technical barrier in Stalker / MAG protocols is dynamic link generation via the `create_link` endpoint.
 
-```
+```text
 +--------+                 +----------------+                 +---------------+
 | Kinora |                 | Stalker Server |                 | HLS Streaming |
 |  App   |                 | (Middleware)   |                 | Edge Server   |
@@ -232,7 +248,9 @@ The most distinct technical barrier in Stalker / MAG protocols is dynamic link g
 ### The `create_link` Execution
 
 When a user selects a channel or movie:
+
 1. Kinora sends:
+
    ```http
    GET /stalker_portal/server/load.php?type=itv&action=create_link&cmd=ffmpeg%20http%3A%2F%2Fstream.source.internal%2Fsky_news.ts&series=&forced_storage=0&disable_ad=0 HTTP/1.1
    Host: portal.example.com
@@ -240,7 +258,9 @@ When a user selects a channel or movie:
    Authorization: Bearer 4F9A2B8C1D6E3F7A0B5C8D2E1F4A6B8C
    Cookie: mac=00%3A1A%3A79%3AB1%3A22%3A33; stb_lang=en; timezone=UTC
    ```
+
 2. The server mints a temporary edge streaming URL:
+
    ```json
    {
      "js": {
@@ -248,14 +268,17 @@ When a user selects a channel or movie:
      }
    }
    ```
+
 3. *Token Expiry & Re-Minting*: Temporary URLs typically have a Time-To-Live (TTL) ranging from 15 to 60 minutes. If playback drops or returns HTTP 401/403 during long sessions, the backend proxy must transparently invoke `create_link` to refresh the stream token without interrupting user experience.
 
 ### Catch-up and Timeshift
 
 Where catch-up television is enabled (`tv_archive: 1`), Stalker supports time-shifted playback by injecting time parameters:
+
 ```http
 GET /stalker_portal/server/load.php?type=itv&action=create_link&cmd=ffmpeg%20http%3A%2F%2Fstream.source.internal%2Fsky_news.ts&archive=1&start=1731542400&duration=3600 HTTP/1.1
 ```
+
 The server resolves the request to an archived HLS manifest covering the exact historical timespan.
 
 ---
@@ -280,7 +303,9 @@ The server resolves the request to an archived HLS manifest covering the exact h
 To integrate Stalker / MAG support cleanly into Kinora in a future milestone, the following architecture is recommended:
 
 ### 1. Dedicated Rust Module (`src-tauri/src/stalker.rs`)
+
 - Maintain a thread-safe connection session state:
+
   ```rust
   pub struct StalkerSession {
       pub portal_url: Url,
@@ -290,10 +315,12 @@ To integrate Stalker / MAG support cleanly into Kinora in a future milestone, th
       pub user_info: Option<StalkerUserInfo>,
   }
   ```
+
 - Implement safe HTTP client creation with Infomir STB header injection in `fetch.rs`.
 - Guard all portal URLs using `fetch::check_url` to prevent local network traversal.
 
 ### 2. Seamless Integration with `stream.rs` and `kstream://`
+
 - Define a custom URI scheme for frontend references:
   `stalker://{source_id}/{stream_type}/{item_id}`
 - In Rust's `open_stream` handler:
@@ -305,7 +332,9 @@ To integrate Stalker / MAG support cleanly into Kinora in a future milestone, th
 - This ensures zero upstream credentials, MAC addresses, or provider edge tokens ever touch the DOM or browser inspector.
 
 ### 3. Unified Managed Source Model
+
 In alignment with Kinora's single-source design:
+
 - A Stalker connection must be treated as **ONE managed source**.
 - A single source card in `Sources.tsx` manages Live TV, VOD movies, TV series, and EPG schedules together.
 - Enabling, disabling, refreshing, or removing the Stalker source acts simultaneously across all provided media categories and cache stores.

@@ -31,11 +31,13 @@ npm ci
 ## 2. Prerequisites
 
 ### Supported Platforms
+
 - **Linux:** Ubuntu 22.04 / 24.04, Fedora 39 / 40+, Debian 12+, Arch Linux.
 - **macOS:** macOS 13 (Ventura), macOS 14 (Sonoma), macOS 15+ (Apple Silicon and Intel).
 - **Windows:** Windows 10 / 11 (64-bit) with WebView2 runtime.
 
 ### Toolchains
+
 - **Node.js:** Version 22 LTS or newer (with npm 10+).
 - **Rust Toolchain:** Version 1.90+ stable (`rustup default stable`).
 - **Docker & Docker Compose:** Version 24+ (optional for native host builds; required for containerized services).
@@ -43,22 +45,26 @@ npm ci
 ### Operating System Build Libraries
 
 #### Ubuntu / Debian
+
 ```bash
 sudo apt-get update
 sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm build-essential curl
 ```
 
 #### Fedora / RHEL
+
 ```bash
 sudo dnf install -y webkit2gtk4.1-devel libayatana-appindicator-gtk3-devel librsvg2-devel openssl-devel patchelf rpm-build gcc-c++ make
 ```
 
 #### macOS
+
 ```bash
 xcode-select --install
 ```
 
 #### Windows
+
 Install Visual Studio 2022 C++ Build Tools with the "Desktop development with C++" workload.
 
 ---
@@ -85,6 +91,7 @@ Metadata provider keys are entered in Settings. The browser keeps them in memory
 ## 4. Running the Application
 
 ### Option A: Full Native Desktop Application (Recommended)
+
 Runs the real Tauri desktop window with native capabilities, Rust fetch engine, HLS stream proxy, and hot-reloading:
 
 ```bash
@@ -93,6 +100,7 @@ make dev
 ```
 
 ### Option B: Browser Web Mode (Rapid UI Prototyping)
+
 Runs only the React frontend in your web browser with mock native bridges:
 
 ```bash
@@ -102,6 +110,7 @@ make dev-web
 ```
 
 ### Option C: Docker Supporting Services
+
 Start the local mock streaming, EPG, and Xtream Codes API server:
 
 ```bash
@@ -111,6 +120,7 @@ make docker-fixtures
 ```
 
 To start both the web development container and fixture server together:
+
 ```bash
 make docker-up
 # Stop with:
@@ -225,7 +235,9 @@ When an image is ready to become a permanent tracked asset rather than a local e
 ## 9. Common Troubleshooting
 
 ### Port 5199 or 18765 in Use
+
 If the port is already bound by an existing process:
+
 ```bash
 # Check what is using port 5199:
 ss -tulpn | grep 5199
@@ -234,7 +246,9 @@ WEB_PORT=5200
 ```
 
 ### Missing Native WebKitGTK Libraries
+
 If you encounter `pkg-config` or `webkit2gtk-4.1` errors on Linux:
+
 ```bash
 # On Ubuntu/Debian:
 sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
@@ -243,9 +257,12 @@ sudo dnf install -y webkit2gtk4.1-devel libayatana-appindicator-gtk3-devel librs
 ```
 
 ### Staging and Production Data Isolation
+
 To verify that staging builds do not touch your real production data:
+
 ```bash
 ls -la ~/.local/share/io.github.millsydotdev.kinora/         # Production data
 ls -la ~/.local/share/io.github.millsydotdev.kinora.staging/ # Staging data
 ```
+
 Kinora keeps these directories completely isolated by bundle identifier.

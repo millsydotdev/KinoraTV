@@ -10,7 +10,7 @@ For the developer workflow and release gates, see [DEVELOPMENT-AND-RELEASE-WORKF
 
 Kinora utilizes GitHub Actions for continuous integration, multi-platform packaging, code signing, and release deployment.
 
-```
+```text
 [ Developer Branch ] -> [ ci.yml: Quality Gate ] -> [ PR Validation ]
                                |
 [ Push to staging ]  -> [ staging.yml: 4-Platform Matrix ] -> [ GitHub Pre-Release: staging-latest ]
@@ -23,6 +23,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
 ## 2. Workflows
 
 ### Continuous Integration (`.github/workflows/ci.yml`)
+
 - **Triggers:** Push to `main`, pull requests, manual `workflow_dispatch`.
 - **Environment:** Ubuntu 24.04 (Linux x86_64).
 - **Execution Steps:**
@@ -34,6 +35,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
   6. Upload build artifacts as `kinora-packages`.
 
 ### Automated Staging Deployment (`.github/workflows/staging.yml`)
+
 - **Triggers:** Push to `staging` branch, tags matching `staging-*` or `v*-staging*`, manual `workflow_dispatch` with dry-run toggle.
 - **Platform Matrix:**
   - `linux-x64` (Ubuntu 24.04): `.rpm`, `.deb`, `.AppImage`
@@ -48,6 +50,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
   5. Publish pre-release on GitHub Releases targeting the `staging-latest` tag.
 
 ### Multi-Platform Production Release Pipeline (`.github/workflows/release.yml`)
+
 - **Triggers:** Push of tags matching `v*`, manual `workflow_dispatch` with dry-run toggle.
 - **Platform Matrix:**
   - `linux-x64` (Ubuntu 24.04): `.rpm`, `.deb`, `.AppImage`
@@ -67,6 +70,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
 ## 3. Environment Variables and Secrets Reference
 
 ### GitHub Actions Secrets
+
 The following secrets are configured in repository settings:
 
 | Secret Name | Purpose | Required For |
@@ -81,10 +85,13 @@ The following secrets are configured in repository settings:
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID | macOS releases |
 
 ### Local Development Environment (`.env`)
+
 Create a local `.env` file based on `.env.example`:
+
 ```bash
 cp .env.example .env
 ```
+
 All `.env` files are excluded from source control by `.gitignore`. No credentials may ever be committed.
 
 ---
@@ -92,12 +99,14 @@ All `.env` files are excluded from source control by `.gitignore`. No credential
 ## 4. Local Build Procedures
 
 ### Production Desktop Package Build
+
 ```bash
 # Linux (creates RPM, DEB, AppImage in src-tauri/target/release/bundle/)
 npm run tauri:build
 ```
 
 ### Staging Desktop Package Build
+
 ```bash
 # Uses staging configuration and separate bundle identifier (io.github.millsydotdev.kinora.staging)
 npm run tauri:build:staging
@@ -107,6 +116,7 @@ npm run tauri:build:staging -- --no-sign
 ```
 
 ### Unsigned Development Build
+
 ```bash
 # Builds native binary without requiring signing keys
 npm run tauri:build -- --no-sign
@@ -119,6 +129,7 @@ npm run tauri:build -- --no-sign
 Following a deployment or installation:
 
 1. **Verify Integrity:**
+
    ```bash
    sha256sum -c SHA256SUMS.txt
    # Or for staging:

@@ -45,6 +45,10 @@ const REQUIRED_PLATFORMS = [
   'darwin-aarch64',
   'darwin-x86_64',
 ];
+const OPTIONAL_PLATFORMS = [
+  'linux-aarch64',
+  'windows-aarch64',
+];
 
 const errors = [];
 
@@ -119,7 +123,11 @@ if (errors.length === 0) {
       check(manifest.platforms && typeof manifest.platforms === 'object', 'latest.json platforms object is missing.');
 
       const expectedPrefix = `https://github.com/${repoSlug}/releases/download/${tag}/`;
-      for (const plat of REQUIRED_PLATFORMS) {
+      const platformsToVerify = [
+        ...REQUIRED_PLATFORMS,
+        ...OPTIONAL_PLATFORMS.filter((plat) => Boolean(manifest.platforms?.[plat])),
+      ];
+      for (const plat of platformsToVerify) {
         const entry = manifest.platforms?.[plat];
         check(Boolean(entry), `latest.json is missing required platform "${plat}".`);
         if (!entry) continue;
@@ -257,7 +265,11 @@ if (errors.length === 0) {
         errors.push(`Could not build the cryptographic updater signature verifier: ${(built.stderr || '').trim()}`);
       } else {
         const verifier = path.join(rootDir, 'src-tauri', 'target', 'debug', 'verify-updater-signature');
-        for (const plat of REQUIRED_PLATFORMS) {
+        const cryptoPlatforms = [
+          ...REQUIRED_PLATFORMS,
+          ...OPTIONAL_PLATFORMS.filter((plat) => Boolean(manifest.platforms?.[plat])),
+        ];
+        for (const plat of cryptoPlatforms) {
           const entry = manifest.platforms?.[plat];
           if (!entry || typeof entry.url !== 'string') continue;
           const expectedPrefix = `https://github.com/${repoSlug}/releases/download/${tag}/`;

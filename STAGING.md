@@ -11,6 +11,7 @@ For the comprehensive engineering workflow, see [DEVELOPMENT-AND-RELEASE-WORKFLO
 The staging environment provides a production-equivalent desktop runtime for testing release candidate packages before public distribution.
 
 Staging guarantees that release testing:
+
 1. Never modifies or corrupts the user's real media library, playlists, or settings.
 2. Accurately tests native packaging, code signing, IPC boundaries, and updater policies.
 3. Operates under explicit visual and environmental disambiguation.
@@ -54,7 +55,9 @@ npm run tauri:build:staging -- --no-sign
 ```
 
 ### Staging Configuration File
+
 Staging configuration is defined in `src-tauri/tauri.staging.conf.json`. It inherits base security, CSP, and window properties from `tauri.conf.json`, overriding:
+
 - `productName`: "Kinora Staging"
 - `identifier`: "io.github.millsydotdev.kinora.staging"
 - `build.beforeBuildCommand`: "npm run build:staging"
@@ -68,11 +71,13 @@ Staging configuration is defined in `src-tauri/tauri.staging.conf.json`. It inhe
 Automated staging builds and distributions are managed by `.github/workflows/staging.yml`.
 
 ### Workflow Triggers
+
 1. **Push to `staging` branch**: Triggered whenever changes are merged into the staging integration branch.
 2. **Push to staging tags**: Triggered by tags matching `staging-*` or `v*-staging*`.
 3. **Manual Dispatch**: Triggered from GitHub Actions UI with an optional `dry_run` toggle.
 
 ### Pipeline Stages
+
 1. **Quality Gate (`quality-gate`)**:
    - Executes `bash scripts/quality-gate.sh` on Ubuntu 24.04.
    - Enforces version check, TypeScript typecheck, Vitest frontend tests, multi-timezone invariance, and Rust engine tests.
@@ -95,7 +100,7 @@ Automated staging builds and distributions are managed by `.github/workflows/sta
 
 Developers follow this structured promotion path:
 
-```
+```text
 Developer Feature Branch
         |
         v
@@ -120,6 +125,7 @@ Developer Feature Branch
 ### Exact Git Commands for Developers
 
 #### Step 1: Create a feature branch
+
 ```bash
 git checkout staging
 git pull origin staging
@@ -127,6 +133,7 @@ git checkout -b feature/stream-buffer-optimization
 ```
 
 #### Step 2: Implement and verify locally
+
 ```bash
 # Verify code quality gates locally
 npm run test:gate
@@ -136,6 +143,7 @@ npm run tauri:build:staging -- --no-sign
 ```
 
 #### Step 3: Commit using conventional commits
+
 ```bash
 git add .
 git commit -m "feat(playback): optimize hls stream buffer threshold"
@@ -143,26 +151,34 @@ git push -u origin feature/stream-buffer-optimization
 ```
 
 #### Step 4: Open a Pull Request
+
 Open a pull request on GitHub:
+
 - Base branch: `staging`
 - Compare branch: `feature/stream-buffer-optimization`
 - Ensure all automated PR status checks pass.
 
 #### Step 5: Merge into staging branch
+
 Once approved:
+
 ```bash
 git checkout staging
 git pull origin staging
 git merge --ff-only feature/stream-buffer-optimization
 git push origin staging
 ```
+
 Pushing to `staging` automatically triggers `.github/workflows/staging.yml`.
 
 #### Step 6: QA Validation of the Staging Build
+
 Download the staging package from the `staging-latest` release on GitHub or inspect the build artifact. Test in an isolated environment as described in Section 6.
 
 #### Step 7: Promotion to Production
+
 After QA approval, merge `staging` into `main` and create a production release tag:
+
 ```bash
 git checkout main
 git pull origin main
@@ -190,6 +206,7 @@ Every staging build provides transparent identification to prevent confusion wit
    - The Linux desktop launcher is named `Kinora Staging.desktop` with `Name=Kinora Staging`.
 
 ### Runtime Verification in Isolated Environment
+
 To verify a staging package locally without affecting user files:
 
 ```bash
@@ -211,6 +228,7 @@ ls -la ~/.local/share/io.github.millsydotdev.kinora/
 ```
 
 ### Staging Verification Checklist
+
 - [x] **Gate 0-4 Pass:** Run `npm run test:gate` locally to ensure all automated tests, linters, and typechecks pass.
 - [x] **Package Build:** `npm run tauri:build:staging` compiles without errors and produces valid packages in `src-tauri/target/release/bundle/`.
 - [x] **Data Isolation:** Launching the staging build creates and uses `io.github.millsydotdev.kinora.staging/`. Confirmed that production `io.github.millsydotdev.kinora/` is untouched.

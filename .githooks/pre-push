@@ -10,21 +10,24 @@ echo "=========================================================="
 echo "             KINORA PRE-PUSH QUALITY GATE                 "
 echo "=========================================================="
 
-echo "==> [pre-push 1/5] Running full Repo Guard & untracked-file check..."
+echo "==> [pre-push 1/6] Running full Repo Guard & untracked-file check..."
 node scripts/repo-guard.mjs --all --check-untracked
 
-echo "==> [pre-push 2/5] Checking version and changelog consistency..."
+echo "==> [pre-push 2/6] Checking Markdown formatting..."
+npm run lint:markdown
+
+echo "==> [pre-push 3/6] Checking version and changelog consistency..."
 npm run version:check
 npm run changelog:validate
 
-echo "==> [pre-push 3/5] Running TypeScript static typecheck..."
+echo "==> [pre-push 4/6] Running TypeScript static typecheck..."
 npm run typecheck
 
-echo "==> [pre-push 4/5] Running full frontend Vitest suite..."
+echo "==> [pre-push 5/6] Running full frontend Vitest suite..."
 npm test
 
 if command -v cargo >/dev/null 2>&1; then
-  echo "==> [pre-push 5/5] Running Rust fmt, clippy, and unit tests..."
+  echo "==> [pre-push 6/6] Running Rust fmt, clippy, and unit tests..."
   (cd src-tauri && cargo fmt --check)
   (cd src-tauri && cargo clippy --all-targets -- -D warnings)
   npm run test:rust

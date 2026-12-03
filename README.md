@@ -12,7 +12,7 @@
 
 <br />
 
-[Download](https://github.com/millsydotdev/KinoraTV/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [Install](#installation) · [Documentation](#documentation)
+[Download](https://github.com/millsydotdev/KinoraTV/releases/latest) · [Apps & Downloads](#apps--downloads) · [Features](#features) · [Screenshots](#screenshots) · [Install](#installation) · [Documentation](#documentation)
 
 <br />
 
@@ -32,9 +32,22 @@ Kinora brings live television, programme guides, films, series, audio, books, an
 
 > [!IMPORTANT]
 > **Bring your own media:** Kinora does not host, bundle, or sell television channels, films, or streams. You supply the playlists, guides, servers, or local folders you are authorised to access.
+
+## Apps & Downloads
+
+| Desktop | KinoraTV for Android | Kinora Remote for Android |
+| --- | --- | --- |
+| Signed Linux, Windows, and macOS packages are on [Releases](https://github.com/millsydotdev/KinoraTV/releases/latest). | CI builds a universal debug APK. Signed APK/AAB release builds are wired into the release workflow. | A separate phone controller with QR pairing and certificate-pinned HTTPS. CI builds a debug APK; signed APK/AAB release builds are wired into the release workflow. |
+| **Available now** | [Download CI APK](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml) · [Android status](docs/ANDROID-APPS-PLAN.md) | [Download CI APK](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml) · [Remote guide](apps/kinora-remote/README.md) |
+
+The latest published release is desktop-only. Android build artifacts are attached to
+successful GitHub Actions runs for a limited time; signed Android packages will appear
+on Releases when the release workflow publishes them. Kinora Remote controls a paired
+Kinora server and is separate from the full KinoraTV app.
+
 ## Features
 
-### What We Have
+### Available
 
 - **Live TV and programme guide - Complete:** M3U playlists, XMLTV guides, Xtream Codes, Stalker/MAG, user-supplied indexes, channel browsing, guide matching, catch-up, bouquets, and DVR rules.
 - **Movies and series - Complete:** Browse and play media from Xtream providers, Jellyfin, Emby, Plex, and local libraries, with watch progress and per-profile data.
@@ -50,7 +63,7 @@ Planned work, with no promised release dates:
 - **Apple AirPlay:** Discovery and receiver streaming are planned for a future release.
 - **Full KinoraTV Android feature parity:** Android builds exist, but some mobile workflows and device acceptance are still in progress. See the [Android apps plan](docs/ANDROID-APPS-PLAN.md).
 
-### Missing or Not Yet Available
+### Not Available Yet
 
 - **DRM playback:** DRM-protected streams are not supported.
 - **Private LAN tuners and proxy-only networks:** The guarded public fetch path blocks private network destinations and disables proxies.
@@ -156,7 +169,7 @@ Two screens at a glance. Open an image for its full-resolution view.
 
 ### Desktop Packages
 
-Download signed installers from [GitHub Releases](https://github.com/millsydotdev/KinoraTV/releases/latest). Releases include checksums, Minisign signatures, a CycloneDX SBOM, and the updater manifest.
+Download signed installers from [GitHub Releases](https://github.com/millsydotdev/KinoraTV/releases/latest). Published desktop releases include checksums, Minisign signatures, a CycloneDX SBOM, and the updater manifest.
 
 - **Linux x86_64:** `.rpm`, `.deb`, or `.AppImage`. Requires WebKitGTK 4.1, GTK 3, and OpenSSL.
 - **Windows x64:** `.exe` or `.msi`. Requires Windows 10 (1809+) or Windows 11 with WebView2.
@@ -180,6 +193,13 @@ sudo pacman -S gst-plugin-openh264 gst-plugins-good
 ```
 
 </details>
+
+### Android Apps
+
+KinoraTV and Kinora Remote have separate Android builds and package identities.
+The [Android apps plan](docs/ANDROID-APPS-PLAN.md) records device verification and
+feature gaps. For the controller's pairing model and local build steps, see the
+[Kinora Remote guide](apps/kinora-remote/README.md).
 
 ### Headless Kinora Server (Optional)
 
@@ -268,10 +288,10 @@ npm run tauri:build
 
 ## Documentation
 
-- **Use Kinora:** [Server deployment](docs/SERVER-DEPLOYMENT.md), [troubleshooting](docs/TROUBLESHOOTING.md), and [privacy](docs/PRIVACY.md).
-- **Contribute:** [Contributor guide](CONTRIBUTING.md), [development setup](DEVELOPMENT.md), and [architecture rules](AGENTS.md).
-- **Run services:** [Docker](DOCKER.md), [DevOps](DEVOPS.md), and [staging](STAGING.md).
-- **Release history:** [Readiness and verification](docs/RELEASE-READINESS.md) and [changelog](CHANGELOG.md).
+| Start here | Build and operate | Details |
+| --- | --- | --- |
+| [Install Kinora](docs/INSTALL.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Support](docs/SUPPORT.md) | [Development setup](DEVELOPMENT.md) · [Contributor guide](CONTRIBUTING.md) · [Architecture](AGENTS.md) | [Privacy](docs/PRIVACY.md) · [Codecs](docs/CODECS.md) · [Media compatibility](docs/SOURCE_MEDIA_ARTWORK_COMPATIBILITY.md) |
+| [Android apps](docs/ANDROID-APPS-PLAN.md) · [Kinora Remote](apps/kinora-remote/README.md) · [Server deployment](docs/SERVER-DEPLOYMENT.md) | [Docker](DOCKER.md) · [DevOps](DEVOPS.md) · [Staging](STAGING.md) | [Release readiness](docs/RELEASE-READINESS.md) · [Release notes](docs/release/release-notes-v0.6.2.md) · [Changelog](CHANGELOG.md) |
 
 ## Contributing
 

@@ -1,0 +1,20 @@
+title: "Question: "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Remove private media URLs, credentials, PINs, tokens, and unredacted
+        diagnostics before posting.
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you need help with?
+      description: Include the app, version, and platform.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+    validations:
+      required: false

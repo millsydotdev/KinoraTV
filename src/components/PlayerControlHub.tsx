@@ -1,0 +1,667 @@
+import type { ControlHubCategoryId } from '../lib/playerOverlayController'
+import type { AspectRatioMode, PictureCalibrationSettings, AbLoopPoints } from '../lib/videoGeometry'
+import type { EqPreset } from '../lib/audioEnhancer'
+import type { SubtitleStyleSettings } from '../lib/subtitles'
+import type { ChapterInfo } from '../lib/chapters'
+import type { StreamVariant } from '../data/types'
+import { timecode } from '../lib/time'
+import { Icon, type IconName } from './Icon'
+import './PlayerControlHub.css'
+
+export interface EqBandsState {
+  eqBass: number
+  eqLowMid: number
+  eqMid: number
+  eqPresence: number
+  eqTreble: number
+}
+
+export interface PlayerControlHubProps {
+  activeCategory: ControlHubCategoryId | null
+  onSelectCategory: (cat: ControlHubCategoryId | null) => void
+  onClose: () => void
+  // Media context
+  isLive: boolean
+  hasRealStream: boolean
+  // Video & Picture
+  qualityLabel: string
+  qualityLevels: { id: number; label: string }[]
+  activeQualityId: number
+  onSelectQuality: (id: number) => void
+  aspectRatio: AspectRatioMode
+  onSelectAspectRatio: (mode: AspectRatioMode) => void
+  pictureSettings: PictureCalibrationSettings
+  onChangePictureSettings: (next: PictureCalibrationSettings) => void
+  // Audio & 5-Band EQ
+  isAudioEnhancerEnabled: boolean
+  audioTracks: { id: number; label: string }[]
+  activeAudioTrackId: number
+  onSelectAudioTrack: (id: number) => void
+  eqPreset: EqPreset
+  onSelectEqPreset: (preset: EqPreset) => void
+  eqBands: EqBandsState
+  onChangeEqBand: (band: keyof EqBandsState, val: number) => void
+  dialogueBoost: boolean
+  onToggleDialogueBoost: () => void
+  nightMode: boolean
+  onToggleNightMode: () => void
+  autoLoudness: boolean
+  onToggleAutoLoudness: () => void
+  volumeBoost: number
+  onChangeVolumeBoost: (val: number) => void
+  audioDelayMs: number
+  onChangeAudioDelayMs: (ms: number) => void
+  // Subtitles
+  subtitleTracks: { id: number; label: string }[]
+  activeSubtitleTrackId: number
+  onSelectSubtitleTrack: (id: number) => void
+  subtitlesFallbackOn: boolean
+  onToggleFallbackSubtitles: () => void
+  subStyles: SubtitleStyleSettings
+  onChangeSubStyles: (next: SubtitleStyleSettings) => void
+  subtitleSyncOffset: number
+  onNudgeSubtitleSync: (deltaSec: number) => void
+  onOpenSubtitleSearch: () => void
+  onLoadExternalSubtitle: () => void
+  // Playback, Chapters, A-B & Sleep
+  playbackRate: number
+  onSelectPlaybackRate: (rate: number) => void
+  abLoop: AbLoopPoints
+  onSetLoopA: () => void
+  onSetLoopB: () => void
+  onClearLoop: () => void
+  chapters: ChapterInfo[]
+  onSeekTo: (secs: number) => void
+  sleepTimerMinutes: number | null
+  onSelectSleepTimer: (mins: number | null, mode?: 'minutes' | 'programme') => void
+  // Live TV & DVR
+  isTimeshiftDelayed: boolean
+  timeshiftOffsetSecs: number
+  onJumpToLive: () => void
+  onRecallPreviousChannel: () => void
+  onOpenBroadcastHub: () => void
+  onOpenMiniGuide: () => void
+  isRecording: boolean
+  onToggleRecord?: () => void
+  // Sources
+  streamOptions: StreamVariant[]
+  onOpenServersDrawer: () => void
+  // Display, Devices & Tools
+  cinemaMode: boolean
+  onToggleCinemaMode: () => void
+  fullscreen: boolean
+  onToggleFullscreen: () => void
+  onTogglePip: () => void
+  isLiveMosaicEnabled: boolean
+  onToggleMosaic: () => void
+  isDlnaCastingEnabled: boolean
+  onOpenCast: () => void
+  isSyncPlayEnabled: boolean
+  onOpenSyncPlay: () => void
+  statsHudOpen: boolean
+  onToggleStatsHud: () => void
+  onOpenDiagnostics: () => void
+  onTakeSnapshot: () => void
+  onFrameStep: (delta: 1 | -1) => void
+}
+
+interface CategoryDef {
+  id: ControlHubCategoryId
+  icon: IconName
+  label: string
+  meta: string
+}
+
+const EQ_BAND_META: { key: keyof EqBandsState; hz: string }[] = [
+  { key: 'eqBass', hz: '60Hz' },
+  { key: 'eqLowMid', hz: '250Hz' },
+  { key: 'eqMid', hz: '1kHz' },
+  { key: 'eqPresence', hz: '4kHz' },
+  { key: 'eqTreble', hz: '12kHz' },
+]
+
+const SUB_COLORS = ['#ffffff', '#fde047', '#67e8f9', '#86efac']
+
+export function PlayerControlHub(props: PlayerControlHubProps) {
+  const { activeCategory, onSelectCategory, onClose } = props
+
+  const categories: CategoryDef[] = [
+    { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', meta: `${props.qualityLabel} · ${props.aspectRatio}` },
+    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', meta: props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
+    { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', meta: `${props.subStyles.fontSizePercent}%` },
+    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', meta: `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` },
+    { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', meta: props.isLive ? (props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge') : 'VOD' },
+    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', meta: props.isRecording ? 'REC Active' : 'Ready' },
+    { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
+    { id: 'display', icon: 'fullscreen', label: 'Display, PiP & Overlay Prefs', meta: props.cinemaMode ? 'Cinema' : 'Standard' },
+    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', meta: props.isDlnaCastingEnabled ? 'Cast Ready' : 'System Audio' },
+    { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', meta: props.statsHudOpen ? 'HUD On' : 'Tools' },
+    { id: 'a11y', icon: 'keyboard', label: 'Accessibility & Conflict-Free Keys', meta: 'WCAG AA' },
+  ]
+
+  const currentMeta = categories.find((c) => c.id === activeCategory)
+
+  const eqValues = EQ_BAND_META.map((b) => props.eqBands[b.key])
+  const eqSvgPoints = eqValues.map((v, i) => `${24 + i * 74},${36 - v * 2.2}`).join(' ')
+
+  return (
+    <div className="pch-root" data-testid="player-control-hub">
+      <div className="pch-head">
+        <div className="pch-head-left">
+          {activeCategory !== null && (
+            <button
+              type="button"
+              className="pch-icon-btn"
+              onClick={() => onSelectCategory(null)}
+              aria-label="Back to all control categories"
+              data-testid="pch-back-btn"
+            >
+              <Icon name="left" size={16} />
+            </button>
+          )}
+          <h3 className="pch-title">{currentMeta ? currentMeta.label : 'Playback Control Hub (11)'}</h3>
+        </div>
+        <button type="button" className="pch-icon-btn" onClick={onClose} aria-label="Close Playback Control Hub">
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+
+      <div className="pch-body">
+        {/* Root 11-Category Menu */}
+        {activeCategory === null && (
+          <div className="pch-cat-list" role="menu" aria-label="Player control categories">
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                role="menuitem"
+                className="pch-cat-btn"
+                data-testid={`pch-cat-${cat.id}`}
+                onClick={() => onSelectCategory(cat.id)}
+              >
+                <span className="pch-cat-left">
+                  <Icon name={cat.icon} size={16} />
+                  <span>{cat.label}</span>
+                </span>
+                <span className="pch-cat-meta">
+                  <span>{cat.meta}</span>
+                  <Icon name="right" size={14} />
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* M-01: Video & Picture Calibration */}
+        {activeCategory === 'video' && (
+          <div className="pch-section-stack" data-testid="pch-sub-video">
+            <div className="pch-group-label">Adaptive Streaming Quality</div>
+            <div className="pch-grid-2">
+              <button
+                type="button"
+                className={`pch-opt-btn ${props.activeQualityId === -1 ? 'is-active' : ''}`}
+                onClick={() => props.onSelectQuality(-1)}
+              >
+                Auto ({props.qualityLabel})
+              </button>
+              {props.qualityLevels.map((lvl) => (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  className={`pch-opt-btn tnum ${props.activeQualityId === lvl.id ? 'is-active' : ''}`}
+                  onClick={() => props.onSelectQuality(lvl.id)}
+                >
+                  {lvl.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="pch-group-label">Aspect Ratio &amp; Scaling</div>
+            <div className="pch-grid-3">
+              {(['auto', '16:9', '4:3', 'fill', 'smart-stretch', '21:9'] satisfies AspectRatioMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`pch-opt-btn ${props.aspectRatio === mode ? 'is-active' : ''}`}
+                  onClick={() => props.onSelectAspectRatio(mode)}
+                >
+                  {mode === 'auto' ? 'Auto' : mode === 'fill' ? 'Fill / Zoom' : mode === 'smart-stretch' ? 'Smart Stretch' : mode}
+                </button>
+              ))}
+            </div>
+
+            <div className="pch-group-label">Live Picture Calibration</div>
+            <div className="pch-card-box">
+              <label className="pch-slider-row">
+                <span>Brightness</span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.4}
+                  step={0.05}
+                  value={props.pictureSettings.brightness}
+                  onChange={(e) => props.onChangePictureSettings({ ...props.pictureSettings, brightness: Number(e.target.value) })}
+                />
+                <span className="tnum">{Math.round(props.pictureSettings.brightness * 100)}%</span>
+              </label>
+              <label className="pch-slider-row">
+                <span>Contrast</span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.5}
+                  step={0.05}
+                  value={props.pictureSettings.contrast}
+                  onChange={(e) => props.onChangePictureSettings({ ...props.pictureSettings, contrast: Number(e.target.value) })}
+                />
+                <span className="tnum">{Math.round(props.pictureSettings.contrast * 100)}%</span>
+              </label>
+              <label className="pch-slider-row">
+                <span>Saturation</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1.6}
+                  step={0.05}
+                  value={props.pictureSettings.saturation}
+                  onChange={(e) => props.onChangePictureSettings({ ...props.pictureSettings, saturation: Number(e.target.value) })}
+                />
+                <span className="tnum">{Math.round(props.pictureSettings.saturation * 100)}%</span>
+              </label>
+              <div className="pch-row-wrap">
+                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 1, contrast: 1, saturation: 1 })}>Standard</button>
+                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 1.06, contrast: 1.16, saturation: 1.25 })}>Vivid</button>
+                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 0.96, contrast: 1.08, saturation: 0.92 })}>Cinema</button>
+                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 1, contrast: 1.15, saturation: 0 })}>Monochrome</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* M-02: Audio, 5-Band EQ & Lip-Sync */}
+        {activeCategory === 'audio' && (
+          <div className="pch-section-stack" data-testid="pch-sub-audio">
+            {props.audioTracks.length > 0 && (
+              <>
+                <div className="pch-group-label">Audio Tracks</div>
+                <div className="pch-cat-list">
+                  {props.audioTracks.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`pch-opt-btn ${props.activeAudioTrackId === t.id ? 'is-active' : ''}`}
+                      onClick={() => props.onSelectAudioTrack(t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {props.isAudioEnhancerEnabled ? (
+              <>
+                <div className="pch-group-label">5-Band Graphic Equaliser (Live Response Curve)</div>
+                <div className="pch-card-box">
+                  <svg className="pch-eq-svg" data-testid="pch-eq-curve" viewBox="0 0 344 72" aria-hidden="true">
+                    <line x1="0" y1="36" x2="344" y2="36" stroke="rgba(255,255,255,0.16)" strokeDasharray="3 3" />
+                    <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" points={eqSvgPoints} />
+                    {eqValues.map((v, i) => (
+                      <circle key={EQ_BAND_META[i]!.hz} cx={24 + i * 74} cy={36 - v * 2.2} r="4" fill="var(--accent)" stroke="#fff" strokeWidth="1.5" />
+                    ))}
+                  </svg>
+                  <div className="pch-eq-faders">
+                    {EQ_BAND_META.map((band) => {
+                      const val = props.eqBands[band.key]
+                      return (
+                        <label key={band.key} className="pch-eq-col">
+                          <span className="tnum">{val > 0 ? `+${val}` : val}</span>
+                          <input
+                            type="range"
+                            min={-12}
+                            max={12}
+                            step={1}
+                            value={val}
+                            aria-label={`${band.hz} band gain`}
+                            onChange={(e) => props.onChangeEqBand(band.key, Number(e.target.value))}
+                          />
+                          <span className="tnum">{band.hz}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                  <div className="pch-grid-4">
+                    {(['flat', 'vocal', 'bass_boost', 'treble'] as EqPreset[]).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`pch-pill-btn ${props.eqPreset === p ? 'is-active' : ''}`}
+                        onClick={() => props.onSelectEqPreset(p)}
+                      >
+                        {p === 'bass_boost' ? 'Bass' : p.charAt(0).toUpperCase() + p.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pch-grid-2">
+                  <button type="button" className={`pch-opt-btn ${props.dialogueBoost ? 'is-active' : ''}`} onClick={props.onToggleDialogueBoost}>Dialogue Boost: {props.dialogueBoost ? 'On' : 'Off'}</button>
+                  <button type="button" className={`pch-opt-btn ${props.nightMode ? 'is-active' : ''}`} onClick={props.onToggleNightMode}>Night Mode: {props.nightMode ? 'On' : 'Off'}</button>
+                  <button type="button" className={`pch-opt-btn ${props.autoLoudness ? 'is-active' : ''}`} onClick={props.onToggleAutoLoudness}>EBU R128: {props.autoLoudness ? 'On' : 'Off'}</button>
+                  <button
+                    type="button"
+                    className={`pch-opt-btn tnum ${props.volumeBoost > 1 ? 'is-active' : ''}`}
+                    onClick={() => props.onChangeVolumeBoost(props.volumeBoost >= 2 ? 1.0 : props.volumeBoost >= 1.5 ? 2.0 : 1.5)}
+                  >
+                    Boost: {Math.round(props.volumeBoost * 100)}%
+                  </button>
+                </div>
+
+                <div className="pch-card-box">
+                  <label className="pch-slider-row">
+                    <span>Lip-Sync Delay</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1000}
+                      step={25}
+                      value={props.audioDelayMs}
+                      onChange={(e) => props.onChangeAudioDelayMs(Number(e.target.value))}
+                    />
+                    <span className="tnum">+{props.audioDelayMs} ms</span>
+                  </label>
+                </div>
+              </>
+            ) : (
+              <div className="pch-note">Audio Enhancer DSP is currently disabled in Settings &gt; Feature Flags.</div>
+            )}
+          </div>
+        )}
+
+        {/* M-03: Subtitles & Live Style Studio */}
+        {activeCategory === 'subtitles' && (
+          <div className="pch-section-stack" data-testid="pch-sub-subtitles">
+            <div className="pch-group-label">Tracks &amp; External Captions</div>
+            <div className="pch-grid-2">
+              {props.subtitleTracks.length > 0 ? (
+                <>
+                  <button type="button" className={`pch-opt-btn ${props.activeSubtitleTrackId < 0 ? 'is-active' : ''}`} onClick={() => props.onSelectSubtitleTrack(-1)}>Off</button>
+                  {props.subtitleTracks.map((st) => (
+                    <button key={st.id} type="button" className={`pch-opt-btn ${props.activeSubtitleTrackId === st.id ? 'is-active' : ''}`} onClick={() => props.onSelectSubtitleTrack(st.id)}>{st.label}</button>
+                  ))}
+                </>
+              ) : (
+                <button type="button" className={`pch-opt-btn ${props.subtitlesFallbackOn ? 'is-active' : ''}`} onClick={props.onToggleFallbackSubtitles}>
+                  Captions: {props.subtitlesFallbackOn ? 'On' : 'Off'}
+                </button>
+              )}
+              <button type="button" className="pch-opt-btn" onClick={props.onOpenSubtitleSearch}>OpenSubtitles Search</button>
+              <button type="button" className="pch-opt-btn" onClick={props.onLoadExternalSubtitle}>Load .srt / .vtt File</button>
+            </div>
+
+            <div className="pch-group-label">Subtitle Timing Sync</div>
+            <div className="pch-row-between pch-card-box">
+              <button type="button" className="pch-pill-btn tnum" onClick={() => props.onNudgeSubtitleSync(-0.25)}>-250ms</button>
+              <strong className="tnum">{props.subtitleSyncOffset >= 0 ? `+${props.subtitleSyncOffset.toFixed(2)}s` : `${props.subtitleSyncOffset.toFixed(2)}s`}</strong>
+              <button type="button" className="pch-pill-btn tnum" onClick={() => props.onNudgeSubtitleSync(0.25)}>+250ms</button>
+            </div>
+
+            <div className="pch-group-label">Live Subtitle Appearance Studio</div>
+            <div className="pch-card-box">
+              <div className="pch-sub-preview-stage">
+                <span
+                  className="pch-sub-preview-cue"
+                  style={{
+                    fontSize: `${Math.round(14 * (props.subStyles.fontSizePercent / 100))}px`,
+                    color: props.subStyles.color,
+                    background: `rgba(0, 0, 0, ${props.subStyles.backgroundOpacity})`,
+                    textShadow: props.subStyles.outline ? '0 2px 4px #000' : 'none',
+                  }}
+                >
+                  Check the northern berth manifest before tide turns.
+                </span>
+              </div>
+              <label className="pch-slider-row">
+                <span>Font Size</span>
+                <input
+                  type="range"
+                  min={75}
+                  max={175}
+                  step={5}
+                  value={props.subStyles.fontSizePercent}
+                  onChange={(e) => props.onChangeSubStyles({ ...props.subStyles, fontSizePercent: Number(e.target.value) })}
+                />
+                <span className="tnum">{props.subStyles.fontSizePercent}%</span>
+              </label>
+              <label className="pch-slider-row">
+                <span>Backdrop</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.1}
+                  value={props.subStyles.backgroundOpacity}
+                  onChange={(e) => props.onChangeSubStyles({ ...props.subStyles, backgroundOpacity: Number(e.target.value) })}
+                />
+                <span className="tnum">{Math.round(props.subStyles.backgroundOpacity * 100)}%</span>
+              </label>
+              <div className="pch-row-between">
+                <div className="pch-row-wrap">
+                  {SUB_COLORS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      className={`pch-color-dot ${props.subStyles.color === hex ? 'is-active' : ''}`}
+                      style={{ background: hex }}
+                      aria-label={`Subtitle color ${hex}`}
+                      onClick={() => props.onChangeSubStyles({ ...props.subStyles, color: hex })}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className={`pch-pill-btn ${props.subStyles.outline ? 'is-active' : ''}`}
+                  onClick={() => props.onChangeSubStyles({ ...props.subStyles, outline: !props.subStyles.outline })}
+                >
+                  Outline: {props.subStyles.outline ? 'On' : 'Off'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* M-04: Playback, Chapters, A-B & Sleep */}
+        {activeCategory === 'playback' && (
+          <div className="pch-section-stack" data-testid="pch-sub-playback">
+            <div className="pch-group-label">Playback Speed</div>
+            <div className="pch-grid-3">
+              {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((rate) => (
+                <button
+                  key={rate}
+                  type="button"
+                  className={`pch-opt-btn tnum ${props.playbackRate === rate ? 'is-active' : ''}`}
+                  onClick={() => props.onSelectPlaybackRate(rate)}
+                >
+                  {rate}x
+                </button>
+              ))}
+            </div>
+
+            <div className="pch-group-label">A-B Repeat Loop</div>
+            <div className="pch-card-box">
+              <div className="pch-grid-3">
+                <button type="button" className={`pch-opt-btn ${props.abLoop.a !== null ? 'is-active' : ''}`} onClick={props.onSetLoopA}>
+                  {props.abLoop.a !== null ? `A: ${timecode(props.abLoop.a)}` : 'Set A'}
+                </button>
+                <button type="button" className={`pch-opt-btn ${props.abLoop.b !== null ? 'is-active' : ''}`} onClick={props.onSetLoopB}>
+                  {props.abLoop.b !== null ? `B: ${timecode(props.abLoop.b)}` : 'Set B'}
+                </button>
+                <button type="button" className="pch-opt-btn" onClick={props.onClearLoop}>Clear</button>
+              </div>
+            </div>
+
+            <div className="pch-group-label">Sleep Timer</div>
+            <div className="pch-grid-3">
+              {[null, 15, 30, 45, 60].map((m) => (
+                <button
+                  key={String(m)}
+                  type="button"
+                  className={`pch-opt-btn tnum ${props.sleepTimerMinutes === m ? 'is-active' : ''}`}
+                  onClick={() => props.onSelectSleepTimer(m, m ? 'minutes' : undefined)}
+                >
+                  {m === null ? 'Off' : `${m}m`}
+                </button>
+              ))}
+              {props.isLive && (
+                <button type="button" className="pch-opt-btn" onClick={() => props.onSelectSleepTimer(30, 'programme')}>
+                  End of Show
+                </button>
+              )}
+            </div>
+
+            {props.chapters.length > 0 && (
+              <>
+                <div className="pch-group-label">Chapters ({props.chapters.length})</div>
+                <div className="pch-cat-list">
+                  {props.chapters.map((ch) => (
+                    <button key={ch.id} type="button" className="pch-cat-btn" onClick={() => props.onSeekTo(ch.startSec)}>
+                      <span>{ch.title}</span>
+                      <span className="tnum">{timecode(ch.startSec)}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* M-05: Live TV, Timeshift & Catch-Up */}
+        {activeCategory === 'livetv' && (
+          <div className="pch-section-stack" data-testid="pch-sub-livetv">
+            <div className="pch-card-box">
+              <div className="pch-row-between">
+                <span>Broadcast Position</span>
+                <span className={props.isTimeshiftDelayed ? 'badge-delay tnum' : 'badge-live'}>
+                  {props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge'}
+                </span>
+              </div>
+            </div>
+            <div className="pch-grid-2">
+              <button type="button" className="pch-opt-btn" onClick={props.onJumpToLive} disabled={!props.isLive}>Jump to Live (Shift+L)</button>
+              <button type="button" className="pch-opt-btn" onClick={props.onRecallPreviousChannel} disabled={!props.isLive}>Previous Channel (Q)</button>
+              <button type="button" className="pch-opt-btn" onClick={props.onOpenBroadcastHub} disabled={!props.isLive}>Broadcast Hub (I)</button>
+              <button type="button" className="pch-opt-btn" onClick={props.onOpenMiniGuide} disabled={!props.isLive}>Full Mini Guide (G)</button>
+            </div>
+          </div>
+        )}
+
+        {/* M-06: DVR Recording & Schedule */}
+        {activeCategory === 'recording' && (
+          <div className="pch-section-stack" data-testid="pch-sub-recording">
+            <div className="pch-card-box pch-row-between">
+              <span>DVR Recording State</span>
+              <span className={props.isRecording ? 'badge-rec' : 'pch-pill-neutral'}>{props.isRecording ? 'REC Active' : 'Idle'}</span>
+            </div>
+            {props.onToggleRecord ? (
+              <button type="button" className={`pch-opt-btn ${props.isRecording ? 'is-active' : ''}`} onClick={props.onToggleRecord}>
+                {props.isRecording ? 'Stop Recording' : 'Start Recording Now'}
+              </button>
+            ) : (
+              <div className="pch-note">DVR recording is available for connected live broadcast streams.</div>
+            )}
+          </div>
+        )}
+
+        {/* M-07: Stream Sources & Ping Test */}
+        {activeCategory === 'sources' && (
+          <div className="pch-section-stack" data-testid="pch-sub-sources">
+            <div className="pch-note">
+              Inspect alternative stream providers and run SSRF-guarded connection checks without interrupting playback.
+            </div>
+            <button type="button" className="pch-opt-btn is-active" onClick={props.onOpenServersDrawer}>
+              Open Stream Servers &amp; Ping Tester ({props.streamOptions.length})
+            </button>
+          </div>
+        )}
+
+        {/* M-08: Display, PiP & Overlay Prefs */}
+        {activeCategory === 'display' && (
+          <div className="pch-section-stack" data-testid="pch-sub-display">
+            <div className="pch-grid-2">
+              <button type="button" className={`pch-opt-btn ${props.cinemaMode ? 'is-active' : ''}`} onClick={props.onToggleCinemaMode}>
+                Cinema Mode (Shift+H)
+              </button>
+              <button type="button" className={`pch-opt-btn ${props.fullscreen ? 'is-active' : ''}`} onClick={props.onToggleFullscreen}>
+                {props.fullscreen ? 'Exit Fullscreen' : 'Fullscreen (F)'}
+              </button>
+              <button type="button" className="pch-opt-btn" onClick={props.onTogglePip}>Picture-in-Picture</button>
+              {props.isLiveMosaicEnabled && props.isLive && (
+                <button type="button" className="pch-opt-btn" onClick={props.onToggleMosaic}>Multiview 2x2 (V)</button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* M-09: Audio Routing & Video Casting */}
+        {activeCategory === 'devices' && (
+          <div className="pch-section-stack" data-testid="pch-sub-devices">
+            <div className="pch-group-label">Audio Output Routing</div>
+            <div className="pch-card-box">
+              <div className="pch-row-between">
+                <span>System Default Audio</span>
+                <span className="pch-pill-ok">Active</span>
+              </div>
+              <div className="pch-note" style={{ marginTop: 6 }}>
+                External HDMI / AVR passthrough follows OS audio device selection.
+              </div>
+            </div>
+
+            <div className="pch-group-label">Video Casting</div>
+            {props.isDlnaCastingEnabled ? (
+              <button type="button" className="pch-opt-btn is-active" onClick={props.onOpenCast}>
+                Open Video Cast Targets
+              </button>
+            ) : (
+              <div className="pch-note">Casting to TVs is capability-gated under Settings &gt; Feature Flags.</div>
+            )}
+          </div>
+        )}
+
+        {/* M-10: Advanced Tools, Snapshot & SyncPlay */}
+        {activeCategory === 'tools' && (
+          <div className="pch-section-stack" data-testid="pch-sub-tools">
+            <div className="pch-grid-2">
+              <button type="button" className="pch-opt-btn" onClick={props.onTakeSnapshot}>Snapshot (Alt+S)</button>
+              <button type="button" className="pch-opt-btn" onClick={props.onOpenDiagnostics}>Diagnostics (D)</button>
+              <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(-1)}>Step -1 Frame (,)</button>
+              <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(1)}>Step +1 Frame (.)</button>
+              <button type="button" className={`pch-opt-btn ${props.statsHudOpen ? 'is-active' : ''}`} onClick={props.onToggleStatsHud}>
+                Telemetry HUD (Shift+D)
+              </button>
+              {props.isSyncPlayEnabled && (
+                <button type="button" className="pch-opt-btn" onClick={props.onOpenSyncPlay}>SyncPlay Party</button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* M-11: Accessibility & Conflict-Free Keys */}
+        {activeCategory === 'a11y' && (
+          <div className="pch-section-stack" data-testid="pch-sub-a11y">
+            <div className="pch-group-label">Conflict-Free Player Shortcuts</div>
+            <div className="pch-card-box pch-key-list">
+              <div className="pch-row-between"><span>Cinema Mode (0% chrome)</span><kbd>Shift+H</kbd></div>
+              <div className="pch-row-between"><span>Jump to Live Edge</span><kbd>Shift+L</kbd></div>
+              <div className="pch-row-between"><span>Frame Snapshot</span><kbd>Alt+S</kbd></div>
+              <div className="pch-row-between"><span>Stream Servers</span><kbd>S</kbd></div>
+              <div className="pch-row-between"><span>Quick Channel Drawer</span><kbd>Shift+C / Z / L</kbd></div>
+              <div className="pch-row-between"><span>Toggle Subtitles</span><kbd>C</kbd></div>
+              <div className="pch-row-between"><span>Broadcast Hub / Mini Guide</span><kbd>I / G</kbd></div>
+              <div className="pch-row-between"><span>Unwind Active Layer</span><kbd>Esc</kbd></div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

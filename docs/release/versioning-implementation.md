@@ -52,7 +52,7 @@ Every application layer receives the authoritative version without manual duplic
 
 Kinora adheres strictly to Semantic Versioning 2.0.0:
 
-```
+```text
 MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]
 ```
 
@@ -77,6 +77,7 @@ Channels are derived dynamically using `getVersionChannel(version, profile)` in 
 ### 4.3 Channel Isolation and Security
 
 The native updater engine (`src-tauri/src/updater.rs`) enforces strict channel separation:
+
 - **Stable protection:** Users on a stable build (`0.5.0`) will **never** receive a pre-release update (e.g. `0.6.0-rc.1`), even if the manifest offers a higher version number.
 - **Pre-release progression:** Users running a pre-release build (e.g. `1.0.0-rc.1`) receive newer release candidates (`1.0.0-rc.2`) as well as the final stable release (`1.0.0`).
 - **SemVer precedence:** Normal releases have higher precedence than pre-releases of the same version (`1.0.0 > 1.0.0-rc.1`). Numeric identifier comparison ensures `1.0.0-beta.11 > 1.0.0-beta.2`.
@@ -90,6 +91,7 @@ The native updater engine (`src-tauri/src/updater.rs`) enforces strict channel s
 Run manually via `npm run version:check`. Automatically runs in CI and `scripts/quality-gate.sh`.
 
 It validates:
+
 1. `package.json` contains a valid SemVer 2.0.0 string.
 2. `src-tauri/Cargo.toml` `[package].version` strictly matches `package.json`.
 3. `src-tauri/tauri.conf.json` `"version"` points to `"../package.json"`.
@@ -102,6 +104,7 @@ It validates:
 Run via `npm run version:sync` or `npm run version:sync <new_version>`.
 
 Functions:
+
 - Updates `package.json`, `package-lock.json`, and `src-tauri/Cargo.toml`.
 - Confirms `tauri.conf.json` pointer integrity.
 - Automatically triggers `validate-version.cjs` to verify that all targets are synchronized.
@@ -113,6 +116,7 @@ Functions:
 To release a new version of KinoraTV:
 
 ### Step 1: Bump and Synchronize Version
+
 ```bash
 # Example for a new release candidate:
 npm run version:sync 0.6.0-rc.1
@@ -122,6 +126,7 @@ npm run version:sync 0.6.0
 ```
 
 ### Step 2: Run Quality Gates Locally
+
 ```bash
 npm run version:check
 npm run typecheck
@@ -131,13 +136,16 @@ bash scripts/quality-gate.sh
 ```
 
 ### Step 3: Commit to Main
+
 All changes must be committed directly to `main`:
+
 ```bash
 git add package.json package-lock.json src-tauri/Cargo.toml
 git commit -m "chore(release): bump authoritative version to 0.6.0"
 ```
 
 ### Step 4: Tag and Push
+
 ```bash
 git tag v0.6.0
 git push origin main
@@ -151,6 +159,7 @@ GitHub Actions will execute `.github/workflows/release.yml`, validate the git ta
 ## 7. Verification Evidence
 
 ### 7.1 Compile-Time Rust Assertion
+
 ```bash
 $ cargo test --manifest-path src-tauri/Cargo.toml cargo_version_matches_package_json
 running 1 test
@@ -159,6 +168,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 169 filtered out; fi
 ```
 
 ### 7.2 Native Updater SemVer and Channel Tests
+
 ```bash
 $ cargo test --manifest-path src-tauri/Cargo.toml updater
 running 9 tests
@@ -175,6 +185,7 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 161 filtered out; fi
 ```
 
 ### 7.3 Frontend Versioning Unit Tests
+
 ```bash
 $ npx vitest run src/lib/versioning.test.ts
  ✓ src/lib/versioning.test.ts (4 tests) 5ms
@@ -188,6 +199,7 @@ $ npx vitest run src/lib/versioning.test.ts
 ```
 
 ### 7.4 Version Validation Gate Failure on Simulated Tag Mismatch
+
 ```bash
 $ GITHUB_REF_NAME=v0.4.0 node scripts/validate-version.cjs
 [VERSION CHECK] Authoritative version from package.json: 0.5.0
@@ -197,6 +209,7 @@ Release pipelines must only run against tags exactly matching package.json.
 ```
 
 ### 7.5 Version Validation Gate Success on Matching Tag
+
 ```bash
 $ GITHUB_REF_NAME=v0.5.0 node scripts/validate-version.cjs
 [VERSION CHECK] Authoritative version from package.json: 0.5.0

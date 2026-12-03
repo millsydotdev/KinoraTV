@@ -129,4 +129,27 @@ describe('unified toast and notification provider', () => {
     expect(host.querySelector('.ds-notif-list')?.textContent).toContain('Recording completed')
     expect(host.querySelector('.ds-notif-list')?.textContent).not.toContain('Update available')
   })
+
+  it('announces error toasts with assertive role=alert while keeping a single polite live stack', async () => {
+    function ErrorHarness() {
+      const notifications = useNotifications()
+      return (
+        <button id="send-err" onClick={() => notifications.push('Update failed', 'Signature mismatch', { level: 'error', inAppOnly: true })}>
+          Send error
+        </button>
+      )
+    }
+
+    await act(async () => root.render(
+      <NotificationProvider>
+        <ErrorHarness />
+      </NotificationProvider>,
+    ))
+
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-err')!.click())
+    const errToast = host.querySelector('.ds-toast-error')
+    expect(errToast?.getAttribute('role')).toBe('alert')
+    expect(errToast?.getAttribute('aria-live')).toBe('assertive')
+    expect(host.querySelectorAll('[role="status"][aria-live="polite"]')).toHaveLength(1)
+  })
 })

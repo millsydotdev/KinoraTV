@@ -9,6 +9,7 @@ This document specifies the containerized development, testing, and fixture infr
 Kinora is a native desktop application combining a React 19 frontend with a Rust + Tauri 2 native shell.
 
 ### Why We Containerize Supporting Services, Not the Desktop Shell
+
 1. **Host Display Server Integration:**
    Native desktop applications require direct hardware acceleration, Wayland/X11 display sockets, and PulseAudio/PipeWire audio routing. Containerizing the desktop GUI introduces unnecessary latency, permissions friction, and brittle IPC socket pass-throughs.
 2. **Containerized Build and Test Parity:**
@@ -22,7 +23,7 @@ Kinora is a native desktop application combining a React 19 frontend with a Rust
 
 The root `Dockerfile` defines three specialized targets:
 
-```
+```text
 +-------------------------------------------------------------+
 |                 Stage 1: frontend-base                      |
 |          Node.js 22 Bookworm Slim, curl, ca-certificates    |
@@ -46,6 +47,7 @@ The root `Dockerfile` defines three specialized targets:
 ```
 
 ### Target 1: `web-dev`
+
 - **Base:** `node:22-bookworm-slim`
 - **Execution User:** `node` (non-root)
 - **Port:** 5199 (exposed with host binding)
@@ -53,11 +55,13 @@ The root `Dockerfile` defines three specialized targets:
 - **Purpose:** Enables frontend engineers to develop screens, themes, and UI components in an isolated container without needing Rust installed on their workstation.
 
 ### Target 2: `frontend-builder`
+
 - **Base:** `node:22-bookworm-slim`
 - **Execution User:** `node`
 - **Purpose:** Compiles the production React 19 bundle (`dist/`) with strict TypeScript typechecking.
 
 ### Target 3: `builder`
+
 - **Base:** `ubuntu:24.04`
 - **Installed Toolchains:** Stable Rust (`rustup`, `clippy`, `rustfmt`), Node.js 22 LTS, `libwebkit2gtk-4.1-dev`, `libssl-dev`, `librsvg2-dev`, `libayatana-appindicator3-dev`, `patchelf`, `rpm`.
 - **Execution User:** `developer` (UID 1000:1000)
@@ -78,12 +82,16 @@ The root `Dockerfile` defines three specialized targets:
 | **server** | `Dockerfile (target: server)` | 5198/tcp, 5197/udp | `${SERVER_PORT:-5198}`, `${DISCOVERY_PORT:-5197}` | Headless Kinora Media Server (zero GUI dependencies) |
 
 ### Persistent Build Caching
+
 Docker Compose utilizes named persistent volumes to eliminate redundant dependency compilation:
+
 - `kinora-cargo-cache`: Caches the Cargo registry index, downloaded crates, and build artifacts.
 - `kinora-npm-cache`: Caches downloaded NPM tarballs in `/home/developer/.npm`.
 
 ### Resource Constraints
+
 Every container defines strict resource boundaries to prevent host starvation:
+
 ```yaml
 deploy:
   resources:
@@ -99,6 +107,7 @@ deploy:
 The fixture service (`docker/fixtures/server.py`) is written using standard Python library primitives (`http.server`), requiring 0 external packages, starting in < 50ms, and consuming ~15MB RAM.
 
 ### Available Mock Endpoints
+
 - `GET /health`: JSON service status and timestamp (`{"status": "healthy", "service": "kinora-fixtures", "version": "0.6.0"}`).
 - `GET /channels.m3u`: Synthetic M3U playlist with valid channel tags (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`).
 - `GET /live/master.m3u8`: Dynamic HLS master playlist with multi-rendition streams (Low 800k, High 1.8M).

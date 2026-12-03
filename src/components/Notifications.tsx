@@ -294,6 +294,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
             <div
               key={t.id}
               className={`ds-toast ds-toast-${t.level}`}
+              role={t.level === 'error' ? 'alert' : undefined}
+              aria-live={t.level === 'error' ? 'assertive' : undefined}
               onMouseEnter={() => pauseToast(t.id)}
               onMouseLeave={() => resumeToast(t.id)}
               onFocus={() => pauseToast(t.id)}

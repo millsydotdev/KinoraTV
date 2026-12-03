@@ -94,11 +94,13 @@ Kinora stores user configuration, saved playlists, and guides in an isolated, pr
 ## 5. Platform Trust and Signing Requirements
 
 ### Windows
+
 - **Status:** Unsigned development binaries trigger Microsoft Defender SmartScreen warnings ("Unknown Publisher").
 - **Release Requirement:** An Authenticode Code Signing Certificate (EV or Standard) or Azure Trusted Signing credentials must be injected into the GitHub Actions release workflow.
 - **Installer:** NSIS installer (`.exe`) configured for `currentUser` installation mode to avoid requiring local administrator privileges.
 
 ### macOS
+
 - **Status:** Unsigned application bundles are quarantined by macOS Gatekeeper ("Application is damaged and cannot be opened").
 - **Release Requirement:**
   1. Apple Developer Program membership ($99/yr).
@@ -107,5 +109,6 @@ Kinora stores user configuration, saved playlists, and guides in an isolated, pr
   4. Apple Notarization credentials (`APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) configured in GitHub Secrets.
 
 ### Linux
+
 - **Status:** Native package managers verify RPM and DEB packages through repository metadata or GPG signing keys.
 - **Release Requirement:** GPG key signing for distribution repositories; standalone `.AppImage` files require the execution bit (`chmod +x`).

@@ -59,16 +59,13 @@
 }
 
 .date-select {
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  appearance: none !important;
-  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23aab1bc' stroke-width='2.4'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 6px center;
+  background: transparent;
   border: 0;
   color: var(--text);
   font-size: 0.8125rem;
   font-weight: 500;
   height: 100%;
-  padding: 0 24px 0 8px;
+  padding: 0 8px;
   cursor: pointer;
 }
 
@@ -170,10 +167,8 @@
 }
 
 .live-filter-select {
-  -webkit-appearance: none;
-  appearance: none;
   width: 100%;
-  background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23aab1bc' stroke-width='2.4'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center;
+  background: var(--surface-2);
   border: 1px solid var(--line);
   color: var(--text);
   font-size: 0.8125rem;
@@ -512,10 +507,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  appearance: none !important;
-  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237f8794' stroke-width='2.4'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 6px center;
+  background: transparent;
   border: 0;
   color: var(--text-2);
   font-size: 0.8125rem;
@@ -900,7 +892,7 @@
 }
 
 .prog.is-selected:focus-visible {
-  border: 2px solid var(--accent-hover, #ff253b) !important;
+  border: 2px solid var(--accent-hover) !important;
   box-shadow: 0 0 18px var(--accent-glow, color-mix(in oklab, var(--accent) 75%, transparent)), inset 0 0 8px var(--accent-soft, color-mix(in oklab, var(--accent) 35%, transparent)) !important;
 }
 

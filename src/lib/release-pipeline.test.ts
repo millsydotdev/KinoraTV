@@ -294,4 +294,45 @@ describe('Release manifest generation and asset verification scripts', () => {
     expect(failed).toBe(true)
     expect(stderr).toContain('Android entry "kinora-remote" SHA-256 mismatch')
   })
+
+  it('generates and verifies a full 6-platform desktop (including linux-aarch64 and windows-aarch64) plus Android release', () => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    const extraSigned = [
+      `Kinora_${PKG_VERSION}_aarch64.AppImage`,
+      `Kinora_${PKG_VERSION}_arm64-setup.exe`,
+    ]
+    const extraLines: string[] = []
+    for (const name of extraSigned) {
+      const bytes = Buffer.from(`ARM64-BINARY:${name}:${PKG_VERSION}`, 'utf8')
+      const sigBytes = Buffer.from(makeValidMinisignBase64(name), 'utf8')
+      writeFileSync(join(dir, name), bytes)
+      writeFileSync(join(dir, `${name}.sig`), sigBytes)
+      extraLines.push(`${sha256(bytes)}  ${name}`)
+      extraLines.push(`${sha256(sigBytes)}  ${name}.sig`)
+    }
+    const existingSums = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8')
+    writeFileSync(join(dir, 'SHA256SUMS.txt'), `${existingSums}${extraLines.join('\n')}\n`, 'utf8')
+
+    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
+      platforms: Record<string, { url: string; signature: string }>
+    }
+    expect(Object.keys(manifest.platforms).sort()).toEqual([
+      'darwin-aarch64',
+      'darwin-x86_64',
+      'linux-aarch64',
+      'linux-x86_64',
+      'windows-aarch64',
+      'windows-x86_64',
+    ])
+    expect(manifest.platforms['linux-aarch64']?.url).toContain('_aarch64.AppImage')
+    expect(manifest.platforms['windows-aarch64']?.url).toContain('_arm64-setup.exe')
+
+    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: fixtureEnv,
+    })
+    expect(verifyOut).toContain('[RELEASE VERIFY OK]')
+  })
 })

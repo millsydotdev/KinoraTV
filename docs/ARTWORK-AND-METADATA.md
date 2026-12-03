@@ -3,6 +3,7 @@
 ## 1. Selected Artwork Sources and Rationale
 
 Kinora's artwork architecture adheres strictly to our security, privacy, and licensing model:
+
 1. **User Playlist `tvg-logo` Assets (Primary for Channels)**:
    - *Source*: The user's imported M3U playlists already supply `tvg-logo` tags for the vast majority of channels (e.g. 296 of 299 in the UK playlist audit).
    - *Rationale*: Directly aligned with the user's chosen playlist provider. No third-party network disclosure is incurred beyond fetching the asset declared by the user's source.
@@ -126,5 +127,6 @@ Kinora's `ArtworkStore` (`src-tauri/src/artwork.rs`) provides a secure, disk-bac
 > [!IMPORTANT]
 > **Decision on Remote Third-Party Metadata Services (TMDB / TVMaze / External Logo Packs)**:
 > In accordance with Kinora's privacy commitments and `AGENTS.md`, **no remote third-party metadata API requests are made silently**.
+>
 > - Kinora currently utilizes only source-declared assets (playlist `tvg-logo` and user-configured Xtream provider artwork) routed through the Rust SSRF-guarded fetcher.
 > - An external provider settings panel is designed to require explicit user opt-in before outbound search queries can be transmitted to TMDB or other metadata services.

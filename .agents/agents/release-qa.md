@@ -16,6 +16,7 @@ node scripts/repo-guard.mjs --all --check-untracked
 ```
 
 Confirm:
+
 - Zero untracked files remain inside `src/`, `src-tauri/`, `scripts/`, `docs/`, `.github/`, `.githooks/`, or `.agents/`.
 - Zero temporary screenshots, scratch dumps, or `.env` files are staged.
 - Local Git hooks are active (`git config core.hooksPath` is `.githooks`).
@@ -45,6 +46,7 @@ bash scripts/ci-local.sh
 ```
 
 This verifies:
+
 - `repo-guard.mjs --all` (secrets, CSP, Rust SSRF/IPC parity, typography)
 - TypeScript compilation (`tsc -b`)
 - Full Vitest suite + multi-timezone invariance (`Europe/London`, `America/New_York`, `Pacific/Auckland`)

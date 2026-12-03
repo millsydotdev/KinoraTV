@@ -121,5 +121,84 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     const badge = headingLine?.querySelector('img.age-rating-mark')
     expect(badge).not.toBeNull()
     expect(badge?.getAttribute('src')).toMatch(/^\/assets\/ratings\/(bbfc|mpa)\//)
+    expect(host.querySelector('[data-testid="vod-dual-timeline"]')).not.toBeNull()
+  })
+
+  it('opens the 11-category PlayerControlHub, drills into Audio 5-Band EQ, and unwinds deterministically on Escape', async () => {
+    await mountPlayer('/watch/movie%3Aharbour-lights')
+
+    const hubBtn = host.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]')
+    expect(hubBtn).not.toBeNull()
+
+    await act(async () => {
+      hubBtn!.click()
+    })
+
+    // Root lists all 11 bespoke categories
+    expect(host.querySelector('[data-testid="player-control-hub"]')).not.toBeNull()
+    expect(host.querySelectorAll('.pch-cat-btn').length).toBe(11)
+
+    // Drill into Audio, 5-Band EQ & Lip-Sync submenu
+    const audioCat = host.querySelector<HTMLButtonElement>('[data-testid="pch-cat-audio"]')
+    expect(audioCat).not.toBeNull()
+    await act(async () => {
+      audioCat!.click()
+    })
+    expect(host.querySelector('[data-testid="pch-eq-curve"]')).not.toBeNull()
+
+    // First Escape unwinds from submenu back to 11-category root (drawer stays open)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="player-control-hub"]')).not.toBeNull()
+    expect(host.querySelectorAll('.pch-cat-btn').length).toBe(11)
+
+    // Second Escape closes the drawer completely
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="player-control-hub"]')).toBeNull()
+  })
+
+  it('opens the progressive BroadcastHub on Live TV, previews without tuning, renders live dual-track timeline, and unwinds via Escape', async () => {
+    await mountPlayer('/watch/channel%3Anorthlight-one')
+
+    // Live TV renders dual-track broadcast progress timeline
+    expect(host.querySelector('[data-testid="live-dual-timeline"]')).not.toBeNull()
+
+    // Press I -> opens BroadcastHub at L2 Now & Next
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="broadcast-hub"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="bh-watching-badge"]')).not.toBeNull()
+
+    // Preview next channel without interrupting current stream
+    const nextBtn = host.querySelector<HTMLButtonElement>('[aria-label="Preview next channel"]')
+    expect(nextBtn).not.toBeNull()
+    await act(async () => {
+      nextBtn!.click()
+    })
+    expect(host.querySelector('[data-testid="bh-preview-badge"]')).not.toBeNull()
+
+    // Switch to Mini Grid level
+    const gridBtn = host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-mini-grid"]')
+    expect(gridBtn).not.toBeNull()
+    await act(async () => {
+      gridBtn!.click()
+    })
+    expect(host.querySelector('.bh-mini-grid')).not.toBeNull()
+
+    // Escape steps back from mini-grid -> now-next, then second Escape closes BroadcastHub
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="broadcast-hub"]')).not.toBeNull()
+    expect(host.querySelector('.bh-mini-grid')).toBeNull()
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="broadcast-hub"]')).toBeNull()
   })
 })
