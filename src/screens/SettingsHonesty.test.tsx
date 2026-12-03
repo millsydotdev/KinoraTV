@@ -161,4 +161,27 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       expect(text).not.toContain('\u2014')
     }
   })
+
+  it('displays the MIT License and contributor link in About Kinora', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/about']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const bodyText = document.body.textContent || ''
+    expect(bodyText).toContain('MIT License')
+    expect(bodyText).toContain('Contributing Guide')
+    expect(bodyText).not.toContain('Proprietary Source-Available')
+    expect(bodyText).not.toContain('All Rights Reserved')
+  })
 })

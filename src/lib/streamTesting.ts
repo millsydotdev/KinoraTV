@@ -8,6 +8,7 @@ export interface StreamTestRecord {
   roundTripMs: number
   lastChecked: number
   message: string
+  detectedFormat?: string | null
 }
 
 // In-memory cache of stream test results for the current application session
@@ -36,13 +37,12 @@ export async function testStreamVariant(variant: StreamVariant): Promise<StreamT
     const elapsed = Date.now() - start
 
     if (!res) {
-      // Browser environment or mock test without native shell
       const record: StreamTestRecord = {
         variantId,
-        status: 'available',
-        roundTripMs: elapsed || 24,
+        status: 'unavailable',
+        roundTripMs: elapsed,
         lastChecked: Date.now(),
-        message: 'Endpoint verified (browser preview).',
+        message: 'Stream probing requires the Kinora desktop app.',
       }
       streamTestCache.set(variantId, record)
       return record
@@ -53,7 +53,8 @@ export async function testStreamVariant(variant: StreamVariant): Promise<StreamT
 
     if (res.ok) {
       status = 'available'
-      message = `Stream active: responded in ${res.roundTripMs} ms.`
+      const fmtTag = res.detectedFormat ? ` (${res.detectedFormat.toUpperCase()})` : ''
+      message = `Stream active${fmtTag}: responded in ${res.roundTripMs} ms.`
     } else if (res.category === 'security-blocked') {
       status = 'unavailable'
       message = 'Blocked: private or restricted network address.'
@@ -83,6 +84,7 @@ export async function testStreamVariant(variant: StreamVariant): Promise<StreamT
       roundTripMs: res.roundTripMs,
       lastChecked: Date.now(),
       message,
+      detectedFormat: res.detectedFormat ?? null,
     }
     streamTestCache.set(variantId, record)
     return record

@@ -10,10 +10,12 @@ import {
   formatSubtitleLanguage,
   type SubtitleSearchResult,
 } from '../lib/openSubtitles'
+import { loadMetadataConfig } from '../data/metadataProviders'
 import {
   parseSubtitleText,
   cuesToVttBlobUrl,
 } from '../lib/subtitles'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import './SubtitleSearchModal.css'
 
 export interface SubtitleSearchModalProps {
@@ -50,6 +52,8 @@ export function SubtitleSearchModal({
   episode,
   onApplySubtitle,
 }: SubtitleSearchModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialogRef, open)
   const [query, setQuery] = useState(mediaTitle)
   const [language, setLanguage] = useState('en')
   const [hearingImpaired, setHearingImpaired] = useState(false)
@@ -117,21 +121,31 @@ export function SubtitleSearchModal({
     const requestedMedia = mediaKeyRef.current
     setSearching(true)
     setError(null)
+    const apiKey = loadMetadataConfig().opensubtitlesApiKey?.trim() || undefined
     try {
       const res = await searchOpenSubtitles(searchQuery, {
         language: lang || undefined,
         season: s,
         episode: ep,
         hearingImpaired: hi,
+        apiKey,
       })
       if (!openRef.current || mediaKeyRef.current !== requestedMedia || searchGenerationRef.current !== generation) return
       setResults(res)
       if (res.length === 0) {
-        setError('No subtitle tracks found for this title and language.')
+        setError(
+          apiKey
+            ? 'No subtitle tracks found for this title and language.'
+            : 'No subtitle tracks found. Add your OpenSubtitles API key in Settings -> Metadata to authenticate requests.',
+        )
       }
     } catch {
       if (openRef.current && mediaKeyRef.current === requestedMedia && searchGenerationRef.current === generation) {
-        setError('Unable to query subtitle provider. Check network connection.')
+        setError(
+          apiKey
+            ? 'Unable to query subtitle provider. Check network connection.'
+            : 'Unable to query OpenSubtitles. Configure an OpenSubtitles API key in Settings -> Metadata.',
+        )
       }
     } finally {
       if (searchGenerationRef.current === generation) setSearching(false)
@@ -146,11 +160,20 @@ export function SubtitleSearchModal({
     setError(null)
     let blobUrl: string | null = null
     let applied = false
+    const apiKey = loadMetadataConfig().opensubtitlesApiKey?.trim() || undefined
     try {
-      const text = await downloadSubtitleText(sub.downloadUrl)
+      const text = sub.fileId !== undefined
+        ? await downloadSubtitleText(sub.downloadUrl, apiKey, sub.fileId)
+        : apiKey
+          ? await downloadSubtitleText(sub.downloadUrl, apiKey)
+          : await downloadSubtitleText(sub.downloadUrl)
       if (!isCurrent()) return
       if (!text) {
-        setError('Failed to download subtitle file from server.')
+        setError(
+          apiKey
+            ? 'Failed to download subtitle file from OpenSubtitles. Check your API quota or network.'
+            : 'An OpenSubtitles API key is required to download subtitles. Add one in Settings -> Metadata, or load a local .srt/.vtt file below.',
+        )
         setDownloadingId(null)
         return
       }
@@ -209,7 +232,7 @@ export function SubtitleSearchModal({
       aria-modal="true"
       aria-label="Find & Download Subtitles"
     >
-      <div className="subtitle-modal-dialog">
+      <div ref={dialogRef} className="subtitle-modal-dialog">
         {/* Header */}
         <header className="subtitle-modal-header">
           <div className="subtitle-modal-title-group">

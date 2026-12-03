@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Kinora
+Comment=Live TV, movies, series, and local media platform
+Exec=kinora %U
+Icon=io.github.millsydotdev.kinora
+StartupWMClass=kinora
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;TV;
+Keywords=IPTV;M3U;XMLTV;EPG;Media;Video;Live TV;

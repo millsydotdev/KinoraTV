@@ -2,8 +2,8 @@
 .cast-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
-  background: rgba(0, 0, 0, 0.7);
+  z-index: var(--z-modal, 200);
+  background: rgb(var(--scrim) / 0.65);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   display: grid;
@@ -43,7 +43,7 @@
   gap: 10px;
   font-size: 1.05rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text);
 }
 
 .cast-modal-title svg {
@@ -99,10 +99,14 @@
   color: inherit;
 }
 
-.cast-device-item:hover {
+.cast-device-item:hover:not(:disabled) {
   background: var(--surface-2, #12151a);
   border-color: var(--strong-divider, #383d44);
   transform: translateY(-1px);
+}
+
+.cast-device-item:disabled {
+  cursor: default;
 }
 
 .cast-device-item.is-connected {
@@ -120,7 +124,7 @@
 .cast-device-name {
   font-weight: 600;
   font-size: 0.9375rem;
-  color: #ffffff;
+  color: var(--text);
 }
 
 .cast-device-sub {
@@ -137,7 +141,7 @@
   text-transform: uppercase;
   padding: 1px 5px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--surface-3);
   color: var(--text-2);
 }
 
@@ -211,6 +215,6 @@
 }
 
 .cast-scan-btn:hover {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.25);
+  color: var(--text);
+  border-color: var(--line-2);
 }

@@ -88,8 +88,8 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
   },
   {
     key: 'dlnaCasting',
-    name: 'DLNA / UPnP Casting',
-    description: 'Discovers local network media renderers and streams media to smart televisions and receivers.',
+    name: 'Casting to TVs',
+    description: 'Shows the Cast menu for Google Cast, DLNA / UPnP, and Kinora TV receivers.',
     category: 'integrations',
     stability: 'beta',
     defaultValue: false,

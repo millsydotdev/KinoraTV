@@ -11,6 +11,12 @@ import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServ
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error' | 'unsupported'
 
+const receiverSources = new WeakMap<HTMLVideoElement, string>()
+
+export function receiverSource(video: HTMLVideoElement | null): string | undefined {
+  return video ? receiverSources.get(video) : undefined
+}
+
 export interface PlaybackState {
   status: PlaybackStatus
   /** Safe to show: never contains a stream address. */
@@ -28,7 +34,7 @@ const BY_STATUS: Record<number, PlaybackState> = {
   404: state('error', 'The stream session expired.', true),
   410: state('error', 'The stream was closed.', true),
   413: state('unsupported', 'Part of this stream is larger than Kinora allows.'),
-  415: state('unsupported', 'This stream is not HLS. Kinora can play HLS streams only so far.'),
+  415: state('unsupported', 'This stream format is not supported by Kinora.'),
   416: state('error', 'The stream asked for an invalid byte range.', true),
   422: state('unsupported', 'This stream uses features Kinora does not support, such as DRM.'),
   502: state('error', 'The stream server could not be reached or refused the request.', true),
@@ -73,11 +79,29 @@ export function fromHlsError(data: { type: string; details?: string; response?: 
   return state('error', 'This stream could not be played.', true)
 }
 
+/** Turns a dash.js error event into a safe playback state without exposing any stream URL. Exported for tests. */
+export function fromDashError(data: {
+  error?: { code?: number; data?: { response?: { status?: number }; status?: number } }
+  event?: { status?: number }
+}): PlaybackState {
+  const httpStatus = data.error?.data?.response?.status ?? data.error?.data?.status ?? data.event?.status
+  if (httpStatus !== undefined && BY_STATUS[httpStatus]) return BY_STATUS[httpStatus]
+  const code = data.error?.code
+  if (code === 23) return state('unsupported', 'This system cannot play MPEG-DASH: Media Source Extensions are unavailable.')
+  if (code === 24) return state('unsupported', 'This stream uses DRM protection, which Kinora does not support.')
+  if (code === 20 || code === 31 || code === 32) return state('unsupported', CODEC_HELP)
+  if (code === 10 || code === 11 || code === 25 || code === 26 || code === 27 || code === 28) {
+    return state('error', 'The MPEG-DASH stream stopped responding.', true)
+  }
+  return state('error', 'This MPEG-DASH stream could not be played.', true)
+}
+
 function fromOpenError(e: unknown): PlaybackState {
   if (!(e instanceof IngestError)) return state('error', 'Playback could not start.', true)
   // Stream refusals from Rust name no address; the shared address refusals mention the host, so the
   // player uses its own wording for those, the same as for a stream that turns out to be blocked.
   if (e.code === 'unsupported-stream') return state('unsupported', e.message)
+  if (e.code === 'busy') return state('error', e.message || 'Too many concurrent streams are open.', true)
   if (e.code === 'blocked') return BY_STATUS[403] ?? state('unsupported', 'This stream cannot be played.')
   if (e.code === 'invalid-url') return state('unsupported', 'This stream’s address is not valid.')
   return state('error', 'Playback could not start.', true)
@@ -121,8 +145,28 @@ export interface PlaybackPrefs {
   subtitleLanguage: string
   streamOptions?: StreamOptions
   timeshiftBufferMins?: number
+  /** Keep other active kstream sessions open (used by Live Mosaic concurrent tiles). */
+  keepExisting?: boolean
 }
 const NO_PREFS: PlaybackPrefs = { quality: 'auto', audioLanguage: 'English', subtitles: false, subtitleLanguage: 'English' }
+
+interface NativeAudioTrackLike {
+  id?: string
+  label?: string
+  language?: string
+  enabled: boolean
+}
+
+interface NativeAudioTrackListLike {
+  length: number
+  [index: number]: NativeAudioTrackLike | undefined
+  addEventListener?: (type: string, listener: () => void) => void
+  removeEventListener?: (type: string, listener: () => void) => void
+}
+
+type VideoWithNativeTracks = HTMLVideoElement & {
+  audioTracks?: NativeAudioTrackListLike
+}
 
 const LANG_CODES: Record<string, string[]> = { English: ['en', 'eng'], French: ['fr', 'fra', 'fre'], German: ['de', 'deu', 'ger'], Spanish: ['es', 'spa'], Welsh: ['cy', 'cym', 'wel'] }
 
@@ -197,6 +241,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const prefsRef = useRef(prefs)
   prefsRef.current = prefs
   const hlsRef = useRef<import('hls.js').default | null>(null)
+  const dashRef = useRef<import('dashjs').MediaPlayerClass | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [muted, setMuted] = useState(false)
   const [volume, setVolumeState] = useState(1)
@@ -214,6 +259,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let remoteProxySessionKey: string | null = null
     let activeMsSession: MediaServerPlaybackSession | null = null
     let hls: { destroy: () => void } | null = null
+    let dash: import('dashjs').MediaPlayerClass | null = null
     let directCleanup: (() => void) | null = null
     const set = (s: PlaybackState) => { if (live) setCurrent(s) }
     set(LOADING)
@@ -223,12 +269,18 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let timer = 0
     const disarm = () => window.clearTimeout(timer)
     const stopAttempt = () => {
+      receiverSources.delete(el)
       disarm()
       directCleanup?.()
       directCleanup = null
       hls?.destroy()
       hls = null
       hlsRef.current = null
+      if (dash) {
+        try { dash.destroy() } catch {}
+        dash = null
+      }
+      dashRef.current = null
       if (session !== null && session > 0) {
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
@@ -267,6 +319,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
     const onMediaError = () => {
       if (!el.error) return
+      receiverSources.delete(el)
       disarm()
       set(el.error.code === 4 ? state('unsupported', CODEC_HELP) : state('error', 'This stream could not be decoded.', true))
     }
@@ -281,7 +334,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const start = async () => {
       let opened
       try {
-        if (streamUrl.startsWith('kstream://')) {
+        if (streamUrl.startsWith('kstream://') || streamUrl.startsWith('http://kstream.localhost/')) {
           const isDirect = streamUrl.includes('/stream') || (!streamUrl.endsWith('.m3u8') && !streamUrl.endsWith('.mpd'))
           opened = { url: streamUrl, session: 0, format: isDirect ? ('direct' as const) : ('hls' as const) }
         } else if (streamUrl.startsWith('catchup://m3u/')) {
@@ -355,8 +408,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             opened = { url: proxied.streamUrl, session: 0, format: proxied.format }
           }
         } else {
-          opened = prefsRef.current.streamOptions
-            ? await openStream(streamUrl, prefsRef.current.streamOptions)
+          const baseOpts = prefsRef.current.streamOptions
+          const mergedOpts: StreamOptions | undefined = prefsRef.current.keepExisting
+            ? { ...(baseOpts ?? {}), keepExisting: true }
+            : baseOpts
+          opened = mergedOpts
+            ? await openStream(streamUrl, mergedOpts)
             : await openStream(streamUrl)
         }
       } catch (e) {
@@ -372,6 +429,78 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       session = remoteProxySessionKey || opened.session <= 0 ? null : opened.session
       if (opened.format === 'direct') {
+        const videoWithTracks = el as VideoWithNativeTracks
+        const syncDirectTracks = (applyDefaults = false) => {
+          if (!live) return
+          const audioList = videoWithTracks.audioTracks
+          const audio: Track[] = []
+          let audioId = -1
+          if (audioList && typeof audioList.length === 'number') {
+            for (let i = 0; i < audioList.length; i++) {
+              const t = audioList[i]
+              if (!t) continue
+              audio.push({
+                id: i,
+                label: trackLabel({ id: i, name: t.label || undefined, lang: t.language || undefined }),
+                lang: t.language || null,
+              })
+              if (t.enabled) audioId = i
+            }
+            if (applyDefaults && audio.length > 1) {
+              const preferred = matchLanguage(audio, prefsRef.current.audioLanguage)
+              if (preferred && audioList[preferred.id]) {
+                for (let i = 0; i < audioList.length; i++) {
+                  const t = audioList[i]
+                  if (t) t.enabled = i === preferred.id
+                }
+                audioId = preferred.id
+              }
+            }
+          }
+
+          const textList = el.textTracks
+          const subtitles: Track[] = []
+          let subtitleId = -1
+          if (textList && typeof textList.length === 'number') {
+            for (let i = 0; i < textList.length; i++) {
+              const t = textList[i]
+              if (!t) continue
+              if (t.kind !== 'subtitles' && t.kind !== 'captions') continue
+              subtitles.push({
+                id: i,
+                label: trackLabel({ id: i, name: t.label || undefined, lang: t.language || undefined }),
+                lang: t.language || null,
+              })
+              if (t.mode === 'showing') subtitleId = i
+            }
+            if (applyDefaults && subtitles.length > 0 && prefsRef.current.subtitles) {
+              const preferredSub = matchLanguage(subtitles, prefsRef.current.subtitleLanguage) ?? subtitles[0]
+              if (preferredSub) {
+                for (let i = 0; i < textList.length; i++) {
+                  const t = textList[i]
+                  if (t && (t.kind === 'subtitles' || t.kind === 'captions')) {
+                    t.mode = i === preferredSub.id ? 'showing' : 'disabled'
+                  }
+                }
+                subtitleId = preferredSub.id
+              }
+            }
+          }
+
+          setTracks({
+            audio,
+            audioId,
+            subtitles,
+            subtitleId,
+            levels: [],
+            levelId: -1,
+            activeLevelId: -1,
+          })
+        }
+
+        const onLoadedMeta = () => syncDirectTracks(true)
+        const onTrackChanged = () => syncDirectTracks(false)
+
         el.src = opened.url
         const tryPlay = () => el.play().catch((e: unknown) => {
           if (!live) return
@@ -388,19 +517,144 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           set(state('error', 'Direct stream playback could not be decoded or was interrupted.', true))
         }
         directCleanup = () => {
+          el.removeEventListener('loadedmetadata', onLoadedMeta)
           el.removeEventListener('canplay', onCanPlay)
           el.removeEventListener('error', onError)
+          videoWithTracks.audioTracks?.removeEventListener?.('addtrack', onTrackChanged)
+          videoWithTracks.audioTracks?.removeEventListener?.('removetrack', onTrackChanged)
+          videoWithTracks.audioTracks?.removeEventListener?.('change', onTrackChanged)
+          el.textTracks?.removeEventListener?.('addtrack', onTrackChanged)
+          el.textTracks?.removeEventListener?.('removetrack', onTrackChanged)
+          el.textTracks?.removeEventListener?.('change', onTrackChanged)
         }
+        el.addEventListener('loadedmetadata', onLoadedMeta)
         el.addEventListener('canplay', onCanPlay, { once: true })
         el.addEventListener('error', onError, { once: true })
+        videoWithTracks.audioTracks?.addEventListener?.('addtrack', onTrackChanged)
+        videoWithTracks.audioTracks?.addEventListener?.('removetrack', onTrackChanged)
+        videoWithTracks.audioTracks?.addEventListener?.('change', onTrackChanged)
+        el.textTracks?.addEventListener?.('addtrack', onTrackChanged)
+        el.textTracks?.addEventListener?.('removetrack', onTrackChanged)
+        el.textTracks?.addEventListener?.('change', onTrackChanged)
         el.load()
         return
       }
       if (opened.format === 'dash') {
-        disarm()
-        set(state('unsupported', 'Kinora currently supports HLS and direct media streams. MPEG-DASH (.mpd) streams are not supported in this player build.'))
-        live = false
-        stopAttempt()
+        const hasMse = typeof MediaSource !== 'undefined' || (typeof window !== 'undefined' && 'ManagedMediaSource' in window)
+        if (!hasMse) {
+          disarm()
+          set(state('unsupported', 'This system cannot play MPEG-DASH: Media Source Extensions are unavailable.'))
+          live = false
+          stopAttempt()
+          return
+        }
+        const dashModule = await import('dashjs')
+        if (!live) return
+        const dashFactory = dashModule.MediaPlayer ?? (dashModule as unknown as { default?: { MediaPlayer?: typeof dashModule.MediaPlayer } }).default?.MediaPlayer
+        if (!dashFactory) {
+          disarm()
+          set(state('unsupported', 'MPEG-DASH playback module could not be initialized.'))
+          live = false
+          stopAttempt()
+          return
+        }
+        const dashPlayer = dashFactory().create()
+        dash = dashPlayer
+        dashRef.current = dashPlayer
+        dashPlayer.updateSettings({
+          debug: { logLevel: 0 },
+          streaming: {
+            abr: {
+              autoSwitchBitrate: { video: true, audio: true },
+            },
+          },
+        })
+
+        const syncDashTracks = () => {
+          if (!live) return
+          const audioInfos = dashPlayer.getTracksFor('audio') ?? []
+          const curAudio = dashPlayer.getCurrentTrackFor('audio')
+          const audioId = curAudio ? audioInfos.findIndex((t) => t.id === curAudio.id && t.lang === curAudio.lang) : -1
+          const textInfos = dashPlayer.getTracksFor('text') ?? []
+          const subtitleId = dashPlayer.getCurrentTextTrackIndex()
+          const reps = dashPlayer.getRepresentationsByType('video') ?? []
+          const curRep = dashPlayer.getCurrentRepresentationForType('video')
+          const activeLevelId = curRep ? reps.findIndex((r) => r.id === curRep.id) : -1
+          const abrAuto = dashPlayer.getSettings().streaming?.abr?.autoSwitchBitrate?.video !== false
+          setTracks({
+            audio: audioInfos.map((t, idx) => ({
+              id: idx,
+              label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
+              lang: t.lang ?? null,
+            })),
+            audioId,
+            subtitles: textInfos.map((t, idx) => ({
+              id: idx,
+              label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
+              lang: t.lang ?? null,
+            })),
+            subtitleId,
+            levels: reps.map((r, idx) => ({
+              id: idx,
+              height: r.height ?? 0,
+              width: r.width ?? undefined,
+              bitrate: r.bandwidth ?? undefined,
+              name: r.height ? `${r.height}p` : `Level ${idx + 1}`,
+              videoCodec: r.codecs || undefined,
+              frameRate: typeof r.frameRate === 'number' ? r.frameRate : undefined,
+            })),
+            levelId: abrAuto ? -1 : activeLevelId,
+            activeLevelId,
+          })
+        }
+
+        const eventsApi = dashFactory.events
+        dashPlayer.on(eventsApi.STREAM_INITIALIZED, () => {
+          if (!live) return
+          const audioInfos = dashPlayer.getTracksFor('audio') ?? []
+          const audioTracks = audioInfos.map((t, idx) => ({
+            id: idx,
+            label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
+            lang: t.lang ?? null,
+          }))
+          const preferredAudio = matchLanguage(audioTracks, prefsRef.current.audioLanguage)
+          if (preferredAudio && audioInfos[preferredAudio.id]) {
+            dashPlayer.setCurrentTrack(audioInfos[preferredAudio.id]!)
+          }
+
+          const textInfos = dashPlayer.getTracksFor('text') ?? []
+          const textTracks = textInfos.map((t, idx) => ({
+            id: idx,
+            label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
+            lang: t.lang ?? null,
+          }))
+          const preferredSub = prefsRef.current.subtitles
+            ? matchLanguage(textTracks, prefsRef.current.subtitleLanguage) ?? textTracks[0]
+            : undefined
+          dashPlayer.setTextTrack(preferredSub ? preferredSub.id : -1)
+
+          const reps = dashPlayer.getRepresentationsByType('video') ?? []
+          const cap = levelCap(reps.map((r) => ({ height: r.height ?? 0 })), prefsRef.current.quality)
+          if (cap >= 0) {
+            dashPlayer.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: false } } } })
+            dashPlayer.setRepresentationForTypeByIndex('video', cap, true)
+          }
+          syncDashTracks()
+        })
+        dashPlayer.on(eventsApi.QUALITY_CHANGE_RENDERED, syncDashTracks)
+        dashPlayer.on(eventsApi.TRACK_CHANGE_RENDERED, syncDashTracks)
+        dashPlayer.on(eventsApi.TEXT_TRACKS_ADDED, syncDashTracks)
+        dashPlayer.on(eventsApi.ERROR, (ev: unknown) => {
+          if (!live) return
+          set(fromDashError((ev ?? {}) as Parameters<typeof fromDashError>[0]))
+          live = false
+          stopAttempt()
+        })
+
+        if (!isClientServerSession && session && /^(?:kstream:\/\/localhost|http:\/\/kstream\.localhost)\/[0-9a-f]{32}$/.test(opened.url)) {
+          receiverSources.set(el, opened.url)
+        }
+        dashPlayer.initialize(el, opened.url, true)
         return
       }
       const { default: Hls } = await import('hls.js')
@@ -495,18 +749,37 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         void tryPlay()
       })
       player.attachMedia(el)
+      if (!isClientServerSession && session && /^(?:kstream:\/\/localhost|http:\/\/kstream\.localhost)\/[0-9a-f]{32}$/.test(opened.url)) {
+        receiverSources.set(el, opened.url)
+      }
       player.loadSource(opened.url)
     }
-    start().catch(() => { disarm(); set(state('error', 'Playback could not start.', true)) })
+    start().catch(() => {
+      if (!live) return
+      receiverSources.delete(el)
+      disarm()
+      set(state('error', 'Playback could not start.', true))
+    })
 
     return () => {
       live = false
+      receiverSources.delete(el)
       directCleanup?.()
       directCleanup = null
       for (const [name, fn] of events) el.removeEventListener(name, fn)
       disarm()
       hls?.destroy() // stops its loaders and detaches the media source
       hlsRef.current = null
+      if (dash) {
+        try { dash.destroy() } catch {}
+        dash = null
+      }
+      dashRef.current = null
+      if (activeMsSession) {
+        const positionMs = Math.max(0, Math.floor((el.currentTime || 0) * 1000))
+        void mediaServerManager.stopPlaybackSession(activeMsSession, positionMs)
+        activeMsSession = null
+      }
       el.removeAttribute('src')
       el.load()
       if (session !== null && session > 0) {
@@ -522,17 +795,56 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const setAudioTrack = useCallback((id: number) => {
     const h = hlsRef.current
     if (h) h.audioTrack = id
-  }, [])
+    const d = dashRef.current
+    if (d) {
+      const list = d.getTracksFor('audio') ?? []
+      if (list[id]) d.setCurrentTrack(list[id]!)
+    }
+    if (!h && !d) {
+      const el = video.current as VideoWithNativeTracks | null
+      const audioList = el?.audioTracks
+      if (audioList && typeof audioList.length === 'number') {
+        for (let i = 0; i < audioList.length; i++) {
+          const t = audioList[i]
+          if (t) t.enabled = i === id
+        }
+      }
+    }
+    setTracks((t) => ({ ...t, audioId: id }))
+  }, [video])
 
   const setSubtitleTrack = useCallback((id: number) => {
     const h = hlsRef.current
     if (h) h.subtitleTrack = id
+    const d = dashRef.current
+    if (d) d.setTextTrack(id)
+    if (!h && !d) {
+      const el = video.current
+      const textList = el?.textTracks
+      if (textList && typeof textList.length === 'number') {
+        for (let i = 0; i < textList.length; i++) {
+          const t = textList[i]
+          if (t && (t.kind === 'subtitles' || t.kind === 'captions')) {
+            t.mode = i === id ? 'showing' : 'disabled'
+          }
+        }
+      }
+    }
     setTracks((t) => ({ ...t, subtitleId: id }))
-  }, [])
+  }, [video])
 
   const setLevel = useCallback((id: number) => {
     const h = hlsRef.current
     if (h) h.nextLevel = id
+    const d = dashRef.current
+    if (d) {
+      if (id < 0) {
+        d.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: true } } } })
+      } else {
+        d.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: false } } } })
+        d.setRepresentationForTypeByIndex('video', id, true)
+      }
+    }
     setTracks((t) => ({ ...t, levelId: id }))
   }, [])
 

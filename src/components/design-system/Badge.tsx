@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Icon, type IconName } from '../Icon'
 import './design-system.css'
 
-export type BadgeTone = 'emerald' | 'amber' | 'crimson' | 'slate' | 'accent' | 'blue'
+export type BadgeTone = 'emerald' | 'amber' | 'crimson' | 'slate' | 'accent' | 'blue' | 'live' | 'rec' | 'delay'
 
 export interface BadgeProps {
   tone?: BadgeTone

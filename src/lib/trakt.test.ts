@@ -199,7 +199,48 @@ describe('trakt', () => {
 
     expect(summary.moviesImported).toBe(1)
     expect(summary.episodesImported).toBe(1)
+    expect(summary.moviesExported).toBe(0)
+    expect(summary.episodesExported).toBe(0)
     expect(importedRefs).toContain('movie:tmdb:27205')
     expect(importedRefs).toContain('episode:slow horses:s1e1')
+  })
+
+  it('pushes missing local watched movies and episodes via POST /sync/history during two-way sync', async () => {
+    saveTraktConfig({
+      enabled: true,
+      clientId: 'client-123',
+      accessToken: 'valid-token',
+    })
+
+    vi.mocked(nativeModule.fetchTrakt)
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          {
+            plays: 1,
+            last_watched_at: '2026-11-20T12:00:00Z',
+            movie: { title: 'Inception', year: 2010, ids: { tmdb: 27205 } },
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(JSON.stringify([]))
+      .mockResolvedValueOnce(JSON.stringify({ added: { movies: 1, episodes: 1 } }))
+
+    const summary = await performTraktSync(() => {}, [
+      { ref: 'movie:tmdb:27205', kind: 'movie', tmdbId: 27205, title: 'Inception' }, // already on Trakt
+      { ref: 'movie:tmdb:550', kind: 'movie', tmdbId: 550, title: 'Fight Club', year: 1999 },
+      { ref: 'episode:andor/s1e2', kind: 'episode', showTitle: 'Andor', season: 1, episode: 2 },
+    ])
+
+    expect(summary.moviesImported).toBe(1)
+    expect(summary.moviesExported).toBe(1)
+    expect(summary.episodesExported).toBe(1)
+    const postCall = vi.mocked(nativeModule.fetchTrakt).mock.calls.find(
+      (call) => call[0] === 'https://api.trakt.tv/sync/history' && call[1] === 'POST',
+    )
+    expect(postCall).toBeDefined()
+    const payload = JSON.parse(String(postCall?.[4] ?? '{}'))
+    expect(payload.movies).toHaveLength(1)
+    expect(payload.movies[0]?.ids?.tmdb).toBe(550)
+    expect(payload.shows?.[0]?.title).toBe('Andor')
   })
 })

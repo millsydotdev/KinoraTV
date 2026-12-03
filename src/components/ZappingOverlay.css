@@ -1,12 +1,13 @@
 .zapping-overlay {
   position: absolute;
-  bottom: 84px;
+  bottom: calc(var(--measured-bottom-hud-h, 108px) + 14px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 45;
+  z-index: 65;
   width: min(720px, calc(100% - 48px));
   pointer-events: auto;
   animation: zapping-slide-up 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transition: bottom 180ms var(--ease);
 }
 
 @keyframes zapping-slide-up {
@@ -25,12 +26,12 @@
   align-items: center;
   gap: 16px;
   padding: 14px 18px;
-  background: rgba(18, 20, 24, 0.94);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.4);
+  background: rgba(14, 17, 25, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 18px;
+  box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   color: var(--text-1);
 }
 
@@ -100,8 +101,8 @@
 }
 
 .zapping-tag.now {
-  background: var(--accent);
-  color: var(--accent-contrast, #fff);
+  background: var(--broadcast-live-bg, #dc2626);
+  color: var(--broadcast-live-ink, #ffffff);
 }
 
 .zapping-tag.next {

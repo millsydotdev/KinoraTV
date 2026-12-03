@@ -10,6 +10,7 @@ describe('AudioEnhancer', () => {
   let mockDelay: any
   let mockAudioContext: any
   let resumeAudioCtxSpy: ReturnType<typeof vi.fn>
+  let suspendAudioCtxSpy: ReturnType<typeof vi.fn>
   let closeAudioCtxSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
@@ -45,6 +46,7 @@ describe('AudioEnhancer', () => {
       disconnect: vi.fn(),
     }
     resumeAudioCtxSpy = vi.fn().mockResolvedValue(undefined)
+    suspendAudioCtxSpy = vi.fn().mockResolvedValue(undefined)
     closeAudioCtxSpy = vi.fn().mockResolvedValue(undefined)
     class MockAudioContext {
       state = 'running'
@@ -55,6 +57,7 @@ describe('AudioEnhancer', () => {
       createDynamicsCompressor = vi.fn(() => mockCompressor)
       createMediaElementSource = vi.fn(() => mockSource)
       resume = resumeAudioCtxSpy
+      suspend = suspendAudioCtxSpy
       close = closeAudioCtxSpy
       constructor() { mockAudioContext = this }
     }
@@ -252,5 +255,18 @@ describe('AudioEnhancer', () => {
     expect(createSource).toHaveBeenCalledOnce()
     expect(mockDelay.disconnect).toHaveBeenCalled()
     expect(closeAudioCtxSpy).toHaveBeenCalled()
+  })
+
+  it('reuses the existing MediaElementAudioSourceNode on repeated attach and suspends cleanly on stop', () => {
+    const enhancer = new AudioEnhancer()
+    const video = document.createElement('video')
+
+    expect(enhancer.attach(video)).toBe(true)
+    expect(enhancer.attach(video)).toBe(true)
+    expect(mockAudioContext.createMediaElementSource).toHaveBeenCalledTimes(1)
+
+    enhancer.suspend()
+    expect(suspendAudioCtxSpy).toHaveBeenCalledTimes(1)
+    expect(enhancer.isAttached()).toBe(true)
   })
 })

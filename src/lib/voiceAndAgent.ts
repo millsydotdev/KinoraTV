@@ -9,6 +9,7 @@
 
 import { useState, useEffect } from 'react'
 import { kinoraCapabilities, type CapabilityCaller } from './capabilities'
+import { cancelLinuxSpeech, getAppInfo, inNativeShell, linuxSpeechAvailable, postMetadata, transcribeLinuxSpeech } from './native'
 
 export type AgentIntentType =
   | 'search'
@@ -568,6 +569,55 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
   }
 }
 
+let nextLinuxSpeechSessionId = 0
+let linuxSpeechQueue: Promise<void> = Promise.resolve()
+
+class LinuxSpeechVoiceProvider implements VoiceProvider {
+  public name = 'Offline English speech recognition'
+  private active: { id: number; requested: boolean } | null = null
+
+  public isAvailable(): boolean {
+    return true
+  }
+
+  public isListening(): boolean {
+    return this.active !== null
+  }
+
+  public async startListening(onTranscript: (text: string) => void, onError: (err: Error) => void): Promise<void> {
+    if (this.active) return
+    nextLinuxSpeechSessionId = (nextLinuxSpeechSessionId + 1) >>> 0
+    const session = { id: nextLinuxSpeechSessionId, requested: false }
+    this.active = session
+    const operation = linuxSpeechQueue.then(async () => {
+      if (this.active !== session) return
+      session.requested = true
+      let transcript: string | null
+      try {
+        transcript = await transcribeLinuxSpeech(session.id)
+      } catch (error) {
+        if (this.active !== session) return
+        this.active = null
+        const message = typeof error === 'string' ? error : 'Offline speech could not complete. Try again.'
+        onError(new Error(message))
+        return
+      }
+      if (this.active !== session) return
+      this.active = null
+      if (transcript) onTranscript(transcript)
+      else onError(new Error('No voice input was recognized. Try again.'))
+    })
+    linuxSpeechQueue = operation.catch(() => undefined)
+    await operation
+  }
+
+  public stopListening(): void {
+    const session = this.active
+    this.active = null
+    if (session?.requested) void cancelLinuxSpeech(session.id).catch(() => undefined)
+  }
+}
+
 export function speakTextIfEnabled(text: string, config?: AiVoiceConfig): boolean {
   const cfg = config ?? loadAiVoiceConfig()
   if (!cfg.spokenResponsesEnabled) return false
@@ -594,6 +644,9 @@ class VoiceAndAgentManager {
   private config: AiVoiceConfig = loadAiVoiceConfig()
   private listeners = new Set<() => void>()
   private commandSequence = 0
+  private speechRuntime: 'checking' | 'linux' | 'web' = inNativeShell() ? 'checking' : 'web'
+  private nativeSpeechReady = false
+  private speechProbe: Promise<void> | null = null
 
   public setProvider(provider: VoiceProvider): void {
     if (this.isListening) {
@@ -609,21 +662,44 @@ class VoiceAndAgentManager {
   }
 
   public updateConfig(patch: Partial<AiVoiceConfig>): AiVoiceConfig {
+    const previous = this.config
     this.config = saveAiVoiceConfig(patch)
-    if (this.config.microphoneEnabled) {
-      const speech = new WebSpeechVoiceProvider(this.config.voiceLanguage)
-      if (speech.isAvailable()) {
-        this.activeProvider = speech
-      }
-    } else {
-      if (this.isListening) {
-        this.activeProvider.stopListening()
-        this.isListening = false
-      }
-      this.activeProvider = new StubVoiceProvider()
+    if (previous.microphoneEnabled !== this.config.microphoneEnabled || previous.voiceLanguage !== this.config.voiceLanguage) {
+      this.activeProvider.stopListening()
+      this.isListening = false
+      this.activeProvider = this.config.microphoneEnabled ? this.defaultSpeechProvider() : new StubVoiceProvider()
     }
     this.notify()
     return { ...this.config }
+  }
+
+  public refreshSpeechSupport(): void {
+    if (!inNativeShell() || this.speechProbe) return
+    this.speechProbe = getAppInfo().then(async (info) => {
+      if (!info) return
+      if (info.os === 'linux') {
+        this.nativeSpeechReady = info.arch === 'x86_64' && await linuxSpeechAvailable()
+        this.speechRuntime = 'linux'
+      } else {
+        this.speechRuntime = 'web'
+      }
+      if (!this.isListening && this.config.microphoneEnabled) {
+        this.activeProvider = this.defaultSpeechProvider()
+      }
+    }).catch(() => undefined).finally(() => {
+      this.speechProbe = null
+      this.notify()
+    })
+  }
+
+  public isOfflineSpeechSupported(): boolean {
+    return this.speechRuntime === 'linux' && this.nativeSpeechReady && /^en(?:-|$)/i.test(this.config.voiceLanguage)
+  }
+
+  private defaultSpeechProvider(): VoiceProvider {
+    if (this.isOfflineSpeechSupported()) return new LinuxSpeechVoiceProvider()
+    if (this.speechRuntime === 'web') return new WebSpeechVoiceProvider(this.config.voiceLanguage)
+    return new StubVoiceProvider()
   }
 
   public getProviderName(): string {
@@ -635,7 +711,7 @@ class VoiceAndAgentManager {
   }
 
   public isSpeechHardwareSupported(): boolean {
-    return new WebSpeechVoiceProvider(this.config.voiceLanguage).isAvailable()
+    return this.defaultSpeechProvider().isAvailable()
   }
 
   public getIsListening(): boolean {
@@ -666,6 +742,7 @@ class VoiceAndAgentManager {
   }
 
   public async startPushToTalk(): Promise<void> {
+    if (this.isListening) return
     this.lastError = null
     if (!this.config.microphoneEnabled) {
       this.lastError = 'Microphone push-to-talk is disabled. Enable it first to capture a voice command.'
@@ -673,7 +750,7 @@ class VoiceAndAgentManager {
       return
     }
     if (!this.activeProvider.isAvailable()) {
-      const speech = new WebSpeechVoiceProvider(this.config.voiceLanguage)
+      const speech = this.defaultSpeechProvider()
       if (speech.isAvailable()) {
         this.activeProvider = speech
       } else {
@@ -710,7 +787,13 @@ class VoiceAndAgentManager {
     const sequence = ++this.commandSequence
     this.lastTranscript = text
     this.lastError = null
-    const intent = parseNaturalLanguageIntent(text)
+    let intent = parseNaturalLanguageIntent(text)
+    if (!intent && this.config.providerKind !== 'none' && this.config.providerEndpoint.startsWith('https://')) {
+      intent = await resolveIntentViaProvider(text, this.config)
+      if (sequence !== this.commandSequence) {
+        return { success: false, message: 'Superseded by a newer command.', intentType: 'search' }
+      }
+    }
     if (!intent) {
       const fail: IntentExecutionResult = {
         success: false,
@@ -738,6 +821,96 @@ class VoiceAndAgentManager {
   }
 }
 
+export function validateProviderIntent(raw: unknown): AgentIntent | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  switch (r.type) {
+    case 'search':
+      return typeof r.query === 'string' && r.query.trim()
+        ? { type: 'search', query: r.query.trim() }
+        : null
+    case 'navigate':
+      return typeof r.destination === 'string' && r.destination.trim()
+        ? { type: 'navigate', destination: r.destination.trim() }
+        : null
+    case 'tune':
+      if (typeof r.channelNumber === 'number' && Number.isFinite(r.channelNumber)) {
+        return { type: 'tune', channelNumber: r.channelNumber }
+      }
+      if (typeof r.channelName === 'string' && r.channelName.trim()) {
+        return { type: 'tune', channelName: r.channelName.trim() }
+      }
+      return null
+    case 'playback':
+      if (
+        typeof r.action === 'string' &&
+        ['play', 'pause', 'toggle', 'seek', 'volume', 'mute', 'unmute', 'toggle_mute', 'step_back', 'step_forward', 'resume_last'].includes(r.action)
+      ) {
+        return {
+          type: 'playback',
+          action: r.action as PlaybackIntent['action'],
+          value: typeof r.value === 'number' && Number.isFinite(r.value) ? r.value : undefined,
+        }
+      }
+      return null
+    case 'query_epg':
+      return {
+        type: 'query_epg',
+        channelName: typeof r.channelName === 'string' ? r.channelName : undefined,
+        query: typeof r.query === 'string' ? r.query : undefined,
+      }
+    case 'now_playing':
+    case 'recordings_status':
+    case 'device_status':
+      return { type: r.type }
+    default:
+      return null
+  }
+}
+
+async function resolveIntentViaProvider(
+  text: string,
+  config: AiVoiceConfig,
+): Promise<AgentIntent | null> {
+  if (config.providerKind === 'none') return null
+  const endpoint = config.providerEndpoint.trim().replace(/\/+$/, '')
+  if (!endpoint.startsWith('https://')) return null
+
+  const targetUrl = endpoint.endsWith('/chat/completions')
+    ? endpoint
+    : `${endpoint}/chat/completions`
+
+  const payload = JSON.stringify({
+    model: config.providerModel.trim() || 'gpt-4o-mini',
+    temperature: 0,
+    messages: [
+      {
+        role: 'system',
+        content:
+          'Convert the user media command into a single JSON object matching one of: ' +
+          '{"type":"search","query":"..."}, {"type":"navigate","destination":"home|livetv|movies|series|library|podcasts|books|recordings|sources|settings"}, ' +
+          '{"type":"tune","channelName":"..."}, {"type":"playback","action":"play|pause|mute|unmute|volume","value":10}, ' +
+          '{"type":"query_epg"}, {"type":"now_playing"}. Return JSON only.',
+      },
+      { role: 'user', content: text },
+    ],
+  })
+
+  try {
+    const raw = await postMetadata(targetUrl, payload)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+    const content = parsed?.choices?.[0]?.message?.content?.trim() ?? raw.trim()
+    const jsonMatch = content.match(/\{[\s\S]*\}/)
+    if (!jsonMatch) return null
+    return validateProviderIntent(JSON.parse(jsonMatch[0]))
+  } catch {
+    return null
+  }
+}
+
 export const voiceAndAgentManager = new VoiceAndAgentManager()
 
 export function useVoiceAndAgentControl() {
@@ -750,7 +923,7 @@ export function useVoiceAndAgentControl() {
   const [config, setConfig] = useState<AiVoiceConfig>(() => voiceAndAgentManager.getConfig())
 
   useEffect(() => {
-    return voiceAndAgentManager.subscribe(() => {
+    const unsubscribe = voiceAndAgentManager.subscribe(() => {
       setProviderName(voiceAndAgentManager.getProviderName())
       setIsAvailable(voiceAndAgentManager.isAvailable())
       setIsListening(voiceAndAgentManager.getIsListening())
@@ -759,12 +932,18 @@ export function useVoiceAndAgentControl() {
       setLastError(voiceAndAgentManager.getLastError())
       setConfig(voiceAndAgentManager.getConfig())
     })
+    voiceAndAgentManager.refreshSpeechSupport()
+    return () => {
+      unsubscribe()
+      if (voiceAndAgentManager.getIsListening()) voiceAndAgentManager.stopPushToTalk()
+    }
   }, [])
 
   return {
     providerName,
     isAvailable,
     isSpeechSupported: voiceAndAgentManager.isSpeechHardwareSupported(),
+    isOfflineSpeechSupported: voiceAndAgentManager.isOfflineSpeechSupported(),
     isListening,
     lastTranscript,
     lastResult,

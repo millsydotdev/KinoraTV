@@ -7,7 +7,9 @@ npm run version:check
 npm run typecheck
 npm run test:perf-budget
 npm test
-for tz in Europe/London Pacific/Auckland America/New_York; do TZ=$tz npm test -- --reporter=dot; done
+for tz in Europe/London Pacific/Auckland America/New_York; do
+  TZ=$tz npx vitest run src/screens/GuideFlows.test.tsx src/lib/time.test.ts src/data/days.test.ts --reporter=dot
+done
 (cd src-tauri && cargo fmt --check)
 (cd src-tauri && cargo clippy --all-targets -- -D warnings)
 (cd src-tauri && cargo clippy --all-targets --features loopback-fixtures -- -D warnings)

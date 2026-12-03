@@ -20,7 +20,7 @@
 }
 
 .ds-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus, var(--accent-text));
   outline-offset: 2px;
 }
 
@@ -60,7 +60,7 @@
   color: var(--accent-ink, #fff);
 }
 .ds-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover, #ff1a26);
+  background: var(--accent-hover, color-mix(in oklab, var(--accent) 88%, var(--mix-to, #ffffff)));
 }
 
 .ds-btn-secondary {
@@ -192,6 +192,21 @@
   background: var(--info-bg);
   color: var(--info);
   border: 1px solid color-mix(in oklab, var(--info) 30%, transparent);
+}
+.ds-badge-live {
+  background: var(--broadcast-live-bg, #dc2626);
+  color: var(--broadcast-live-ink, #ffffff);
+  border: 1px solid transparent;
+}
+.ds-badge-rec {
+  background: var(--broadcast-rec-bg, rgba(220, 38, 38, 0.16));
+  color: var(--broadcast-rec-fg, #ff8590);
+  border: 1px solid var(--broadcast-rec-border, rgba(239, 68, 68, 0.48));
+}
+.ds-badge-delay {
+  background: var(--broadcast-delay-bg, rgba(242, 184, 75, 0.16));
+  color: var(--broadcast-delay-fg, #f6c453);
+  border: 1px solid var(--broadcast-delay-border, rgba(242, 184, 75, 0.46));
 }
 
 /* Progress bar */
@@ -481,9 +496,16 @@
 }
 
 .ds-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
+  background-image: none;
   cursor: pointer;
   padding-right: 32px;
+}
+
+.ds-select::picker-icon {
+  display: none;
 }
 
 .ds-select-arrow {
@@ -549,7 +571,7 @@
 }
 
 .ds-checkbox-input:focus-visible + .ds-checkbox-box {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus, var(--accent-text));
   outline-offset: 2px;
 }
 
@@ -557,7 +579,7 @@
 .ds-checkbox-box.is-indeterminate {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-ink, #fff);
 }
 
 .ds-checkbox-dash {
@@ -746,37 +768,39 @@
 }
 
 .ds-tabs-line .ds-tab.is-active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-bottom-color: var(--accent);
 }
 
 .ds-tabs-pills {
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   padding: 4px;
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-md, 10px);
 }
 
 .ds-tabs-pills .ds-tab {
   padding: 6px 14px;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm, 7px);
   font-size: 13px;
 }
 
 .ds-tabs-pills .ds-tab:hover:not(.is-disabled) {
-  color: var(--text, #f0f2f5);
+  color: var(--text);
 }
 
 .ds-tabs-pills .ds-tab.is-active {
-  background: rgb(255 255 255 / 0.12);
-  color: var(--text, #f0f2f5);
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: var(--elevation-1);
 }
 
 .ds-tab-count {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 9999px;
-  background: rgb(255 255 255 / 0.08);
-  color: var(--text-muted, #94a3b8);
+  background: var(--surface-3);
+  color: var(--text-2);
 }
 
 .ds-tab.is-disabled {

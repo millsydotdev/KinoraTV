@@ -18,15 +18,24 @@
 }
 .player-video-shade { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to bottom, rgb(var(--scrim) / 0.7), transparent 25%, transparent 60%, rgb(var(--scrim) / 0.85)); }
 .player-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 25%, transparent 60%, rgba(0, 0, 0, 0.85)); }
-.player-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: calc(20px + var(--safe-top, 0px)) calc(var(--gutter) + var(--safe-right, 0px)) 20px calc(var(--gutter) + var(--safe-left, 0px)); }
-.player-top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; padding-top: 2px; }
+.player-top {
+  position: relative;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: calc(20px + var(--safe-top, 0px)) calc(var(--gutter) + var(--safe-right, 0px)) 16px calc(var(--gutter) + var(--safe-left, 0px));
+  transition: opacity 200ms var(--ease), transform 200ms var(--ease);
+}
+.player-top-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-top: 2px; }
 .player-top .icon-btn { color: var(--text); }
 .player-back-btn { flex-shrink: 0; }
-@media (min-width: 761px) {
-  .player.has-drawer .player-top,
-  .player.has-drawer .player-bottom {
-    padding-right: calc(var(--gutter) + 380px);
-  }
+.player.is-cinema-mode .player-top,
+.player.is-cinema-mode .player-bottom,
+.player.is-cinema-mode .player-video-shade {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 .player-sleep-hud-badge {
   display: inline-flex;
@@ -55,37 +64,74 @@
   outline-offset: 2px;
 }
 .player-heading-title { display: flex; align-items: center; gap: 12px; }
-.player-heading h1 { font-weight: 700; font-size: 1.375rem; line-height: 1.2; }
+.player-heading-identity { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.player-heading-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.player-heading h1 { font-weight: 750; font-size: 1.375rem; line-height: 1.15; letter-spacing: -0.015em; }
+.player-heading-year { font-size: 0.9rem; font-weight: 600; color: var(--text-2); }
+.player-heading-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.875rem; }
 .player-heading p { display: flex; align-items: center; gap: 10px; font-size: 0.875rem; }
-.player-status { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 10px; border-radius: var(--r-s); background: rgb(var(--scrim) / 0.7); font-size: 0.75rem; color: var(--text-2); }
+.player-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  margin-left: 56px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: rgba(14, 17, 25, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  font-size: 0.78rem;
+  color: var(--text-2);
+}
 .player-status svg { color: var(--warn); }
-.player-status .text-link { font-size: 0.75rem; color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.player-status .text-link { font-size: 0.78rem; color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 .player-live-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
   border-radius: var(--r-s, 6px);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   background: rgb(var(--scrim, 0 0 0) / 0.7);
   border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
   color: var(--text, #fff);
 }
 .player-live-badge.is-live-edge {
-  color: var(--live, #22c55e);
-  border-color: rgb(34 197 94 / 0.4);
-  background: rgb(34 197 94 / 0.12);
+  color: var(--broadcast-live-ink, #ffffff);
+  border-color: transparent;
+  background: var(--broadcast-live-bg, #dc2626);
 }
 .player-live-badge.is-delayed {
-  color: var(--warn, #f59e0b);
-  border-color: rgb(245 158 11 / 0.4);
-  background: rgb(245 158 11 / 0.12);
+  color: var(--broadcast-delay-fg, #f6c453);
+  border-color: var(--broadcast-delay-border, rgba(246, 196, 83, 0.5));
+  background: var(--broadcast-delay-bg, rgba(14, 16, 22, 0.88));
 }
-.player-sub { bottom: 150px; }
-.player-bottom { padding: 0 calc(var(--gutter) + var(--safe-right, 0px)) calc(20px + var(--safe-bottom, 0px)) calc(var(--gutter) + var(--safe-left, 0px)); display: grid; gap: 4px; }
+.player-sub {
+  position: relative;
+  z-index: 20;
+  bottom: var(--player-subtitle-safe-bottom, 128px);
+  transition: bottom 180ms var(--ease), right 180ms var(--ease), left 180ms var(--ease);
+}
+@media (min-width: 761px) {
+  .player.has-drawer .player-sub {
+    left: 24px;
+    right: calc(var(--measured-drawer-w, 380px) + 32px);
+    transform: none;
+    max-width: none;
+  }
+}
+.player-bottom {
+  position: relative;
+  z-index: 50;
+  padding: 0 calc(var(--gutter) + var(--safe-right, 0px)) calc(20px + var(--safe-bottom, 0px)) calc(var(--gutter) + var(--safe-left, 0px));
+  display: grid;
+  gap: 8px;
+  transition: opacity 200ms var(--ease), transform 200ms var(--ease);
+}
 .scrub { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 14px; font-size: 0.8125rem; font-weight: 600; color: var(--text-2); position: relative; }
 .scrub-hover-preview {
   position: absolute;
@@ -164,17 +210,23 @@
 .player .icon-btn {
   color: var(--text);
   position: relative;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 40px;
+  min-height: 40px;
   border-radius: 999px;
-  transition: background-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
+  background: rgba(14, 17, 25, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
 }
 .player .icon-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.3);
 }
 .player .icon-btn.is-active {
-  background: color-mix(in oklab, var(--accent) 24%, transparent);
-  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #ffffff);
 }
 .player .icon-btn[data-tip]:hover::after, .player .icon-btn[data-tip]:focus-visible::after {
   content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
@@ -387,18 +439,21 @@
   padding: 0;
 }
 
-/* Drawers & Sliding Panels */
+/* Sculpted Floating Contextual Drawers (Layer 4 z:80 - never cover top-right icons or bottom transport!) */
 .player-drawer {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 380px;
-  max-width: 90vw;
-  background: rgba(14, 14, 18, 0.97);
-  border-left: 1px solid var(--line-strong);
-  box-shadow: -16px 0 48px rgba(0, 0, 0, 0.78);
-  z-index: 75;
+  top: calc(var(--measured-top-hud-h, 76px) + 8px);
+  right: 16px;
+  bottom: calc(var(--measured-bottom-hud-h, 114px) + 12px);
+  width: 392px;
+  max-width: calc(100vw - 32px);
+  background: rgba(14, 17, 25, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 18px;
+  box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  z-index: 80;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -860,24 +915,25 @@
   100% { opacity: 0; }
 }
 
-/* Transient On-Screen Display HUD Banner */
+/* Transient On-Screen Display HUD Banner (Layer 5 z:95, strictly below Layer 6 Blocking Modals z:200) */
 .player-osd-transient-hud {
   position: absolute;
-  top: 32px;
+  top: calc(var(--measured-top-hud-h, 76px) + 8px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 68;
+  z-index: 95;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 18px;
-  border-radius: var(--r-m, 6px);
-  background: rgba(14, 18, 24, 0.94);
-  border: 1px solid var(--accent);
+  padding: 9px 18px;
+  border-radius: 12px;
+  background: rgba(14, 17, 25, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in oklab, var(--accent) 55%, rgba(255, 255, 255, 0.18));
   color: #fff;
-  font-size: 0.9375rem;
+  font-size: 0.9rem;
   font-weight: 700;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
+  box-shadow: var(--elevation-float);
   pointer-events: none;
   animation: nudge-fade-in 0.15s ease-out;
 }

@@ -320,3 +320,22 @@
   color: var(--text);
   font-size: 0.9rem;
 }
+
+@media (max-width: 640px) {
+  .rec-header-actions,
+  .rec-toolbar,
+  .rec-quota-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .rec-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .rec-card-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+}

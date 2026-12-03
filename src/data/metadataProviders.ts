@@ -37,6 +37,7 @@ export interface MetadataConfig {
   tvdbEnabled?: boolean
   tvdbApiKey?: string
   tvdbPin?: string
+  opensubtitlesApiKey?: string
   autoEnrichEpg: boolean
   preferHighResPosters: boolean
   language?: string
@@ -52,6 +53,7 @@ export const DEFAULT_METADATA_CONFIG: MetadataConfig = {
   tvdbEnabled: false,
   tvdbApiKey: '',
   tvdbPin: '',
+  opensubtitlesApiKey: '',
   autoEnrichEpg: false,
   preferHighResPosters: true,
   language: 'en-US',
@@ -98,7 +100,7 @@ export interface ProviderHealthStatus {
 
 const STORAGE_KEY = 'kinora.metadataConfig.v1'
 let memoryConfig: MetadataConfig | null = null
-let vaultMemoryCreds: { tmdbApiKey: string; tvdbApiKey: string; tvdbPin: string } | null = null
+let vaultMemoryCreds: { tmdbApiKey: string; tvdbApiKey: string; tvdbPin: string; opensubtitlesApiKey: string } | null = null
 const providerHealth: Record<ExternalProviderId, ProviderHealthStatus> = {
   tmdb: { provider: 'tmdb' },
   tvmaze: { provider: 'tvmaze' },
@@ -155,6 +157,12 @@ export function loadMetadataConfig(): MetadataConfig {
             : typeof parsed.tvdbPin === 'string'
               ? parsed.tvdbPin
               : ''
+        const opensubtitlesApiKey =
+          vaultMemoryCreds !== null
+            ? vaultMemoryCreds.opensubtitlesApiKey
+            : typeof parsed.opensubtitlesApiKey === 'string'
+              ? parsed.opensubtitlesApiKey
+              : ''
         return {
           tmdbEnabled,
           tmdbApiKey,
@@ -162,6 +170,7 @@ export function loadMetadataConfig(): MetadataConfig {
           tvdbEnabled: Boolean(parsed.tvdbEnabled),
           tvdbApiKey,
           tvdbPin,
+          opensubtitlesApiKey,
           autoEnrichEpg: Boolean(parsed.autoEnrichEpg),
           preferHighResPosters: parsed.preferHighResPosters !== false,
           language: typeof parsed.language === 'string' && parsed.language.trim() ? parsed.language.trim() : 'en-US',
@@ -195,6 +204,7 @@ export function loadMetadataConfig(): MetadataConfig {
       tmdbEnabled: Boolean(tmdbApiKey),
       tvdbApiKey: vaultMemoryCreds.tvdbApiKey,
       tvdbPin: vaultMemoryCreds.tvdbPin,
+      opensubtitlesApiKey: vaultMemoryCreds.opensubtitlesApiKey,
     }
   }
   return { ...DEFAULT_METADATA_CONFIG }
@@ -207,6 +217,7 @@ export function saveMetadataConfig(config: MetadataConfig): void {
     tmdbApiKey: typeof config.tmdbApiKey === 'string' ? config.tmdbApiKey : '',
     tvdbApiKey: typeof config.tvdbApiKey === 'string' ? config.tvdbApiKey : '',
     tvdbPin: typeof config.tvdbPin === 'string' ? config.tvdbPin : '',
+    opensubtitlesApiKey: typeof config.opensubtitlesApiKey === 'string' ? config.opensubtitlesApiKey : '',
   }
 
   const native = inNativeShell()
@@ -214,6 +225,7 @@ export function saveMetadataConfig(config: MetadataConfig): void {
     tmdbApiKey: normalized.tmdbApiKey,
     tvdbApiKey: normalized.tvdbApiKey ?? '',
     tvdbPin: normalized.tvdbPin ?? '',
+    opensubtitlesApiKey: normalized.opensubtitlesApiKey ?? '',
   }
   if (native) {
     void saveMetadataCredentialsVault(vaultMemoryCreds)
@@ -222,10 +234,10 @@ export function saveMetadataConfig(config: MetadataConfig): void {
   try {
     if (typeof localStorage !== 'undefined') {
       // In native shell, never store plaintext API credentials in localStorage; Rust vault owns them.
-      const toPersist: MetadataConfig = { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
+      const toPersist: MetadataConfig = { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist))
     } else {
-      memoryConfig = { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
+      memoryConfig = { ...normalized, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
@@ -245,9 +257,14 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
   if (native) {
     const vault = await loadMetadataCredentialsVault()
     if (vault) {
-      vaultMemoryCreds = { ...vault }
+      vaultMemoryCreds = {
+        tmdbApiKey: vault.tmdbApiKey,
+        tvdbApiKey: vault.tvdbApiKey,
+        tvdbPin: vault.tvdbPin,
+        opensubtitlesApiKey: vault.opensubtitlesApiKey ?? '',
+      }
     } else {
-      vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
+      vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
     }
   }
 
@@ -260,11 +277,13 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
         const legacyTmdb = typeof parsed.tmdbApiKey === 'string' ? parsed.tmdbApiKey.trim() : ''
         const legacyTvdb = typeof parsed.tvdbApiKey === 'string' ? parsed.tvdbApiKey.trim() : ''
         const legacyPin = typeof parsed.tvdbPin === 'string' ? parsed.tvdbPin.trim() : ''
-        if (legacyTmdb || legacyTvdb || legacyPin) {
+        const legacyOpenSubs = typeof parsed.opensubtitlesApiKey === 'string' ? parsed.opensubtitlesApiKey.trim() : ''
+        if (legacyTmdb || legacyTvdb || legacyPin || legacyOpenSubs) {
           vaultMemoryCreds = {
             tmdbApiKey: vaultMemoryCreds?.tmdbApiKey || legacyTmdb,
             tvdbApiKey: vaultMemoryCreds?.tvdbApiKey || legacyTvdb,
             tvdbPin: vaultMemoryCreds?.tvdbPin || legacyPin,
+            opensubtitlesApiKey: vaultMemoryCreds?.opensubtitlesApiKey || legacyOpenSubs,
           }
           if (native) await saveMetadataCredentialsVault(vaultMemoryCreds)
         }
@@ -283,6 +302,7 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
           tmdbApiKey: '',
           tvdbApiKey: '',
           tvdbPin: '',
+          opensubtitlesApiKey: '',
         }))
       }
     }
@@ -1986,7 +2006,7 @@ export async function testProviderConnection(
 export async function clearMetadataCredentials(): Promise<void> {
   await clearMetadataCredentialsVault()
   const current = loadMetadataConfig()
-  vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '' }
+  vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
   saveMetadataConfig({
     ...current,
     tmdbApiKey: '',
@@ -1994,5 +2014,6 @@ export async function clearMetadataCredentials(): Promise<void> {
     tvdbApiKey: '',
     tvdbPin: '',
     tvdbEnabled: false,
+    opensubtitlesApiKey: '',
   })
 }

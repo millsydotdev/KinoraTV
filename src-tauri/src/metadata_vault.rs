@@ -37,6 +37,8 @@ pub struct MetadataCredentials {
     #[serde(default)]
     pub tvdb_pin: String,
     #[serde(default)]
+    pub opensubtitles_api_key: String,
+    #[serde(default)]
     pub media_server_tokens: BTreeMap<String, String>,
 }
 
@@ -318,6 +320,7 @@ impl MetadataVault {
             tmdb_api_key: creds.tmdb_api_key.trim().to_string(),
             tvdb_api_key: creds.tvdb_api_key.trim().to_string(),
             tvdb_pin: creds.tvdb_pin.trim().to_string(),
+            opensubtitles_api_key: creds.opensubtitles_api_key.trim().to_string(),
             media_server_tokens: creds
                 .media_server_tokens
                 .into_iter()
@@ -428,6 +431,7 @@ mod tests {
             tmdb_api_key: "tmdb-secret-123".into(),
             tvdb_api_key: "tvdb-secret-456".into(),
             tvdb_pin: "pin-789".into(),
+            opensubtitles_api_key: "os-secret-321".into(),
             ..Default::default()
         };
         vault.save_metadata(creds.clone()).unwrap();
@@ -440,6 +444,7 @@ mod tests {
         let raw = fs::read_to_string(dir.join("sources").join(VAULT_FILE)).unwrap();
         assert!(!raw.contains("tmdb-secret-123"));
         assert!(!raw.contains("tvdb-secret-456"));
+        assert!(!raw.contains("os-secret-321"));
 
         fresh.save_metadata(MetadataCredentials::default()).unwrap();
         let after_clear = MetadataVault::new(Some(dir.clone()));

@@ -6,13 +6,90 @@
 
 import { useMemo } from 'react'
 import { useStore } from '../state/store'
-import { calculateViewingAnalytics } from '../lib/analytics'
+import { useLocalMedia } from '../state/localMedia'
+import { calculateViewingAnalytics, type RefMetadataResolver } from '../lib/analytics'
+import { mediaServerManager } from '../lib/mediaServer'
+import { findStalkerVodItem } from '../lib/stalker'
 import { Icon } from '../components/Icon'
 import './ViewingHabitsTab.css'
 
 export function ViewingHabitsTab() {
   const store = useStore()
-  const report = useMemo(() => calculateViewingAnalytics(store.library), [store.library])
+  const localMedia = useLocalMedia()
+
+  const resolver = useMemo<RefMetadataResolver>(() => {
+    const channelMap = new Map(store.channels.map((c) => [c.id, c]))
+    const xtMovieMap = new Map((store.xtreamCatalogue?.movies ?? []).map((m) => [`xt:${m.sourceId}:${m.id}`, m]))
+    const xtSeriesMap = new Map((store.xtreamCatalogue?.series ?? []).map((s) => [`xt:${s.sourceId}:${s.id}`, s]))
+    const localMovieMap = new Map((localMedia.catalogue?.movies ?? []).map((m) => [m.id, m]))
+    const localSeriesMap = new Map((localMedia.catalogue?.series ?? []).map((s) => [s.id, s]))
+    const localEpMap = new Map<string, { title: string; seriesTitle: string }>()
+    for (const ser of localMedia.catalogue?.series ?? []) {
+      for (const season of ser.seasons) {
+        for (const ep of season.episodes) {
+          localEpMap.set(ep.id, { title: ep.title || `Episode ${ep.episodeNumber}`, seriesTitle: ser.title })
+        }
+      }
+    }
+    return (ref) => {
+      if (ref.startsWith('channel:')) {
+        const ch = channelMap.get(ref.slice('channel:'.length))
+        if (ch) {
+          return {
+            title: ch.name,
+            genres: ch.categories && ch.categories.length > 0 ? ch.categories : ch.group ? [ch.group] : ['Live TV'],
+            format: 'Live TV',
+          }
+        }
+      }
+      if (ref.startsWith('movie:xt:')) {
+        const m = xtMovieMap.get(ref.slice('movie:'.length))
+        if (m) return { title: m.name, genres: ['On-Demand'], format: 'Movies' }
+      }
+      if (ref.startsWith('series:xt:')) {
+        const s = xtSeriesMap.get(ref.slice('series:'.length))
+        if (s) return { title: s.name, genres: ['Series'], format: 'Series' }
+      }
+      if (ref.startsWith('movie:stalker:')) {
+        const vod = findStalkerVodItem(ref.slice('movie:stalker:'.length))
+        if (vod) return { title: vod.name, genres: ['On-Demand'], format: 'Movies' }
+      }
+      if (ref.startsWith('movie:ms:') || ref.startsWith('series:ms:')) {
+        const rest = ref.replace(/^(movie|series):ms:/, '')
+        const sep = rest.indexOf(':')
+        if (sep > 0) {
+          const serverId = rest.slice(0, sep)
+          const itemId = rest.slice(sep + 1)
+          const item = mediaServerManager.getCachedItems(serverId).find((i) => i.id === itemId)
+          if (item) {
+            return {
+              title: item.title,
+              genres: [item.kind === 'series' ? 'Series' : 'Movies'],
+              format: item.kind === 'series' ? 'Series' : 'Movies',
+            }
+          }
+        }
+      }
+      if (ref.startsWith('local-movie:')) {
+        const lm = localMovieMap.get(ref.slice('local-movie:'.length))
+        if (lm) return { title: lm.title, genres: ['Local Media'], format: 'Local Media' }
+      }
+      if (ref.startsWith('local-episode:')) {
+        const le = localEpMap.get(ref.slice('local-episode:'.length))
+        if (le) return { title: `${le.seriesTitle}: ${le.title}`, genres: ['Local Media'], format: 'Local Media' }
+      }
+      if (ref.startsWith('local-series:')) {
+        const ls = localSeriesMap.get(ref.slice('local-series:'.length))
+        if (ls) return { title: ls.title, genres: ['Local Media'], format: 'Local Media' }
+      }
+      return undefined
+    }
+  }, [store.channels, store.xtreamCatalogue, localMedia.catalogue])
+
+  const report = useMemo(
+    () => calculateViewingAnalytics(store.library, Date.now(), resolver),
+    [store.library, resolver],
+  )
 
   const maxDailyMins = useMemo(() => {
     const vals = report.last7DaysDaily.map((d) => d.minutes)

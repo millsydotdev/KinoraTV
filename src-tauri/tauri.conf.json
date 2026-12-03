@@ -28,8 +28,8 @@
         "style-src": "'self'",
         "img-src": "'self' data: blob:",
         "font-src": "'self'",
-        "connect-src": "ipc: http://ipc.localhost kstream://localhost",
-        "media-src": "blob: kstream://localhost",
+        "connect-src": "ipc: http://ipc.localhost kstream://localhost http://kstream.localhost",
+        "media-src": "blob: kstream://localhost http://kstream.localhost",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'none'"
@@ -43,7 +43,8 @@
     "category": "Video",
     "shortDescription": "Live TV, movies and series",
     "longDescription": "Kinora is a desktop media platform for playing personal IPTV sources, M3U playlists, Xtream codes providers, and XMLTV guides with a privacy-focused local architecture.",
-    "copyright": "Copyright (c) 2026 millsydotdev. All rights reserved.",
+    "copyright": "Copyright (c) 2026 millsydotdev and Kinora contributors.",
+    "license": "MIT",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -58,6 +59,7 @@
           "libayatana-appindicator3-1",
           "librsvg2-2",
           "libssl3",
+          "libpulse0",
           "gstreamer1.0-plugins-good",
           "gstreamer1.0-plugins-bad",
           "gstreamer1.0-libav"
@@ -70,6 +72,7 @@
           "libayatana-appindicator3",
           "librsvg2",
           "openssl-libs",
+          "pulseaudio-libs",
           "gstreamer1-plugin-openh264",
           "gstreamer1-plugins-good",
           "gstreamer1-plugins-bad-free"

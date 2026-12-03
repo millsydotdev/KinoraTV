@@ -123,6 +123,8 @@ describe('TraktSettingsModal', () => {
     vi.mocked(traktModule.performTraktSync).mockResolvedValue({
       moviesImported: 12,
       episodesImported: 45,
+      moviesExported: 0,
+      episodesExported: 0,
       timestamp: '2026-11-22T12:00:00Z',
     })
 

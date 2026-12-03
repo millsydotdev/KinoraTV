@@ -116,6 +116,8 @@ export interface PlaylistReport {
   duplicates: number
   warnings: string[]
   host: string | null
+  /** Optional XMLTV guide URLs declared in `#EXTM3U` `x-tvg-url` / `url-tvg` (never auto-fetched). */
+  epgUrls?: string[]
 }
 
 const INGEST_CODES = [
@@ -1358,7 +1360,17 @@ export function parsePlaylistReport(raw: unknown): PlaylistReport {
   ) {
     throw new Error('The native shell returned a playlist report in an unexpected shape.')
   }
-  return { channels: v.channels.map(parseChannel), skipped: v.skipped, duplicates: v.duplicates, warnings: [...v.warnings], host: v.host }
+  const epgUrls = Array.isArray(v.epgUrls)
+    ? v.epgUrls.filter((u): u is string => isText(u, 2048)).slice(0, 5)
+    : undefined
+  return {
+    channels: v.channels.map(parseChannel),
+    skipped: v.skipped,
+    duplicates: v.duplicates,
+    warnings: [...v.warnings],
+    host: v.host,
+    ...(epgUrls && epgUrls.length > 0 ? { epgUrls } : {}),
+  }
 }
 
 /** Turns an `invoke` rejection into a typed error. Unrecognised shapes are not echoed to the UI. */
@@ -1479,6 +1491,7 @@ export interface MetadataCredentials {
   tmdbApiKey: string
   tvdbApiKey: string
   tvdbPin: string
+  opensubtitlesApiKey?: string
 }
 
 export async function loadMediaServerTokensVault(): Promise<Record<string, string> | null> {
@@ -1645,15 +1658,28 @@ export async function readPlaylistFile(file: File): Promise<PlaylistReport | nul
   return ingest('parse_playlist_text', { text: await file.text() })
 }
 
+/** Returns the platform's local `kstream` custom-protocol origin (`http://kstream.localhost` on Android/Windows WebViews, `kstream://localhost` on Linux/macOS). */
+export function kstreamOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin === 'http://tauri.localhost') {
+    return 'http://kstream.localhost'
+  }
+  return 'kstream://localhost'
+}
+
+/** Returns true when `url` is a local Kinora `kstream` protocol URL (either `kstream://localhost/...` or Android/Windows `http://kstream.localhost/...`). */
+export function isKstreamUrl(url: string): boolean {
+  return url.startsWith('kstream://localhost/') || url.startsWith('http://kstream.localhost/')
+}
+
 /** Mirrors `Opened` in src-tauri/src/stream.rs. */
 export interface OpenedStream {
-  /** `kstream://localhost/<handle>`: the only address the page ever gets for a stream. */
+  /** `kstream://localhost/<handle>` (or `http://kstream.localhost/<handle>` on Android/Windows): the only address the page ever gets for a stream. */
   url: string
   session: number
   format?: 'hls' | 'dash' | 'direct'
 }
 
-const STREAM_ADDRESS = /^kstream:\/\/localhost\/[0-9a-f]{32}$/
+export const STREAM_ADDRESS = /^(?:kstream:\/\/localhost|http:\/\/kstream\.localhost)\/[0-9a-f]{32}$/
 
 export function parseOpenedStream(raw: unknown): OpenedStream {
   const v = raw as Record<string, unknown> | null
@@ -1684,6 +1710,8 @@ export interface StreamOptions {
   userAgent?: string | null
   referrer?: string | null
   headers?: Record<string, string> | null
+  /** Keep already-open Rust sessions alive (up to 4 concurrent streams, e.g. Live Mosaic). */
+  keepExisting?: boolean
 }
 
 /**
@@ -2277,6 +2305,7 @@ export interface ConnectionTestResult {
   roundTripMs: number
   message: string
   category: ConnectionResultCategory
+  detectedFormat?: string | null
 }
 
 export function parseConnectionTestResult(raw: unknown): ConnectionTestResult {
@@ -2305,7 +2334,10 @@ export function parseConnectionTestResult(raw: unknown): ConnectionTestResult {
     ? (v.category as ConnectionResultCategory)
     : 'unknown'
 
-  return { ok, status, host, roundTripMs, message, category }
+  const detectedFormat = typeof v.detectedFormat === 'string' && v.detectedFormat.length <= 24 ? v.detectedFormat : null
+  return detectedFormat !== null
+    ? { ok, status, host, roundTripMs, message, category, detectedFormat }
+    : { ok, status, host, roundTripMs, message, category }
 }
 
 /**
@@ -2444,6 +2476,44 @@ export async function fetchSubtitle(url: string, apiKey?: string | null): Promis
 }
 
 /**
+ * Downloads an OpenSubtitles REST API v1 subtitle file via two-step guarded POST `/api/v1/download`
+ * in Rust (`fetch::download_opensubtitles_file`). Returns null when unavailable or refused.
+ */
+export async function downloadOpensubtitlesFile(fileId: number, apiKey?: string | null): Promise<string | null> {
+  if (!Number.isFinite(fileId) || fileId <= 0) return null
+  if (!isTauri()) {
+    if (!apiKey?.trim()) return null
+    try {
+      const res = await fetch('https://api.opensubtitles.com/api/v1/download', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'Api-Key': apiKey.trim(),
+        },
+        body: JSON.stringify({ file_id: Math.floor(fileId) }),
+      })
+      if (!res.ok) return null
+      const json = (await res.json()) as { link?: unknown }
+      if (typeof json?.link !== 'string' || !json.link.startsWith('https://')) return null
+      const subRes = await fetch(json.link)
+      if (!subRes.ok) return null
+      return await subRes.text()
+    } catch {
+      return null
+    }
+  }
+  try {
+    return await invoke('download_opensubtitles_file', {
+      fileId: Math.floor(fileId),
+      apiKey: apiKey?.trim() || null,
+    })
+  } catch {
+    return null
+  }
+}
+
+/**
  * Sends a bounded JSON POST request to an approved metadata provider (e.g. TVDB v4 login).
  */
 export async function postMetadata(
@@ -2492,6 +2562,7 @@ export async function loadMetadataCredentialsVault(): Promise<MetadataCredential
       tmdbApiKey: typeof r.tmdbApiKey === 'string' ? r.tmdbApiKey : '',
       tvdbApiKey: typeof r.tvdbApiKey === 'string' ? r.tvdbApiKey : '',
       tvdbPin: typeof r.tvdbPin === 'string' ? r.tvdbPin : '',
+      opensubtitlesApiKey: typeof r.opensubtitlesApiKey === 'string' ? r.opensubtitlesApiKey : '',
     }
   } catch {
     return null
@@ -2524,6 +2595,10 @@ export interface UpdateCheckResult {
   cached?: boolean
   buildCommit?: string | null
   sameVersionRefresh?: boolean
+  installKind?: string | null
+  canSelfInstall?: boolean
+  installHint?: string | null
+  currentBuildCommit?: string | null
 }
 
 /**
@@ -2597,6 +2672,18 @@ export async function checkForUpdates(
     }
     if ('sameVersionRefresh' in r) {
       result.sameVersionRefresh = Boolean(r.sameVersionRefresh)
+    }
+    if ('installKind' in r) {
+      result.installKind = typeof r.installKind === 'string' ? r.installKind : null
+    }
+    if ('canSelfInstall' in r && typeof r.canSelfInstall === 'boolean') {
+      result.canSelfInstall = r.canSelfInstall
+    }
+    if ('installHint' in r) {
+      result.installHint = typeof r.installHint === 'string' ? r.installHint : null
+    }
+    if ('currentBuildCommit' in r) {
+      result.currentBuildCommit = typeof r.currentBuildCommit === 'string' ? r.currentBuildCommit : null
     }
     return result
   } catch (e) {
@@ -2897,6 +2984,7 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
   }
   try {
     const raw = await invoke<any>('get_local_media_catalogue')
+    const origin = kstreamOrigin()
     const mapLocalSubs = (mediaId: string, rawSubs: unknown): LocalSubtitleTrack[] =>
       Array.isArray(rawSubs)
         ? rawSubs.map((sub: Record<string, unknown>, idx: number) => ({
@@ -2905,25 +2993,25 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
             lang: typeof sub.lang === 'string' ? sub.lang : null,
             format: typeof sub.format === 'string' ? sub.format : 'vtt',
             filePath: typeof sub.filePath === 'string' ? sub.filePath : '',
-            url: `kstream://localhost/local/${mediaId}/sub-${idx}`,
+            url: `${origin}/local/${mediaId}/sub-${idx}`,
           }))
         : []
 
     const movies = (Array.isArray(raw?.movies) ? raw.movies : []).map((m: LocalMovie) => ({
       ...m,
-      artPath: m.artPath ? (m.artPath.startsWith('kstream://') || m.artPath.startsWith('http') || m.artPath.startsWith('data:') ? m.artPath : `kstream://localhost/local/${m.id}/art`) : null,
-      backdropPath: m.backdropPath ? (m.backdropPath.startsWith('kstream://') || m.backdropPath.startsWith('http') || m.backdropPath.startsWith('data:') ? m.backdropPath : `kstream://localhost/local/${m.id}/backdrop`) : null,
+      artPath: m.artPath ? (m.artPath.startsWith('kstream://') || m.artPath.startsWith('http') || m.artPath.startsWith('data:') ? m.artPath : `${origin}/local/${m.id}/art`) : null,
+      backdropPath: m.backdropPath ? (m.backdropPath.startsWith('kstream://') || m.backdropPath.startsWith('http') || m.backdropPath.startsWith('data:') ? m.backdropPath : `${origin}/local/${m.id}/backdrop`) : null,
       subtitles: mapLocalSubs(m.id, m.subtitles),
     }))
     const series = (Array.isArray(raw?.series) ? raw.series : Array.isArray(raw?.shows) ? raw.shows : []).map((s: LocalSeries) => ({
       ...s,
-      artPath: s.artPath ? (s.artPath.startsWith('kstream://') || s.artPath.startsWith('http') || s.artPath.startsWith('data:') ? s.artPath : `kstream://localhost/local/${s.id}/art`) : null,
-      backdropPath: s.backdropPath ? (s.backdropPath.startsWith('kstream://') || s.backdropPath.startsWith('http') || s.backdropPath.startsWith('data:') ? s.backdropPath : `kstream://localhost/local/${s.id}/backdrop`) : null,
+      artPath: s.artPath ? (s.artPath.startsWith('kstream://') || s.artPath.startsWith('http') || s.artPath.startsWith('data:') ? s.artPath : `${origin}/local/${s.id}/art`) : null,
+      backdropPath: s.backdropPath ? (s.backdropPath.startsWith('kstream://') || s.backdropPath.startsWith('http') || s.backdropPath.startsWith('data:') ? s.backdropPath : `${origin}/local/${s.id}/backdrop`) : null,
       seasons: (s.seasons || []).map((sn: LocalSeason) => ({
         ...sn,
         episodes: (sn.episodes || []).map((e: LocalEpisode) => ({
           ...e,
-          artPath: e.artPath ? (e.artPath.startsWith('kstream://') || e.artPath.startsWith('http') || e.artPath.startsWith('data:') ? e.artPath : `kstream://localhost/local/${e.id}/art`) : null,
+          artPath: e.artPath ? (e.artPath.startsWith('kstream://') || e.artPath.startsWith('http') || e.artPath.startsWith('data:') ? e.artPath : `${origin}/local/${e.id}/art`) : null,
           subtitles: mapLocalSubs(e.id, e.subtitles),
         })),
       })),
@@ -3519,6 +3607,63 @@ export async function discoverDlnaRenderers(): Promise<DlnaDevice[]> {
   return invoke<DlnaDevice[]>('discover_dlna_renderers')
 }
 
+export interface GoogleCastDevice {
+  id: string
+  name: string
+  model: string | null
+  ip: string
+}
+
+export interface GoogleCastStatus {
+  state: 'idle' | 'playing' | 'paused' | 'buffering'
+  volume: number
+  muted: boolean
+  position: number
+  duration: number
+}
+
+export type GoogleCastAction =
+  | { kind: 'status' | 'stop' | 'play' | 'pause' }
+  | { kind: 'seek' | 'volume'; value: number }
+  | { kind: 'mute'; value: boolean }
+
+export async function discoverGoogleCast(): Promise<GoogleCastDevice[]> {
+  if (!isTauri()) return []
+  const result = await invoke<unknown>('discover_google_cast')
+  if (!Array.isArray(result) || result.length > 32) return []
+  return result.filter((device): device is GoogleCastDevice =>
+    !!device && isText(device.ip, 15) && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(device.ip) &&
+    device.id === `cast-${device.ip}` && isText(device.name, 200) &&
+    (device.model === null || typeof device.model === 'string' && device.model.length <= 200))
+}
+
+function parseGoogleCastStatus(raw: unknown): GoogleCastStatus {
+  const status = raw as Partial<GoogleCastStatus> | null
+  if (!status || !['idle', 'playing', 'paused', 'buffering'].includes(status.state ?? '') ||
+    typeof status.volume !== 'number' || !Number.isInteger(status.volume) || status.volume < 0 || status.volume > 100 ||
+    typeof status.muted !== 'boolean' ||
+    typeof status.position !== 'number' || !Number.isFinite(status.position) || status.position < 0 ||
+    typeof status.duration !== 'number' || !Number.isFinite(status.duration) || status.duration < 0) {
+    throw new Error('Unexpected Google Cast playback status.')
+  }
+  return status as GoogleCastStatus
+}
+
+export async function startGoogleCast(request: {
+  deviceId: string
+  source: string
+  live: boolean
+  position?: number
+}): Promise<GoogleCastStatus | null> {
+  return isTauri() ? parseGoogleCastStatus(await invoke('start_google_cast', { request })) : null
+}
+
+export async function controlGoogleCast(action: GoogleCastAction): Promise<GoogleCastStatus | null> {
+  if (!isTauri()) return null
+  const result = await invoke<unknown>('control_google_cast', { action })
+  return result === null ? null : parseGoogleCastStatus(result)
+}
+
 /** Casts media to a DLNA MediaRenderer by setting its URI and initiating playback. */
 export async function castDlnaMedia(
   controlUrl: string,
@@ -3541,6 +3686,29 @@ export async function controlDlnaPlayback(
     action,
     volume: volume ?? null,
   })
+}
+
+/** Checks whether the optional native Linux offline speech helper is available. */
+export async function linuxSpeechAvailable(): Promise<boolean> {
+  if (!isTauri()) return false
+  try {
+    return Boolean(await invoke<boolean>('linux_speech_available'))
+  } catch {
+    return false
+  }
+}
+
+/** Captures a bounded single utterance via the optional native Linux speech helper. */
+export async function transcribeLinuxSpeech(sessionId: number): Promise<string> {
+  if (!isTauri()) return ''
+  const raw = await invoke<unknown>('transcribe_linux_speech', { sessionId })
+  return typeof raw === 'string' ? raw : ''
+}
+
+/** Cancels an active native Linux speech capture session. */
+export async function cancelLinuxSpeech(sessionId: number): Promise<void> {
+  if (!isTauri()) return
+  await invoke('cancel_linux_speech', { sessionId }).catch(() => {})
 }
 
 if (typeof window !== 'undefined') {

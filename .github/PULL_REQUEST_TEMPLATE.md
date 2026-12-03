@@ -22,7 +22,7 @@ Before submitting, verify that this change satisfies Kinora's core architecture 
 - [ ] `src/lib/native.ts` is the sole React-to-Rust bridge; all responses are typed and validated.
 - [ ] Outbound network access routes strictly through `fetch.rs` with guarded resolution and SSRF checks.
 - [ ] Stream URLs, credentials, and tokens are never rendered in plain text or leaked into logs/DOM.
-- [ ] HLS-only media playback boundary is preserved (`kstream://localhost/` handles).
+- [ ] Media playback routes through the guarded `kstream://localhost/` boundary (no DRM; no upstream stream URLs exposed to the webview).
 - [ ] No em-dashes exist across code, comments, documentation, or UI text (use hyphens, colons, or parentheses).
 - [ ] All colours adhere to CSS tokens in `global.css`; no hard-coded palette values.
 
@@ -32,7 +32,6 @@ Before submitting, verify that this change satisfies Kinora's core architecture 
 - [ ] `npm run guard` passes with zero errors (secrets, CSP, IPC parity, Rust SSRF guards, em-dashes).
 - [ ] `npm run typecheck` passes with zero errors.
 - [ ] `npm test` (Vitest) passes completely.
-- [ ] `npm run test:rust` (Cargo test) passes completely.
-- [ ] Local checks pass: `bash scripts/ci-local.sh`.
-- [ ] Relevant specialist checklist in `.agents/agents/` reviewed (Contributor, Security Auditor, UI/UX Reviewer, Release QA).
+- [ ] `npm run test:rust` (Cargo test) passes completely (if `src-tauri/` was touched).
 - [ ] Tests have been added or updated to cover the changes.
+- [ ] I agree that this contribution is licensed under Kinora's [MIT License](LICENSE).

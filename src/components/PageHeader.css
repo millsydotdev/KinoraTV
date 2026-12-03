@@ -142,7 +142,7 @@
   border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.12));
   color: var(--text-2, #b4b7bd);
   font-size: 0.865rem;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--elevation-1), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.06));
   transition: width 200ms var(--ease), border-color 150ms var(--ease), background 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 
@@ -535,21 +535,29 @@
     display: inline-grid;
     margin-left: -4px;
     order: 1;
+    flex: none;
   }
   .page-header-main-row {
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px 10px;
+    gap: 8px 8px;
+    align-items: center;
   }
   .page-header-right {
     order: 2;
-    margin-left: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-left: 0;
     gap: 6px;
+    justify-content: flex-end;
   }
   .page-header-left {
     order: 3;
     flex: 1 0 100%;
     width: 100%;
+  }
+  .page-header-left:empty {
+    display: none;
   }
   .header-history-nav,
   .header-clock,
@@ -557,10 +565,22 @@
   .header-grid-btn {
     display: none;
   }
+  .header-search-container {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 210px;
+  }
   .search-pill,
   .search-pill-form {
-    width: clamp(110px, 38vw, 170px);
-    max-width: 170px;
+    width: 100%;
+    max-width: 210px;
+    min-width: 96px;
+    height: 36px;
+    padding: 0 10px;
+  }
+  .search-pill-form:focus-within {
+    width: 100%;
+    max-width: 220px;
   }
   .header-search-popover {
     width: calc(100vw - 32px);
@@ -608,4 +628,21 @@
 [data-mode='tv'] .header-search-footer {
   padding: 14px 16px;
   font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .page-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .page-head-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+  .search-pill-form {
+    min-width: 0;
+    width: 100%;
+  }
 }

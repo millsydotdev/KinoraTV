@@ -78,6 +78,9 @@ pub struct Opened {
     pub format: &'static str,
 }
 
+/// Maximum simultaneous live sessions permitted when `keep_existing` is requested (e.g. Live Mosaic).
+pub const MAX_CONCURRENT_SESSIONS: usize = 4;
+
 /// Options passed when opening a stream, such as custom headers, User-Agent or Referrer overrides.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -88,8 +91,13 @@ pub struct StreamOptions {
     pub referrer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<HashMap<String, String>>,
+    /// Keep already-open sessions alive (up to `MAX_CONCURRENT_SESSIONS`, sharing the global byte
+    /// budget). Defaults to `false` so standard single-player opens still replace the active session.
+    #[serde(default)]
+    pub keep_existing: bool,
 }
 
+#[derive(Clone)]
 struct Entry {
     url: Url,
     kind: Kind,
@@ -97,6 +105,7 @@ struct Entry {
 
 struct Session {
     id: u64,
+    root: String,
     handles: HashMap<String, Entry>,
     by_url: HashMap<(String, Kind), String>,
     /// Insertion order of minted handles, for deterministic oldest-first eviction. The root is not
@@ -120,13 +129,22 @@ pub struct Reply {
     _budget: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
+#[derive(Default)]
+struct SessionTable {
+    sessions: HashMap<u64, Session>,
+    /// O(1) lookup from minted handle to owning session id.
+    handle_index: HashMap<String, u64>,
+}
+
 pub struct Streams {
-    session: Mutex<Option<Session>>,
+    sessions: Mutex<SessionTable>,
     next_id: Mutex<u64>,
+    global_budget: Arc<Semaphore>,
     policy: Policy,
     limits: Limits,
-    /// The exact page origin allowed to read stream responses (no wildcard, never reflected).
+    /// The exact app origin, or the receiver relay's policy after peer and handle checks.
     origin: String,
+    receiver_relay: bool,
     pub parking: crate::parking::StreamParking,
 }
 
@@ -229,19 +247,22 @@ pub fn parse_pipe_headers(raw: &str) -> (&str, Vec<(String, String)>) {
 
 impl Streams {
     pub fn new(policy: Policy, limits: Limits, origin: String) -> Self {
+        let global_budget = Arc::new(Semaphore::new(limits.budget_bytes));
         Self {
-            session: Mutex::new(None),
+            sessions: Mutex::new(SessionTable::default()),
             next_id: Mutex::new(0),
+            global_budget,
             policy,
             limits,
             origin,
+            receiver_relay: false,
             parking: crate::parking::StreamParking::new(Duration::from_secs(8)),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Session>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, SessionTable> {
         // A panic while holding the lock cannot leave the table half-written in a harmful way.
-        self.session.lock().unwrap_or_else(|p| p.into_inner())
+        self.sessions.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Starts a session for `raw` (an http(s) HLS address) and ends the previous one, cancelling
@@ -272,7 +293,7 @@ impl Streams {
             } else {
                 "this".into()
             };
-            return Err(unsupported(&format!("This stream uses a {shown} address, which Kinora cannot play. Only HLS streams over http(s) are supported.")));
+            return Err(unsupported(&format!("This stream uses a {shown} address, which Kinora cannot play. Only http(s) media streams (HLS, MPEG-DASH, and direct streams) are supported.")));
         }
         let url = fetch::check_url(url_raw, &self.policy).map_err(|e| {
             if e.code == ErrorCode::InvalidUrl && e.message.contains("username and password") {
@@ -297,7 +318,9 @@ impl Streams {
             total_timeout: self.limits.segment_total,
             ..self.policy.clone()
         };
+        let mut keep_existing = false;
         if let Some(opts) = options {
+            keep_existing = opts.keep_existing;
             if let Some(ua) = opts.user_agent {
                 let trimmed = ua.trim();
                 if !trimmed.is_empty() {
@@ -345,6 +368,7 @@ impl Streams {
         let root = new_handle();
         let mut session = Session {
             id,
+            root: root.clone(),
             handles: HashMap::new(),
             by_url: HashMap::new(),
             order: VecDeque::new(),
@@ -352,7 +376,7 @@ impl Streams {
             cancelled,
             client,
             requests: Arc::new(Semaphore::new(self.limits.concurrent)),
-            budget: Arc::new(Semaphore::new(self.limits.budget_bytes)),
+            budget: Arc::clone(&self.global_budget),
             policy: stream_policy,
         };
         session
@@ -365,7 +389,23 @@ impl Streams {
                 kind: root_kind,
             },
         );
-        *self.lock() = Some(session); // drops the previous session, cancelling its work
+        {
+            let mut table = self.lock();
+            if keep_existing {
+                if table.sessions.len() >= MAX_CONCURRENT_SESSIONS {
+                    return Err(IngestError::new(
+                        ErrorCode::Busy,
+                        "Up to 4 live streams can play at the same time.",
+                    ));
+                }
+            } else {
+                // Drops every previous session, cancelling all in-flight work.
+                table.sessions.clear();
+                table.handle_index.clear();
+            }
+            table.handle_index.insert(root.clone(), id);
+            table.sessions.insert(id, session);
+        }
         Ok(Opened {
             url: format!("{HANDLE_BASE}{root}"),
             session: id,
@@ -377,41 +417,98 @@ impl Streams {
         })
     }
 
-    /// Ends `session` if it is still the current one; an older id never closes a newer session.
+    pub(crate) fn fork_hls_for_receiver(
+        &self,
+        source: &str,
+    ) -> Result<(Self, String, watch::Receiver<()>), IngestError> {
+        let table = self.lock();
+        let wanted_root = source.strip_prefix(HANDLE_BASE);
+        let active = table
+            .sessions
+            .values()
+            .find(|s| wanted_root == Some(s.root.as_str()))
+            .or_else(|| table.sessions.values().next())
+            .ok_or_else(|| unsupported("Start playback before casting."))?;
+        let entry = active
+            .handles
+            .get(&active.root)
+            .filter(|entry| {
+                wanted_root == Some(active.root.as_str())
+                    && entry.kind == (Kind::Playlist { depth: 0 })
+            })
+            .ok_or_else(|| unsupported("Only currently playing HLS video can be cast."))?;
+        let mut relay = Self::new(self.policy.clone(), self.limits.clone(), "*".into());
+        relay.receiver_relay = true;
+        let root = new_handle();
+        let (cancel, cancelled) = watch::channel(());
+        let relay_session = Session {
+            id: 1,
+            root: root.clone(),
+            handles: HashMap::from([(root.clone(), entry.clone())]),
+            by_url: HashMap::from([((entry.url.to_string(), entry.kind), root.clone())]),
+            order: VecDeque::new(),
+            _cancel: cancel,
+            cancelled,
+            client: active.client.clone(),
+            requests: Arc::new(Semaphore::new(relay.limits.concurrent)),
+            budget: Arc::clone(&relay.global_budget),
+            policy: active.policy.clone(),
+        };
+        {
+            let mut relay_table = relay.lock();
+            relay_table.handle_index.insert(root.clone(), 1);
+            relay_table.sessions.insert(1, relay_session);
+        }
+        Ok((relay, root, active.cancelled.clone()))
+    }
+
+    /// Ends `session` if it is still active; an older id never closes a newer session.
     pub fn close(&self, session: u64) {
-        let mut current = self.lock();
-        if current.as_ref().is_some_and(|s| s.id == session) {
-            *current = None;
+        let mut table = self.lock();
+        if let Some(removed) = table.sessions.remove(&session) {
+            for handle in removed.handles.keys() {
+                if table.handle_index.get(handle) == Some(&session) {
+                    table.handle_index.remove(handle);
+                }
+            }
         }
     }
 
     /// Gives `url` a handle in `session`, reusing one for the same address and kind.
     fn mint(&self, session: u64, url: Url, kind: Kind) -> Result<String, MintError> {
         let url = fetch::check_url(url.as_str(), &self.policy).map_err(|_| MintError::Blocked)?;
-        let mut current = self.lock();
-        let s = current
-            .as_mut()
-            .filter(|s| s.id == session)
-            .ok_or(MintError::Gone)?;
-        let key = (url.to_string(), kind);
-        if let Some(existing) = s.by_url.get(&key) {
-            return Ok(existing.clone());
-        }
-        // Full: retire the oldest handles first. A request already in flight holds its own copy
-        // of the address, so it completes; later requests for a retired handle get 404 and hls.js
-        // reloads the playlist, which mints fresh handles.
-        while s.handles.len() >= self.limits.handles {
-            let Some(old) = s.order.pop_front() else {
-                break;
-            };
-            if let Some(entry) = s.handles.remove(&old) {
-                s.by_url.remove(&(entry.url.to_string(), entry.kind));
+        let mut table = self.lock();
+        let mut evicted = Vec::new();
+        let handle = {
+            let s = table.sessions.get_mut(&session).ok_or(MintError::Gone)?;
+            let key = (url.to_string(), kind);
+            if let Some(existing) = s.by_url.get(&key) {
+                return Ok(existing.clone());
+            }
+            // Full: retire the oldest handles first. A request already in flight holds its own copy
+            // of the address, so it completes; later requests for a retired handle get 404 and hls.js
+            // reloads the playlist, which mints fresh handles.
+            while s.handles.len() >= self.limits.handles {
+                let Some(old) = s.order.pop_front() else {
+                    break;
+                };
+                if let Some(entry) = s.handles.remove(&old) {
+                    s.by_url.remove(&(entry.url.to_string(), entry.kind));
+                    evicted.push(old);
+                }
+            }
+            let handle = new_handle();
+            s.order.push_back(handle.clone());
+            s.by_url.insert(key, handle.clone());
+            s.handles.insert(handle.clone(), Entry { url, kind });
+            handle
+        };
+        for old in evicted {
+            if table.handle_index.get(&old) == Some(&session) {
+                table.handle_index.remove(&old);
             }
         }
-        let handle = new_handle();
-        s.order.push_back(handle.clone());
-        s.by_url.insert(key, handle.clone());
-        s.handles.insert(handle.clone(), Entry { url, kind });
+        table.handle_index.insert(handle.clone(), session);
         Ok(handle)
     }
 
@@ -450,8 +547,13 @@ impl Streams {
             return self.fail(403, "This origin may not read streams.");
         }
         if method == "OPTIONS" {
+            let methods = if self.receiver_relay {
+                "GET, HEAD, OPTIONS"
+            } else {
+                "GET"
+            };
             let headers = vec![
-                ("Access-Control-Allow-Methods", "GET".into()),
+                ("Access-Control-Allow-Methods", methods.into()),
                 ("Access-Control-Allow-Headers", "Range".into()),
                 ("Access-Control-Max-Age", "600".into()),
             ];
@@ -472,20 +574,27 @@ impl Streams {
         let Ok(range) = parse_range(ranges) else {
             return self.fail(416, "Only a single byte range is supported.");
         };
-        let found = self.lock().as_ref().and_then(|s| {
-            s.handles.get(handle).map(|e| {
-                (
-                    e.url.clone(),
-                    e.kind,
-                    s.id,
-                    s.cancelled.clone(),
-                    s.client.clone(),
-                    s.requests.clone(),
-                    s.budget.clone(),
-                    s.policy.clone(),
-                )
-            })
-        });
+        let found = {
+            let table = self.lock();
+            table
+                .handle_index
+                .get(handle)
+                .and_then(|sid| table.sessions.get(sid))
+                .and_then(|s| {
+                    s.handles.get(handle).map(|e| {
+                        (
+                            e.url.clone(),
+                            e.kind,
+                            s.id,
+                            s.cancelled.clone(),
+                            s.client.clone(),
+                            s.requests.clone(),
+                            s.budget.clone(),
+                            s.policy.clone(),
+                        )
+                    })
+                })
+        };
         let Some((url, kind, session, mut cancelled, client, requests, budget, policy)) = found
         else {
             return self.fail(404, "Unknown or expired stream resource.");
@@ -655,12 +764,27 @@ impl Streams {
             max_variants: self.limits.variants,
         };
         let mut mint = |url: Url, kind: Kind| self.mint(session, url, kind);
-        match hls::rewrite(&text, &fetched.final_url, depth, limits, &mut mint) {
-            Ok(out) => self.reply(
-                200,
-                vec![("Content-Type", PLAYLIST_TYPE.into())],
-                out.into_bytes(),
-            ),
+        let rewritten = if self.receiver_relay {
+            hls::rewrite_with_base(&text, &fetched.final_url, depth, limits, "/", &mut mint)
+        } else {
+            hls::rewrite(&text, &fetched.final_url, depth, limits, &mut mint)
+        };
+        match rewritten {
+            Ok(out) => {
+                let out = if self.receiver_relay {
+                    match receiver_playlist(&out) {
+                        Some(safe) => safe,
+                        None => return self.fail(415, "The stream cannot be shared securely."),
+                    }
+                } else {
+                    out
+                };
+                self.reply(
+                    200,
+                    vec![("Content-Type", PLAYLIST_TYPE.into())],
+                    out.into_bytes(),
+                )
+            }
             Err(RewriteError::NotHls) => {
                 self.parking.park(
                     fetched.final_url.clone(),
@@ -748,6 +872,41 @@ impl Streams {
         r._budget = Some(budget);
         r
     }
+}
+
+fn receiver_playlist(playlist: &str) -> Option<String> {
+    let mut output = String::with_capacity(playlist.len());
+    for line in playlist.lines() {
+        let line = if let Some(info) = line.strip_prefix("#EXTINF:") {
+            let duration = info.split(',').next()?.trim();
+            duration
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)?;
+            output.push_str("#EXTINF:");
+            output.push_str(duration);
+            output.push_str(",\n");
+            continue;
+        } else if line.starts_with("#EXT-X-SESSION-DATA")
+            || line.starts_with("#EXT-X-DATERANGE")
+            || (line.starts_with('#') && !line.starts_with("#EXT"))
+        {
+            continue;
+        } else {
+            line
+        };
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("http:")
+            || lower.contains("https:")
+            || lower.contains("//")
+            || !hls::receiver_uri_attributes_are_opaque(line)
+        {
+            return None;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    Some(output)
 }
 
 fn valid_content_range(value: &str, requested: (u64, Option<u64>), body_len: u64) -> bool {
@@ -1297,7 +1456,7 @@ mod tests {
         ));
         assert_eq!(a.status, 404);
         s.close(first.session); // stale close from the previous channel
-        assert!(s.lock().as_ref().is_some_and(|x| x.id == second.session));
+        assert!(s.lock().sessions.contains_key(&second.session));
         assert_eq!(
             s.mint(
                 first.session,
@@ -1307,7 +1466,7 @@ mod tests {
             Err(MintError::Gone)
         );
         s.close(second.session);
-        assert!(s.lock().is_none());
+        assert!(s.lock().sessions.is_empty());
     }
 
     #[test]
@@ -1332,7 +1491,7 @@ mod tests {
         s.mint(opened.session, seg(2), Kind::Segment).unwrap();
         s.mint(opened.session, seg(3), Kind::Segment).unwrap();
         let guard = s.lock();
-        let session = guard.as_ref().unwrap();
+        let session = guard.sessions.get(&opened.session).unwrap();
         assert!(session.handles.len() <= 3);
         assert!(!session.handles.contains_key(&h1), "the oldest went first");
         assert!(
@@ -1431,6 +1590,7 @@ mod tests {
             user_agent: Some("CustomVLC/3.0".into()),
             referrer: Some("https://portal.example/".into()),
             headers: Some(custom_headers),
+            keep_existing: false,
         };
 
         // Open with pipe headers overriding user agent
@@ -1444,8 +1604,8 @@ mod tests {
         assert_eq!(opened.format, "hls");
         assert!(opened.url.starts_with(HANDLE_BASE));
 
-        let sess_guard = s.session.lock().unwrap();
-        let session = sess_guard.as_ref().unwrap();
+        let sess_guard = s.lock();
+        let session = sess_guard.sessions.get(&opened.session).unwrap();
         let headers = &session.policy.custom_headers;
 
         // Pipe override must win for User-Agent
@@ -1463,5 +1623,51 @@ mod tests {
         assert!(headers
             .iter()
             .any(|(k, v)| k == "Origin" && v == "https://allowed.example"));
+    }
+
+    #[test]
+    fn multi_session_keep_existing_supports_up_to_four_and_isolates_close() {
+        let port = hls_server();
+        let s = streams(small());
+        let opts = || {
+            Some(StreamOptions {
+                keep_existing: true,
+                ..StreamOptions::default()
+            })
+        };
+
+        let mut opened = Vec::new();
+        for i in 0..MAX_CONCURRENT_SESSIONS {
+            let url = format!("http://127.0.0.1:{port}/live/master.m3u8?slot={i}");
+            opened.push(s.open_with_options(&url, opts()).unwrap());
+        }
+        assert_eq!(s.lock().sessions.len(), MAX_CONCURRENT_SESSIONS);
+
+        // Fifth concurrent session is refused with Busy
+        let fifth = s.open_with_options(
+            &format!("http://127.0.0.1:{port}/live/master.m3u8?slot=5"),
+            opts(),
+        );
+        assert_eq!(fifth.unwrap_err().code, ErrorCode::Busy);
+
+        // All four sessions can serve their playlists independently
+        for o in &opened {
+            let reply = get(&s, &handle_of(&o.url));
+            assert_eq!(reply.status, 200);
+        }
+
+        // Closing one session revokes only that session's handle
+        s.close(opened[1].session);
+        assert_eq!(get(&s, &handle_of(&opened[1].url)).status, 404);
+        assert_eq!(get(&s, &handle_of(&opened[0].url)).status, 200);
+        assert_eq!(get(&s, &handle_of(&opened[2].url)).status, 200);
+
+        // Opening without keep_existing clears all remaining sessions
+        let single = s
+            .open(&format!("http://127.0.0.1:{port}/live/master.m3u8?solo=1"))
+            .unwrap();
+        assert_eq!(s.lock().sessions.len(), 1);
+        assert_eq!(get(&s, &handle_of(&opened[0].url)).status, 404);
+        assert_eq!(get(&s, &handle_of(&single.url)).status, 200);
     }
 }

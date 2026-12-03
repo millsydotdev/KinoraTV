@@ -64,7 +64,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm appstream desktop-file-utils
 
       - name: Install security audit tools
         run: |
@@ -76,6 +76,11 @@ jobs:
 
       - name: Run complete CI validation suite
         run: bash scripts/ci-local.sh
+
+      - name: Validate Linux store packaging metadata
+        run: |
+          desktop-file-validate packaging/flathub/io.github.millsydotdev.kinora.desktop
+          appstreamcli validate --pedantic --no-net packaging/flathub/io.github.millsydotdev.kinora.metainfo.xml
 
   kinora-remote-android:
     name: Kinora Remote Android validation
@@ -111,6 +116,14 @@ jobs:
       - name: Test Kinora Remote and build debug APK
         working-directory: apps/kinora-remote
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Upload Kinora Remote Android debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-remote-android-debug
+          path: apps/kinora-remote/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
 
   kinora-tv-android:
     name: KinoraTV Android validation
@@ -179,8 +192,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Initialize Tauri Android project
-        run: npm exec tauri -- android init --ci --skip-targets-install
+      - name: Ensure Tauri Android project is initialized
+        run: |
+          if [ ! -f src-tauri/gen/android/app/build.gradle.kts ]; then
+            npm exec tauri -- android init --ci --skip-targets-install
+          fi
 
       - name: Build unsigned KinoraTV all-ABI debug APK
         env:
@@ -284,7 +300,7 @@ jobs:
       - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm cmake
 
       - name: Install dependencies
         run: npm ci

@@ -57,7 +57,13 @@ interface AudioPlayerBarProps {
   onStop: () => void
   onVolumeChange: (vol: number) => void
   queue?: AudioTrackState[]
+  canPlayPrevious?: boolean
+  onPlayPrevious?: () => void
   onPlayNext?: () => void
+  shuffle?: boolean
+  onToggleShuffle?: () => void
+  repeatMode?: 'off' | 'all' | 'one'
+  onCycleRepeatMode?: () => void
   onRemoveFromQueue?: (index: number) => void
   onClearQueue?: () => void
   sleepTimerRemaining?: number | null
@@ -73,7 +79,13 @@ export function AudioPlayerBar({
   onStop,
   onVolumeChange,
   queue = [],
+  canPlayPrevious = false,
+  onPlayPrevious,
   onPlayNext,
+  shuffle = false,
+  onToggleShuffle,
+  repeatMode = 'off',
+  onCycleRepeatMode,
   onRemoveFromQueue,
   onClearQueue,
   sleepTimerRemaining = null,
@@ -137,6 +149,66 @@ export function AudioPlayerBar({
     const base = audioRef.current ? audioRef.current.currentTime : currentTime
     handleSeek(base + deltaSec)
   }
+
+  const handlePrevious = useCallback(() => {
+    const el = audioRef.current
+    if (el && el.currentTime > 3 && track?.mediaType !== 'radio') {
+      el.currentTime = 0
+      setCurrentTime(0)
+      return
+    }
+    if (canPlayPrevious && onPlayPrevious) {
+      onPlayPrevious()
+    } else if (el && track?.mediaType !== 'radio') {
+      el.currentTime = 0
+      setCurrentTime(0)
+    }
+  }, [canPlayPrevious, onPlayPrevious, track?.mediaType])
+
+  // Wire OS Media Session metadata and media keys when supported by the browser/webview.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !navigator.mediaSession) return
+    const ms = navigator.mediaSession
+    if (!track) {
+      try {
+        ms.metadata = null
+        ms.playbackState = 'none'
+      } catch {}
+      return
+    }
+    try {
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: track.name,
+          artist: track.provider,
+          album: track.mediaType === 'podcast' ? 'Podcast' : track.mediaType === 'audiobook' ? 'Audiobook' : 'Kinora Audio',
+        })
+      }
+      ms.playbackState = isPlaying ? 'playing' : 'paused'
+      ms.setActionHandler('play', () => {
+        if (!playIntentRef.current) togglePlayRef.current()
+      })
+      ms.setActionHandler('pause', () => {
+        if (playIntentRef.current) togglePlayRef.current()
+      })
+      ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => handlePrevious() : null)
+      ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => onPlayNext() : null)
+      ms.setActionHandler('seekbackward', track.mediaType !== 'radio' ? () => handleSkip(-15) : null)
+      ms.setActionHandler('seekforward', track.mediaType !== 'radio' ? () => handleSkip(30) : null)
+      ms.setActionHandler('seekto', track.mediaType !== 'radio' ? (details) => {
+        if (typeof details.seekTime === 'number') handleSeek(details.seekTime)
+      } : null)
+    } catch {
+      // Safe ignore on platforms without full MediaSession support
+    }
+    return () => {
+      try {
+        for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
+          ms.setActionHandler(action, null)
+        }
+      } catch {}
+    }
+  }, [track, isPlaying, canPlayPrevious, queue.length, onPlayNext, handlePrevious])
 
   const handleCycleSpeed = () => {
     const idx = AUDIO_SPEEDS.indexOf(playbackRate as (typeof AUDIO_SPEEDS)[number])
@@ -569,6 +641,12 @@ export function AudioPlayerBar({
             }
           }}
           onEnded={() => {
+            if (repeatMode === 'one' && audioRef.current) {
+              audioRef.current.currentTime = 0
+              setCurrentTime(0)
+              void audioRef.current.play().catch(() => {})
+              return
+            }
             if (track.mediaType === 'podcast') {
               saveEpisodePlaybackProgress(track.id, 0, true)
             }
@@ -608,6 +686,29 @@ export function AudioPlayerBar({
           {/* Playback Controls */}
           <div className="audio-player-center">
             <div className="audio-player-controls">
+              {onToggleShuffle && (
+                <button
+                  type="button"
+                  className={`audio-player-btn audio-player-btn-secondary ${shuffle ? 'is-active' : ''}`}
+                  onClick={onToggleShuffle}
+                  aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
+                  aria-pressed={shuffle}
+                  title={shuffle ? 'Shuffle On' : 'Shuffle Off'}
+                >
+                  <Icon name="swap" size={14} />
+                </button>
+              )}
+              {(canPlayPrevious || isOnDemandAudio) && (
+                <button
+                  type="button"
+                  className="audio-player-btn audio-player-btn-secondary"
+                  onClick={handlePrevious}
+                  aria-label="Previous track or restart"
+                  title="Previous track"
+                >
+                  <Icon name="left" size={15} />
+                </button>
+              )}
               {isOnDemandAudio && (
                 <button
                   type="button"
@@ -663,6 +764,19 @@ export function AudioPlayerBar({
                   title="Next track"
                 >
                   <Icon name="skip" size={16} />
+                </button>
+              )}
+              {onCycleRepeatMode && (
+                <button
+                  type="button"
+                  className={`audio-player-btn audio-player-btn-secondary ${repeatMode !== 'off' ? 'is-active' : ''}`}
+                  onClick={onCycleRepeatMode}
+                  aria-label={`Repeat mode: ${repeatMode}`}
+                  aria-pressed={repeatMode !== 'off'}
+                  title={repeatMode === 'one' ? 'Repeat One' : repeatMode === 'all' ? 'Repeat All' : 'Repeat Off'}
+                >
+                  <Icon name="refresh" size={14} />
+                  {repeatMode === 'one' && <span style={{ fontSize: '0.62rem', fontWeight: 700, marginLeft: 1 }}>1</span>}
                 </button>
               )}
               {error && <span className="audio-player-error" role="alert">{error}</span>}

@@ -14,8 +14,10 @@ import {
   performTraktSync,
   type TraktConfig,
   type TraktDeviceCode,
+  type TraktLocalWatchedItem,
   type TraktSyncSummary,
 } from '../lib/trakt'
+import { resolve } from '../data/refs'
 import { useStore } from '../state/store'
 import './TraktSettingsModal.css'
 
@@ -160,10 +162,41 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
     setSyncing(true)
     setSyncSummary(null)
     try {
+      const localItems: TraktLocalWatchedItem[] = []
+      const watchedRefs = Array.isArray(store?.library?.watched) ? store.library.watched : []
+      for (const ref of watchedRefs) {
+        if (ref.startsWith('movie:tmdb:')) {
+          const tmdbId = Number(ref.slice('movie:tmdb:'.length))
+          if (Number.isFinite(tmdbId) && tmdbId > 0) {
+            localItems.push({ ref, kind: 'movie', tmdbId })
+          }
+          continue
+        }
+        if (ref.startsWith('movie:imdb:')) {
+          const imdbId = ref.slice('movie:imdb:'.length).trim()
+          if (imdbId) localItems.push({ ref, kind: 'movie', imdbId })
+          continue
+        }
+        const resolved = resolve(ref, Date.now(), store.findChannel, store.programmeAt, store.demoTitles)
+        if (resolved?.kind === 'movie') {
+          const yr = 'year' in resolved.item && typeof resolved.item.year === 'number' ? resolved.item.year : undefined
+          localItems.push({ ref, kind: 'movie', title: resolved.title, year: yr })
+        } else if (resolved?.kind === 'episode') {
+          const showTitle = resolved.series
+            ? ('title' in resolved.series ? resolved.series.title : resolved.series.name)
+            : undefined
+          const season = 'season' in resolved.item ? resolved.item.season : resolved.item.seasonNumber
+          const episode = resolved.item.number
+          if (showTitle && season && episode) {
+            localItems.push({ ref, kind: 'episode', showTitle, season, episode })
+          }
+        }
+      }
+
       const summary = await performTraktSync((ref) => {
         store.setWatched([ref], true)
         store.recordView(ref)
-      })
+      }, localItems)
       setSyncSummary(summary)
       setConfig(loadTraktConfig())
     } catch (e: any) {
@@ -255,7 +288,10 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
 
               {syncSummary && (
                 <div className="trakt-sync-status">
-                  Sync complete: {syncSummary.moviesImported} movies and {syncSummary.episodesImported} episodes synchronized.
+                  Sync complete: {syncSummary.moviesImported} movies and {syncSummary.episodesImported} episodes synchronized
+                  {(syncSummary.moviesExported > 0 || syncSummary.episodesExported > 0)
+                    ? ` (${syncSummary.moviesExported} movies and ${syncSummary.episodesExported} episodes pushed)`
+                    : ''}.
                 </div>
               )}
 

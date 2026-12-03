@@ -357,6 +357,11 @@ export function StreamCheckerModal({
                       <td style={{ opacity: 0.6 }}>{item.channelNumber || '-'}</td>
                       <td>
                         <strong>{item.channelName}</strong>
+                        {item.detectedFormat && (
+                          <span className="pill" style={{ marginLeft: 8, fontSize: '0.68rem', padding: '1px 6px', textTransform: 'uppercase' }}>
+                            {item.detectedFormat === 'mpegts' ? 'TS' : item.detectedFormat}
+                          </span>
+                        )}
                       </td>
                       <td style={{ opacity: 0.8 }}>{item.group || 'General'}</td>
                       <td>

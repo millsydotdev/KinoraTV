@@ -163,6 +163,26 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
       dispatchKinoraCommand({ type: 'pausePlayback', source: 'remote' })
       break
 
+    case 'mcp_stop':
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('kinora:remote_stop'))
+      break
+
+    case 'mcp_seek_relative': {
+      const { deltaSec } = payload
+      if (typeof window !== 'undefined' && typeof deltaSec === 'number' && Number.isFinite(deltaSec) && Math.abs(deltaSec) <= 3600) {
+        window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec } }))
+      }
+      break
+    }
+
+    case 'mcp_set_volume': {
+      const { level } = payload
+      if (typeof level === 'number' && Number.isFinite(level) && level >= 0 && level <= 1) {
+        dispatchKinoraCommand({ type: 'setVolume', payload: { level }, source: 'remote' })
+      }
+      break
+    }
+
     case 'seek_forward':
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: 30 } }))

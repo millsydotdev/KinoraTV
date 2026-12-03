@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -81,6 +82,38 @@ platforms['darwin-x86_64'] = findAssetAndSig([
   /x64.*\.app\.tar\.gz$/i
 ]);
 
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function findOptionalAndroidApk(patterns) {
+  for (const pattern of patterns) {
+    const asset = files.find((f) => pattern.test(f) && f.toLowerCase().endsWith('.apk'));
+    if (!asset) continue;
+    const assetPath = path.join(distDir, asset);
+    if (fs.statSync(assetPath).size === 0) {
+      throw new Error(`Android release artifact "${asset}" is empty (0 bytes).`);
+    }
+    return {
+      url: `https://github.com/millsydotdev/KinoraTV/releases/download/${tag}/${asset}`,
+      sha256: sha256File(assetPath),
+    };
+  }
+  return null;
+}
+
+const android = {};
+const androidTvApk = findOptionalAndroidApk([/^KinoraTV_.*_android-universal\.apk$/i]);
+if (androidTvApk) {
+  android['kinora-tv'] = androidTvApk;
+}
+const androidRemoteApk = findOptionalAndroidApk([/^KinoraRemote_.*_android\.apk$/i]);
+if (androidRemoteApk) {
+  android['kinora-remote'] = androidRemoteApk;
+}
+
 function loadStructuredReleaseNotes(version) {
   try {
     const changelogPath = path.resolve(__dirname, '..', 'src', 'data', 'changelog.json');
@@ -124,9 +157,11 @@ const manifest = {
   version: authVersion,
   notes: process.env.RELEASE_NOTES || defaultNotes,
   pub_date: new Date().toISOString(),
+  release_url: `https://github.com/millsydotdev/KinoraTV/releases/tag/${tag}`,
   ...(provenance.commit ? { build_commit: provenance.commit } : {}),
   ...(provenance.timestamp ? { build_timestamp: provenance.timestamp } : {}),
-  platforms
+  platforms,
+  ...(Object.keys(android).length > 0 ? { android } : {}),
 };
 
 const manifestPath = path.join(distDir, 'latest.json');

@@ -722,7 +722,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
   const enrichedArt = !isGenericTitle && now?.title
     ? artworkEngine.findArtwork(now.title, 'epg-programme-artwork', undefined, channel.id)?.sourceUrl
     : null
-  const hasValidProgrammeArt = Boolean(now?.art || (!isPromoIcon && (now?.icon || enrichedArt)))
+  const hasValidProgrammeArt = Boolean(store?.prefs.guideArt !== false && (now?.art || (!isPromoIcon && (now?.icon || enrichedArt))))
   return (
     <>
       <Link

@@ -26,6 +26,54 @@ export function registerMediaServerEpisodes(
   }
 }
 
+export interface NextUpEpisode {
+  ref: string
+  title: string
+  code: string
+}
+
+/** Finds the next sequential episode in a registered Media Server series. */
+export function findNextMediaServerEpisode(
+  serverId: string,
+  seriesId: string,
+  currentEpisodeId: string,
+): NextUpEpisode | undefined {
+  const list: MediaServerEpisode[] = []
+  for (const entry of mediaServerEpisodeCache.values()) {
+    if (entry.serverId === serverId && entry.seriesId === seriesId) {
+      list.push(entry.episode)
+    }
+  }
+  if (list.length < 2) return undefined
+  list.sort((a, b) => (a.seasonNumber - b.seasonNumber) || (a.episodeNumber - b.episodeNumber))
+  const idx = list.findIndex((e) => e.id === currentEpisodeId)
+  const next = idx >= 0 ? list[idx + 1] : undefined
+  if (!next) return undefined
+  return {
+    ref: mediaServerEpisodeRef(serverId, seriesId, next.id),
+    title: next.name,
+    code: `S${next.seasonNumber}E${next.episodeNumber}`,
+  }
+}
+
+/** Finds the next sequential episode in a Local Media series. */
+export function findNextLocalEpisode(currentEpisodeId: string): NextUpEpisode | undefined {
+  const found = globalLocalEpisodeFinder?.(currentEpisodeId)
+  if (!found) return undefined
+  const all = found.series.seasons
+    .flatMap((s) => s.episodes)
+    .slice()
+    .sort((a, b) => (a.seasonNumber - b.seasonNumber) || (a.episodeNumber - b.episodeNumber))
+  const idx = all.findIndex((e) => e.id === currentEpisodeId)
+  const next = idx >= 0 ? all[idx + 1] : undefined
+  if (!next) return undefined
+  return {
+    ref: localEpisodeRef(next.id),
+    title: next.title || `Episode ${next.episodeNumber}`,
+    code: `S${next.seasonNumber}E${next.episodeNumber}`,
+  }
+}
+
 export interface PublicResourceLookupItem {
   id: string
   name: string

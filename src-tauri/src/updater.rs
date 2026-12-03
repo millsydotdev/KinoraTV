@@ -77,7 +77,11 @@ pub struct UpdateManifest {
     pub build_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_timestamp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
     pub platforms: HashMap<String, PlatformAsset>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub android: HashMap<String, AndroidAsset>,
 }
 
 /// Asset details for a specific operating system and architecture target.
@@ -85,6 +89,22 @@ pub struct UpdateManifest {
 pub struct PlatformAsset {
     pub signature: Option<String>,
     pub url: String,
+}
+
+/// Signed Android APK asset metadata published alongside desktop bundles in `latest.json`.
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct AndroidAsset {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+/// Runtime packaging capability determining whether in-app binary replacement is supported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallCapabilities {
+    pub kind: &'static str,
+    pub can_self_install: bool,
+    pub hint: Option<&'static str>,
 }
 
 /// Structured outcome of an update check returned to the frontend.
@@ -114,6 +134,14 @@ pub struct UpdateCheckResult {
     pub build_commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub same_version_refresh: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_self_install: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_build_commit: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -427,6 +455,10 @@ pub fn current_platform_key() -> &'static str {
     {
         "darwin-aarch64"
     }
+    #[cfg(target_os = "android")]
+    {
+        "android-universal"
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -440,10 +472,104 @@ pub fn current_platform_key() -> &'static str {
             target_os = "macos",
             any(target_arch = "x86_64", target_arch = "aarch64")
         ),
+        target_os = "android",
     )))]
     {
         "unknown"
     }
+}
+
+/// Detects whether this runtime installation supports in-app self-replacement.
+/// On Linux, `tauri-plugin-updater` can only replace an AppImage; Flatpak, DEB, RPM,
+/// and AUR installs must update through their store or package manager.
+pub fn detect_install_capabilities(
+    os: &str,
+    has_appimage_env: bool,
+    has_flatpak_env: bool,
+    exe_path: Option<&str>,
+) -> InstallCapabilities {
+    match os {
+        "windows" => InstallCapabilities {
+            kind: "windows-installer",
+            can_self_install: true,
+            hint: None,
+        },
+        "macos" => InstallCapabilities {
+            kind: "macos-bundle",
+            can_self_install: true,
+            hint: None,
+        },
+        "android" => InstallCapabilities {
+            kind: "android-apk",
+            can_self_install: false,
+            hint: Some(
+                "Download the signed APK from GitHub Releases or update through your app store.",
+            ),
+        },
+        "linux" => {
+            if has_flatpak_env {
+                InstallCapabilities {
+                    kind: "linux-flatpak",
+                    can_self_install: false,
+                    hint: Some(
+                        "Installed via Flatpak. Update in your software center or run: flatpak update io.github.millsydotdev.kinora",
+                    ),
+                }
+            } else if has_appimage_env {
+                InstallCapabilities {
+                    kind: "linux-appimage",
+                    can_self_install: true,
+                    hint: None,
+                }
+            } else if exe_path.is_some_and(|p| {
+                p.starts_with("/usr/bin/")
+                    || p.starts_with("/usr/local/bin/")
+                    || p.starts_with("/opt/")
+            }) {
+                InstallCapabilities {
+                    kind: "linux-package",
+                    can_self_install: false,
+                    hint: Some(
+                        "Installed as a system package. Update via your package manager (apt, dnf, or AUR) or download from GitHub Releases.",
+                    ),
+                }
+            } else {
+                InstallCapabilities {
+                    kind: "linux-binary",
+                    can_self_install: false,
+                    hint: Some(
+                        "In-app self-update requires the Kinora AppImage. Download the latest release from GitHub.",
+                    ),
+                }
+            }
+        }
+        _ => InstallCapabilities {
+            kind: "unknown",
+            can_self_install: false,
+            hint: Some("Download the latest release from GitHub Releases."),
+        },
+    }
+}
+
+/// Returns the packaging and self-update capabilities for the currently running binary.
+pub fn current_install_capabilities() -> InstallCapabilities {
+    let has_appimage = std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
+    let has_flatpak = std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty());
+    let exe_path = std::env::current_exe()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    detect_install_capabilities(
+        std::env::consts::OS,
+        has_appimage,
+        has_flatpak,
+        exe_path.as_deref(),
+    )
+}
+
+/// Builds the canonical official GitHub Release tag URL for a version string.
+pub fn default_release_url(version: &str) -> String {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    format!("https://github.com/millsydotdev/KinoraTV/releases/tag/v{clean}")
 }
 
 /// Returns the compiled 8-character Git commit hash for this binary, if available.
@@ -525,8 +651,28 @@ pub fn evaluate_manifest_with_build(
     local_commit: Option<&str>,
     local_timestamp: Option<i64>,
 ) -> UpdateCheckResult {
-    let platform = current_platform_key();
-    let asset = manifest.platforms.get(platform);
+    evaluate_manifest_for_target(
+        manifest,
+        current_version,
+        allow_prereleases,
+        local_commit,
+        local_timestamp,
+        current_platform_key(),
+        current_install_capabilities(),
+    )
+}
+
+/// Evaluates a parsed manifest for an explicit platform key and packaging capability.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_manifest_for_target(
+    manifest: &UpdateManifest,
+    current_version: &str,
+    allow_prereleases: bool,
+    local_commit: Option<&str>,
+    local_timestamp: Option<i64>,
+    platform: &str,
+    caps: InstallCapabilities,
+) -> UpdateCheckResult {
     let channel_compatible =
         is_channel_compatible(&manifest.version, current_version, allow_prereleases);
     let semver_newer = channel_compatible && is_newer(&manifest.version, current_version);
@@ -534,6 +680,50 @@ pub fn evaluate_manifest_with_build(
         && !semver_newer
         && is_newer_same_version_build(manifest, current_version, local_commit, local_timestamp);
     let newer = semver_newer || same_ver_refresh;
+    let fallback_release_url = manifest
+        .release_url
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .or_else(|| Some(default_release_url(&manifest.version)));
+    let current_build_commit = local_commit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    if platform == "android-universal" {
+        let android_asset = manifest.android.get("kinora-tv");
+        let download_url = android_asset
+            .map(|a| a.url.clone())
+            .or_else(|| fallback_release_url.clone());
+        return UpdateCheckResult {
+            status: if newer { "available" } else { "upToDate" }.into(),
+            current_version: current_version.to_owned(),
+            latest_version: Some(manifest.version.clone()),
+            release_date: manifest.pub_date.clone(),
+            release_notes: manifest.notes.clone(),
+            download_url,
+            has_signature: false,
+            platform_key: platform.into(),
+            platform_supported: true,
+            error: None,
+            manifest_url: None,
+            asset_size_bytes: None,
+            release_url: fallback_release_url,
+            cached: None,
+            build_commit: manifest.build_commit.clone(),
+            same_version_refresh: if newer && same_ver_refresh {
+                Some(true)
+            } else {
+                None
+            },
+            install_kind: Some(caps.kind.into()),
+            can_self_install: Some(false),
+            install_hint: caps.hint.map(str::to_owned),
+            current_build_commit,
+        };
+    }
+
+    let asset = manifest.platforms.get(platform);
 
     if newer {
         if let Some(target_asset) = asset {
@@ -554,10 +744,14 @@ pub fn evaluate_manifest_with_build(
                 error: None,
                 manifest_url: None,
                 asset_size_bytes: None,
-                release_url: None,
+                release_url: fallback_release_url,
                 cached: None,
                 build_commit: manifest.build_commit.clone(),
                 same_version_refresh: if same_ver_refresh { Some(true) } else { None },
+                install_kind: Some(caps.kind.into()),
+                can_self_install: Some(caps.can_self_install),
+                install_hint: caps.hint.map(str::to_owned),
+                current_build_commit,
             }
         } else {
             UpdateCheckResult {
@@ -576,10 +770,14 @@ pub fn evaluate_manifest_with_build(
                 )),
                 manifest_url: None,
                 asset_size_bytes: None,
-                release_url: None,
+                release_url: fallback_release_url,
                 cached: None,
                 build_commit: manifest.build_commit.clone(),
                 same_version_refresh: if same_ver_refresh { Some(true) } else { None },
+                install_kind: Some(caps.kind.into()),
+                can_self_install: Some(false),
+                install_hint: caps.hint.map(str::to_owned),
+                current_build_commit,
             }
         }
     } else {
@@ -599,10 +797,14 @@ pub fn evaluate_manifest_with_build(
             error: None,
             manifest_url: None,
             asset_size_bytes: None,
-            release_url: None,
+            release_url: fallback_release_url,
             cached: None,
             build_commit: manifest.build_commit.clone(),
             same_version_refresh: None,
+            install_kind: Some(caps.kind.into()),
+            can_self_install: Some(caps.can_self_install),
+            install_hint: caps.hint.map(str::to_owned),
+            current_build_commit,
         }
     }
 }
@@ -737,7 +939,9 @@ pub async fn check_for_updates_with_policy(
     result.manifest_url = Some(resolved_endpoint);
     result.cached = Some(false);
     if let Some(meta) = &selected_meta {
-        result.release_url = meta.release_url.clone();
+        if meta.release_url.is_some() {
+            result.release_url = meta.release_url.clone();
+        }
         if let Some(dl) = &result.download_url {
             if let Some(sz) = meta.asset_sizes.get(dl) {
                 result.asset_size_bytes = Some(*sz);
@@ -846,7 +1050,9 @@ mod tests {
             pub_date: Some("2026-11-16T00:00:00Z".into()),
             build_commit: None,
             build_timestamp: None,
+            release_url: None,
             platforms,
+            android: HashMap::new(),
         };
 
         // Stable installation (0.5.0) should remain upToDate when only a prerelease is available
@@ -872,7 +1078,9 @@ mod tests {
             pub_date: Some("2026-11-15T19:00:00Z".into()),
             build_commit: None,
             build_timestamp: None,
+            release_url: None,
             platforms,
+            android: HashMap::new(),
         };
 
         let res = evaluate_manifest(&manifest, "0.1.0");
@@ -904,7 +1112,9 @@ mod tests {
             pub_date: Some("2026-11-15T19:00:00Z".into()),
             build_commit: None,
             build_timestamp: None,
+            release_url: None,
             platforms,
+            android: HashMap::new(),
         };
 
         let res = evaluate_manifest(&manifest, "0.1.0");
@@ -930,7 +1140,9 @@ mod tests {
             pub_date: Some("2026-11-15T19:00:00Z".into()),
             build_commit: None,
             build_timestamp: None,
+            release_url: None,
             platforms,
+            android: HashMap::new(),
         };
 
         let res = evaluate_manifest(&manifest, "0.1.0");
@@ -956,7 +1168,9 @@ mod tests {
             pub_date: Some("2026-11-19T19:00:00Z".into()),
             build_commit: None,
             build_timestamp: None,
+            release_url: None,
             platforms,
+            android: HashMap::new(),
         };
 
         let res = evaluate_manifest(&manifest, "0.5.9");
@@ -988,7 +1202,9 @@ mod tests {
             pub_date: Some("2026-11-27T00:00:00Z".into()),
             build_commit: Some("9999aaaa".into()),
             build_timestamp: Some(1_795_737_600),
+            release_url: None,
             platforms: platforms.clone(),
+            android: HashMap::new(),
         };
 
         // Newer commit and timestamp on same 0.6.0 version -> available maintenance refresh
@@ -1022,7 +1238,9 @@ mod tests {
             pub_date: Some("2026-11-25T00:00:00Z".into()),
             build_commit: Some("1111bbbb".into()),
             build_timestamp: Some(1_795_564_800),
+            release_url: None,
             platforms: platforms.clone(),
+            android: HashMap::new(),
         };
         let older = evaluate_manifest_with_build(
             &older_manifest,
@@ -1040,7 +1258,9 @@ mod tests {
             pub_date: Some("2026-11-27T00:00:00Z".into()),
             build_commit: None,
             build_timestamp: None,
+            release_url: None,
             platforms,
+            android: HashMap::new(),
         };
         let legacy = evaluate_manifest_with_build(
             &legacy_manifest,
@@ -1050,6 +1270,118 @@ mod tests {
             Some(1_795_651_200),
         );
         assert_eq!(legacy.status, "upToDate");
+    }
+
+    #[test]
+    fn detects_packaging_and_self_install_capabilities_per_runtime() {
+        let win = detect_install_capabilities("windows", false, false, Some("C:\\Kinora.exe"));
+        assert_eq!(win.kind, "windows-installer");
+        assert!(win.can_self_install);
+
+        let mac = detect_install_capabilities(
+            "macos",
+            false,
+            false,
+            Some("/Applications/Kinora.app/Contents/MacOS/Kinora"),
+        );
+        assert_eq!(mac.kind, "macos-bundle");
+        assert!(mac.can_self_install);
+
+        let appimage = detect_install_capabilities(
+            "linux",
+            true,
+            false,
+            Some("/tmp/.mount_Kinora/usr/bin/kinora"),
+        );
+        assert_eq!(appimage.kind, "linux-appimage");
+        assert!(appimage.can_self_install);
+        assert!(appimage.hint.is_none());
+
+        let flatpak = detect_install_capabilities("linux", false, true, Some("/app/bin/kinora"));
+        assert_eq!(flatpak.kind, "linux-flatpak");
+        assert!(!flatpak.can_self_install);
+        assert!(flatpak.hint.unwrap().contains("flatpak update"));
+
+        let pkg = detect_install_capabilities("linux", false, false, Some("/usr/bin/kinora"));
+        assert_eq!(pkg.kind, "linux-package");
+        assert!(!pkg.can_self_install);
+        assert!(pkg.hint.unwrap().contains("package manager"));
+
+        let android = detect_install_capabilities("android", false, false, None);
+        assert_eq!(android.kind, "android-apk");
+        assert!(!android.can_self_install);
+        assert!(android.hint.unwrap().contains("APK"));
+    }
+
+    #[test]
+    fn evaluates_android_manifest_and_linux_flatpak_honestly() {
+        let mut platforms = HashMap::new();
+        platforms.insert(
+            "linux-x86_64".into(),
+            PlatformAsset {
+                signature: Some("sig123".into()),
+                url: "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/Kinora_0.6.3_amd64.AppImage".into(),
+            },
+        );
+        let mut android = HashMap::new();
+        android.insert(
+            "kinora-tv".into(),
+            AndroidAsset {
+                url: "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/KinoraTV_0.6.3_android-universal.apk".into(),
+                sha256: Some("a".repeat(64)),
+            },
+        );
+
+        let manifest = UpdateManifest {
+            version: "0.6.3".into(),
+            notes: Some("Android and Linux release".into()),
+            pub_date: Some("2026-12-03T00:00:00Z".into()),
+            build_commit: Some("abcdef12".into()),
+            build_timestamp: Some(1_796_256_000),
+            release_url: None,
+            platforms,
+            android,
+        };
+
+        let android_res = evaluate_manifest_for_target(
+            &manifest,
+            "0.6.2",
+            false,
+            Some("11112222"),
+            Some(1_796_169_600),
+            "android-universal",
+            detect_install_capabilities("android", false, false, None),
+        );
+        assert_eq!(android_res.status, "available");
+        assert!(android_res.platform_supported);
+        assert_eq!(android_res.can_self_install, Some(false));
+        assert_eq!(android_res.install_kind.as_deref(), Some("android-apk"));
+        assert_eq!(
+            android_res.download_url.as_deref(),
+            Some("https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.3/KinoraTV_0.6.3_android-universal.apk")
+        );
+        assert_eq!(
+            android_res.release_url.as_deref(),
+            Some("https://github.com/millsydotdev/KinoraTV/releases/tag/v0.6.3")
+        );
+
+        let flatpak_res = evaluate_manifest_for_target(
+            &manifest,
+            "0.6.2",
+            false,
+            Some("11112222"),
+            Some(1_796_169_600),
+            "linux-x86_64",
+            detect_install_capabilities("linux", false, true, Some("/app/bin/kinora")),
+        );
+        assert_eq!(flatpak_res.status, "available");
+        assert_eq!(flatpak_res.can_self_install, Some(false));
+        assert_eq!(flatpak_res.install_kind.as_deref(), Some("linux-flatpak"));
+        assert!(flatpak_res
+            .install_hint
+            .as_deref()
+            .unwrap()
+            .contains("Flatpak"));
     }
 
     #[test]

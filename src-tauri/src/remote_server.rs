@@ -25,6 +25,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+#[path = "remote_mcp.rs"]
+mod mcp;
+
 pub const DEFAULT_REMOTE_PORT: u16 = 5198;
 pub const DEFAULT_DISCOVERY_PORT: u16 = 5197;
 const MAX_REQUEST_SIZE: usize = 128 * 1024;
@@ -149,10 +152,23 @@ pub struct RemotePlaybackState {
     pub channel_number: Option<u32>,
 }
 
+impl RemotePlaybackState {
+    const IDLE_TITLE: &'static str = "Kinora TV";
+
+    fn has_active_media(&self) -> bool {
+        self.is_playing
+            || self.is_live
+            || self.channel_name.is_some()
+            || self.channel_number.is_some()
+            || self.duration_sec > 0.0
+            || (!self.title.trim().is_empty() && self.title != Self::IDLE_TITLE)
+    }
+}
+
 impl Default for RemotePlaybackState {
     fn default() -> Self {
         Self {
-            title: "Kinora TV".to_string(),
+            title: Self::IDLE_TITLE.to_string(),
             subtitle: None,
             is_playing: false,
             volume: 0.8,
@@ -295,6 +311,21 @@ pub struct DiscoveredServer {
     pub mode: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerUpdateSummary {
+    pub status: String,
+    pub current_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same_version_refresh: Option<bool>,
+}
+
 struct ServerInner {
     data_dir: Option<PathBuf>,
     running: bool,
@@ -318,6 +349,7 @@ struct ServerInner {
     started_at: Instant,
     rate_limits: HashMap<String, (Instant, u32)>,
     playback_state: RemotePlaybackState,
+    update_status: Option<ServerUpdateSummary>,
     sse_senders: Vec<(u64, String, mpsc::Sender<String>)>,
     next_sse_id: u64,
     shutdown_tx: Option<oneshot::Sender<()>>,
@@ -410,6 +442,7 @@ impl RemoteServerManager {
                 started_at: Instant::now(),
                 rate_limits: HashMap::new(),
                 playback_state: RemotePlaybackState::default(),
+                update_status: None,
                 sse_senders: Vec::new(),
                 next_sse_id: 0,
                 shutdown_tx: None,
@@ -419,6 +452,24 @@ impl RemoteServerManager {
             stream_proxy: crate::lan_proxy::LanStreamProxy::new(policy),
             artwork_store: Arc::new(crate::artwork::ArtworkStore::new(artwork_dir)),
         }
+    }
+
+    pub async fn set_update_status(&self, res: &crate::updater::UpdateCheckResult) {
+        let summary = ServerUpdateSummary {
+            status: res.status.clone(),
+            current_version: res.current_version.clone(),
+            latest_version: res.latest_version.clone(),
+            release_date: res.release_date.clone(),
+            release_url: res.release_url.clone(),
+            same_version_refresh: res.same_version_refresh,
+        };
+        let mut state = self.inner.lock().await;
+        state.update_status = Some(summary);
+    }
+
+    pub async fn get_update_status(&self) -> Option<ServerUpdateSummary> {
+        let state = self.inner.lock().await;
+        state.update_status.clone()
     }
 
     pub async fn get_status(&self) -> RemoteServerStatus {
@@ -705,6 +756,7 @@ impl RemoteServerManager {
                                     let acceptor = acceptor.clone();
                                     connections.spawn(async move {
                                         let _permit = permit;
+                                        let local_addr = stream.local_addr().ok();
                                         let Ok(ssl) = Ssl::new(acceptor.context()) else { return; };
                                         let Ok(mut tls_stream) = tokio_openssl::SslStream::new(ssl, stream) else { return; };
                                         let handshake = tokio::time::timeout(
@@ -714,7 +766,7 @@ impl RemoteServerManager {
                                         if matches!(handshake, Ok(Ok(()))) {
                                             let _ = tokio::time::timeout(
                                                 REMOTE_REQUEST_TIMEOUT,
-                                                handle_connection(tls_stream, addr, mgr, cmd_cb),
+                                                handle_connection(tls_stream, addr, local_addr, mgr, cmd_cb),
                                             ).await;
                                         }
                                     });
@@ -751,8 +803,10 @@ impl RemoteServerManager {
                 DEFAULT_DISCOVERY_PORT,
             );
             let beacon_payload = format!(
-                r#"{{"name":"Kinora Media Server","ip":"{}","port":{},"version":"0.6.0","mode":"server"}}"#,
-                beacon_ip, beacon_port
+                r#"{{"name":"Kinora Media Server","ip":"{}","port":{},"version":"{}","mode":"server"}}"#,
+                beacon_ip,
+                beacon_port,
+                env!("CARGO_PKG_VERSION")
             );
             let beacon_bytes = format!("KINORA_BEACON_V1:{beacon_payload}").into_bytes();
 
@@ -1000,7 +1054,7 @@ pub async fn discover_servers_on_lan(timeout_secs: u64) -> Vec<DiscoveredServer>
                             name: "Kinora Server".to_string(),
                             ip: src.ip().to_string(),
                             port: DEFAULT_REMOTE_PORT,
-                            version: "0.6.0".to_string(),
+                            version: env!("CARGO_PKG_VERSION").to_string(),
                             mode: "server".to_string(),
                         });
                     }
@@ -1187,6 +1241,7 @@ fn save_trusted_devices_to_disk(data_dir: &Path, devices: &[TrustedDevice]) -> R
 async fn handle_connection<S, F>(
     mut stream: S,
     addr: SocketAddr,
+    local_addr: Option<SocketAddr>,
     manager: RemoteServerManager,
     on_command: Arc<F>,
 ) where
@@ -1256,7 +1311,7 @@ async fn handle_connection<S, F>(
     }
 
     // CORS preflight
-    if method == "OPTIONS" {
+    if method == "OPTIONS" && path != mcp::PATH {
         let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Range\r\n\r\n";
         let _ = stream.write_all(resp.as_bytes()).await;
         return;
@@ -1294,6 +1349,17 @@ async fn handle_connection<S, F>(
 
     // Router
     match (method, path) {
+        (_, mcp::PATH) => {
+            mcp::handle(
+                &mut stream,
+                &request,
+                addr,
+                local_addr,
+                &manager,
+                &*on_command,
+            )
+            .await;
+        }
         ("GET", "/") => {
             let html = get_embedded_remote_html();
             let resp = format!(
@@ -1355,7 +1421,8 @@ async fn handle_connection<S, F>(
                 "port": state.port,
                 "trustedDevicesCount": active_devices,
                 "connectedClients": state.sse_senders.len(),
-                "serverUrl": format!("https://{}:{}", state.local_ip, state.port)
+                "serverUrl": format!("https://{}:{}", state.local_ip, state.port),
+                "updateStatus": state.update_status
             });
             let json = info.to_string();
             let resp = format!(
@@ -2985,7 +3052,7 @@ async fn handle_pair_request(
             token,
             device_id,
             device_name: client_name.to_string(),
-            server_version: "0.6.0".to_string(),
+            server_version: env!("CARGO_PKG_VERSION").to_string(),
             capabilities,
         })
     } else {
@@ -3531,6 +3598,46 @@ pub fn get_embedded_remote_html() -> &'static str {
     .toast.show {
       opacity: 1;
       transform: translateX(-50%) translateY(0);
+    }
+
+    /* Update Banner */
+    .update-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      background: var(--surface-2);
+      border-bottom: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+      font-size: 0.8rem;
+      color: var(--text);
+    }
+
+    .update-bar.show {
+      display: flex;
+    }
+
+    .update-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+    }
+
+    .update-bar a {
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .update-bar button {
+      background: transparent;
+      border: 1px solid var(--line-strong);
+      color: var(--text-2);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 0.75rem;
+      cursor: pointer;
     }
 
     /* Now Playing Card */
@@ -4240,6 +4347,13 @@ pub fn get_embedded_remote_html() -> &'static str {
     </div>
   </header>
 
+  <div id="updateBanner" class="update-bar" role="status" aria-live="polite">
+    <span id="updateBannerText"></span>
+    <div class="update-bar-actions">
+      <a id="updateBannerLink" href="#" target="_blank" rel="noopener noreferrer">Release</a>
+      <button type="button" id="updateBannerDismiss">Dismiss</button>
+    </div>
+  </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <!-- Pairing PIN View -->
@@ -4443,6 +4557,7 @@ pub fn get_embedded_remote_html() -> &'static str {
 
     window.addEventListener('load', () => {
       initDelegatedHandlers();
+      checkServerUpdateStatus();
       if (authToken) {
         showRemote();
       } else {
@@ -4450,13 +4565,45 @@ pub fn get_embedded_remote_html() -> &'static str {
       }
     });
 
-    function showToast(msg) {
+    function showToast(msg, durationMs) {
       const el = document.getElementById('toast');
       if (!el) return;
       el.textContent = msg;
       el.classList.add('show');
       if (toastTimer) clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+      toastTimer = setTimeout(() => el.classList.remove('show'), durationMs || 1800);
+    }
+
+    async function checkServerUpdateStatus() {
+      try {
+        const res = await fetch('/api/info');
+        if (!res.ok) return;
+        const info = await res.json();
+        const upd = info && info.updateStatus;
+        if (!upd || upd.status !== 'available' || !upd.latestVersion) return;
+        const ver = String(upd.latestVersion);
+        let dismissed = null;
+        try { dismissed = localStorage.getItem('kinora_web_dismissed_update_v1'); } catch (_) {}
+        if (dismissed === ver) return;
+
+        const bar = document.getElementById('updateBanner');
+        const txt = document.getElementById('updateBannerText');
+        const link = document.getElementById('updateBannerLink');
+        const dismissBtn = document.getElementById('updateBannerDismiss');
+        const safeUrl = typeof upd.releaseUrl === 'string' && upd.releaseUrl.startsWith('https://github.com/millsydotdev/KinoraTV/releases/')
+          ? upd.releaseUrl
+          : 'https://github.com/millsydotdev/KinoraTV/releases/tag/v' + encodeURIComponent(ver);
+        if (txt) txt.textContent = 'Kinora Server v' + ver + ' is available (running v' + (info.version || upd.currentVersion) + ')';
+        if (link) link.href = safeUrl;
+        if (bar) bar.classList.add('show');
+        if (dismissBtn) {
+          dismissBtn.onclick = () => {
+            try { localStorage.setItem('kinora_web_dismissed_update_v1', ver); } catch (_) {}
+            if (bar) bar.classList.remove('show');
+          };
+        }
+        showToast('Update available: Kinora Server v' + ver, 4500);
+      } catch (_) {}
     }
 
     function setConnectionStatus(online) {
@@ -5087,6 +5234,43 @@ pub fn get_embedded_remote_html() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stores_and_returns_server_update_status_and_web_remote_hook() {
+        let mgr = RemoteServerManager::new(None);
+        assert!(mgr.get_update_status().await.is_none());
+
+        let result = crate::updater::UpdateCheckResult {
+            status: "available".into(),
+            current_version: env!("CARGO_PKG_VERSION").into(),
+            latest_version: Some("0.6.3".into()),
+            release_date: Some("2026-12-05T00:00:00Z".into()),
+            release_notes: Some("Maintenance release".into()),
+            download_url: None,
+            has_signature: true,
+            platform_key: "linux-x86_64".into(),
+            platform_supported: true,
+            error: None,
+            manifest_url: None,
+            asset_size_bytes: None,
+            release_url: Some(
+                "https://github.com/millsydotdev/KinoraTV/releases/tag/v0.6.3".into(),
+            ),
+            cached: Some(false),
+            build_commit: None,
+            same_version_refresh: None,
+            install_kind: Some("linux-binary".into()),
+            can_self_install: Some(false),
+            install_hint: None,
+            current_build_commit: None,
+        };
+        mgr.set_update_status(&result).await;
+        let stored = mgr.get_update_status().await.unwrap();
+        assert_eq!(stored.status, "available");
+        assert_eq!(stored.latest_version.as_deref(), Some("0.6.3"));
+        assert!(get_embedded_remote_html().contains("checkServerUpdateStatus"));
+        assert!(get_embedded_remote_html().contains("updateBanner"));
+    }
 
     #[tokio::test]
     async fn failed_revocation_persistence_keeps_the_device_blocked_and_reports_failure() {

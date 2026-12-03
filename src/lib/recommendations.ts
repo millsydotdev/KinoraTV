@@ -32,8 +32,10 @@ interface RecommendationInputs {
   demoMovies: Movie[]
   demoSeries: Series[]
   channels: Channel[]
-  xtreamMovies: Array<{ id: string; sourceId: string; name: string; year: number | null; artworkKey: string | null; extension: string }>
-  xtreamSeries: Array<{ id: string; sourceId: string; name: string; year: number | null; artworkKey: string | null }>
+  xtreamMovies: Array<{ id: string; sourceId: string; name: string; year: number | null; artworkKey: string | null; extension: string; categoryName?: string | null }>
+  xtreamSeries: Array<{ id: string; sourceId: string; name: string; year: number | null; artworkKey: string | null; categoryName?: string | null }>
+  mediaServerItems?: Array<{ serverId: string; id: string; type: 'movie' | 'series'; title: string; year?: number; genres?: string[]; posterUrl?: string | null; serverName?: string }>
+  stalkerVod?: Array<{ id: string; name: string; year?: number; category?: string }>
   programmeAt?: (c: Channel, t: number) => Programme | undefined
   now?: number
 }
@@ -51,6 +53,8 @@ export function computeRecommendations({
   channels: _channels,
   xtreamMovies,
   xtreamSeries,
+  mediaServerItems = [],
+  stalkerVod = [],
 }: RecommendationInputs): RecommendationResults {
   const hiddenSet = new Set(hiddenItems)
   const dislikedSet = new Set<string>()
@@ -276,77 +280,154 @@ export function computeRecommendations({
         reason,
       })
     }
-  } else {
-    // Real mode (Xtream content)
-    for (const m of xtreamMovies) {
-      const routeId = `xt:${m.sourceId}:${m.id}`
-      const ref = `movie:${routeId}`
-      if (hiddenSet.has(ref) || dislikedSet.has(ref)) continue
+  }
 
-      let score = 5
-      let reason = 'From your provider'
+  // Always score real-catalogue items (Xtream, Media Server, Stalker VOD) alongside demo items when present.
+  for (const m of xtreamMovies) {
+    const routeId = `xt:${m.sourceId}:${m.id}`
+    const ref = `movie:${routeId}`
+    if (hiddenSet.has(ref) || dislikedSet.has(ref)) continue
 
-      const rating = ratings[ref]
-      if (rating === 'strong-like' || rating === 5) {
-        score += 30
-        reason = 'Because you loved this'
-      } else if (rating === 'like' || rating === 4) {
-        score += 20
-        reason = 'Because you liked this'
-      }
-
-      if (watchlist.includes(ref)) {
-        score += 15
-        reason = 'From your watchlist'
-      }
-
-      candidates.push({
-        ref,
-        title: m.name,
-        kind: 'movie',
-        art: '',
-        artworkKey: m.artworkKey,
-        to: `/movies/${encodeURIComponent(routeId)}`,
-        meta: m.year ? `${m.year} · VOD` : 'Provider Movie',
-        score,
-        reason,
-      })
+    let score = 6
+    let reason = 'From your provider'
+    const rating = ratings[ref]
+    if (rating === 'strong-like' || rating === 5) {
+      score += 30
+      reason = 'Because you loved this'
+    } else if (rating === 'like' || rating === 4) {
+      score += 20
+      reason = 'Because you liked this'
     }
-
-    for (const s of xtreamSeries) {
-      const routeId = `xt:${s.sourceId}:${s.id}`
-      const ref = `series:${routeId}`
-      if (hiddenSet.has(ref) || dislikedSet.has(ref)) continue
-
-      let score = 5
-      let reason = 'From your provider'
-
-      const rating = ratings[ref]
-      if (rating === 'strong-like' || rating === 5) {
-        score += 30
-        reason = 'Because you loved this'
-      } else if (rating === 'like' || rating === 4) {
-        score += 20
-        reason = 'Because you liked this'
-      }
-
-      if (watchlist.includes(ref)) {
-        score += 15
-        reason = 'From your watchlist'
-      }
-
-      candidates.push({
-        ref,
-        title: s.name,
-        kind: 'series',
-        art: '',
-        artworkKey: s.artworkKey,
-        to: `/series/${encodeURIComponent(routeId)}`,
-        meta: s.year ? `${s.year} · Series` : 'Provider Series',
-        score,
-        reason,
-      })
+    if (watchlist.includes(ref)) {
+      score += 15
+      reason = 'From your watchlist'
     }
+    if (favourites.includes(ref)) {
+      score += 18
+      reason = 'From your favourites'
+    }
+    if (m.categoryName) {
+      const aff = genreScores[m.categoryName.toLowerCase()] ?? 0
+      if (aff > 0) {
+        score += aff * 3
+        if (!rating && !watchlist.includes(ref)) reason = `Matches your taste in ${m.categoryName}`
+      }
+    }
+    candidates.push({
+      ref,
+      title: m.name,
+      kind: 'movie',
+      art: '',
+      artworkKey: m.artworkKey,
+      to: `/movies/${encodeURIComponent(routeId)}`,
+      meta: m.year ? `${m.year} · VOD` : 'Provider Movie',
+      score,
+      reason,
+    })
+  }
+
+  for (const s of xtreamSeries) {
+    const routeId = `xt:${s.sourceId}:${s.id}`
+    const ref = `series:${routeId}`
+    if (hiddenSet.has(ref) || dislikedSet.has(ref)) continue
+
+    let score = 6
+    let reason = 'From your provider'
+    const rating = ratings[ref]
+    if (rating === 'strong-like' || rating === 5) {
+      score += 30
+      reason = 'Because you loved this'
+    } else if (rating === 'like' || rating === 4) {
+      score += 20
+      reason = 'Because you liked this'
+    }
+    if (watchlist.includes(ref)) {
+      score += 15
+      reason = 'From your watchlist'
+    }
+    if (favourites.includes(ref)) {
+      score += 18
+      reason = 'From your favourites'
+    }
+    candidates.push({
+      ref,
+      title: s.name,
+      kind: 'series',
+      art: '',
+      artworkKey: s.artworkKey,
+      to: `/series/${encodeURIComponent(routeId)}`,
+      meta: s.year ? `${s.year} · Series` : 'Provider Series',
+      score,
+      reason,
+    })
+  }
+
+  for (const ms of mediaServerItems) {
+    const routeId = `ms:${ms.serverId}:${ms.id}`
+    const ref = ms.type === 'series' ? `series:${routeId}` : `movie:${routeId}`
+    if (hiddenSet.has(ref) || dislikedSet.has(ref)) continue
+
+    let score = 8
+    let reason = ms.serverName ? `From ${ms.serverName}` : 'From your media server'
+    const rating = ratings[ref]
+    if (rating === 'strong-like' || rating === 5) {
+      score += 30
+      reason = 'Because you loved this'
+    } else if (rating === 'like' || rating === 4) {
+      score += 20
+      reason = 'Because you liked this'
+    }
+    if (watchlist.includes(ref)) {
+      score += 15
+      reason = 'From your watchlist'
+    }
+    if (favourites.includes(ref)) {
+      score += 18
+      reason = 'From your favourites'
+    }
+    for (const g of ms.genres ?? []) {
+      const aff = genreScores[g.toLowerCase()] ?? 0
+      if (aff > 0) {
+        score += aff * 3
+        if (!rating && !watchlist.includes(ref)) reason = `Matches your taste in ${g}`
+      }
+    }
+    candidates.push({
+      ref,
+      title: ms.title,
+      kind: ms.type,
+      art: ms.posterUrl || '',
+      to: ms.type === 'series' ? `/series/${encodeURIComponent(routeId)}` : `/movies/${encodeURIComponent(routeId)}`,
+      meta: [ms.year, ms.genres?.[0] || ms.serverName || 'Media Server'].filter(Boolean).join(' · '),
+      score,
+      reason,
+    })
+  }
+
+  for (const vod of stalkerVod) {
+    const routeId = `stalker:${vod.id}`
+    const ref = `movie:${routeId}`
+    if (hiddenSet.has(ref) || dislikedSet.has(ref)) continue
+    let score = 5
+    let reason = 'From Stalker Portal'
+    if (watchlist.includes(ref)) {
+      score += 15
+      reason = 'From your watchlist'
+    }
+    if (favourites.includes(ref)) {
+      score += 18
+      reason = 'From your favourites'
+    }
+    candidates.push({
+      ref,
+      title: vod.name,
+      kind: 'movie',
+      art: '',
+      to: `/movies/${encodeURIComponent(routeId)}`,
+      meta: [vod.year, vod.category || 'Stalker VOD'].filter(Boolean).join(' · '),
+      score,
+      reason,
+    })
   }
 
   // Sort candidates by score descending

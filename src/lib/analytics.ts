@@ -54,16 +54,27 @@ export interface ViewingAnalyticsReport {
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
+export interface ResolvedRefMetadata {
+  title: string
+  genres?: string[]
+  format?: MediaFormatCategory
+}
+
+export type RefMetadataResolver = (ref: Ref) => ResolvedRefMetadata | undefined
+
 export function detectFormatCategory(ref: Ref): MediaFormatCategory {
   if (ref.startsWith('channel:')) return 'Live TV'
+  if (ref.startsWith('local:') || ref.startsWith('local-movie:') || ref.startsWith('local-series:') || ref.startsWith('local-episode:')) return 'Local Media'
   if (ref.startsWith('movie:')) return 'Movies'
   if (ref.startsWith('series:') || ref.startsWith('episode:')) return 'Series'
-  if (ref.startsWith('local:')) return 'Local Media'
   if (ref.startsWith('res-rad-') || ref.startsWith('audio:')) return 'Audio & Radio'
   return 'Movies'
 }
 
-export function resolveRefTitle(ref: Ref): string {
+export function resolveRefTitle(ref: Ref, resolver?: RefMetadataResolver): string {
+  const custom = resolver?.(ref)
+  if (custom?.title) return custom.title
+
   const parts = ref.split(':')
   const kind = parts[0]
   const id = parts.slice(1).join(':')
@@ -88,7 +99,10 @@ export function resolveRefTitle(ref: Ref): string {
   return id || ref
 }
 
-export function resolveRefGenres(ref: Ref): string[] {
+export function resolveRefGenres(ref: Ref, resolver?: RefMetadataResolver): string[] {
+  const custom = resolver?.(ref)
+  if (custom?.genres && custom.genres.length > 0) return custom.genres
+
   const parts = ref.split(':')
   const kind = parts[0]
   const id = parts.slice(1).join(':')
@@ -101,7 +115,7 @@ export function resolveRefGenres(ref: Ref): string[] {
     const s = seriesById(seriesId || '')
     if (s && s.genres) return s.genres
   } else if (kind === 'channel') {
-    return ['Entertainment']
+    return ['Live TV']
   }
   return []
 }
@@ -112,6 +126,7 @@ export function resolveRefGenres(ref: Ref): string[] {
 export function calculateViewingAnalytics(
   library: Library,
   customNow = Date.now(),
+  resolver?: RefMetadataResolver,
 ): ViewingAnalyticsReport {
   const progressEntries = Object.entries(library.progress || {})
   const historyEntries = library.history || []
@@ -190,7 +205,7 @@ export function calculateViewingAnalytics(
   // Genre breakdown
   const genreCountMap = new Map<string, number>()
   for (const [ref] of minutesPerRef) {
-    const genres = resolveRefGenres(ref)
+    const genres = resolveRefGenres(ref, resolver)
     for (const g of genres) {
       genreCountMap.set(g, (genreCountMap.get(g) || 0) + 1)
     }
@@ -216,8 +231,8 @@ export function calculateViewingAnalytics(
     .slice(0, 5)
     .map(([ref, data]) => ({
       ref,
-      title: resolveRefTitle(ref),
-      format: detectFormatCategory(ref),
+      title: resolveRefTitle(ref, resolver),
+      format: resolver?.(ref)?.format ?? detectFormatCategory(ref),
       watchMinutes: data.minutes,
       lastWatchedAt: data.lastAt,
     }))
@@ -314,7 +329,7 @@ export function calculateViewingAnalytics(
     last7DaysDaily,
     averageDailyMinutesLast7Days,
     peakViewingHourFormatted,
-    activeStreakDays: Math.max(1, activeStreakDays),
+    activeStreakDays,
     formatBreakdown,
     topGenres,
     topItems,

@@ -59,7 +59,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'playback', label: 'Playback & Video', icon: 'play', blurb: 'Video quality, resuming, next episode' },
   { id: 'audio', label: 'Audio & Sound', icon: 'volume', blurb: 'Preferred audio language and stream decoding' },
   { id: 'subtitles', label: 'Subtitles & Captions', icon: 'subtitles', blurb: 'Language, font, audio streams, and style' },
-  { id: 'casting', label: 'Casting & Displays', icon: 'cast', blurb: 'Cast to Smart TVs, Chromecast, AirPlay and DLNA devices' },
+  { id: 'casting', label: 'Casting & Displays', icon: 'cast', blurb: 'Find Google Cast, DLNA, and Kinora TV receivers' },
   { id: 'epg', label: 'TV Guide & EPG', icon: 'calendar', blurb: 'Guide settings, time format, timezone' },
   { id: 'dvr', label: 'DVR & Recording', icon: 'record', blurb: 'Recording storage, retention, padding and live timeshift' },
   { id: 'sources', label: 'Sources & Providers', icon: 'sources', blurb: 'How playlists are imported and refreshed' },
@@ -81,7 +81,7 @@ type BoolPref = { [K in keyof Prefs]: Prefs[K] extends boolean ? K : never }[key
 const PENDING = 'Applies to films and series'
 
 function Row({ title, hint, pending, badge, children, htmlFor, id }: { title: string; hint?: string; pending?: boolean; badge?: ReactNode; children: ReactNode; htmlFor?: string; id?: string }) {
-  const rowId = id ?? `set-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  const rowId = id ?? `set-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
   return (
     <div className="set-row" id={rowId}>
       <div className="set-text">
@@ -121,8 +121,8 @@ function CastingSettings() {
       {!isCastingEnabled && (
         <Group title="Casting Feature Flag">
           <Row
-            title="DLNA / UPnP Casting is currently off"
-            hint="Enable DLNA / UPnP Casting in Settings > Labs to show the Cast trigger in the header and player."
+            title="Casting is off"
+            hint="Enable casting to use Google Cast, DLNA / UPnP, and Kinora TV from the header and player."
           >
             <button
               type="button"
@@ -180,7 +180,7 @@ function CastingSettings() {
 
       <Group title="Discovered Receivers">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <span className="faint">DLNA / UPnP MediaRenderers and Kinora TV receivers on your local Wi-Fi</span>
+          <span className="faint">Find supported receivers on your local network.</span>
           <button
             type="button"
             className="btn btn-ghost btn-small"
@@ -221,6 +221,8 @@ function CastingSettings() {
             <div className="set-control">
               {session?.device.id === device.id ? (
                 <span style={{ color: 'var(--accent)', fontWeight: 600, fontSize: '0.875rem' }}>Active</span>
+              ) : device.protocol === 'chromecast' ? (
+                <span className="muted">Select from Cast while watching</span>
               ) : (
                 <button
                   type="button"
@@ -240,8 +242,8 @@ function CastingSettings() {
         <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers on your local network.">
           <span className="muted">Supported (UPnP AV)</span>
         </Row>
-        <Row title="Google Cast (Chromecast)" hint="Chromecast discovery and receiver streaming are planned for a future release.">
-          <span className="pending-tag">Not yet supported</span>
+        <Row title="Google Cast (Chromecast)" hint="Start HLS video in Kinora, then select your receiver from the Cast menu.">
+          <span className="muted">HLS video</span>
         </Row>
         <Row title="Apple AirPlay" hint="AirPlay discovery and receiver streaming are planned for a future release.">
           <span className="pending-tag">Not yet supported</span>
@@ -254,17 +256,17 @@ function CastingSettings() {
 const SETTING_DIRECT_LINKS = [
   { label: 'Theme Presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance style dark light' },
   { label: 'Accent Colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color red blue green custom' },
-  { label: 'Corner Radius Geometry', section: 'appearance', rowId: 'set-corner-radius-geometry', keywords: 'corner radius border geometry round sharp' },
-  { label: 'Card Glow & Border Accent', section: 'appearance', rowId: 'set-card-glow-border-accent', keywords: 'glow border highlight card' },
+  { label: 'Layout Mode & TV Mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode sidebar' },
+  { label: 'Display Options & Artwork', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges' },
   { label: 'Subtitle Language & Font Size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size' },
   { label: 'Subtitle Color & Box Opacity', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color opacity box' },
-  { label: 'Parental PIN & Household Profiles', section: 'profiles', rowId: 'set-household-profiles', keywords: 'pin parental lockout lock children kids profile' },
-  { label: 'Configuration Backup & Export', section: 'data', rowId: 'set-export-settings-json', keywords: 'backup export import data json portable' },
+  { label: 'Parental PIN & Household Profiles', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile' },
+  { label: 'Configuration Backup & Export', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export import data json portable' },
   { label: 'Audio Language Preference', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech' },
   { label: 'Video Quality & Buffering', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream' },
-  { label: 'DVR & Timeshift Buffer', section: 'dvr', rowId: 'set-recording-storage-directory', keywords: 'dvr record schedule recording storage' },
-  { label: 'Library Layout & Viewing History', section: 'library', rowId: 'set-keep-viewing-history', keywords: 'library history watched films layout' },
-  { label: 'Metadata & Enrichment Providers', section: 'metadata', rowId: 'set-metadata-enrichment', keywords: 'tmdb tvmaze metadata artwork posters' },
+  { label: 'DVR & Timeshift Buffer', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage' },
+  { label: 'Library Layout & Viewing History', section: 'library', rowId: 'set-film-layout', keywords: 'library history watched films layout' },
+  { label: 'Metadata & Enrichment Providers', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters' },
 ]
 
 export function Settings() {
@@ -544,7 +546,7 @@ function AppearanceSection({
       </div>
 
       {/* Theme */}
-      <div className="settings-section-card">
+      <div className="settings-section-card" id="set-curated-visual-presets">
         <h3 className="settings-card-title">Theme</h3>
         <div className="settings-theme-cards-grid" role="radiogroup" aria-label="Theme mode">
           <button
@@ -677,7 +679,7 @@ function AppearanceSection({
       </div>
 
       {/* Accent Colour */}
-      <div className="settings-section-card">
+      <div className="settings-section-card" id="set-accent-colour">
         <h3 className="settings-card-title">Accent Colour</h3>
         <div className="settings-swatches-row" role="radiogroup" aria-label="Accent colour">
           {(Object.entries(ACCENTS) as [AccentName, string][]).map(([name, hex]) => {
@@ -717,7 +719,7 @@ function AppearanceSection({
       </div>
 
       {/* Layout */}
-      <div className="settings-section-card">
+      <div className="settings-section-card" id="set-layout-mode">
         <h3 className="settings-card-title">Layout</h3>
         <div className="settings-layout-cards-grid" role="radiogroup" aria-label="Layout mode">
           <button
@@ -783,7 +785,7 @@ function AppearanceSection({
       </div>
 
       {/* Display Options */}
-      <div className="settings-section-card">
+      <div className="settings-section-card" id="set-display-options">
         <h3 className="settings-card-title">Display Options</h3>
         <div className="settings-toggles-list">
           <div className="settings-toggle-row">
@@ -1643,6 +1645,7 @@ function MetadataSection() {
   const [config, setConfig] = useState<MetadataConfig>(() => loadMetadataConfig())
   const [showKey, setShowKey] = useState(false)
   const [showTvdbKey, setShowTvdbKey] = useState(false)
+  const [showOpenSubsKey, setShowOpenSubsKey] = useState(false)
   const [tmdbTestState, setTmdbTestState] = useState<{ testing: boolean; result?: { ok: boolean; message: string } }>({ testing: false })
   const [tvmazeTestState, setTvmazeTestState] = useState<{ testing: boolean; result?: { ok: boolean; message: string } }>({ testing: false })
   const [tvdbTestState, setTvdbTestState] = useState<{ testing: boolean; result?: { ok: boolean; message: string } }>({ testing: false })
@@ -1840,7 +1843,7 @@ function MetadataSection() {
             >
               {tmdbTestState.testing ? 'Testing...' : 'Test Connection'}
             </button>
-            {(config.tmdbApiKey || config.tvdbApiKey) && (
+            {(config.tmdbApiKey || config.tvdbApiKey || config.opensubtitlesApiKey) && (
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
@@ -1952,6 +1955,28 @@ function MetadataSection() {
             </span>
           </Row>
         )}
+      </Group>
+
+      <Group title="OpenSubtitles (Subtitle Search Provider)">
+        <Row title="OpenSubtitles API Key" hint="Required by api.opensubtitles.com for in-player subtitle search and downloads. Stored encrypted in Kinora's local vault.">
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', width: '100%', maxWidth: 360 }}>
+            <input
+              type={showOpenSubsKey ? 'text' : 'password'}
+              className="text-input"
+              style={{ flex: 1, padding: '6px 10px', fontSize: '0.85rem' }}
+              placeholder="Enter OpenSubtitles API Key"
+              value={config.opensubtitlesApiKey || ''}
+              onChange={(e) => updateConfig({ opensubtitlesApiKey: e.target.value })}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={() => setShowOpenSubsKey(!showOpenSubsKey)}
+            >
+              {showOpenSubsKey ? 'Hide' : 'Show'}
+            </button>
+          </div>
+        </Row>
       </Group>
 
       <Group title="Priority, Fallback & Language Preferences">
@@ -3054,9 +3079,13 @@ function DataSection() {
                 <span>Spoken Replies</span>
               </label>
             </div>
-            {!voiceControl.isSpeechSupported && (
+            {voiceControl.isOfflineSpeechSupported ? (
               <div style={{ fontSize: '0.75rem', color: 'var(--text-2)', lineHeight: 1.45 }}>
-                Microphone speech recognition is not exposed by this desktop WebView runtime (such as Linux WebKitGTK). Microphone capture stays disabled. Typed natural-language commands above work locally; native Linux speech-to-text is planned for Kinora 0.7.0.
+                Offline English speech recognition is ready. Kinora captures up to five seconds only after you press Push-to-Talk; audio stays in memory and is not sent over the network.
+              </div>
+            ) : !voiceControl.isSpeechSupported && (
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-2)', lineHeight: 1.45 }}>
+                Speech recognition is unavailable in this runtime. Microphone capture stays disabled. Typed natural-language commands above still work locally.
               </div>
             )}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -3496,12 +3525,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
 
   const onInstall = async () => {
     if (sharedUpdater) {
-      const res = await sharedUpdater.downloadAndInstall()
-      if (res.success) {
-        toast('Update verified and installed. Restart Kinora to apply.')
-      } else if (res.error) {
-        toast(`Update installation failed: ${res.error}`)
-      }
+      await sharedUpdater.downloadAndInstall()
       return
     }
     if (!upd.hasSignature) {
@@ -3605,6 +3629,8 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
       upd.stage === 'verifying' ||
       upd.stage === 'installing'
 
+  const canSelfInstall = upd.canSelfInstall !== false
+  const externalUpdateUrl = upd.downloadUrl ?? upd.releaseUrl
   const sizeLabel = formatDownloadSize(upd.assetSizeBytes ?? upd.totalBytes)
   const releaseDateShort = upd.releaseDate ? upd.releaseDate.slice(0, 10) : null
   const lastCheckedText = formatLastChecked(upd.lastSuccessfulCheckAt ?? upd.lastCheckedAt)
@@ -3612,8 +3638,12 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
     upd.targetVersion ? `Version v${upd.targetVersion}` : null,
     releaseDateShort ? `Released ${releaseDateShort}` : null,
     sizeLabel ? `Size ${sizeLabel}` : null,
-    upd.hasSignature ? 'Minisign signature present' : 'Missing signature (install blocked)',
-    'Restart required after installation',
+    canSelfInstall
+      ? upd.hasSignature
+        ? 'Minisign signature present'
+        : 'Missing signature (install blocked)'
+      : upd.installHint ?? 'External package update',
+    canSelfInstall ? 'Restart required after installation' : null,
   ].filter(Boolean).join(' | ')
 
   return (
@@ -3644,7 +3674,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
                 Restart Now to Apply
               </button>
             )}
-            {upd.stage === 'available' && inNativeShell() && upd.hasSignature && (
+            {upd.stage === 'available' && inNativeShell() && canSelfInstall && upd.hasSignature && (
               <button
                 type="button"
                 className="btn btn-primary btn-small"
@@ -3654,9 +3684,13 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
                 Download &amp; Install
               </button>
             )}
-            {upd.stage === 'available' && upd.downloadUrl && !inNativeShell() && (
-              <a href={upd.downloadUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-small">
-                Download update
+            {upd.stage === 'available' && externalUpdateUrl && (!inNativeShell() || !canSelfInstall) && (
+              <a href={externalUpdateUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-small">
+                {upd.installKind === 'android-apk'
+                  ? 'Download APK'
+                  : upd.installKind === 'linux-flatpak' || upd.installKind === 'linux-package'
+                    ? 'View Release'
+                    : 'Download update'}
               </a>
             )}
             <button
@@ -3854,7 +3888,7 @@ function About() {
           </div>
         </div>
         <p className="about-creator-licence">
-          Kinora Proprietary Source-Available Licence (All Rights Reserved). Personal evaluation and verification only. Commercial exploitation, unauthorized forks, and AI/ML model ingestion prohibited.
+          Open-source software released under the MIT License. Contributions, bug reports, and pull requests are welcome.
         </p>
         <div className="about-creator-actions">
           <a
@@ -3863,7 +3897,15 @@ function About() {
             rel="noopener noreferrer"
             className="btn btn-ghost btn-small"
           >
-            <Icon name="link" size={14} /> Canonical Repository
+            <Icon name="link" size={14} /> GitHub Repository
+          </a>
+          <a
+            href="https://github.com/millsydotdev/KinoraTV/blob/main/CONTRIBUTING.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-ghost btn-small"
+          >
+            <Icon name="link" size={14} /> Contributing Guide
           </a>
           <button
             type="button"

@@ -851,11 +851,16 @@ export function LiveTV() {
   const guideActions = view === 'guide' && (
     <div className="guide-actions">
       <div className="guide-date-group">
-        <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} aria-label="Previous day"><Icon name="left" size={16} /></button>
+        <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.max(-6, d - 1))} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={16} /></button>
         <select className="date-select" value={dayOffset} onChange={(e) => setDayOffset(Number(e.target.value))} aria-label="Guide day">
-          {Array.from({ length: GUIDE_DAYS }, (_, i) => (
-            <option key={i} value={i}>{new Date(addDays(startOfDay(now), i)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</option>
-          ))}
+          {Array.from({ length: GUIDE_DAYS + 6 }, (_, idx) => {
+            const offset = idx - 6
+            const formatted = new Date(addDays(startOfDay(now), offset)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+            const suffix = offset === 0 ? ' (Today)' : offset === -1 ? ' (Yesterday)' : offset === 1 ? ' (Tomorrow)' : ''
+            return (
+              <option key={offset} value={offset}>{formatted}{suffix}</option>
+            )
+          })}
         </select>
         <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.min(GUIDE_DAYS - 1, d + 1))} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={16} /></button>
       </div>
@@ -1690,6 +1695,9 @@ export function LiveTV() {
                                   aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', on now' : ''}`}
                                 >
                                   <span className="prog-label" style={labelOffset > 0 ? { paddingLeft: `${labelOffset}px` } : undefined}>
+                                    {prefs.guideArt && p.icon && w >= 180 && (
+                                      <ProgrammeArt programme={p} channel={c} alt="" backdropOnly className="prog-thumb-art" />
+                                    )}
                                     <span className="prog-title">
                                       {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" />}
                                       {onNow && (w >= 100 || p.title.toLowerCase().includes('live')) && (
@@ -1931,6 +1939,12 @@ export function LiveTV() {
           }}
           onClearMapping={(channelId: string) => {
             store.clearMapping(channelId)
+          }}
+          onApplyBulkMappings={(pairs) => {
+            for (const pair of pairs) {
+              store.setMapping(pair.channelId, pair.guideId, pair.guideChannelId)
+            }
+            toast(`Applied ${pairs.length} automatic EPG ${pairs.length === 1 ? 'match' : 'matches'}.`)
           }}
         />
       </div>

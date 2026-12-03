@@ -53,7 +53,10 @@ export function calculateProgress(downloaded: number, total: number): number {
 export function getOfflinePlaybackUrl(item: DownloadItem): string {
   const safeId = encodeURIComponent(item.id)
   const safeExt = encodeURIComponent(item.extension.replace(/^\./, ''))
-  return `kstream://localhost/downloads/${safeId}/video.${safeExt}`
+  const base = typeof window !== 'undefined' && window.location?.origin === 'http://tauri.localhost'
+    ? 'http://kstream.localhost'
+    : 'kstream://localhost'
+  return `${base}/downloads/${safeId}/video.${safeExt}`
 }
 
 /**

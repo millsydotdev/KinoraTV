@@ -15,6 +15,8 @@ import {
   type FeaturedSlide,
 } from './featuredSelection'
 import { computeRecommendations, type RecommendationResults } from './recommendations'
+import { mediaServerManager } from './mediaServer'
+import { loadStalkerVodItems } from './stalker'
 import type { TechnicalFormat } from '../components/TechnicalBadges'
 import { PARENT_GENRES, type GenreDefinition } from '../data/genreTaxonomy'
 import { classifyMovie, classifySeries, classifyChannel } from './genreClassifier'
@@ -807,6 +809,27 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     .filter((c): c is Channel => Boolean(c) && !liveChannelIds.has(c!.id))
 
   // 10. Recommendations Engine
+  const msServers = mediaServerManager.loadServers()
+  const mediaServerItems = msServers.flatMap((srv) =>
+    mediaServerManager
+      .getCachedItems(srv.id)
+      .filter((i): i is typeof i & { kind: 'movie' | 'series' } => i.kind === 'movie' || i.kind === 'series')
+      .map((i) => ({
+        serverId: srv.id,
+        id: i.id,
+        type: i.kind,
+        title: i.title,
+        year: i.year ?? undefined,
+        posterUrl: i.posterUrl ?? null,
+        serverName: srv.name,
+      })),
+  )
+  const stalkerVod = loadStalkerVodItems().map((v) => ({
+    id: v.id,
+    name: v.name,
+    year: v.year ?? undefined,
+    category: v.categoryId ?? undefined,
+  }))
   const recs = computeRecommendations({
     ratings,
     dislikeFeedback,
@@ -820,6 +843,8 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     channels: safeChannels,
     xtreamMovies: safeXtreamMovies,
     xtreamSeries: safeXtreamSeries,
+    mediaServerItems,
+    stalkerVod,
     programmeAt,
     now,
   })

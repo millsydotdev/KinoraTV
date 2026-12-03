@@ -38,6 +38,77 @@ function NotificationsAndReminders() {
     .map((id) => parseReminder(id, store.findChannel, store.schedule))
     .filter((r): r is NonNullable<typeof r> => !!r && r.start > now - 10 * 60 * 1000)
 
+  const recordingStateRef = useRef<Map<string, string>>(new Map())
+  useEffect(() => {
+    const prevMap = recordingStateRef.current
+    if (store.prefs.recordingAlerts) {
+      for (const rec of store.recordings) {
+        const prev = prevMap.get(rec.id)
+        if (prev && prev !== rec.status) {
+          if (rec.status === 'recording') {
+            push(`Recording started: ${rec.title}`, rec.channelName, {
+              level: 'info',
+              category: 'library',
+              action: { label: 'Open Recordings', run: () => navigate('/recordings') },
+            })
+          } else if (rec.status === 'completed') {
+            push(`Recording completed: ${rec.title}`, rec.channelName, {
+              level: 'success',
+              category: 'library',
+              action: { label: 'Watch Now', run: () => navigate('/recordings') },
+            })
+          } else if (rec.status === 'failed') {
+            push(`Recording failed: ${rec.title}`, rec.errorMessage || rec.channelName, {
+              level: 'error',
+              category: 'library',
+              action: { label: 'View Recordings', run: () => navigate('/recordings') },
+            })
+          }
+        }
+      }
+    }
+    const nextMap = new Map<string, string>()
+    for (const rec of store.recordings) nextMap.set(rec.id, rec.status)
+    recordingStateRef.current = nextMap
+  }, [store.recordings, store.prefs.recordingAlerts, push, navigate])
+
+  const sourceRefreshRef = useRef<Map<string, string>>(new Map())
+  useEffect(() => {
+    const prevMap = sourceRefreshRef.current
+    if (store.prefs.refreshAlerts) {
+      for (const pl of store.playlists) {
+        const prev = prevMap.get(`pl:${pl.id}`)
+        if (prev === 'importing' && pl.status === 'parsed') {
+          push(`Playlist updated: ${pl.name}`, `${pl.channels.length} channels ready`, {
+            level: 'success',
+            category: 'sources',
+            action: { label: 'Open Live TV', run: () => navigate('/live') },
+          })
+        } else if (prev === 'importing' && pl.status === 'failed') {
+          push(`Playlist refresh failed: ${pl.name}`, pl.error || 'Could not reach source', {
+            level: 'warning',
+            category: 'sources',
+            action: { label: 'Inspect Sources', run: () => navigate('/sources') },
+          })
+        }
+      }
+      for (const gd of store.guides) {
+        const prev = prevMap.get(`gd:${gd.id}`)
+        if (prev === 'importing' && gd.status === 'ready') {
+          push(`TV Guide updated: ${gd.name}`, `${gd.summary?.programmes ?? 0} programmes loaded`, {
+            level: 'success',
+            category: 'epg',
+            action: { label: 'Open TV Guide', run: () => navigate('/live') },
+          })
+        }
+      }
+    }
+    const nextMap = new Map<string, string>()
+    for (const pl of store.playlists) nextMap.set(`pl:${pl.id}`, pl.status)
+    for (const gd of store.guides) nextMap.set(`gd:${gd.id}`, gd.status)
+    sourceRefreshRef.current = nextMap
+  }, [store.playlists, store.guides, store.prefs.refreshAlerts, push, navigate])
+
   useEffect(() => {
     if (store.prefs.reminderAlerts === false) return
 

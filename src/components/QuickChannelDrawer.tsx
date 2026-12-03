@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { ChannelMark } from './ui'
 import { Icon } from './Icon'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { channelGroups, inCategory } from '../state/playlists'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import './QuickChannelDrawer.css'
 
 export interface QuickChannelDrawerProps {
@@ -29,8 +30,10 @@ export function QuickChannelDrawer({
   getNextProgramme,
   headerTabs,
 }: QuickChannelDrawerProps) {
+  const drawerRef = useRef<HTMLElement>(null)
   const [filterQuery, setFilterQuery] = useState('')
   const [selectedGroup, setSelectedGroup] = useState<string>('All')
+  useFocusTrap(drawerRef, true)
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -74,7 +77,7 @@ export function QuickChannelDrawer({
   }, [channels, selectedGroup, favouriteIds, filterQuery])
 
   return (
-    <aside className="quick-channel-drawer" role="dialog" aria-label="Quick channel selector">
+    <aside ref={drawerRef} className="quick-channel-drawer" role="dialog" aria-modal="true" aria-label="Quick channel selector">
       <div className="quick-drawer-header">
         <div className="quick-drawer-title-row">
           <h3>

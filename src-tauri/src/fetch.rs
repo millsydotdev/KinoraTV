@@ -180,6 +180,19 @@ impl Policy {
         }
     }
 
+    /// Bounded HTTPS policy for signed subtitle file downloads returned by OpenSubtitles v1.
+    pub fn subtitle_download() -> Self {
+        Self {
+            max_bytes: 2 * 1024 * 1024,
+            max_redirects: 3,
+            connect_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(12),
+            noun: "subtitle",
+            https_only: true,
+            ..Self::default()
+        }
+    }
+
     /// Official application update manifest policy: bounded to 512 KB, HTTPS only, 10s timeout.
     pub fn updater() -> Self {
         Self {
@@ -756,6 +769,158 @@ pub async fn fetch_subtitle(raw_url: &str, api_key: Option<&str>) -> Result<Stri
             return Err(IngestError::new(
                 ErrorCode::TooLarge,
                 format!("Subtitle response from {host} exceeded maximum size limit."),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Returns true only when `host` is an official OpenSubtitles host or subdomain.
+pub(crate) fn is_opensubtitles_download_host(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    h == "opensubtitles.com"
+        || h.ends_with(".opensubtitles.com")
+        || h == "opensubtitles.org"
+        || h.ends_with(".opensubtitles.org")
+}
+
+/// Two-step OpenSubtitles REST API v1 download: POST `/api/v1/download` with `file_id` to obtain
+/// a short-lived HTTPS download link, verify the host, then fetch the bounded subtitle payload.
+pub async fn download_opensubtitles_file(
+    file_id: u64,
+    api_key: Option<&str>,
+) -> Result<String, IngestError> {
+    if file_id == 0 {
+        return Err(IngestError::new(
+            ErrorCode::InvalidUrl,
+            "Invalid subtitle file id.",
+        ));
+    }
+    let key = api_key
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| {
+            IngestError::new(
+                ErrorCode::HttpStatus,
+                "Add an OpenSubtitles API key in Settings -> Metadata to download subtitles.",
+            )
+        })?;
+
+    let policy = Policy::subtitle();
+    let endpoint = check_url("https://api.opensubtitles.com/api/v1/download", &policy)?;
+    let host = endpoint.host_str().unwrap_or_default().to_owned();
+    let client = guarded_client(&policy)?;
+    let noun = policy.noun;
+
+    let payload = serde_json::json!({ "file_id": file_id }).to_string();
+    let mut response = client
+        .post(endpoint)
+        .header(ACCEPT, "application/json")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(reqwest::header::USER_AGENT, "Kinora v0.6.2")
+        .header("Api-Key", key)
+        .body(payload)
+        .send()
+        .await
+        .map_err(|e| from_reqwest(&e, &host, noun))?;
+
+    if let Some(peer) = response.remote_addr() {
+        if !policy.permits(peer.ip()) {
+            return Err(blocked(&host, noun));
+        }
+    }
+    let status = response.status();
+    if !status.is_success() {
+        let code = status.as_u16();
+        let message = if matches!(code, 401 | 403) {
+            format!("{host} refused subtitle download (HTTP {code}). Check API credentials.")
+        } else if code == 406 || code == 429 {
+            format!("{host} subtitle download quota or rate limit reached (HTTP {code}).")
+        } else {
+            format!("{host} answered with HTTP {code} while requesting subtitle download.")
+        };
+        return Err(IngestError::new(ErrorCode::HttpStatus, message));
+    }
+
+    let mut json_bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| from_reqwest(&e, &host, noun))?
+    {
+        if json_bytes.len() + chunk.len() > 64 * 1024 {
+            return Err(IngestError::new(
+                ErrorCode::TooLarge,
+                format!("Subtitle metadata response from {host} exceeded limit."),
+            ));
+        }
+        json_bytes.extend_from_slice(&chunk);
+    }
+
+    let parsed: serde_json::Value = serde_json::from_slice(&json_bytes).map_err(|_| {
+        IngestError::new(
+            ErrorCode::Network,
+            format!("{host} returned an unreadable subtitle download response."),
+        )
+    })?;
+    let link = parsed
+        .get("link")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            IngestError::new(
+                ErrorCode::Network,
+                format!("{host} did not provide a subtitle download link."),
+            )
+        })?;
+
+    let dl_policy = Policy::subtitle_download();
+    let dl_url = check_url(link, &dl_policy)?;
+    let dl_host = dl_url.host_str().unwrap_or_default().to_owned();
+    if !is_opensubtitles_download_host(&dl_host) {
+        return Err(IngestError::new(
+            ErrorCode::Blocked,
+            "Subtitle download link pointed to an unapproved host.",
+        ));
+    }
+
+    let dl_client = guarded_client(&dl_policy)?;
+    let mut dl_resp = dl_client
+        .get(dl_url)
+        .header(ACCEPT, "text/vtt, text/plain, */*")
+        .header(reqwest::header::USER_AGENT, "Kinora v0.6.2")
+        .send()
+        .await
+        .map_err(|e| from_reqwest(&e, &dl_host, noun))?;
+
+    if let Some(peer) = dl_resp.remote_addr() {
+        if !dl_policy.permits(peer.ip()) {
+            return Err(blocked(&dl_host, noun));
+        }
+    }
+    if !dl_resp.status().is_success() {
+        return Err(IngestError::new(
+            ErrorCode::HttpStatus,
+            format!(
+                "{dl_host} answered with HTTP {} while downloading subtitle file.",
+                dl_resp.status().as_u16()
+            ),
+        ));
+    }
+
+    let mut body = Vec::new();
+    while let Some(chunk) = dl_resp
+        .chunk()
+        .await
+        .map_err(|e| from_reqwest(&e, &dl_host, noun))?
+    {
+        if body.len() + chunk.len() > dl_policy.max_bytes {
+            return Err(IngestError::new(
+                ErrorCode::TooLarge,
+                format!("Subtitle file from {dl_host} exceeded maximum size limit."),
             ));
         }
         body.extend_from_slice(&chunk);
@@ -1393,6 +1558,47 @@ pub struct ConnectionTestResult {
     pub round_trip_ms: u64,
     pub message: String,
     pub category: ConnectionResultCategory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_format: Option<String>,
+}
+
+/// Classifies a probed stream's media format from Content-Type, path extension, and a bounded first-chunk sample.
+pub fn detect_stream_format(
+    content_type: Option<&str>,
+    path: &str,
+    sample: &[u8],
+) -> Option<String> {
+    let ct = content_type.unwrap_or("").to_ascii_lowercase();
+    let lower_path = path.to_ascii_lowercase();
+    let text_prefix = std::str::from_utf8(&sample[..sample.len().min(512)]).unwrap_or("");
+    let trimmed = text_prefix.trim_start_matches('\u{feff}').trim_start();
+
+    if ct.contains("mpegurl")
+        || lower_path.ends_with(".m3u8")
+        || lower_path.ends_with(".m3u")
+        || trimmed.starts_with("#EXTM3U")
+    {
+        return Some("hls".to_owned());
+    }
+    if ct.contains("dash+xml") || lower_path.ends_with(".mpd") || trimmed.contains("<MPD") {
+        return Some("dash".to_owned());
+    }
+    let has_ts_sync =
+        sample.first() == Some(&0x47) && (sample.len() < 189 || sample.get(188) == Some(&0x47));
+    if ct.contains("video/mp2t") || lower_path.ends_with(".ts") || has_ts_sync {
+        return Some("mpegts".to_owned());
+    }
+    if ct.starts_with("video/")
+        || ct.starts_with("audio/")
+        || [
+            ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".mp3", ".aac", ".m4a",
+        ]
+        .iter()
+        .any(|ext| lower_path.ends_with(ext))
+    {
+        return Some("direct".to_owned());
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1430,11 +1636,13 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
                 round_trip_ms: 0,
                 message: e.to_string(),
                 category: cat,
+                detected_format: None,
             };
         }
     };
 
     let host = url.host_str().unwrap_or("unknown").to_owned();
+    let probe_path = url.path().to_owned();
     let client = match guarded_client(policy) {
         Ok(c) => c,
         Err(e) => {
@@ -1445,6 +1653,7 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
                 round_trip_ms: start.elapsed().as_millis() as u64,
                 message: e.to_string(),
                 category: ConnectionResultCategory::NetworkUnavailable,
+                detected_format: None,
             };
         }
     };
@@ -1460,7 +1669,7 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
 
     let round_trip_ms = start.elapsed().as_millis() as u64;
 
-    let response = match response_res {
+    let mut response = match response_res {
         Ok(resp) => resp,
         Err(err) => {
             let mut source: Option<&(dyn StdError + 'static)> = Some(&err);
@@ -1520,6 +1729,7 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
                 round_trip_ms,
                 message: msg,
                 category,
+                detected_format: None,
             };
         }
     };
@@ -1534,17 +1744,33 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
                 round_trip_ms,
                 message: format!("Connection to {host} refused: destination IP is prohibited by security policy."),
                 category: ConnectionResultCategory::SecurityBlocked,
+                detected_format: None,
             };
         }
     }
 
     let status = response.status();
     let code = status.as_u16();
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_owned());
 
-    // Drop response body immediately without buffering or downloading!
+    let mut sample: Vec<u8> = Vec::new();
+    if status.is_success() {
+        if let Ok(Ok(Some(chunk))) =
+            tokio::time::timeout(Duration::from_secs(2), response.chunk()).await
+        {
+            sample.extend_from_slice(&chunk[..chunk.len().min(1024)]);
+        }
+    }
+
+    // Drop response body immediately without buffering the full stream.
     drop(response);
 
     if status.is_success() {
+        let detected_format = detect_stream_format(content_type.as_deref(), &probe_path, &sample);
         ConnectionTestResult {
             ok: true,
             status: Some(code),
@@ -1552,6 +1778,7 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
             round_trip_ms,
             message: format!("Host reachable (HTTP {code} OK, {round_trip_ms}ms)"),
             category: ConnectionResultCategory::Success,
+            detected_format,
         }
     } else if code == 401 || code == 403 {
         ConnectionTestResult {
@@ -1561,6 +1788,7 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
             round_trip_ms,
             message: format!("{host} refused access (HTTP {code}). Authentication required."),
             category: ConnectionResultCategory::AuthRequired,
+            detected_format: None,
         }
     } else {
         ConnectionTestResult {
@@ -1570,6 +1798,7 @@ pub async fn test_connection(raw_url: &str, policy: &Policy) -> ConnectionTestRe
             round_trip_ms,
             message: format!("{host} returned HTTP {code}."),
             category: ConnectionResultCategory::HttpError,
+            detected_format: None,
         }
     }
 }
@@ -2398,6 +2627,13 @@ mod tests {
         )
         .is_ok());
         assert!(check_url("https://dl.opensubtitles.org/subtitles/12345.vtt", &policy).is_ok());
+        assert!(is_opensubtitles_download_host("dl.opensubtitles.com"));
+        assert!(is_opensubtitles_download_host("vip-api.opensubtitles.com"));
+        assert!(is_opensubtitles_download_host("dl.opensubtitles.org"));
+        assert!(!is_opensubtitles_download_host(
+            "opensubtitles.com.evil.test"
+        ));
+        assert!(!is_opensubtitles_download_host("127.0.0.1"));
     }
 
     #[test]
@@ -2570,5 +2806,39 @@ mod tests {
         .await;
         assert!(redir.is_err());
         assert_eq!(redir.unwrap_err().code, ErrorCode::Blocked);
+    }
+
+    #[test]
+    fn detects_stream_format_from_headers_and_sample() {
+        assert_eq!(
+            detect_stream_format(
+                Some("application/vnd.apple.mpegurl"),
+                "/live/ch1",
+                b"#EXTM3U\n"
+            )
+            .as_deref(),
+            Some("hls")
+        );
+        assert_eq!(
+            detect_stream_format(
+                Some("application/dash+xml"),
+                "/live/manifest.mpd",
+                b"<?xml version=\"1.0\"?><MPD>"
+            )
+            .as_deref(),
+            Some("dash")
+        );
+        let mut ts_sample = vec![0x00; 376];
+        ts_sample[0] = 0x47;
+        ts_sample[188] = 0x47;
+        assert_eq!(
+            detect_stream_format(Some("application/octet-stream"), "/live/101", &ts_sample)
+                .as_deref(),
+            Some("mpegts")
+        );
+        assert_eq!(
+            detect_stream_format(Some("video/mp4"), "/vod/movie.mp4", b"").as_deref(),
+            Some("direct")
+        );
     }
 }

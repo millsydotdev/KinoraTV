@@ -19,15 +19,18 @@ import {
   type OpdsFeedResult,
 } from '../lib/opds'
 import { getOpdsCatalogs, saveOpdsCatalog } from '../state/opdsCatalogs'
+import { fetchMetadata, inNativeShell, startDownload } from '../lib/native'
+import { extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
 import './OpdsCatalogModal.css'
 
 export interface OpdsCatalogModalProps {
   open: boolean
   onClose: () => void
   initialCatalogUrl?: string
+  onOpenBook?: (book: ParsedBook) => void
 }
 
-export function OpdsCatalogModal({ open, onClose, initialCatalogUrl }: OpdsCatalogModalProps) {
+export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook }: OpdsCatalogModalProps) {
   const toast = useToast()
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [currentUrl, setCurrentUrl] = useState<string>(
@@ -96,23 +99,75 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl }: OpdsCatal
     toast('Added custom OPDS catalogue.')
   }
 
-  const handleAcquisitionClick = (entry: OpdsEntry, href: string, type?: string) => {
-    const isHtml = type?.includes('html') || href.endsWith('.html') || href.endsWith('.htm')
+  const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
+    const lowerType = (type || '').toLowerCase()
+    const lowerHref = href.split('?')[0]?.toLowerCase() ?? ''
+    const isHtml = lowerType.includes('html') || lowerHref.endsWith('.html') || lowerHref.endsWith('.htm') || lowerHref.endsWith('.xhtml')
+    const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
+
+    if ((isHtml || isPlain) && onOpenBook) {
+      try {
+        const raw = await fetchMetadata(href)
+        if (raw && raw.trim().length > 0) {
+          const chapters = isHtml
+            ? (() => {
+                const parsed = extractParagraphsFromHtml(raw)
+                return parsed.paragraphs.length > 0
+                  ? [{ title: parsed.title || entry.title, content: parsed.paragraphs }]
+                  : parsePlainTextToChapters(raw, entry.title)
+              })()
+            : parsePlainTextToChapters(raw, entry.title)
+          if (chapters.length > 0) {
+            onOpenBook({
+              id: `opds-${entry.id}`,
+              title: entry.title,
+              author: entry.authors.join(', ') || 'OPDS Catalogue',
+              format: isHtml ? 'html' : 'txt',
+              chapters,
+            })
+            toast(`Opened "${entry.title}" in Kinora Reader.`)
+            onClose()
+            return
+          }
+        }
+      } catch {
+        // Fall back to external reader link
+      }
+    }
+
     if (isHtml) {
       window.open(href, '_blank', 'noopener,noreferrer')
       toast(`Opening web edition of ${entry.title}`)
-    } else {
-      // Direct link to EPUB/PDF
-      const a = document.createElement('a')
-      a.href = href
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      a.download = ''
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      toast(`Starting download for ${entry.title}`)
+      return
     }
+
+    if (inNativeShell()) {
+      const ext = lowerType.includes('pdf') || lowerHref.endsWith('.pdf') ? 'pdf' : 'epub'
+      try {
+        const downloaded = await startDownload(href, entry.title, 'book', ext, entry.coverUrl ?? null)
+        if (downloaded) {
+          toast(`Download started: ${entry.title}`, {
+            label: 'View Downloads',
+            run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+          })
+          return
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`)
+        return
+      }
+    }
+
+    // Browser dev fallback for direct EPUB/PDF links
+    const a = document.createElement('a')
+    a.href = href
+    a.target = '_blank'
+    a.rel = 'noopener noreferrer'
+    a.download = ''
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    toast(`Starting download for ${entry.title}`)
   }
 
   return (

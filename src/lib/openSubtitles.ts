@@ -2,10 +2,11 @@
 // Fetches subtitles through native Rust SSRF-guarded network policy.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
-import { fetchSubtitle } from './native'
+import { downloadOpensubtitlesFile, fetchSubtitle } from './native'
 
 export interface SubtitleSearchResult {
   id: string
+  fileId?: number
   fileName: string
   language: string
   format: 'vtt' | 'srt'
@@ -103,12 +104,14 @@ export async function searchOpenSubtitles(
       if (!attrs) continue
 
       const firstFile = attrs.files?.[0]
+      const fileId = typeof firstFile?.file_id === 'number' && firstFile.file_id > 0 ? firstFile.file_id : undefined
       const fileName = firstFile?.file_name || `${trimmed}.srt`
       const isVtt = fileName.toLowerCase().endsWith('.vtt')
-      const downloadUrl = `https://dl.opensubtitles.org/subtitles/${firstFile?.file_id || item.id}.${isVtt ? 'vtt' : 'srt'}`
+      const downloadUrl = `https://dl.opensubtitles.org/subtitles/${fileId || item.id}.${isVtt ? 'vtt' : 'srt'}`
 
       results.push({
         id: item.id,
+        ...(fileId !== undefined ? { fileId } : {}),
         fileName,
         language: attrs.language || 'en',
         format: isVtt ? 'vtt' : 'srt',
@@ -126,12 +129,22 @@ export async function searchOpenSubtitles(
 }
 
 /**
- * Downloads raw subtitle text (SRT or WebVTT) from an approved subtitle host.
+ * Downloads raw subtitle text (SRT or WebVTT) from OpenSubtitles API v1 (`fileId`)
+ * or an approved subtitle host URL.
  */
 export async function downloadSubtitleText(
-  downloadUrl: string,
+  downloadUrlOrTarget: string,
   apiKey?: string,
+  fileId?: number,
 ): Promise<string | null> {
-  if (!downloadUrl) return null
-  return await fetchSubtitle(downloadUrl, apiKey)
+  const resolvedFileId =
+    fileId ??
+    (downloadUrlOrTarget.startsWith('opensubtitles-file://')
+      ? Number.parseInt(downloadUrlOrTarget.slice('opensubtitles-file://'.length), 10)
+      : undefined)
+  if (resolvedFileId && Number.isFinite(resolvedFileId) && resolvedFileId > 0) {
+    return await downloadOpensubtitlesFile(resolvedFileId, apiKey)
+  }
+  if (!downloadUrlOrTarget) return null
+  return await fetchSubtitle(downloadUrlOrTarget, apiKey)
 }

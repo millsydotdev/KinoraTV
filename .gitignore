@@ -62,6 +62,9 @@ concept-*.svg
 *.p12
 *.cert
 *.keystore
+*.jks
+keystore.properties
+key.properties
 id_rsa*
 id_ed25519*
 

@@ -1,0 +1,50 @@
+app-id: io.github.millsydotdev.kinora
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: kinora
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+modules:
+  - name: kinora
+    buildsystem: simple
+    build-commands:
+      - ar x Kinora_0.6.1_amd64.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/kinora /app/bin/kinora
+      - |
+        if [ -f usr/bin/kinora-server ]; then
+          install -Dm755 usr/bin/kinora-server /app/bin/kinora-server
+        fi
+      - |
+        if [ -d usr/lib/Kinora ]; then
+          mkdir -p /app/lib/Kinora
+          cp -r usr/lib/Kinora/. /app/lib/Kinora/
+        fi
+      - install -Dm644 usr/share/icons/hicolor/32x32/apps/kinora.png /app/share/icons/hicolor/32x32/apps/io.github.millsydotdev.kinora.png
+      - install -Dm644 usr/share/icons/hicolor/128x128/apps/kinora.png /app/share/icons/hicolor/128x128/apps/io.github.millsydotdev.kinora.png
+      - install -Dm644 usr/share/icons/hicolor/256x256@2/apps/kinora.png /app/share/icons/hicolor/512x512/apps/io.github.millsydotdev.kinora.png
+      - install -Dm644 io.github.millsydotdev.kinora.desktop /app/share/applications/io.github.millsydotdev.kinora.desktop
+      - install -Dm644 io.github.millsydotdev.kinora.metainfo.xml /app/share/metainfo/io.github.millsydotdev.kinora.metainfo.xml
+    sources:
+      - type: file
+        only-arches:
+          - x86_64
+        url: https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.1/Kinora_0.6.1_amd64.deb
+        sha256: e76b2b267a91f2bfd01a4834671592ca23aad42f8758b56d1ede5e2d5eb67f24
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/millsydotdev/KinoraTV/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: .assets[] | select(.name | endswith("_amd64.deb")) | .browser_download_url
+      - type: file
+        path: io.github.millsydotdev.kinora.desktop
+      - type: file
+        path: io.github.millsydotdev.kinora.metainfo.xml

@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.millsydotdev.kinora</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Kinora</name>
+  <summary>Live TV, movies, series, and local media platform</summary>
+
+  <developer id="io.github.millsydotdev">
+    <name>millsydotdev</name>
+  </developer>
+
+  <description>
+    <p>
+      Kinora is a privacy-focused desktop media platform built with React, TypeScript, Rust, and Tauri. Bring your own M3U playlists, XMLTV electronic programme guides, Xtream Codes portals, Jellyfin, Emby, or Plex servers, and local media folders in one native interface.
+    </p>
+    <p>Key capabilities include:</p>
+    <ul>
+      <li>Guarded Rust networking with private-network SSRF protection and local encrypted source storage</li>
+      <li>Live TV programme guide with XMLTV matching, multi-timezone schedule support, and docked playback</li>
+      <li>Cinema player supporting HLS, MPEG-DASH, and direct media through an isolated local stream boundary</li>
+      <li>Movies, series, audio, podcasts, books, local DVR recording, and profile-scoped parental controls</li>
+    </ul>
+    <p>
+      Kinora ships with no built-in TV providers, playlists, or third-party channel catalogues.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.millsydotdev.kinora.desktop</launchable>
+
+  <url type="homepage">https://github.com/millsydotdev/KinoraTV</url>
+  <url type="bugtracker">https://github.com/millsydotdev/KinoraTV/issues</url>
+  <url type="vcs-browser">https://github.com/millsydotdev/KinoraTV</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#dce8ff</color>
+    <color type="primary" scheme_preference="dark">#101828</color>
+  </branding>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>TV</category>
+  </categories>
+
+  <keywords>
+    <keyword>IPTV</keyword>
+    <keyword>M3U</keyword>
+    <keyword>XMLTV</keyword>
+    <keyword>EPG</keyword>
+    <keyword>Media Player</keyword>
+    <keyword>Live TV</keyword>
+  </keywords>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Kinora home screen with curated media shelves and quick navigation</caption>
+      <image>https://raw.githubusercontent.com/millsydotdev/KinoraTV/main/docs/images/kinora-home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Live TV electronic programme guide with category filters and docked player</caption>
+      <image>https://raw.githubusercontent.com/millsydotdev/KinoraTV/main/docs/images/screenshots/live-tv-guide.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Movies catalogue with quality badges and library filtering</caption>
+      <image>https://raw.githubusercontent.com/millsydotdev/KinoraTV/main/docs/images/screenshots/movies.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Sources screen for managing M3U playlists, XMLTV guides, and media servers</caption>
+      <image>https://raw.githubusercontent.com/millsydotdev/KinoraTV/main/docs/images/screenshots/sources.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.6.1" date="2026-11-28">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.6.1</url>
+      <description>
+        <p>Kinora 0.6.1 adds user-supplied Source Index discovery and expanded Jellyfin/Emby/Plex and Stalker/MAG integration; upgrades the Cinema Player, Live TV dock, and media quality badges; adds Labs feature flags and CSP-safe PDF canvas rendering; and improves updater reliability, backup recovery, artwork loading, privacy, and accessibility.</p>
+        <ul>
+          <li>Universal User-Supplied Source Index Discovery (Zero Hardcoded Providers): Replaced all hardcoded third-party IPTV/EPG catalogues with a universal Source Index engine that parses user-supplied GitHub repositories, Markdown tables, JSON manifests, or M3U/XMLTV lists through Kinora&apos;s guarded Rust fetcher.</li>
+          <li>Jellyfin/Emby/Plex HLS Transcoding &amp; Stalker/MAG Portal Engine: Completed native HLS transcoding session management for Jellyfin, Emby, and Plex media servers alongside full Stalker/MAG portal authentication, catalogue browsing, and guarded playback.</li>
+          <li>Labs Feature Flags and Subsystem Controls: Added a Settings Labs area for enabling or disabling experimental features and UI subsystems through a single feature-flag system.</li>
+          <li>Unified Real Media &amp; Stream Quality Badge Engine: Added consistent, data-driven resolution, HDR, and audio format badges derived strictly from verified metadata and active stream telemetry rather than placeholder labels.</li>
+          <li>Cinema Player HUD Redesign, Persistent Dock Controls &amp; Playback Engine Stability: Split high-frequency playback time updates into a dedicated context to prevent app-wide re-renders, redesigned the Cinema Player HUD with a tabbed context drawer, upgraded the Persistent Player Dock with transport controls and persistent loading/error overlays, and fixed Web Audio EQ/visualiser mounting and video/audio mutual exclusion.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.6.0" date="2026-11-26">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.6.0</url>
+      <description>
+        <p>Kinora 0.6.0 expands the standalone desktop app into a complete multi-device media platform with an optional headless Kinora Server, a touch-optimised mobile web remote, a virtualised Live TV guide, a CSP-safe EPUB/PDF canvas reader, guarded Jellyfin/Emby/Plex transport, full native transactional encrypted backups, opt-in prerelease update discovery, and a structured in-app release history.</p>
+        <ul>
+          <li>Cinematic Home Stage &amp; Full-Width Layouts: Redesigned Home with a widescreen featured spotlight, Quick Jump navigation ribbon, curated rails, and a collapsible companion hub, while expanding Live TV, Movies, Search, and Settings to use the full viewport width.</li>
+          <li>10-Foot Television Mode, Gamepad &amp; Remote Navigation: Switch cleanly between Desktop and 10-foot TV layouts with D-pad spatial focus navigation, gamepad support, clear focus indicators, and 4K television scaling.</li>
+          <li>Persistent Universal Player Dock &amp; Sleep Timer HUD: Keep live channels and videos playing in a compact dock while browsing other screens, with one-click expand to full screen, audio/subtitle controls, DASH format detection, and an on-screen sleep timer countdown.</li>
+          <li>High-Scale Virtualised Live TV Guide &amp; Multi-Tier Matching: Browse 10,000+ channels smoothly with 2D virtualised rows and time-windowing, improved multi-tier XMLTV channel matching, custom bouquets, catch-up playback, and DVR series recording rules.</li>
+          <li>Unified Movies, Series &amp; Real-Time Local Media Libraries: Browse movies and series across Xtream Codes providers, Jellyfin/Emby/Plex media servers, and local video folders with automatic folder change detection, smart collections, and cross-source deduplication.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.5.0" date="2026-11-15">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.5.0</url>
+      <description>
+        <p>Established Kinora&apos;s public desktop release pipeline, signed Tauri 2 updater verification, multi-platform packaging matrices, and authentic cinematic card artwork.</p>
+        <ul>
+          <li>Kinora Proprietary Source-Available Licence &amp; Attribution: Published Kinora under an explicit All Rights Reserved source-available licence with creator attribution to millsydotdev in Settings &gt; About and project documentation.</li>
+          <li>Signed Multi-Platform Updater &amp; Release Automation: Introduced Tauri 2 updater checks against signed GitHub release manifests across Linux (DEB, RPM, AppImage), Windows (NSIS, MSI), and macOS (Apple Silicon and Intel DMG).</li>
+          <li>Home Recommendation Card Visual Parity: Restored authentic reference artwork across the Recommended for You rail with consistent 220x185 tile framing.</li>
+          <li>Guarded Update Manifests &amp; Secret Hygiene: Enforced HTTPS-only update manifest fetching with anti-SSRF destination checks and completed full working-tree secret verification.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-11-15">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.1.0</url>
+      <description>
+        <p>Delivered multi-platform packaging, unified notifications, macOS hardened runtime support, and Windows atomic persistence fixes.</p>
+        <ul>
+          <li>Unified Notification Drawer &amp; Toast Routing: Connected ephemeral toast alerts with a persistent notification history drawer and unread badge counter.</li>
+          <li>Cross-Platform Atomic Storage &amp; CSS Build Stability: Fixed Windows directory sync handling during atomic saves and resolved CSS minification syntax issues in production builds.</li>
+          <li>Salted Parental PIN &amp; Memory-Only Stream Handles: Protected parental controls with salted hashing and automatic lockout while keeping upstream stream credentials behind opaque local handles.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.0.9" date="2026-11-01">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.0.9</url>
+      <description>
+        <p>Introduced a skippable first-run setup flow with country playlist selection and clear separation between real sources and optional sample data.</p>
+        <ul>
+          <li>Guided First-Run Setup &amp; Sample Mode Separation: Added step-by-step playlist and guide onboarding and ensured demo content is opt-in only and clearly labelled.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.0.8" date="2026-10-29">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.0.8</url>
+      <description>
+        <p>Hardened guide schedule handling across daylight saving transitions and expanded automated Vitest and Rust test coverage.</p>
+        <ul>
+          <li>Timezone-Safe Guide Scheduling &amp; Expanded Test Suites: Added clock-independent schedule calculations for 23-hour and 25-hour daylight saving days and expanded automated test coverage.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.0.7" date="2026-10-29">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.0.7</url>
+      <description>
+        <p>Added Discovery browsing for public playlist directories with explicit user confirmation before importing any playlist.</p>
+        <ul>
+          <li>Public Playlist Discovery: Browse curated public country and category playlists and import chosen sources through Kinora&apos;s standard guarded M3U pipeline.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.0.6" date="2026-10-28">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.0.6</url>
+      <description>
+        <p>Implemented a pure Rust XMLTV parser with entity-attack protection and channel matching for live TV schedules.</p>
+        <ul>
+          <li>Guarded XMLTV Parser &amp; Channel Matching: Import XMLTV and gzipped XMLTV guides by URL or file with DTD expansion attack refusal and flexible channel matching.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.0.5" date="2026-10-27">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.0.5</url>
+      <description>
+        <p>Added atomic local storage for saved sources with strict POSIX permissions and non-destructive corrupt-file recovery.</p>
+        <ul>
+          <li>Atomic Source Persistence &amp; Recovery: Saved sources use atomic temp-file renames with restricted permissions (0700/0600) and move damaged files aside without deletion.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.0.4" date="2026-10-27">
+      <url type="details">https://github.com/millsydotdev/KinoraTV/releases/tag/v0.0.4</url>
+      <description>
+        <p>Implemented the native kstream protocol and HLS playlist rewriter so upstream stream URLs never leak to the webview.</p>
+        <ul>
+          <li>Native Guarded HLS Rewriter &amp; Playback: Streams play through opaque local handles with bounded session budgets, cancellation on channel switch, and DRM refusal.</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+</component>

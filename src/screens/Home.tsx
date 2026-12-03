@@ -8,6 +8,7 @@ import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLab
 import { ContentRail } from '../components/ContentRail'
 import { useToast } from '../components/Toast'
 import { ChannelMark, Art } from '../components/ui'
+import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
 import { deriveChannelBadges, deriveMediaBadges } from '../lib/qualityBadges'
 import { useNow, clock } from '../lib/time'
@@ -172,7 +173,7 @@ function HomeHero({
             </>
           )}
           {currentSlide?.certificate && (
-            <span className="badge-tech">{currentSlide.certificate}</span>
+            <AgeRatingBadge rating={currentSlide.certificate} />
           )}
           {currentSlide?.isLive && (
             <span className="badge-live">LIVE</span>

@@ -72,7 +72,12 @@
   cursor: pointer;
 }
 
-.date-select::-ms-expand {
+.date-select::-ms-expand,
+.live-filter-select::-ms-expand {
+  display: none;
+}
+.date-select::picker-icon,
+.live-filter-select::picker-icon {
   display: none;
 }
 
@@ -382,7 +387,10 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   gap: 6px 8px;
   padding-bottom: 2px;
 }
@@ -459,13 +467,14 @@
 .guide-scroll {
   position: relative;
   overflow: auto;
-  max-height: calc(100vh - var(--head-h) - 184px);
-  max-height: calc(100dvh - var(--head-h) - 184px);
-  min-height: 360px;
+  max-height: calc(100vh - var(--head-h) - 144px);
+  max-height: calc(100dvh - var(--head-h) - 144px);
+  min-height: 380px;
   overscroll-behavior: contain;
   scrollbar-color: var(--surface-3) transparent;
-  border-radius: var(--r-m);
-  border: 1px solid var(--line);
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--elevation-1), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.06));
   background: var(--bg);
 }
 
@@ -822,6 +831,17 @@
   background: var(--surface-2);
 }
 
+.prog-thumb-art {
+  width: 36px;
+  height: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  margin-right: 6px;
+  display: inline-block;
+  vertical-align: middle;
+}
+
 .prog-title {
   font-size: 0.8125rem;
   font-weight: 600;
@@ -897,11 +917,11 @@
   bottom: 0;
   width: 2px;
   margin-left: -1px;
-  background: var(--accent);
-  opacity: 0.78;
+  background: var(--broadcast-live-bg, #dc2626);
+  opacity: 0.85;
   z-index: 2;
   pointer-events: none;
-  box-shadow: 0 0 6px var(--accent-glow, color-mix(in oklab, var(--accent) 55%, transparent));
+  box-shadow: 0 0 6px color-mix(in oklab, var(--broadcast-live-bg, #dc2626) 55%, transparent);
 }
 
 .now-line::before {
@@ -910,15 +930,15 @@
   top: -22px;
   left: 50%;
   transform: translateX(-50%);
-  background: var(--accent);
-  color: var(--accent-ink, #ffffff);
+  background: var(--broadcast-live-bg, #dc2626);
+  color: var(--broadcast-live-ink, #ffffff);
   font-size: 0.625rem;
-  font-weight: 700;
+  font-weight: 800;
   padding: 2px 7px;
   border-radius: 4px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  box-shadow: 0 2px 6px var(--accent-glow, color-mix(in oklab, var(--accent) 60%, transparent));
+  box-shadow: 0 2px 6px color-mix(in oklab, var(--broadcast-live-bg, #dc2626) 60%, transparent);
   pointer-events: none;
   white-space: nowrap;
 }

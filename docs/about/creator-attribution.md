@@ -1,23 +1,23 @@
 # Kinora Creator Attribution and Credits
 
-## Official Creator
+## Original Creator
 
-Kinora was originally designed, architected, and engineered by:
+Kinora was originally created by:
 
 **millsydotdev**  
 GitHub Profile: [https://github.com/millsydotdev](https://github.com/millsydotdev)  
-Canonical Repository: [https://github.com/millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV)
+Repository: [https://github.com/millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV)
 
-## Product and Project Identity
+## Project Identity
 
 - **Product Name**: Kinora
-- **Canonical Repository**: KinoraTV
+- **Repository**: KinoraTV
 - **Desktop Runtime**: React 19, TypeScript, Rust, and Tauri 2
-- **Licence**: Kinora Proprietary Source-Available Licence - All Rights Reserved
+- **License**: MIT License ([LICENSE](../../LICENSE))
 
-## Attribution Standards and Verification
+## Attribution and Community Contributions
 
-1. **Authorship Integrity**: Kinora is the original creative work of millsydotdev. It is not an AI-generated product, nor a clone or fork of any existing software project.
-2. **In-App Presence**: Proper credit is visibly embedded in the native Tauri application under Settings > About, complete with the application version, copyright notice, and direct link to the creator's GitHub profile.
-3. **Third-Party Contributions**: Contributions from community members or third-party open-source libraries are credited alongside their respective permissive licences without compromising primary creator attribution.
-4. **Legal Scope**: Creator attribution is documented alongside the formal copyright reservation and source-available licence.
+1. **MIT License Notice**: Copies and substantial portions of the software must retain the copyright notice and permission notice in [LICENSE](../../LICENSE).
+2. **In-App Credit**: Settings > About displays the application version, MIT License notice, creator attribution, repository links, and third-party dependency notices.
+3. **Community Contributors**: Everyone who submits accepted pull requests, bug fixes, documentation, or packaging improvements is credited in Git history and release notes alongside the project maintainer.
+4. **Third-Party Libraries**: Shipped open-source packages and fonts are attributed in [public/THIRD-PARTY-NOTICES.txt](../../public/THIRD-PARTY-NOTICES.txt).

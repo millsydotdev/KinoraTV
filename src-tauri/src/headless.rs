@@ -10,6 +10,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::{fetch, guides, ingest, remote_server, sources};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
+const MIN_REFRESH_INTERVAL_SECS: u64 = 60;
+const MAX_REFRESH_INTERVAL_SECS: u64 = 24 * 3600;
+
+/// Resolves the periodic refresh cadence from `KINORA_REFRESH_INTERVAL_SECS` (clamped 60s..24h).
+pub fn configured_refresh_interval() -> Duration {
+    std::env::var("KINORA_REFRESH_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| Duration::from_secs(s.clamp(MIN_REFRESH_INTERVAL_SECS, MAX_REFRESH_INTERVAL_SECS)))
+        .unwrap_or(REFRESH_INTERVAL)
+}
 
 /// Resolves the default server data directory for headless / daemon operation.
 pub fn default_server_data_dir() -> PathBuf {
@@ -180,6 +191,64 @@ pub async fn hydrate_sources_list(
     manager.update_channels(remote_channels).await;
 
     (total_channels, playable_count)
+}
+
+/// Refreshes saved URL-based XMLTV guides through `fetch.rs` and updates the on-disk
+/// `guide-<id>.json` caches so headless servers keep EPG data fresh over multi-day runs.
+/// Returns the number of guides refreshed successfully.
+pub async fn refresh_headless_guides(sources_dir: &Path, policy: &fetch::Policy) -> usize {
+    let store = sources::Store::new(Some(sources_dir.to_path_buf()));
+    let loaded = store.load();
+    if loaded.saved.guides.is_empty() {
+        return 0;
+    }
+
+    let guide_store = guides::GuideStore::new(Some(sources_dir.to_path_buf()));
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut refreshed = 0usize;
+
+    for guide in &loaded.saved.guides {
+        if guide.origin != sources::Origin::Url {
+            continue;
+        }
+        let Some(ref url) = guide.url else {
+            continue;
+        };
+        match fetch::download_bytes(
+            url,
+            policy,
+            "application/xml, text/xml, application/gzip, */*",
+        )
+        .await
+        {
+            Ok((bytes, _host)) => {
+                let res = guide_store
+                    .begin(&guide.id)
+                    .and_then(|gen| guide_store.finish(&guide.id, gen, bytes, now_ms));
+                match res {
+                    Ok(_) => {
+                        refreshed += 1;
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "[Kinora Server] Guide parse skipped for '{}': {}",
+                            guide.name, err.message
+                        );
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!(
+                    "[Kinora Server] Guide refresh skipped for '{}': {}",
+                    guide.name, err.message
+                );
+            }
+        }
+    }
+    refreshed
 }
 
 /// Loads cached XMLTV guides (`guide-<id>.json`) from `sources_dir`, matches them against
@@ -540,33 +609,98 @@ pub fn run_headless_server(port: Option<u16>, custom_pin: Option<String>) {
         println!("  Ready for connections. Send SIGTERM or press Ctrl+C to stop.");
         println!("============================================================");
 
-        // Hydrate URL playlists immediately in the background, then refresh periodically.
+        // Hydrate URL playlists and guides immediately in the background, then refresh periodically.
+        let refresh_interval = configured_refresh_interval();
         let (refresh_stop_tx, mut refresh_stop_rx) = tokio::sync::oneshot::channel::<()>();
         let hydrate_mgr = manager.clone();
         let hydrate_dir = sources_dir.clone();
         let hydrate_data_dir = data_dir.clone();
         tokio::spawn(async move {
             let policy = fetch::Policy::default();
+            let guide_policy = fetch::Policy::guide();
             loop {
                 let (total, playable) =
                     hydrate_headless_sources(&hydrate_dir, &hydrate_mgr, &policy).await;
+                let refreshed_guides = refresh_headless_guides(&hydrate_dir, &guide_policy).await;
                 let epg_count = hydrate_headless_epg(&hydrate_dir, &hydrate_mgr).await;
+                #[cfg(feature = "desktop")]
+                {
+                    let scan_dir = hydrate_data_dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let engine = crate::local_media::LocalMediaEngine::new(Some(scan_dir));
+                        let _ = engine.check_watched_folders();
+                    })
+                    .await;
+                }
                 let media_count = hydrate_headless_local_media(&hydrate_data_dir, &hydrate_mgr).await;
-                if total > 0 || epg_count > 0 || media_count > 0 {
+                if total > 0 || refreshed_guides > 0 || epg_count > 0 || media_count > 0 {
                     println!(
-                        "[Kinora Server] Catalogue hydrated: {} channels ({} playable via proxy), {} EPG entries, {} media items",
-                        total, playable, epg_count, media_count
+                        "[Kinora Server] Catalogue hydrated: {} channels ({} playable via proxy), {} guides refreshed, {} EPG entries, {} media items",
+                        total, playable, refreshed_guides, epg_count, media_count
                     );
                 }
                 tokio::select! {
                     _ = &mut refresh_stop_rx => break,
-                    _ = tokio::time::sleep(REFRESH_INTERVAL) => {}
+                    _ = tokio::time::sleep(refresh_interval) => {}
                 }
             }
         });
 
+        // Background release check for Headless Server / Docker (skippable via KINORA_DISABLE_UPDATE_CHECK=1).
+        let (update_stop_tx, mut update_stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let update_disabled = std::env::var("KINORA_DISABLE_UPDATE_CHECK")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+        if !update_disabled {
+            let update_mgr = manager.clone();
+            let allow_pre = std::env::var("KINORA_UPDATE_CHANNEL")
+                .map(|v| v.trim().eq_ignore_ascii_case("prerelease"))
+                .unwrap_or(false);
+            tokio::spawn(async move {
+                let cache = crate::updater::UpdaterCache::default();
+                let mut announced_version: Option<String> = None;
+                tokio::select! {
+                    _ = &mut update_stop_rx => return,
+                    _ = tokio::time::sleep(Duration::from_secs(15)) => {}
+                }
+                loop {
+                    if let Ok(res) = crate::updater::check_for_updates_cached(
+                        &cache,
+                        None,
+                        env!("CARGO_PKG_VERSION"),
+                        allow_pre,
+                        false,
+                    )
+                    .await
+                    {
+                        update_mgr.set_update_status(&res).await;
+                        if res.status == "available" {
+                            if let Some(ver) = res.latest_version.as_ref() {
+                                if announced_version.as_deref() != Some(ver.as_str()) {
+                                    announced_version = Some(ver.clone());
+                                    println!(
+                                        "[Kinora Server] Update available: v{} (running v{}). Release: {}",
+                                        ver,
+                                        res.current_version,
+                                        res.release_url.as_deref().unwrap_or(
+                                            "https://github.com/millsydotdev/KinoraTV/releases"
+                                        )
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    tokio::select! {
+                        _ = &mut update_stop_rx => break,
+                        _ = tokio::time::sleep(Duration::from_secs(6 * 60 * 60)) => {}
+                    }
+                }
+            });
+        }
+
         wait_for_shutdown_signal().await;
 
+        let _ = update_stop_tx.send(());
         let _ = refresh_stop_tx.send(());
         println!("\nShutting down Kinora Media Server...");
         manager.stop().await;

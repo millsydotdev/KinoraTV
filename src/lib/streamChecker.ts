@@ -15,6 +15,7 @@ export interface StreamProbeResult {
   status: StreamProbeStatus
   latencyMs?: number
   httpStatus?: number | null
+  detectedFormat?: string | null
   errorMessage?: string
   timestamp: number
 }
@@ -57,16 +58,15 @@ export async function probeChannelStream(channel: Channel): Promise<StreamProbeR
     const elapsed = Date.now() - startTime
 
     if (!res) {
-      // Browser environment preview (outside Tauri)
       return {
         channelId,
         channelName,
         channelNumber,
         group,
-        status: 'online',
-        latencyMs: elapsed || 32,
-        httpStatus: 200,
-        errorMessage: undefined,
+        status: 'offline',
+        latencyMs: elapsed,
+        httpStatus: null,
+        errorMessage: 'Stream probing requires the Kinora desktop app.',
         timestamp: Date.now(),
       }
     }
@@ -80,6 +80,7 @@ export async function probeChannelStream(channel: Channel): Promise<StreamProbeR
         status: 'online',
         latencyMs: res.roundTripMs,
         httpStatus: res.status ?? 200,
+        detectedFormat: res.detectedFormat ?? null,
         timestamp: Date.now(),
       }
     }

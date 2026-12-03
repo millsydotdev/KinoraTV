@@ -6,9 +6,9 @@
   margin: 0.75rem var(--gutter, 24px) 0;
   padding: 0.75rem 1rem;
   border-radius: 10px;
-  background: var(--surface-2, #15151c);
+  background: var(--surface-2);
   border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--elevation-2, 0 8px 24px rgb(var(--scrim) / 0.25));
   flex-wrap: wrap;
 }
 
@@ -27,8 +27,8 @@
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent));
-  color: var(--accent-text, #ff6b73);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   flex-shrink: 0;
 }
 

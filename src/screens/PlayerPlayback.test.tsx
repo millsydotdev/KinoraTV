@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { attachHlsMedia, fromHlsError, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
+import { attachHlsMedia, fromDashError, fromHlsError, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
 import { IngestError, type OpenedStream, type PlaylistChannel } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
@@ -47,10 +47,54 @@ const fake = vi.hoisted(() => {
     destroy() { this.destroyed = true }
     emit(event: string, data: unknown = {}) { this.handlers.get(event)?.(event, data) }
   }
-  return { FakeHls }
+  class FakeDash {
+    static instances: FakeDash[] = []
+    static events = {
+      STREAM_INITIALIZED: 'streamInitialized',
+      QUALITY_CHANGE_RENDERED: 'qualityChangeRendered',
+      TRACK_CHANGE_RENDERED: 'trackChangeRendered',
+      TEXT_TRACKS_ADDED: 'allTextTracksAdded',
+      ERROR: 'error',
+    }
+    media: HTMLVideoElement | null = null
+    source: string | null = null
+    destroyed = false
+    settings: { streaming?: { abr?: { autoSwitchBitrate?: { video?: boolean } } } } = {
+      streaming: { abr: { autoSwitchBitrate: { video: true } } },
+    }
+    audioTracks: Array<{ id: string; lang: string; labels?: Array<{ text: string }> }> = []
+    textTracks: Array<{ id: string; lang: string; labels?: Array<{ text: string }> }> = []
+    videoReps: Array<{ id: string; height: number; width: number; bandwidth: number; codec?: string }> = []
+    currentAudio: { id: string; lang: string } | null = null
+    currentTextIdx = -1
+    currentRepIdx = 0
+    handlers = new Map<string, (data: unknown) => void>()
+    constructor() {
+      FakeDash.instances.push(this)
+    }
+    updateSettings(patch: typeof this.settings) {
+      this.settings = { ...this.settings, ...patch }
+    }
+    getSettings() { return this.settings }
+    on(event: string, fn: (data: unknown) => void) { this.handlers.set(event, fn) }
+    initialize(el: HTMLVideoElement, url: string) { this.media = el; this.source = url }
+    getTracksFor(type: string) { return type === 'audio' ? this.audioTracks : this.textTracks }
+    getCurrentTrackFor() { return this.currentAudio }
+    setCurrentTrack(t: { id: string; lang: string }) { this.currentAudio = t }
+    getCurrentTextTrackIndex() { return this.currentTextIdx }
+    setTextTrack(idx: number) { this.currentTextIdx = idx }
+    getRepresentationsByType() { return this.videoReps }
+    getCurrentRepresentationForType() { return this.videoReps[this.currentRepIdx] ?? null }
+    setRepresentationForTypeByIndex(_type: string, idx: number) { this.currentRepIdx = idx }
+    destroy() { this.destroyed = true }
+    emit(event: string, data: unknown = {}) { this.handlers.get(event)?.(data) }
+  }
+  const MediaPlayer = Object.assign(() => ({ create: () => new FakeDash() }), { events: FakeDash.events })
+  return { FakeHls, FakeDash, MediaPlayer }
 })
 vi.mock('hls.js', () => ({ default: fake.FakeHls }))
-const { FakeHls } = fake
+vi.mock('dashjs', () => ({ MediaPlayer: fake.MediaPlayer, default: { MediaPlayer: fake.MediaPlayer } }))
+const { FakeHls, FakeDash } = fake
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -105,6 +149,7 @@ const live = () => document.querySelector('.live-dot') !== null
 
 beforeEach(() => {
   FakeHls.instances = []
+  FakeDash.instances = []
   native.openStream.mockReset()
   native.closeStream.mockReset()
   native.closeStream.mockResolvedValue(undefined)
@@ -257,15 +302,30 @@ describe('errors and retry', () => {
     expect(text()).toContain('Playback needs the Kinora desktop app.')
   })
 
-  it('explains unsupported DASH streams clearly without mounting HLS', async () => {
-    native.openStream.mockResolvedValueOnce({
-      url: `kstream://localhost/${'d'.repeat(32)}`,
-      session: 42,
-      format: 'dash',
-    })
-    await mount(watch(one.id))
-    expect(text()).toContain('MPEG-DASH (.mpd) streams are not supported in this player build.')
-    expect(FakeHls.instances).toHaveLength(0)
+  it('plays MPEG-DASH streams through dash.js without mounting HLS', async () => {
+    const prevMs = (globalThis as { MediaSource?: unknown }).MediaSource
+    ;(globalThis as { MediaSource?: unknown }).MediaSource = { isTypeSupported: () => true }
+    try {
+      const dashUrl = `kstream://localhost/${'d'.repeat(32)}`
+      native.openStream.mockResolvedValueOnce({
+        url: dashUrl,
+        session: 42,
+        format: 'dash',
+      })
+      await mount(watch(one.id))
+      expect(FakeHls.instances).toHaveLength(0)
+      expect(FakeDash.instances).toHaveLength(1)
+      expect(FakeDash.instances[0]?.source).toBe(dashUrl)
+      FakeDash.instances[0]!.videoReps = [
+        { id: 'v0', height: 720, width: 1280, bandwidth: 2_500_000 },
+        { id: 'v1', height: 1080, width: 1920, bandwidth: 5_000_000 },
+      ]
+      await act(async () => { FakeDash.instances[0]!.emit(FakeDash.events.STREAM_INITIALIZED) })
+      await act(async () => { video().dispatchEvent(new Event('playing')) })
+      expect(host.textContent).not.toContain('not supported')
+    } finally {
+      ;(globalThis as { MediaSource?: unknown }).MediaSource = prevMs
+    }
   })
 })
 
@@ -311,12 +371,20 @@ describe('switching and leaving', () => {
     expect(text()).not.toContain('not HLS')
   })
 
-  it('closes the Rust session when the opened stream uses unsupported DASH', async () => {
-    native.openStream.mockResolvedValueOnce({ ...opened(9), format: 'dash' })
-    await mount(watch(one.id))
+  it('closes the Rust session when DASH encounters a fatal error or MSE is unavailable', async () => {
+    const prevMs = (globalThis as { MediaSource?: unknown }).MediaSource
+    ;(globalThis as { MediaSource?: unknown }).MediaSource = undefined
+    try {
+      native.openStream.mockResolvedValueOnce({ ...opened(9), format: 'dash' })
+      await mount(watch(one.id))
 
-    expect(text()).toContain('MPEG-DASH')
-    expect(native.closeStream).toHaveBeenCalledWith(9)
+      expect(text()).toContain('Media Source Extensions are unavailable')
+      expect(native.closeStream).toHaveBeenCalledWith(9)
+      expect(fromDashError({ error: { code: 24 } }).status).toBe('unsupported')
+      expect(fromDashError({ error: { code: 25 } }).canRetry).toBe(true)
+    } finally {
+      ;(globalThis as { MediaSource?: unknown }).MediaSource = prevMs
+    }
   })
 
   it('closes the Rust session when HLS is unsupported by the system', async () => {

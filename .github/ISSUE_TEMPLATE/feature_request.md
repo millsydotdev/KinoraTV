@@ -19,7 +19,7 @@ A clear and concise description of any alternative solutions or features you hav
 Kinora operates under strict local-first and privacy-focused design rules:
 - React owns UI and client state; Rust owns native tasks and networking.
 - No stream addresses or credentials are exposed to the webview or persisted in plaintext.
-- Media playback is strictly HLS over HTTP(S) with no DRM support.
+- Media playback routes through the guarded `kstream://localhost/` boundary (HLS, MPEG-DASH, direct media, MPEG-TS) with no DRM support.
 - External network requests pass through guarded resolvers with loopback/private SSRF blocks.
 
 Does your proposed feature respect these boundaries?

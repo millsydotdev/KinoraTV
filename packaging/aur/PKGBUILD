@@ -1,0 +1,40 @@
+# Maintainer: millsydotdev <231802394+millsydotdev@users.noreply.github.com>
+pkgname=kinora-bin
+pkgver=0.6.1
+_upstreamver=0.6.1
+pkgrel=1
+pkgdesc="Desktop media and IPTV platform for live TV, XMLTV guides, movies, series, and local libraries"
+arch=('x86_64')
+url="https://github.com/millsydotdev/KinoraTV"
+license=('MIT')
+depends=(
+  'gtk3'
+  'webkit2gtk-4.1'
+  'libayatana-appindicator'
+  'librsvg'
+  'openssl'
+  'libpulse'
+  'gst-plugins-good'
+  'gst-plugins-bad'
+  'gst-libav'
+)
+provides=('kinora')
+conflicts=('kinora')
+options=('!strip' '!emptydirs')
+source_x86_64=(
+  "Kinora_${_upstreamver}_amd64.deb::https://github.com/millsydotdev/KinoraTV/releases/download/v${_upstreamver}/Kinora_${_upstreamver}_amd64.deb"
+  "LICENSE-${_upstreamver}::https://raw.githubusercontent.com/millsydotdev/KinoraTV/v${_upstreamver}/LICENSE"
+)
+sha256sums_x86_64=(
+  'e76b2b267a91f2bfd01a4834671592ca23aad42f8758b56d1ede5e2d5eb67f24'
+  '7090eee784faaeb6e5607771884c5717e6a688ed9ad30bf77c2f1c0530f045c0'
+)
+
+package() {
+  bsdtar -xf data.tar.* -C "$pkgdir"
+  chmod 755 "$pkgdir/usr/bin/kinora"
+  if [ -f "$pkgdir/usr/bin/kinora-server" ]; then
+    chmod 755 "$pkgdir/usr/bin/kinora-server"
+  fi
+  install -Dm644 "LICENSE-${_upstreamver}" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

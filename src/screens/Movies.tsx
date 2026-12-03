@@ -10,6 +10,7 @@ import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
 import { GenreCard } from '../components/GenreCard'
 import { Art, StateBlock } from '../components/ui'
+import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { useToast } from '../components/Toast'
 import { ShareModal } from '../components/ShareModal'
 import {
@@ -179,6 +180,7 @@ export function Movies() {
     return filterKidSafeTitles(OPEN_MOVIES, isKidsMode)
   }, [isKidsMode])
 
+  const cardLayout = prefs.movieLayout === 'landscape' ? 'landscape' : 'poster'
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const { catalogue: localCatalogue } = useLocalMedia()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
@@ -539,10 +541,18 @@ export function Movies() {
             <span>{activeMovie.year}</span>
             <span>·</span>
             <span>{activeMovie.genre}</span>
-            <span>·</span>
-            <span>{activeMovie.runtime}</span>
-            <span>·</span>
-            <span>{activeMovie.ageRating}</span>
+            {activeMovie.runtime && (
+              <>
+                <span>·</span>
+                <span>{activeMovie.runtime}</span>
+              </>
+            )}
+            {activeMovie.ageRating && (
+              <>
+                <span>·</span>
+                <AgeRatingBadge rating={activeMovie.ageRating} />
+              </>
+            )}
           </div>
 
           {(activeMovie.rating || activeMovie.tomatoRating) && (
@@ -906,7 +916,7 @@ export function Movies() {
                       art={movie.artPath || undefined}
                       badges={['LOCAL', ...(movie.resolution ? [movie.resolution] : [])]}
                       itemRef={routeId}
-                      layout="poster"
+                      layout={cardLayout}
                     />
                   )
                 })}
@@ -934,7 +944,7 @@ export function Movies() {
                         badges={getTechnicalBadges(m)}
                         itemRef={`movie:${routeId}`}
                         watched={isWatched}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     )
                   })
@@ -953,7 +963,7 @@ export function Movies() {
                         itemRef={ref}
                         watched={isWatched}
                         progress={progress?.dur ? progress.pos / progress.dur : undefined}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     )
                   })}
@@ -977,7 +987,7 @@ export function Movies() {
                         artworkKey={m.artworkKey}
                         badges={getTechnicalBadges(m)}
                         itemRef={`movie:${routeId}`}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     )
                   })
@@ -992,7 +1002,7 @@ export function Movies() {
                         art={movie.posterUrl || movie.art}
                         badges={getTechnicalBadges(movie)}
                         itemRef={ref}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     )
                   })}
@@ -1014,7 +1024,7 @@ export function Movies() {
                       artworkKey={m.artworkKey}
                       badges={getTechnicalBadges(m)}
                       itemRef={`movie:xt:${m.sourceId}:${m.id}`}
-                      layout="poster"
+                      layout={cardLayout}
                     />
                   ))
                 : hasDemo
@@ -1028,7 +1038,7 @@ export function Movies() {
                         art={movie.art}
                         badges={getTechnicalBadges(movie)}
                         itemRef={movieRef(movie.id)}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     )
                   })
@@ -1041,7 +1051,7 @@ export function Movies() {
                       art={r.artworkUrl}
                       badges={['OPEN ACCESS']}
                       itemRef={`res:${r.id}`}
-                      layout="poster"
+                      layout={cardLayout}
                     />
                   ))}
             </StreamingRail>
@@ -1063,7 +1073,7 @@ export function Movies() {
                       art={m.posterUrl ?? undefined}
                       badges={[m.serverType.toUpperCase()]}
                       itemRef={`movie:ms:${m.serverId}:${m.id}`}
-                      layout="poster"
+                      layout={cardLayout}
                     />
                   )
                 })}
@@ -1087,7 +1097,7 @@ export function Movies() {
                       art={v.poster ?? undefined}
                       badges={['STALKER VOD']}
                       itemRef={refId}
-                      layout="poster"
+                      layout={cardLayout}
                     />
                   )
                 })}
@@ -1111,7 +1121,7 @@ export function Movies() {
                         artworkKey={m.artworkKey}
                         badges={getTechnicalBadges(m)}
                         itemRef={`movie:xt:${m.sourceId}:${m.id}`}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     ))
                   : hasDemo
@@ -1125,7 +1135,7 @@ export function Movies() {
                           art={movie.art}
                           badges={getTechnicalBadges(movie)}
                           itemRef={movieRef(movie.id)}
-                          layout="poster"
+                          layout={cardLayout}
                         />
                       )
                     })
@@ -1138,7 +1148,7 @@ export function Movies() {
                         art={r.artworkUrl}
                         badges={['SAVED']}
                         itemRef={`res:${r.id}`}
-                        layout="poster"
+                        layout={cardLayout}
                       />
                     ))}
               </StreamingRail>

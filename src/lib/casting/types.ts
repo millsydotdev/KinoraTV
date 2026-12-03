@@ -1,6 +1,5 @@
 /**
- * Platform-independent casting types for Kinora.
- * Supports Google Cast / Chromecast, Apple AirPlay, and DLNA / UPnP AV.
+ * Shared types for receiver discovery and casting sessions.
  * Strictly adheres to typography standard: zero em-dashes.
  */
 
@@ -32,6 +31,7 @@ export interface CastMedia {
   duration?: number
   position?: number
   live?: boolean
+  receiverSource?: string
 }
 
 export interface CastSession {

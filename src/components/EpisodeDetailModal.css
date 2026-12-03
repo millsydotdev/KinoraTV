@@ -31,10 +31,10 @@
   width: 100%;
   max-width: 960px;
   max-height: 92vh;
-  background: var(--surface-1, #13171f);
-  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.16));
+  background: var(--surface);
+  border: 1px solid var(--line-2);
   border-radius: var(--r-xl, 16px);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85), 0 0 1px rgba(255, 255, 255, 0.2);
+  box-shadow: var(--shadow-modal, 0 24px 64px rgb(0 0 0 / 0.45));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -46,8 +46,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 14px 24px;
-  background: rgba(10, 12, 16, 0.95);
-  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
   z-index: 10;
 }
 
@@ -78,22 +78,22 @@
 }
 
 .episode-detail-close-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: var(--surface-3);
+  border: 1px solid var(--line-2);
   border-radius: 50%;
   width: 36px;
   height: 36px;
   display: grid;
   place-items: center;
-  color: var(--text, #f8fafc);
+  color: var(--text);
   cursor: pointer;
-  transition: all 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
 .episode-detail-close-btn:hover {
-  background: var(--accent-hover, color-mix(in oklab, var(--accent) 80%, transparent));
+  background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
   transform: scale(1.05);
 }
 
@@ -119,10 +119,10 @@
   inset: 0;
   background: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0.3) 0%,
-    rgba(0, 0, 0, 0.1) 40%,
-    rgba(19, 23, 31, 0.85) 85%,
-    rgba(19, 23, 31, 1) 100%
+    rgb(var(--scrim) / 0.25) 0%,
+    rgb(var(--scrim) / 0.08) 40%,
+    rgb(var(--bg-rgb) / 0.85) 85%,
+    var(--surface) 100%
   );
   pointer-events: none;
 }
@@ -246,11 +246,11 @@
 .episode-meta-tag {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--text-2, #94a3b8);
-  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+  background: var(--surface-2);
   padding: 3px 9px;
   border-radius: var(--r-s, 6px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
 }
 
 .episode-meta-tag.is-watched-tag {
@@ -317,19 +317,19 @@
   gap: 6px;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--text, #f8fafc);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   padding: 4px 12px;
   border-radius: 999px;
   text-decoration: none;
-  transition: all 140ms var(--ease);
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
 }
 
 .episode-cast-pill:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--surface-3);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--text);
 }
 
 .episode-season-tabs {
@@ -368,8 +368,8 @@
 }
 
 .episode-nav-link:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.2);
+  background: var(--surface-3);
+  border-color: var(--line-2);
   transform: translateY(-2px);
 }
 

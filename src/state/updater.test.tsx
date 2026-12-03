@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdaterProvider, useUpdater } from './updater'
+import { NotificationProvider } from '../components/Notifications'
 import { UpdateNotificationBanner } from '../components/UpdateNotificationBanner'
 import { WhatsNewModal, hasSeenWhatsNew } from '../components/WhatsNewModal'
 import {
@@ -392,5 +393,101 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(latestEntryTitle.length).toBeGreaterThan(0)
     expect(bodyText).toContain(latestEntryTitle)
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
+  })
+
+  it('emits unified toasts for available updates, up-to-date checks, install failures, restart prompts, and post-restart confirmation', async () => {
+    nativeMocks.checkForUpdates
+      .mockResolvedValueOnce({ ...SIGNED_AVAILABLE, status: 'upToDate', latestVersion: APP_VERSION })
+      .mockResolvedValueOnce(SIGNED_AVAILABLE)
+    nativeMocks.installUpdate
+      .mockResolvedValueOnce({ success: false, error: 'Network dropped during download.' })
+      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5' })
+
+    await mount(
+      <NotificationProvider>
+        <UpdaterProvider>
+          <UpdaterHarness />
+        </UpdaterProvider>
+      </NotificationProvider>,
+    )
+
+    // 1. Manual up-to-date check fires a success toast
+    await clickButton('Manual Check')
+    expect(document.querySelector('.ds-toast-success')?.textContent).toContain(`up to date (v${APP_VERSION})`)
+
+    // 2. Manual check finding an update fires an info toast
+    await clickButton('Manual Check')
+    expect(document.querySelector('.ds-toast-info')?.textContent).toContain('Kinora v0.6.5 is ready')
+
+    // 3. Banner install failure hides the banner but surfaces an error toast (never vanishes silently)
+    await clickButton('Download & Install')
+    expect(document.querySelector('[data-testid="update-notification-banner"]')).toBeNull()
+    expect(document.querySelector('.ds-toast-error')?.textContent).toContain('Network dropped during download.')
+
+    // 4. Successful install emits a restartRequired toast with Restart Now action
+    nativeMocks.checkForUpdates.mockResolvedValueOnce(SIGNED_AVAILABLE)
+    await clickButton('Manual Check')
+    await clickButton('Download & Install')
+    const successToasts = Array.from(document.querySelectorAll('.ds-toast-success')).map((el) => el.textContent ?? '')
+    expect(successToasts.some((t) => t.includes('Update ready to apply') && t.includes('Restart Now'))).toBe(true)
+  })
+
+  it('emits a confirmation toast after restart when pending version matches APP_VERSION', async () => {
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, APP_VERSION)
+    await mount(
+      <NotificationProvider>
+        <UpdaterProvider>
+          <UpdaterHarness />
+        </UpdaterProvider>
+      </NotificationProvider>,
+    )
+
+    const toast = document.querySelector('.ds-toast-success')
+    expect(toast?.textContent).toContain('Kinora updated')
+    expect(toast?.textContent).toContain(`v${APP_VERSION}`)
+    expect(toast?.textContent).toContain("What's New")
+  })
+
+  it('shows honest external update guidance for Linux Flatpak and Android APK builds without attempting self-install', async () => {
+    nativeMocks.checkForUpdates
+      .mockResolvedValueOnce({
+        ...SIGNED_AVAILABLE,
+        installKind: 'linux-flatpak',
+        canSelfInstall: false,
+        installHint: 'Installed via Flatpak. Update in your software center or run: flatpak update io.github.millsydotdev.kinora',
+      })
+      .mockResolvedValueOnce({
+        ...SIGNED_AVAILABLE,
+        platformKey: 'android-universal',
+        hasSignature: false,
+        installKind: 'android-apk',
+        canSelfInstall: false,
+        downloadUrl: 'https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.5/KinoraTV_0.6.5_android-universal.apk',
+        installHint: 'Download the signed APK from GitHub Releases or update through your app store.',
+      })
+
+    await mount(
+      <NotificationProvider>
+        <UpdaterProvider>
+          <UpdaterHarness />
+        </UpdaterProvider>
+      </NotificationProvider>,
+    )
+
+    // Flatpak: View Release link, no Download & Install button
+    await clickButton('Manual Check')
+    const flatpakBanner = document.querySelector('[data-testid="update-notification-banner"]')
+    expect(flatpakBanner?.textContent).toContain('flatpak update io.github.millsydotdev.kinora')
+    expect(flatpakBanner?.querySelector('a')?.textContent).toBe('View Release')
+    expect(Array.from(document.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('Download & Install')
+    await clickButton('Trigger Install')
+    expect(nativeMocks.installUpdate).not.toHaveBeenCalled()
+
+    // Android KinoraTV: Download APK link, Signed APK label, no Download & Install button
+    await clickButton('Manual Check')
+    const androidBanner = document.querySelector('[data-testid="update-notification-banner"]')
+    expect(androidBanner?.textContent).toContain('Signed APK')
+    expect(androidBanner?.querySelector('a')?.textContent).toBe('Download APK')
+    expect(androidBanner?.querySelector('a')?.getAttribute('href')).toContain('KinoraTV_0.6.5_android-universal.apk')
   })
 })

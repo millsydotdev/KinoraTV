@@ -8,20 +8,20 @@
   max-height: calc(100dvh - 24px - var(--audio-bar-height, 0px));
   margin: 12px 6px 12px 12px;
   width: calc(var(--side-w, 256px) - 18px);
-  border-radius: 20px;
+  border-radius: var(--shell-radius, 20px);
   background: var(--sidebar-bg, var(--nav));
   border: 1px solid var(--line);
-  box-shadow: var(--shadow);
+  box-shadow: var(--elevation-float, var(--shadow)), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.08));
   box-sizing: border-box;
   overflow: hidden;
   z-index: var(--z-sidebar, 40);
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 10px;
+  padding: 9px;
   transition: width 220ms cubic-bezier(0.2, 0, 0, 1), margin 220ms ease, padding 220ms ease, height 180ms var(--ease);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
 }
 
 .sidebar::after {
@@ -40,12 +40,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 6px 6px 10px;
-  margin-bottom: 8px;
-  border-radius: 14px;
+  padding: 5px 6px 5px 10px;
+  margin-bottom: 6px;
+  border-radius: 13px;
   background: var(--surface);
   border: 1px solid var(--line);
-  box-shadow: var(--elevation-1);
+  box-shadow: var(--elevation-1), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.06));
   flex: none;
   min-width: 0;
 }
@@ -206,40 +206,40 @@
 
 .sidebar-section-divider {
   height: 1px;
-  margin: 8px 6px;
+  margin: 5px 6px;
   background: linear-gradient(90deg, transparent 0%, var(--line-strong) 20%, var(--line-strong) 80%, transparent 100%);
   flex: none;
 }
 
 .sidebar.is-collapsed .sidebar-section-divider {
   width: 28px;
-  margin: 8px auto;
+  margin: 6px auto;
   background: linear-gradient(90deg, transparent 0%, var(--line-strong) 50%, transparent 100%);
 }
 
 .sidebar-group-header {
-  padding: 6px 10px 4px;
+  padding: 3px 10px 3px;
   user-select: none;
 }
 
 .sidebar-group-label {
-  font-size: 0.6875rem;
+  font-size: 0.675rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-3);
 }
 
-/* Distinct Rounded Surface for Each Group */
+/* Distinct Concentric Rounded Surface for Each Group */
 .sidebar-group-surface {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 4px;
+  border-radius: 14px;
+  padding: 3px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  box-shadow: var(--elevation-1);
+  gap: 1px;
+  box-shadow: var(--elevation-1), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.05));
 }
 
 .sidebar.is-collapsed .sidebar-group-surface {
@@ -270,15 +270,15 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 36px;
+  min-height: 33px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: var(--shell-inner-radius, 11px);
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-2);
   font-weight: 500;
   white-space: nowrap;
-  font-size: 0.88rem;
+  font-size: 0.865rem;
   letter-spacing: -0.015em;
   text-decoration: none;
   cursor: pointer;
@@ -413,9 +413,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: var(--bad-bg);
-  color: var(--bad);
-  border: 1px solid color-mix(in oklab, var(--bad) 35%, transparent);
+  background: var(--broadcast-rec-bg, var(--bad-bg));
+  color: var(--broadcast-rec-fg, var(--bad));
+  border: 1px solid var(--broadcast-rec-border, color-mix(in oklab, var(--bad) 35%, transparent));
   font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -424,8 +424,8 @@
 .sidebar-rec-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--bad, #ff7070);
+  border-radius: 2px;
+  background: currentColor;
   flex: none;
 }
 
@@ -433,10 +433,10 @@
 .sidebar-children-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   padding-left: 14px;
-  margin-top: 2px;
-  margin-bottom: 4px;
+  margin-top: 1px;
+  margin-bottom: 2px;
   position: relative;
 }
 
@@ -456,11 +456,11 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 32px;
+  min-height: 29px;
   padding: 0 10px 0 14px;
   border-radius: 8px;
   color: var(--text-2);
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 500;
   text-decoration: none;
   border: 1px solid transparent;

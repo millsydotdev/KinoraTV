@@ -290,17 +290,28 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     []
   )
 
-  // Lazily attach Web Audio enhancer to the persistent <video> element ONLY when non-default
-  // processing is requested, and keep it alive across Player <-> PiP transitions until provider unmount.
+  // Lazily attach Web Audio enhancer to the persistent <video> element ONLY when the feature flag
+  // is enabled and non-default processing is requested. Keep the single MediaElementAudioSourceNode
+  // alive across Player <-> PiP transitions, and suspend the AudioContext when playback stops so
+  // no idle DSP continues running.
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    const effectiveSettings: AudioEnhancerSettings = {
-      ...audioEnhancerSettings,
-      audioDelayMs: audioEnhancerSettings.audioDelayMs ?? audioDelayMs,
-    }
-    const active = isAudioEnhancerActive(effectiveSettings)
-    if (!active && !audioEnhancerRef.current?.isAttached()) {
+    const featureEnabled = isFeatureEnabled('audioEnhancer')
+    const effectiveSettings: AudioEnhancerSettings = featureEnabled
+      ? {
+          ...audioEnhancerSettings,
+          audioDelayMs: audioEnhancerSettings.audioDelayMs ?? audioDelayMs,
+        }
+      : DEFAULT_AUDIO_SETTINGS
+    const active = featureEnabled && Boolean(activeStream) && isAudioEnhancerActive(effectiveSettings)
+    if (!active) {
+      if (audioEnhancerRef.current?.isAttached()) {
+        audioEnhancerRef.current.apply(DEFAULT_AUDIO_SETTINGS)
+        if (!activeStream) {
+          audioEnhancerRef.current.suspend()
+        }
+      }
       return
     }
     if (!audioEnhancerRef.current) {
@@ -912,6 +923,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         cur.setVolume(Math.max(0, Math.min(1, cur.volume + delta)))
       }
     }
+    window.addEventListener('kinora:remote_stop', stopPlayback)
     window.addEventListener('kinora:remote_seek', onRemoteSeek)
     window.addEventListener('kinora:remote_seek_delta', onRemoteSeekDelta)
     window.addEventListener('kinora:remote_volume_delta', onRemoteVolDelta)
@@ -925,11 +937,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       unregMute()
       unregSetMuted()
       unregPip()
+      window.removeEventListener('kinora:remote_stop', stopPlayback)
       window.removeEventListener('kinora:remote_seek', onRemoteSeek)
       window.removeEventListener('kinora:remote_seek_delta', onRemoteSeekDelta)
       window.removeEventListener('kinora:remote_volume_delta', onRemoteVolDelta)
     }
-  }, [playStream, play, pause, seek, seekDelta])
+  }, [playStream, play, pause, stopPlayback, seek, seekDelta])
 
   // Broadcast playback state to companion remote servers (immediate on state change, throttled on time ticks)
   const lastRemoteBroadcastRef = useRef<{ at: number; sig: string }>({ at: 0, sig: '' })

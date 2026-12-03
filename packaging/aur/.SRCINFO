@@ -1,0 +1,26 @@
+pkgbase = kinora-bin
+	pkgdesc = Desktop media and IPTV platform for live TV, XMLTV guides, movies, series, and local libraries
+	pkgver = 0.6.1
+	pkgrel = 1
+	url = https://github.com/millsydotdev/KinoraTV
+	arch = x86_64
+	license = MIT
+	depends = gtk3
+	depends = webkit2gtk-4.1
+	depends = libayatana-appindicator
+	depends = librsvg
+	depends = openssl
+	depends = libpulse
+	depends = gst-plugins-good
+	depends = gst-plugins-bad
+	depends = gst-libav
+	provides = kinora
+	conflicts = kinora
+	options = !strip
+	options = !emptydirs
+	source_x86_64 = Kinora_0.6.1_amd64.deb::https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.1/Kinora_0.6.1_amd64.deb
+	source_x86_64 = LICENSE-0.6.1::https://raw.githubusercontent.com/millsydotdev/KinoraTV/v0.6.1/LICENSE
+	sha256sums_x86_64 = e76b2b267a91f2bfd01a4834671592ca23aad42f8758b56d1ede5e2d5eb67f24
+	sha256sums_x86_64 = 7090eee784faaeb6e5607771884c5717e6a688ed9ad30bf77c2f1c0530f045c0
+
+pkgname = kinora-bin

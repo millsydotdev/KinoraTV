@@ -1,8 +1,14 @@
-# Kinora AI Control and External Integration Architecture (Milestone D13 Specification)
+# Kinora AI Control and External Integration Architecture (D13 Specification and Status)
 
 **Programme:** Kinora Release Candidate (Gate D10 Architectural Deliverable)  
 **Date:** 2026-11-15  
 **Target Implementation Milestone:** Gate D13
+
+## Implementation Status (2026-12-03)
+
+Kinora now exposes a loopback-only MCP Streamable HTTP endpoint at `/api/mcp` over the existing paired remote-server connection. Clients must pair as an AI agent; playback control also requires the paired device's `PlaybackControl` capability and active local media. The endpoint provides catalog search, now-playing, schedule, and gated playback-control tools, and records tool calls in the existing audit log.
+
+This is a partial D13 implementation. There is no separate MCP pairing flow, stdio server, library or source-management tool, or dedicated audit-log screen. The architecture and roadmap below remain the target design for those gaps.
 
 This specification establishes the architectural foundation for enabling external AI assistants (including voice agents, home automation systems, and local LLMs like Jarvis) to securely discover, inspect, and control Kinora.
 

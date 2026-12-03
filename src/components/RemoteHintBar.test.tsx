@@ -50,6 +50,15 @@ describe('RemoteHintBar component', () => {
     expect(document.querySelector('[data-testid="remote-hint-back"]')?.textContent).toContain('Back')
   })
 
+  it('uses the active controller profile and confirm/back setting for button glyphs', () => {
+    act(() => {
+      root!.render(<RemoteHintBar profile="playstation" swapConfirmBack />)
+    })
+
+    expect(document.querySelector('[data-testid="remote-hint-ok"] .remote-badge-key')?.textContent).toBe('Circle')
+    expect(document.querySelector('[data-testid="remote-hint-back"] .remote-badge-key')?.textContent).toBe('Cross')
+  })
+
   it('renders color button hints when provided', () => {
     act(() => {
       root!.render(

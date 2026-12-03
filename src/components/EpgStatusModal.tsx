@@ -1,9 +1,64 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { Icon } from './Icon'
 import type { Channel } from '../data/types'
-import type { GuideSource, Mapping } from '../state/guides'
-import type { GuideMatch } from '../state/guides'
+import type { GuideSource, Mapping, GuideMatch } from '../state/guides'
+import { guideChannels, type GuideChannel } from '../lib/native'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import './EpgStatusModal.css'
+
+export interface BulkMappingProposal {
+  channelId: string
+  channelName: string
+  guideId: string
+  guideChannelId: string
+  guideChannelName: string
+}
+
+export function normalizeMatchName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\b(uhd|fhd|hd|sd|4k|8k|hevc|h\.?265|50fps|60fps|vip|raw|backup|uk|us|ca|eu)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '')
+}
+
+export function computeAutoMatchProposals(
+  unmatchedChannels: Channel[],
+  guideChannelLists: Array<{ guideId: string; channels: GuideChannel[] }>,
+): BulkMappingProposal[] {
+  const index = new Map<string, { guideId: string; channel: GuideChannel }>()
+  for (const { guideId, channels } of guideChannelLists) {
+    for (const gc of channels) {
+      const candidates = [gc.name, gc.id]
+      for (const label of candidates) {
+        const key = normalizeMatchName(label)
+        if (key.length >= 3 && !index.has(key)) {
+          index.set(key, { guideId, channel: gc })
+        }
+      }
+    }
+  }
+  const proposals: BulkMappingProposal[] = []
+  for (const ch of unmatchedChannels) {
+    const keys = [normalizeMatchName(ch.name)]
+    if (ch.tvgId) keys.push(normalizeMatchName(ch.tvgId))
+    for (const k of keys) {
+      if (k.length < 3) continue
+      const hit = index.get(k)
+      if (hit) {
+        proposals.push({
+          channelId: ch.id,
+          channelName: ch.name,
+          guideId: hit.guideId,
+          guideChannelId: hit.channel.id,
+          guideChannelName: hit.channel.name,
+        })
+        break
+      }
+    }
+  }
+  return proposals
+}
 
 export interface EpgStatusModalProps {
   open: boolean
@@ -14,6 +69,7 @@ export interface EpgStatusModalProps {
   getMatch: (channel: Channel) => GuideMatch | undefined
   onOpenManualMap?: (channel: Channel) => void
   onClearMapping?: (channelId: string) => void
+  onApplyBulkMappings?: (pairs: Array<{ channelId: string; guideId: string; guideChannelId: string }>) => void
 }
 
 type FilterTab = 'all' | 'matched' | 'unmatched' | 'manual'
@@ -27,9 +83,22 @@ export function EpgStatusModal({
   getMatch,
   onOpenManualMap,
   onClearMapping,
+  onApplyBulkMappings,
 }: EpgStatusModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialogRef, open)
   const [activeTab, setActiveTab] = useState<FilterTab>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [matchingBusy, setMatchingBusy] = useState(false)
+  const [proposals, setProposals] = useState<BulkMappingProposal[] | null>(null)
+  const [matchNotice, setMatchNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) {
+      setProposals(null)
+      setMatchNotice(null)
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -108,6 +177,45 @@ export function EpgStatusModal({
 
   if (!open) return null
 
+  const handlePreviewAutoMatch = async () => {
+    const unmatched = channels.filter((ch) => getMatch(ch)?.state !== 'matched')
+    if (unmatched.length === 0 || guides.length === 0) {
+      setMatchNotice('All channels are already matched or no active guides are loaded.')
+      setProposals([])
+      return
+    }
+    setMatchingBusy(true)
+    setMatchNotice(null)
+    try {
+      const lists = await Promise.all(
+        guides.map(async (g) => ({
+          guideId: g.id,
+          channels: await guideChannels(g.id).catch(() => [] as GuideChannel[]),
+        })),
+      )
+      const computed = computeAutoMatchProposals(unmatched, lists)
+      setProposals(computed)
+      if (computed.length === 0) {
+        setMatchNotice('No additional high-confidence name matches were found in the loaded guides.')
+      }
+    } finally {
+      setMatchingBusy(false)
+    }
+  }
+
+  const handleApplyProposals = () => {
+    if (!proposals || proposals.length === 0 || !onApplyBulkMappings) return
+    onApplyBulkMappings(
+      proposals.map((p) => ({
+        channelId: p.channelId,
+        guideId: p.guideId,
+        guideChannelId: p.guideChannelId,
+      })),
+    )
+    setProposals(null)
+    setMatchNotice(null)
+  }
+
   return (
     <div
       className="epg-status-backdrop"
@@ -117,6 +225,7 @@ export function EpgStatusModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="epg-status-card"
         onClick={(e) => e.stopPropagation()}
         data-nav-boundary="epg-status"
@@ -170,7 +279,20 @@ export function EpgStatusModal({
         {/* Guides Overview List */}
         {guides.length > 0 && (
           <div className="epg-status-guides-section">
-            <h4 className="epg-section-heading">Configured Guide Sources</h4>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+              <h4 className="epg-section-heading" style={{ margin: 0 }}>Configured Guide Sources</h4>
+              {onApplyBulkMappings && stats.unmatchedCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={matchingBusy}
+                  onClick={() => void handlePreviewAutoMatch()}
+                >
+                  <Icon name="sparkles" size={14} />
+                  <span>{matchingBusy ? 'Scanning guides...' : `Preview Auto-Match (${stats.unmatchedCount})`}</span>
+                </button>
+              )}
+            </div>
             <div className="epg-guides-pills">
               {guides.map((g) => (
                 <div key={g.id} className="epg-guide-pill">
@@ -181,6 +303,39 @@ export function EpgStatusModal({
                 </div>
               ))}
             </div>
+
+            {matchNotice && (
+              <p className="muted" style={{ margin: '8px 0 0', fontSize: '0.82rem' }}>{matchNotice}</p>
+            )}
+
+            {proposals && proposals.length > 0 && (
+              <div style={{ marginTop: '10px', padding: '10px 12px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  <strong style={{ fontSize: '0.85rem' }}>
+                    Found {proposals.length} suggested {proposals.length === 1 ? 'match' : 'matches'}
+                  </strong>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button type="button" className="btn btn-primary btn-small" onClick={handleApplyProposals}>
+                      Apply All ({proposals.length})
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-small" onClick={() => setProposals(null)}>
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '140px', overflowY: 'auto', fontSize: '0.8rem' }}>
+                  {proposals.slice(0, 25).map((p) => (
+                    <div key={p.channelId} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                      <span>{p.channelName}</span>
+                      <span className="muted">{p.guideChannelName} ({p.guideChannelId})</span>
+                    </div>
+                  ))}
+                  {proposals.length > 25 && (
+                    <div className="muted">...and {proposals.length - 25} more matches</div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

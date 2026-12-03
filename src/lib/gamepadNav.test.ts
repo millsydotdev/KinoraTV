@@ -1,7 +1,22 @@
-import { describe, expect, it } from 'vitest'
-import { GamepadController, type GamepadAction } from './gamepadNav'
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it } from 'vitest'
+import { decodePovHatAxis, GamepadController, type GamepadAction, type GamepadActionMeta } from './gamepadNav'
+import { DEFAULT_INPUT_CONFIG, resetInputConfig, setInputCaptureMode } from './inputManager'
+
+function makeButtons(pressedIndices: number[] = [], length = 17) {
+  return Array.from({ length }, (_, idx) => ({
+    pressed: pressedIndices.includes(idx),
+    value: pressedIndices.includes(idx) ? 1 : 0,
+  }))
+}
 
 describe('gamepadNav', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    resetInputConfig()
+    setInputCaptureMode(false)
+  })
+
   it('detects directional input and triggers action callbacks', () => {
     const actions: GamepadAction[] = []
     const controller = new GamepadController({
@@ -9,26 +24,8 @@ describe('gamepadNav', () => {
       repeatIntervalMs: 0,
     })
 
-    // Simulate D-pad Down press
     const mockGamepad = {
-      buttons: [
-        { pressed: false }, // 0
-        { pressed: false }, // 1
-        { pressed: false }, // 2
-        { pressed: false }, // 3
-        { pressed: false }, // 4
-        { pressed: false }, // 5
-        { pressed: false }, // 6
-        { pressed: false }, // 7
-        { pressed: false }, // 8
-        { pressed: false }, // 9
-        { pressed: false }, // 10
-        { pressed: false }, // 11
-        { pressed: false }, // 12 (Up)
-        { pressed: true },  // 13 (Down)
-        { pressed: false }, // 14 (Left)
-        { pressed: false }, // 15 (Right)
-      ],
+      buttons: makeButtons([13]),
       axes: [0, 0],
     }
 
@@ -43,9 +40,8 @@ describe('gamepadNav', () => {
       repeatIntervalMs: 0,
     })
 
-    // Analog stick right (axes[0] = 0.8)
     const mockGamepad = {
-      buttons: new Array(16).fill({ pressed: false }),
+      buttons: makeButtons(),
       axes: [0.8, 0.0],
     }
 
@@ -53,41 +49,129 @@ describe('gamepadNav', () => {
     expect(actions).toEqual(['right'])
   })
 
-  it('maps face buttons and bumpers to actions', () => {
+  it('maps face buttons, bumpers, triggers, and media buttons to actions', () => {
+    const actions: GamepadAction[] = []
+    const metas: (GamepadActionMeta | undefined)[] = []
+    const controller = new GamepadController({
+      onAction: (act, meta) => {
+        actions.push(act)
+        metas.push(meta)
+      },
+      repeatIntervalMs: 0,
+    })
+
+    // PS4 Cross (0), Triangle (3), L2 (6), R2 (7), Options (9), L3 (10), R3 (11), PS Home (16)
+    const psId = 'Sony DualShock 4 Wireless Controller (054c:09cc)'
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([0]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([3]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([6]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([7]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([9]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([10]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([11]), axes: [0, 0, 0, 0] })
+    controller.evaluateGamepadState({ id: psId, mapping: 'standard', buttons: makeButtons([16]), axes: [0, 0, 0, 0] })
+
+    expect(actions).toEqual(['select', 'recall', 'seekBack', 'seekForward', 'playPause', 'mute', 'info', 'home'])
+    expect(metas[0]?.profile).toBe('playstation')
+    expect(metas[0]?.rawInput).toBe('Cross')
+  })
+
+  it('supports swapping confirm and back buttons for Nintendo / Circle-confirm preference', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({
+      onAction: (act) => actions.push(act),
+      repeatIntervalMs: 0,
+      getConfig: () => ({ ...DEFAULT_INPUT_CONFIG, swapConfirmBack: true }),
+    })
+
+    controller.evaluateGamepadState({ id: 'Nintendo Switch Pro Controller (057e:2009)', mapping: 'standard', buttons: makeButtons([1]), axes: [0, 0] })
+    controller.evaluateGamepadState({ id: 'Nintendo Switch Pro Controller (057e:2009)', mapping: 'standard', buttons: makeButtons([0]), axes: [0, 0] })
+
+    expect(actions).toEqual(['select', 'back'])
+  })
+
+  it('supports raw Linux / DirectInput POV hat axes and non-standard D-pad axes', () => {
+    expect(decodePovHatAxis(-1.0)).toEqual({ up: true, down: false, left: false, right: false })
+    expect(decodePovHatAxis(-0.428)).toEqual({ up: false, down: false, left: false, right: true })
+    expect(decodePovHatAxis(0.143)).toEqual({ up: false, down: true, left: false, right: false })
+    expect(decodePovHatAxis(0.714)).toEqual({ up: false, down: false, left: true, right: false })
+    expect(decodePovHatAxis(3.285)).toEqual({ up: false, down: false, left: false, right: false })
+
     const actions: GamepadAction[] = []
     const controller = new GamepadController({
       onAction: (act) => actions.push(act),
       repeatIntervalMs: 0,
     })
 
-    // Press A / Select (button 0)
-    const selectPad = {
-      buttons: [{ pressed: true }, ...new Array(15).fill({ pressed: false })],
-      axes: [0, 0],
-    }
-    controller.evaluateGamepadState(selectPad)
-    expect(actions).toContain('select')
+    // Non-standard raw Linux DualShock 4 using axes[6..7] for D-Pad
+    const axes = [0, 0, -1, 0, 0, -1, 1, 0]
+    controller.evaluateGamepadState({
+      id: 'Sony Computer Entertainment Wireless Controller',
+      mapping: '',
+      buttons: makeButtons(),
+      axes,
+    })
 
-    // Press Y / Recall (button 3)
-    const recallPad = {
-      buttons: [
-        { pressed: false },
-        { pressed: false },
-        { pressed: false },
-        { pressed: true },
-        ...new Array(12).fill({ pressed: false }),
-      ],
-      axes: [0, 0],
+    // Crucially: resting analog trigger axes[2] = -1 must NOT trigger volume/seek on raw pads
+    expect(actions).toEqual(['right'])
+  })
+
+  it('supports standard right-stick volume and seek controls', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({
+      onAction: (act) => actions.push(act),
+      repeatIntervalMs: 0,
+    })
+
+    controller.evaluateGamepadState({
+      id: 'Xbox Wireless Controller',
+      mapping: 'standard',
+      buttons: makeButtons(),
+      axes: [0, 0, 0, -0.9],
+    })
+    controller.evaluateGamepadState({
+      id: 'Xbox Wireless Controller',
+      mapping: 'standard',
+      buttons: makeButtons(),
+      axes: [0, 0, 0.9, 0],
+    })
+
+    expect(actions).toEqual(['volumeUp', 'seekForward'])
+  })
+
+  it('respects custom gamepad button overrides and capture mode', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({
+      onAction: (act) => actions.push(act),
+      repeatIntervalMs: 0,
+      getConfig: () => ({
+        ...DEFAULT_INPUT_CONFIG,
+        customGamepadBindings: { subtitles: 2 },
+      }),
+    })
+
+    controller.evaluateGamepadState({ id: 'Xbox Wireless Controller', mapping: 'standard', buttons: makeButtons([2]), axes: [0, 0] })
+    expect(actions).toEqual(['subtitles'])
+
+    // In capture mode, emits raw capture event instead of firing action
+    const captured: number[] = []
+    const onCapture = (e: Event) => {
+      captured.push((e as CustomEvent<{ buttonIndex: number }>).detail.buttonIndex)
     }
-    controller.evaluateGamepadState(recallPad)
-    expect(actions).toContain('recall')
+    window.addEventListener('kinora:gamepad-raw-capture', onCapture)
+    setInputCaptureMode(true)
+    controller.evaluateGamepadState({ id: 'Xbox Wireless Controller', mapping: 'standard', buttons: makeButtons([5]), axes: [0, 0] })
+    window.removeEventListener('kinora:gamepad-raw-capture', onCapture)
+
+    expect(captured).toEqual([5])
+    expect(actions).toEqual(['subtitles'])
   })
 
   it('fires non-repeatable actions only on press edges', () => {
     const actions: GamepadAction[] = []
     const controller = new GamepadController({ onAction: (act) => actions.push(act), repeatIntervalMs: 0 })
-    const pad = { buttons: new Array(16).fill({ pressed: false }), axes: [0, 0] }
-    const select = { buttons: [{ pressed: true }, ...new Array(15).fill({ pressed: false })], axes: [0, 0] }
+    const pad = { buttons: makeButtons(), axes: [0, 0] }
+    const select = { buttons: makeButtons([0]), axes: [0, 0] }
 
     controller.evaluateGamepadState(select)
     controller.evaluateGamepadState(select)
@@ -100,7 +184,7 @@ describe('gamepadNav', () => {
   it('keeps held directional input repeatable', () => {
     const actions: GamepadAction[] = []
     const controller = new GamepadController({ onAction: (act) => actions.push(act), repeatIntervalMs: 0 })
-    const down = { buttons: new Array(16).fill({ pressed: false }), axes: [0, 0.8] }
+    const down = { buttons: makeButtons(), axes: [0, 0.8] }
 
     controller.evaluateGamepadState(down)
     controller.evaluateGamepadState(down)

@@ -48,6 +48,9 @@ function resolveRating(rating: string, system: RatingSystem): ResolvedRating | n
     if (norm === 'G') {
       return { type: 'mpa', assetUrl: '/assets/ratings/mpa/g.svg', alt: 'MPA G', description: 'MPA G: General Audiences' }
     }
+    if (norm === 'PG') {
+      return { type: 'mpa', assetUrl: '/assets/ratings/mpa/pg.svg', alt: 'MPA PG', description: 'MPA PG: Parental Guidance Suggested' }
+    }
     if (norm === 'PG-13') {
       return { type: 'mpa', assetUrl: '/assets/ratings/mpa/pg-13.svg', alt: 'MPA PG-13', description: 'MPA PG-13: Parents Strongly Cautioned' }
     }

@@ -86,6 +86,9 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   const [audioVolume, setAudioVolume] = useState(0.8)
   const [audioError, setAudioError] = useState<string | null>(null)
   const [audioQueue, setAudioQueue] = useState<AudioTrackState[]>(() => loadAudioQueue(profileId))
+  const [audioHistory, setAudioHistory] = useState<AudioTrackState[]>([])
+  const [audioShuffle, setAudioShuffle] = useState(false)
+  const [audioRepeatMode, setAudioRepeatMode] = useState<'off' | 'all' | 'one'>('off')
   const [recentlyPlayedStations, setRecentlyPlayedStations] = useState<AudioTrackState[]>(() => loadRecentStations(profileId))
 
   useEffect(() => {
@@ -151,7 +154,12 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [])
 
   const playAudio = useCallback((track: AudioTrackState) => {
-    setCurrentAudio(track)
+    setCurrentAudio((prev) => {
+      if (prev && prev.id !== track.id) {
+        setAudioHistory((hist) => [prev, ...hist.filter((h) => h.id !== prev.id)].slice(0, 25))
+      }
+      return track
+    })
     setIsAudioPlaying(true)
     setAudioError(null)
     setRecentlyPlayedStations((prev) => [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 10))
@@ -160,13 +168,44 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   const playNextInQueue = useCallback(() => {
     setAudioQueue((prev) => {
       if (prev.length === 0) return prev
-      const [nextTrack, ...rest] = prev
+      const pickIdx = audioShuffle && prev.length > 1 ? Math.floor(Math.random() * prev.length) : 0
+      const nextTrack = prev[pickIdx]
+      const rest = prev.filter((_, i) => i !== pickIdx)
       if (nextTrack) {
+        if (audioRepeatMode === 'all' && currentAudio) {
+          rest.push(currentAudio)
+        }
         playAudio(nextTrack)
       }
       return rest
     })
-  }, [playAudio])
+  }, [audioShuffle, audioRepeatMode, currentAudio, playAudio])
+
+  const playPreviousTrack = useCallback(() => {
+    setAudioHistory((hist) => {
+      if (hist.length === 0) return hist
+      const [prevTrack, ...rest] = hist
+      if (prevTrack) {
+        setCurrentAudio((cur) => {
+          if (cur && cur.id !== prevTrack.id) {
+            setAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
+          }
+          return prevTrack
+        })
+        setIsAudioPlaying(true)
+        setAudioError(null)
+      }
+      return rest
+    })
+  }, [])
+
+  const toggleAudioShuffle = useCallback(() => {
+    setAudioShuffle((s) => !s)
+  }, [])
+
+  const cycleAudioRepeatMode = useCallback(() => {
+    setAudioRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
+  }, [])
 
   const toggleAudioPlay = useCallback(() => {
     setIsAudioPlaying((prev) => !prev)
@@ -575,6 +614,9 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     audioVolume,
     audioError,
     audioQueue,
+    audioHistory,
+    audioShuffle,
+    audioRepeatMode,
     recentlyPlayedStations,
     sleepTimerRemaining,
     playAudio,
@@ -586,6 +628,9 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     removeFromQueue,
     clearQueue,
     playNextInQueue,
+    playPreviousTrack,
+    toggleAudioShuffle,
+    cycleAudioRepeatMode,
     setSleepTimer,
     updateAudioLyrics,
   }

@@ -17,11 +17,14 @@ Get a fully working local development environment in two steps:
 git clone https://github.com/millsydotdev/KinoraTV.git
 cd KinoraTV
 
-# 2. Run automated setup (validates toolchains, installs dependencies, creates .env)
-make setup
+# 2. Check the local toolchain without changing the machine
+npm run doctor
+
+# 3. Install dependencies and Git hooks
+npm ci
 ```
 
-The setup script checks Node.js 22+, Rust, system desktop libraries, installs NPM dependencies via `npm ci`, sets up `.env` from `.env.example`, and audits Docker readiness.
+`npm run doctor` is a read-only preflight for Node.js, npm, frontend dependencies, and optional Rust/Linux native-build tools. It does not contact media sources or install anything. `npm run setup` is the older onboarding script and performs setup actions, including dependency installation and `.env` creation; review it before use if you only want diagnostics.
 
 ---
 
@@ -119,6 +122,8 @@ make docker-down
 ## 5. Testing and Quality Gates
 
 Kinora requires all tests and quality checks to pass before pull requests are approved.
+
+Start with `npm run doctor` to check local readiness. Use `npm run test:gate` for the local quality pipeline and `npm run ci` for full CI parity. `npm run guard` checks repository security and hygiene rules. The frontend and Rust suites can also be run separately with `npm test` and `npm run test:rust`. `scripts/native-smoke/` provides isolated native launches; never use the real Kinora data folder for smoke tests.
 
 ```bash
 # 1. Run frontend unit and component tests (Vitest)

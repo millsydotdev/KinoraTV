@@ -1,22 +1,47 @@
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { PodcastFeedModal } from '../components/PodcastFeedModal'
 import { useToast } from '../components/Toast'
-import { fetchPodcastFeed, type PodcastSubscription } from '../lib/podcast'
+import { useStore } from '../state/store'
+import { fetchPodcastFeed, type PodcastEpisode, type PodcastSubscription } from '../lib/podcast'
+import { exportOpmlFeeds, parseOpmlFeeds } from '../lib/opml'
 import {
+  getEpisodePlaybackProgress,
+  getPodcastEpisodes,
   getPodcastSubscriptions,
   removePodcastSubscription,
+  saveEpisodePlaybackProgress,
   savePodcastSubscription,
 } from '../state/podcastSubscriptions'
 import type { MediaResource } from '../data/personalLibrary'
 
 export function PodcastsScreen() {
+  const store = useStore()
   const toast = useToast()
+  const opmlInputRef = useRef<HTMLInputElement>(null)
   const [feedUrl, setFeedUrl] = useState('')
   const [subscribing, setSubscribing] = useState(false)
+  const [importingOpml, setImportingOpml] = useState(false)
   const [subscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions())
+  const [inboxVersion, setInboxVersion] = useState(0)
   const [activeSubResource, setActiveSubResource] = useState<MediaResource | null>(null)
+
+  const unplayedInbox = useMemo(() => {
+    void inboxVersion
+    const items: Array<{ sub: PodcastSubscription; ep: PodcastEpisode; dateMs: number }> = []
+    for (const sub of subscriptions) {
+      const eps = getPodcastEpisodes(sub.id)
+      for (const ep of eps) {
+        const prog = getEpisodePlaybackProgress(ep.id)
+        if (prog?.isFinished) continue
+        const parsedMs = ep.publishedDate ? Date.parse(ep.publishedDate) : 0
+        items.push({ sub, ep, dateMs: Number.isFinite(parsedMs) ? parsedMs : 0 })
+      }
+    }
+    items.sort((a, b) => b.dateMs - a.dateMs)
+    return items.slice(0, 12)
+  }, [subscriptions, inboxVersion])
 
   const handleSubscribeUrl = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -30,6 +55,7 @@ export function PodcastsScreen() {
       const result = await fetchPodcastFeed(trimmed)
       savePodcastSubscription(result.podcast, result.episodes)
       setSubscriptions(getPodcastSubscriptions())
+      setInboxVersion((v) => v + 1)
       setFeedUrl('')
       toast(`Subscribed to ${result.podcast.title} (${result.episodes.length} episodes)`)
     } catch (err) {
@@ -37,6 +63,82 @@ export function PodcastsScreen() {
     } finally {
       setSubscribing(false)
     }
+  }
+
+  const handleImportOpml = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setImportingOpml(true)
+    try {
+      const text = await file.text()
+      const entries = parseOpmlFeeds(text)
+      if (entries.length === 0) {
+        toast('No valid http(s) podcast feeds found in that OPML file.')
+        return
+      }
+      let added = 0
+      let failed = 0
+      for (const entry of entries) {
+        try {
+          const result = await fetchPodcastFeed(entry.feedUrl)
+          savePodcastSubscription(result.podcast, result.episodes)
+          added++
+        } catch {
+          failed++
+        }
+      }
+      setSubscriptions(getPodcastSubscriptions())
+      setInboxVersion((v) => v + 1)
+      toast(
+        failed > 0
+          ? `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} (${failed} could not be fetched).`
+          : `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} from OPML.`,
+      )
+    } catch {
+      toast('Could not read the selected OPML file.')
+    } finally {
+      setImportingOpml(false)
+    }
+  }
+
+  const handleExportOpml = () => {
+    if (subscriptions.length === 0) {
+      toast('Subscribe to at least one podcast feed before exporting OPML.')
+      return
+    }
+    const xml = exportOpmlFeeds(subscriptions.map((s) => ({ title: s.title, feedUrl: s.feedUrl })))
+    const blob = new Blob([xml], { type: 'text/x-opml+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'kinora-podcasts.opml'
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast(`Exported ${subscriptions.length} subscriptions to kinora-podcasts.opml`)
+  }
+
+  const playInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
+    store.mediaLibrary.playAudio({
+      id: ep.id,
+      name: ep.title,
+      provider: sub.title,
+      streamUrl: ep.audioUrl,
+      artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
+      mediaType: 'podcast',
+    })
+  }
+
+  const queueInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
+    store.mediaLibrary.addToQueue({
+      id: ep.id,
+      name: ep.title,
+      provider: sub.title,
+      streamUrl: ep.audioUrl,
+      artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
+      mediaType: 'podcast',
+    })
+    toast(`Queued "${ep.title}"`)
   }
 
   const openSubscription = (sub: PodcastSubscription) => {
@@ -63,14 +165,21 @@ export function PodcastsScreen() {
 
   const customHero = (
     <div className="media-hero-banner podcasts-hero">
+      <input
+        ref={opmlInputRef}
+        type="file"
+        accept=".opml,.xml"
+        style={{ display: 'none' }}
+        onChange={handleImportOpml}
+      />
       <div className="media-hero-content">
         <span className="media-hero-kicker">SPOKEN AUDIO &amp; FEEDS</span>
         <h2 className="media-hero-title">Podcasts &amp; Audio Series</h2>
         <p className="media-hero-subtitle">
-          Subscribe to standard RSS and Atom podcast feeds directly through Kinora's guarded feed fetcher, track played episodes, and queue audio across sessions.
+          Subscribe to standard RSS and Atom podcast feeds directly through Kinora's guarded feed fetcher, import/export OPML, track played episodes, and queue audio across sessions.
         </p>
 
-        <form onSubmit={handleSubscribeUrl} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '14px', maxWidth: '580px' }}>
+        <form onSubmit={handleSubscribeUrl} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '14px', maxWidth: '680px' }}>
           <input
             type="url"
             className="input-text"
@@ -84,6 +193,21 @@ export function PodcastsScreen() {
             <Icon name="plus" size={14} />
             <span>{subscribing ? 'Fetching...' : 'Subscribe Feed'}</span>
           </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            disabled={importingOpml}
+            onClick={() => opmlInputRef.current?.click()}
+          >
+            <Icon name="folder" size={14} />
+            <span>{importingOpml ? 'Importing OPML...' : 'Import OPML'}</span>
+          </button>
+          {subscriptions.length > 0 && (
+            <button type="button" className="btn btn-ghost btn-small" onClick={handleExportOpml}>
+              <Icon name="download" size={14} />
+              <span>Export OPML</span>
+            </button>
+          )}
         </form>
 
         {subscriptions.length > 0 && (
@@ -105,6 +229,7 @@ export function PodcastsScreen() {
                   onClick={() => {
                     removePodcastSubscription(sub.id)
                     setSubscriptions(getPodcastSubscriptions())
+                    setInboxVersion((v) => v + 1)
                     toast(`Unsubscribed from ${sub.title}`)
                   }}
                 >
@@ -112,6 +237,47 @@ export function PodcastsScreen() {
                 </button>
               </span>
             ))}
+          </div>
+        )}
+
+        {unplayedInbox.length > 0 && (
+          <div style={{ marginTop: '16px', padding: '12px 14px', borderRadius: '10px', background: 'var(--surface)', border: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <strong style={{ fontSize: '0.875rem' }}>Latest Unplayed Episodes ({unplayedInbox.length})</strong>
+              <span className="muted" style={{ fontSize: '0.75rem' }}>Across your subscribed shows</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
+              {unplayedInbox.map(({ sub, ep }) => (
+                <div
+                  key={`${sub.id}:${ep.id}`}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '6px 8px', borderRadius: '6px', background: 'var(--surface-2)' }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: '0.84rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ep.title}</div>
+                    <div className="muted" style={{ fontSize: '0.74rem' }}>{sub.title}{ep.duration ? ` · ${ep.duration}` : ''}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+                    <button type="button" className="btn btn-primary btn-small" onClick={() => playInboxEpisode(sub, ep)} aria-label={`Play ${ep.title}`}>
+                      <Icon name="play" size={12} />
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-small" onClick={() => queueInboxEpisode(sub, ep)} aria-label={`Queue ${ep.title}`}>
+                      <Icon name="plus" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-small"
+                      aria-label={`Mark ${ep.title} as played`}
+                      onClick={() => {
+                        saveEpisodePlaybackProgress(ep.id, 0, true)
+                        setInboxVersion((v) => v + 1)
+                      }}
+                    >
+                      <Icon name="check" size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -129,6 +295,7 @@ export function PodcastsScreen() {
           onClose={() => {
             setActiveSubResource(null)
             setSubscriptions(getPodcastSubscriptions())
+            setInboxVersion((v) => v + 1)
           }}
           podcast={activeSubResource}
         />

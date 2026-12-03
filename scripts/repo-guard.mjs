@@ -241,7 +241,7 @@ function runCspCheck() {
       if (directive === 'worker-src') {
         fail('CSP', 'Forbidden worker-src directive in CSP (AGENTS.md requires hls.js enableWorker: false).', relPath)
       }
-      if (/\bhttps?:\/\/(?!ipc\.localhost\b)/i.test(val)) {
+      if (/\bhttps?:\/\/(?!(?:ipc|kstream)\.localhost\b)/i.test(val)) {
         fail('CSP', `Forbidden remote http(s) origin in CSP '${directive}': ${val}`, relPath)
       }
       if ((directive === 'font-src' || directive === 'script-src') && /\bdata:/i.test(val)) {

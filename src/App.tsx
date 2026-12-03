@@ -56,7 +56,15 @@ import { loadTraktConfig, performTraktSync } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
 import { getAllReleases } from './lib/changelog'
-import { initGlobalRemoteNav, restoreRouteFocus, saveRouteFocus } from './lib/remoteNav'
+import { executeInputAction, initGlobalRemoteNav, restoreRouteFocus, saveRouteFocus } from './lib/remoteNav'
+import {
+  getEffectiveInputProfile,
+  getLastInputSource,
+  loadInputConfig,
+  type InputBindingConfig,
+  type InputSourceKind,
+  type ResolvedInputProfile,
+} from './lib/inputManager'
 import { initializeRemoteControlBridge } from './lib/remoteServerSync'
 import { GamepadController } from './lib/gamepadNav'
 import { applyThemeTokensToElement } from './lib/theme'
@@ -220,6 +228,9 @@ function Shell() {
   const [traktModalOpen, setTraktModalOpen] = useState(false)
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false)
   const [screensaverActive, setScreensaverActive] = useState(false)
+  const [inputConfig, setInputConfig] = useState<InputBindingConfig>(() => loadInputConfig())
+  const [activeInputProfile, setActiveInputProfile] = useState<ResolvedInputProfile>(() => getEffectiveInputProfile())
+  const [lastInputSource, setLastInputSource] = useState<InputSourceKind>(() => getLastInputSource())
   const screensaverTimerRef = useRef<number | null>(null)
   const isScreensaverEnabled = useFeatureFlag('ambientScreensaver')
 
@@ -271,12 +282,14 @@ function Shell() {
     window.addEventListener('keydown', onActivity)
     window.addEventListener('pointerdown', onActivity)
     window.addEventListener('wheel', onActivity, { passive: true })
+    window.addEventListener('kinora:input-activity', onActivity)
     return () => {
       if (screensaverTimerRef.current !== null) window.clearTimeout(screensaverTimerRef.current)
       window.removeEventListener('mousemove', onActivity)
       window.removeEventListener('keydown', onActivity)
       window.removeEventListener('pointerdown', onActivity)
       window.removeEventListener('wheel', onActivity)
+      window.removeEventListener('kinora:input-activity', onActivity)
     }
   }, [mediaActivelyPlaying, resetScreensaverTimer])
   const closeNav = useCallback(() => setNavOpen(false), [])
@@ -403,6 +416,8 @@ function Shell() {
     window.addEventListener('kinora:open-trakt-sync', handleOpenTraktSync)
     const handleOpenDownloads = () => setDownloadsModalOpen(true)
     window.addEventListener('kinora:open-downloads', handleOpenDownloads)
+    const handleOpenWhatsNew = () => setWhatsNewOpen(true)
+    window.addEventListener('kinora:open-whats-new', handleOpenWhatsNew)
     const handleRemoteColor = (e: Event) => {
       const custom = e as CustomEvent<{ color: string }>
       switch (custom.detail?.color) {
@@ -422,49 +437,24 @@ function Shell() {
     }
     window.addEventListener('kinora:remote-color', handleRemoteColor)
 
+    const syncInputProfile = () => {
+      const cfg = loadInputConfig()
+      setInputConfig(cfg)
+      setActiveInputProfile(getEffectiveInputProfile(cfg))
+      setLastInputSource(getLastInputSource())
+    }
+    window.addEventListener('kinora:input-device-changed', syncInputProfile)
+    window.addEventListener('kinora:input-config-changed', syncInputProfile)
+    window.addEventListener('kinora:gamepads-changed', syncInputProfile)
+
     const gamepad = new GamepadController({
-      onAction: (action) => {
-        switch (action) {
-          case 'up':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
-            break
-          case 'down':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-            break
-          case 'left':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-            break
-          case 'right':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-            break
-          case 'select': {
-            const active = document.activeElement as HTMLElement | null
-            if (active && active !== document.body && typeof active.click === 'function') {
-              active.click()
-            } else {
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-            }
-            break
-          }
-          case 'back':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-            break
-          case 'guide':
-            navigate('/live')
-            break
-          case 'recall':
-            window.dispatchEvent(new CustomEvent('kinora:recall-channel'))
-            break
-          case 'channelUp':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
-            break
-          case 'channelDown':
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))
-            break
-          case 'home':
-            navigate('/')
-            break
-        }
+      onAction: (action, meta) => {
+        executeInputAction(action, {
+          source: 'gamepad',
+          profile: meta?.profile,
+          deviceLabel: meta?.gamepadId || 'Game Controller',
+          rawInput: meta?.rawInput || action,
+        })
       },
     })
     gamepad.start()
@@ -472,6 +462,9 @@ function Shell() {
     return () => {
       unregRemote()
       gamepad.stop()
+      window.removeEventListener('kinora:input-device-changed', syncInputProfile)
+      window.removeEventListener('kinora:input-config-changed', syncInputProfile)
+      window.removeEventListener('kinora:gamepads-changed', syncInputProfile)
       window.removeEventListener('kinora:remote-color', handleRemoteColor)
       window.removeEventListener('kinora:navigate_home', handleNavigateHome)
       window.removeEventListener('kinora:tune_channel', handleTuneChannel)
@@ -479,6 +472,7 @@ function Shell() {
       window.removeEventListener('kinora:open-mobile-remote', handleOpenMobileRemote)
       window.removeEventListener('kinora:open-trakt-sync', handleOpenTraktSync)
       window.removeEventListener('kinora:open-downloads', handleOpenDownloads)
+      window.removeEventListener('kinora:open-whats-new', handleOpenWhatsNew)
       remoteBridgeCleanupPromise.then((unsub) => unsub?.())
     }
   }, [navigate, store])
@@ -738,7 +732,10 @@ function Shell() {
     }
   }, [anyOverlayOpen])
 
-  const showRemoteHint = prefs.viewMode === 'tv' && !inPlayer && !anyOverlayOpen
+  const showRemoteHint =
+    (prefs.viewMode === 'tv' || (inputConfig.showHintsOnGamepad && lastInputSource === 'gamepad')) &&
+    !inPlayer &&
+    !anyOverlayOpen
 
   return (
     <NavMenuContext.Provider value={openNav}>
@@ -803,6 +800,8 @@ function Shell() {
             blue="Sources"
             ok="Select"
             back="Back"
+            profile={activeInputProfile}
+            swapConfirmBack={inputConfig.swapConfirmBack}
             className={mediaLibrary.currentAudio ? 'remote-hint-with-audio' : ''}
           />
         )}
@@ -817,7 +816,13 @@ function Shell() {
           onStop={mediaLibrary.stopAudio}
           onVolumeChange={mediaLibrary.setAudioVolume}
           queue={mediaLibrary.audioQueue}
+          canPlayPrevious={mediaLibrary.audioHistory.length > 0}
+          onPlayPrevious={mediaLibrary.playPreviousTrack}
           onPlayNext={mediaLibrary.playNextInQueue}
+          shuffle={mediaLibrary.audioShuffle}
+          onToggleShuffle={mediaLibrary.toggleAudioShuffle}
+          repeatMode={mediaLibrary.audioRepeatMode}
+          onCycleRepeatMode={mediaLibrary.cycleAudioRepeatMode}
           onRemoveFromQueue={mediaLibrary.removeFromQueue}
           onClearQueue={mediaLibrary.clearQueue}
           sleepTimerRemaining={mediaLibrary.sleepTimerRemaining}

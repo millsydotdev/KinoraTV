@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-direction="unified" data-density="comfortable">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kinora Studio 1B - Visual Directions Lab (A / B / C / Unified)</title>
+<link rel="stylesheet" href="./shared.css" />
+<style>
+  .lab-wrap { max-width: 1480px; margin: 0 auto; padding: 24px 24px 48px; display: flex; flex-direction: column; gap: 24px; }
+  .lab-hero {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px;
+    padding: 24px 28px; border-radius: var(--r-xl);
+    background: var(--surface-1); border: 1px solid var(--border-subtle); box-shadow: var(--elevation-1), var(--surface-glow);
+  }
+  .lab-hero h1 { font-size: clamp(1.5rem, 2.4vw, 2.1rem); font-weight: 750; letter-spacing: -0.02em; line-height: 1.12; }
+  .lab-hero p { color: var(--text-secondary); max-width: 72ch; margin-top: 6px; font-size: 14.5px; }
+
+  .dir-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1120px) { .dir-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .dir-grid { grid-template-columns: 1fr; } }
+
+  .dir-card {
+    text-align: left; padding: 18px; border-radius: var(--r-lg);
+    background: var(--surface-1); border: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: 10px;
+    transition: border-color 150ms var(--ease), transform 150ms var(--ease), box-shadow 150ms var(--ease), background-color 150ms var(--ease);
+  }
+  .dir-card:hover { transform: translateY(-2px); border-color: var(--border-strong); box-shadow: var(--elevation-card); }
+  .dir-card.is-selected {
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 8%, var(--surface-1));
+    box-shadow: 0 0 0 1px var(--accent-border), var(--elevation-card);
+  }
+  .dir-card h2 { font-size: 15.5px; font-weight: 750; }
+  .dir-card p { font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
+  .dir-list { display: flex; flex-direction: column; gap: 5px; font-size: 12.2px; color: var(--text-muted); list-style: none; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+  .dir-list li { display: flex; align-items: flex-start; gap: 6px; }
+  .dir-list strong { color: var(--text-primary); }
+
+  /* Live Direction Preview Frame */
+  .preview-shell-frame {
+    border-radius: 22px; overflow: hidden;
+    border: 1px solid var(--border-standard);
+    box-shadow: var(--elevation-modal);
+    background: var(--surface-canvas);
+  }
+  .hero-stage {
+    position: relative; height: 340px; border-radius: var(--card-radius); overflow: hidden;
+    border: 1px solid var(--border-subtle); display: flex; align-items: flex-end; padding: 28px 32px;
+    background: #06070a;
+  }
+  [data-direction="B"] .hero-stage { border-radius: 20px; box-shadow: var(--elevation-float); }
+  [data-direction="C"] .hero-stage { height: 270px; }
+  .hero-stage img.bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
+  .hero-stage .scrim {
+    position: absolute; inset: 0;
+    background:
+      linear-gradient(90deg, rgba(5,5,7,0.92) 0%, rgba(5,5,7,0.68) 46%, rgba(5,5,7,0.12) 100%),
+      linear-gradient(to top, rgba(5,5,7,0.94) 0%, rgba(5,5,7,0.16) 52%, transparent 100%);
+  }
+  .hero-copy { position: relative; z-index: 2; max-width: 540px; display: flex; flex-direction: column; gap: 10px; color: #f5f5f5; }
+  .hero-copy h3 { font-size: clamp(1.85rem, 2.8vw, 2.5rem); font-weight: 750; line-height: 1.06; letter-spacing: -0.025em; }
+  .hero-copy p { font-size: 14px; color: #cfd4dc; line-height: 1.5; }
+
+  /* Floating Contextual Live Strip (Prominent in Direction B & C & Unified) */
+  .broadcast-ribbon {
+    display: grid; grid-template-columns: 1.2fr 1fr; gap: var(--gap);
+  }
+  [data-direction="A"] .broadcast-ribbon { grid-template-columns: 1fr; }
+  .floating-island {
+    border-radius: var(--card-radius);
+    background: var(--surface-1);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--elevation-1), var(--surface-glow);
+    padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  [data-direction="B"] .floating-island {
+    border-radius: 18px;
+    background: color-mix(in oklab, var(--surface-1) 92%, var(--surface-2));
+    box-shadow: var(--elevation-card), var(--surface-glow);
+  }
+  .live-cards-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+  .card-top-bar { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-bot-bar { position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 2; color: #fff; }
+  .card-prog-rail { position: absolute; left: 12px; right: 12px; bottom: 7px; z-index: 2; }
+
+  /* Preset Bar */
+  .preset-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .preset-btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 11px; border-radius: var(--r-pill);
+    background: var(--surface-2); border: 1px solid var(--border-subtle);
+    font-size: 12px; font-weight: 600; color: var(--text-secondary);
+  }
+  .preset-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .preset-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); }
+</style>
+</head>
+<body>
+
+<main class="lab-wrap">
+  <section class="lab-hero">
+    <div>
+      <span class="k-badge k-badge-info" style="margin-bottom:8px;">Phase 1B Visual Exploration</span>
+      <h1>Three High-Fidelity Creative Directions &amp; Unified Kinora Synthesis</h1>
+      <p>Every direction below runs on the exact same authoritative Kinora semantic tokens, all 6 themes, all 9 accents + custom hex contrast math, and Kinora's signature floating rounded sidebar. Switch directions, themes, accents, or presets above to evaluate optical balance live.</p>
+    </div>
+    <div class="preset-strip" id="presetStrip"></div>
+  </section>
+
+  <!-- 3 Alternative Directions + Recommended Unified Synthesis -->
+  <section class="dir-grid" aria-label="Creative Visual Directions">
+    <button type="button" class="dir-card" data-pick="A">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="k-badge">Direction A</span>
+        <span data-ico="film" data-size="16"></span>
+      </div>
+      <h2>Architectural Cinema</h2>
+      <p>Structural discipline, theatrical 16:9 framing, quiet hairline planes, and restrained 16px sidebar curvature that yields visual gravity to film and broadcast photography.</p>
+      <ul class="dir-list">
+        <li><strong>Strength:</strong> Maximum artwork immersion and timeless editorial calm across VOD and detail screens.</li>
+        <li><strong>Trade-off:</strong> Less ambient floating separation for quick-access live broadcast telemetry.</li>
+      </ul>
+    </button>
+
+    <button type="button" class="dir-card" data-pick="B">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="k-badge">Direction B</span>
+        <span data-ico="sliders" data-size="16"></span>
+      </div>
+      <h2>Intelligent Floating Interface</h2>
+      <p>Sculpted floating sidebar (22px), floating translucent header island, specular 1px top-edge highlights, and progressively expanding contextual cards with controlled spatial depth.</p>
+      <ul class="dir-list">
+        <li><strong>Strength:</strong> Distinctively futuristic, cohesive floating language connecting Shell and Player Hub.</li>
+        <li><strong>Trade-off:</strong> Floating header consumes slightly more vertical margin on compact laptops if unchecked.</li>
+      </ul>
+    </button>
+
+    <button type="button" class="dir-card" data-pick="C">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="k-badge">Direction C</span>
+        <span data-ico="tv" data-size="16"></span>
+      </div>
+      <h2>Next-Gen Broadcast Experience</h2>
+      <p>Television-first spatial hierarchy: tighter hero height, live EPG mini-timeline and On-Air switching elevated directly into the primary viewport, high-velocity channel ergonomics.</p>
+      <ul class="dir-list">
+        <li><strong>Strength:</strong> Unmatched live television scan speed and immediate programme context.</li>
+        <li><strong>Trade-off:</strong> Higher above-the-fold density feels less theatrical for film-focused households.</li>
+      </ul>
+    </button>
+
+    <button type="button" class="dir-card is-selected" data-pick="unified">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="k-badge k-badge-watching">Recommended</span>
+        <span data-ico="check" data-size="16"></span>
+      </div>
+      <h2>Unified Kinora Synthesis</h2>
+      <p>Combines Kinora's refined 20px floating rounded sidebar &amp; floating player hubs (B), theatrical full-bleed cinema framing &amp; hairline rhythm (A), and broadcast-grade EPG &amp; Channel Hub precision (C).</p>
+      <ul class="dir-list">
+        <li><strong>Preserves:</strong> Floating rounded sidebar, 6 themes, 9+custom accents, 3 densities, strict 1-2 glass surface cap.</li>
+        <li><strong>Result:</strong> Unmistakably Kinora across desktop, 10ft TV, tablet, and mobile.</li>
+      </ul>
+    </button>
+  </section>
+
+  <!-- Live Full-Resolution Interactive Comparison Canvas -->
+  <section class="preview-shell-frame" aria-label="Live Interactive Direction Preview">
+    <div class="k-app-shell" id="labShell">
+      <!-- Refined Floating Rounded Sidebar (Preserving Kinora Signature Identity!) -->
+      <div class="k-sidebar-wrap">
+        <aside class="k-sidebar" aria-label="Kinora Navigation">
+          <div class="k-sidebar-top">
+            <div class="k-brand">
+              <span id="brandMarkSlot"></span>
+              <span class="k-brand-text"><span class="k-brand-word">KINORA</span><span class="k-brand-tv">TV</span></span>
+            </div>
+            <button type="button" class="k-btn-icon" id="toggleSidebarBtn" title="Toggle floating icon rail (Ctrl+B)" aria-label="Collapse or expand sidebar">
+              <span data-ico="sidebar" data-size="17"></span>
+            </button>
+          </div>
+          <nav class="k-nav-scroll">
+            <div class="k-nav-group">
+              <button type="button" class="k-nav-item is-active"><span data-ico="home" data-size="18"></span><span class="k-nav-text">Home</span></button>
+              <button type="button" class="k-nav-item" id="liveToggleBtn"><span data-ico="tv" data-size="18"></span><span class="k-nav-text">Live TV</span><span class="k-nav-chev" data-ico="chevronDown" data-size="14"></span></button>
+              <div class="k-nav-sub" id="liveSubNav">
+                <a class="k-nav-item" href="./screens.html#livetv"><span data-ico="calendar" data-size="15"></span><span class="k-nav-text">TV Guide</span></a>
+                <a class="k-nav-item" href="./screens.html#channels"><span data-ico="grid" data-size="15"></span><span class="k-nav-text">Channels</span></a>
+                <a class="k-nav-item" href="./screens.html#channels"><span data-ico="rotateCw" data-size="15"></span><span class="k-nav-text">Catch-Up</span></a>
+                <a class="k-nav-item" href="./screens.html#channels"><span data-ico="record" data-size="15"></span><span class="k-nav-text">Recordings</span></a>
+              </div>
+              <a class="k-nav-item" href="./screens.html#movies"><span data-ico="film" data-size="18"></span><span class="k-nav-text">Movies</span></a>
+              <a class="k-nav-item" href="./screens.html#series"><span data-ico="series" data-size="18"></span><span class="k-nav-text">TV Shows</span></a>
+              <a class="k-nav-item" href="./screens.html#library"><span data-ico="library" data-size="18"></span><span class="k-nav-text">Media Library</span></a>
+              <a class="k-nav-item" href="./screens.html#sources"><span data-ico="sources" data-size="18"></span><span class="k-nav-text">Sources</span><span class="k-nav-count tnum">4</span></a>
+            </div>
+            <div class="k-nav-group">
+              <div class="k-nav-label">Audio &amp; Reading</div>
+              <a class="k-nav-item" href="./screens.html#audio"><span data-ico="radio" data-size="18"></span><span class="k-nav-text">Radio &amp; Music</span></a>
+              <a class="k-nav-item" href="./screens.html#podcasts"><span data-ico="podcast" data-size="18"></span><span class="k-nav-text">Podcasts</span></a>
+              <a class="k-nav-item" href="./screens.html#books"><span data-ico="book" data-size="18"></span><span class="k-nav-text">Books &amp; Audio</span></a>
+            </div>
+            <div class="k-nav-group">
+              <div class="k-nav-label">Discover</div>
+              <a class="k-nav-item" href="./screens.html#discover"><span data-ico="compass" data-size="18"></span><span class="k-nav-text">Browse Genres</span></a>
+            </div>
+          </nav>
+          <div class="k-sidebar-foot">
+            <a class="k-nav-item" href="./screens.html#settings"><span data-ico="settings" data-size="18"></span><span class="k-nav-text">Settings</span></a>
+          </div>
+        </aside>
+      </div>
+
+      <div class="k-main">
+        <div class="k-page-header">
+          <div class="k-h-left">
+            <button type="button" class="k-btn-icon" aria-label="Back"><span data-ico="chevronLeft" data-size="17"></span></button>
+            <button type="button" class="k-btn-icon" aria-label="Forward"><span data-ico="chevronRight" data-size="17"></span></button>
+            <span class="k-h-title">Home</span>
+            <span class="k-badge k-badge-info" id="activeDirTag">Unified Synthesis</span>
+          </div>
+          <div class="k-h-right">
+            <a class="k-search" href="./screens.html#search"><span data-ico="search" data-size="15"></span><span>Search channels, films, shows...</span><kbd>/</kbd></a>
+            <a class="k-btn-icon" href="./screens.html#integrations" aria-label="Notifications"><span data-ico="bell" data-size="18"></span></a>
+            <a class="k-btn-icon" href="./responsive.html" aria-label="TV Mode"><span data-ico="tv" data-size="18"></span></a>
+            <a class="k-btn-icon" href="./screens.html#integrations" aria-label="Cast and Audio Devices"><span data-ico="cast" data-size="18"></span></a>
+            <a class="k-profile" href="./screens.html#settings"><span class="k-avatar">M</span><span>Primary User</span></a>
+            <span class="tnum" style="font-weight:700;font-size:13.5px;padding-left:4px;">21:20</span>
+          </div>
+        </div>
+
+        <div style="padding:20px var(--gutter) 28px;display:flex;flex-direction:column;gap:var(--section-gap);">
+          <!-- Hero -->
+          <div class="hero-stage">
+            <img class="bg" src="./assets/art/harbour-lights.jpg" alt="Harbour Lights illustrative hero still" />
+            <div class="scrim"></div>
+            <div class="hero-copy">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="k-badge k-badge-watching"><span data-ico="play" data-size="10"></span> Featured Cinema</span>
+                <span class="k-badge k-badge-glass">Illustrative Sample</span>
+              </div>
+              <h3>Harbour Lights</h3>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;color:#cfd4dc;font-weight:550;">
+                <span class="tnum">2024</span>
+                <span class="tnum">2h 11m</span>
+                <img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15" />
+                <span class="k-badge k-badge-glass">1080p</span>
+                <span class="k-badge k-badge-glass">5.1</span>
+                <span class="k-badge k-badge-glass">Thriller</span>
+              </div>
+              <p>A former customs investigator returns to the northern docks when an unclaimed manifest reopens a twenty-year maritime case.</p>
+              <div style="display:flex;align-items:center;gap:10px;margin-top:4px;">
+                <a class="k-btn k-btn-primary k-btn-lg k-btn-pill" href="./player.html"><span data-ico="play" data-size="15"></span> Watch Now</a>
+                <a class="k-btn k-btn-ghost k-btn-lg k-btn-pill" href="./screens.html#movie-detail" style="color:#fff;border-color:rgba(255,255,255,0.28);"><span data-ico="info" data-size="16"></span> Details</a>
+                <button type="button" class="k-btn k-btn-ghost k-btn-pill" style="width:44px;height:44px;padding:0;color:#fff;border-color:rgba(255,255,255,0.28);" aria-label="Add to watchlist"><span data-ico="plus" data-size="18"></span></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Adaptive Live Broadcast Rail with Dual Scrims -->
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;">
+              <h4 style="font-size:1.02rem;font-weight:750;display:inline-flex;align-items:center;gap:8px;"><span data-ico="tv" data-size="17" style="color:var(--accent-text);"></span> Live TV Right Now <span style="font-size:12.5px;font-weight:500;color:var(--text-muted);">Accent-independent LIVE, REC &amp; Delayed badges</span></h4>
+              <a href="./screens.html#livetv" style="font-size:13px;font-weight:600;color:var(--text-secondary);">Open TV Guide &rsaquo;</a>
+            </div>
+            <div class="live-cards-4">
+              <a class="k-card" href="./player.html">
+                <div class="k-media-16x9 k-dual-scrim">
+                  <img src="./assets/art/ninth-ward.jpg" alt="Northlight One" />
+                  <div class="card-top-bar">
+                    <span style="display:inline-flex;align-items:center;gap:7px;color:#fff;min-width:0;"><span class="k-ch-mark" style="background:#384b6e;">N1</span><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Northlight One</strong></span>
+                    <span class="k-badge k-badge-live">Live</span>
+                  </div>
+                  <div class="card-bot-bar">
+                    <div style="display:flex;justify-content:space-between;gap:6px;"><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">The Ninth Ward</strong><span class="tnum" style="font-size:11.5px;color:#cfd4dc;">40m</span></div>
+                    <div class="tnum" style="font-size:11px;color:#b4b7bd;">Next 22:00 &middot; Evening News</div>
+                  </div>
+                  <div class="k-progress card-prog-rail"><i style="width:34%;"></i></div>
+                </div>
+              </a>
+              <a class="k-card" href="./player.html">
+                <div class="k-media-16x9 k-dual-scrim">
+                  <img src="./assets/art/live-football.jpg" alt="Pitchside HD" />
+                  <div class="card-top-bar">
+                    <span style="display:inline-flex;align-items:center;gap:7px;color:#fff;min-width:0;"><span class="k-ch-mark" style="background:#1e6b46;">PS</span><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Pitchside HD</strong></span>
+                    <span class="k-badge k-badge-rec">Rec</span>
+                  </div>
+                  <div class="card-bot-bar">
+                    <div style="display:flex;justify-content:space-between;gap:6px;"><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Valley Cup Semi-Final</strong><span class="tnum" style="font-size:11.5px;color:#cfd4dc;">52m</span></div>
+                    <div class="tnum" style="font-size:11px;color:#b4b7bd;">Next 22:15 &middot; Analysis</div>
+                  </div>
+                  <div class="k-progress card-prog-rail"><i style="width:45%;"></i></div>
+                </div>
+              </a>
+              <a class="k-card" href="./player.html">
+                <div class="k-media-16x9 k-dual-scrim">
+                  <img src="./assets/art/live-news.jpg" alt="Meridian News" />
+                  <div class="card-top-bar">
+                    <span style="display:inline-flex;align-items:center;gap:7px;color:#fff;min-width:0;"><span class="k-ch-mark" style="background:#7a2e2e;">MN</span><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Meridian News</strong></span>
+                    <span class="k-badge k-badge-delay tnum">-02:15</span>
+                  </div>
+                  <div class="card-bot-bar">
+                    <div style="display:flex;justify-content:space-between;gap:6px;"><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">The Briefing</strong><span class="tnum" style="font-size:11.5px;color:#cfd4dc;">10m</span></div>
+                    <div class="tnum" style="font-size:11px;color:#b4b7bd;">Next 21:30 &middot; World Desk</div>
+                  </div>
+                  <div class="k-progress card-prog-rail"><i style="width:68%;"></i></div>
+                </div>
+              </a>
+              <a class="k-card" href="./player.html">
+                <div class="k-media-16x9 k-dual-scrim">
+                  <img src="./assets/art/live-wildlife.jpg" alt="Habitat Nature" />
+                  <div class="card-top-bar">
+                    <span style="display:inline-flex;align-items:center;gap:7px;color:#fff;min-width:0;"><span class="k-ch-mark" style="background:#4b6a2c;">HB</span><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Habitat Nature</strong></span>
+                    <span class="k-badge k-badge-live">Live</span>
+                  </div>
+                  <div class="card-bot-bar">
+                    <div style="display:flex;justify-content:space-between;gap:6px;"><strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Coastal Tides</strong><span class="tnum" style="font-size:11.5px;color:#cfd4dc;">22m</span></div>
+                    <div class="tnum" style="font-size:11px;color:#b4b7bd;">Next 21:45 &middot; Night Forests</div>
+                  </div>
+                  <div class="k-progress card-prog-rail"><i style="width:60%;"></i></div>
+                </div>
+              </a>
+            </div>
+          </div>
+
+          <!-- Direction Contextual Module -->
+          <div class="broadcast-ribbon">
+            <div class="floating-island">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong style="font-size:14px;display:inline-flex;align-items:center;gap:8px;"><span data-ico="clock" data-size="16" style="color:var(--accent-text);"></span> Continue Watching</strong>
+                <span class="k-badge">Synced Profile: Primary User</span>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <a class="k-card" href="./player.html">
+                  <div class="k-media-16x9 k-dual-scrim">
+                    <img src="./assets/art/glasshouse.jpg" alt="Glasshouse" />
+                    <div class="card-bot-bar"><strong style="font-size:13px;display:block;">Glasshouse</strong><span class="tnum" style="font-size:11.5px;color:#cfd4dc;">39m left &middot; 1:05:00</span></div>
+                    <div class="k-progress card-prog-rail"><i style="width:62%;"></i></div>
+                  </div>
+                </a>
+                <a class="k-card" href="./player.html">
+                  <div class="k-media-16x9 k-dual-scrim">
+                    <img src="./assets/art/kingsmoor.jpg" alt="Kingsmoor" />
+                    <div class="card-bot-bar"><strong style="font-size:13px;display:block;">Kingsmoor S1 E2</strong><span class="tnum" style="font-size:11.5px;color:#cfd4dc;">14m left &middot; Correspondence</span></div>
+                    <div class="k-progress card-prog-rail"><i style="width:74%;"></i></div>
+                  </div>
+                </a>
+              </div>
+            </div>
+            <div class="floating-island">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong style="font-size:14px;display:inline-flex;align-items:center;gap:8px;"><span data-ico="calendar" data-size="16" style="color:var(--accent-text);"></span> Up Next Tonight</strong>
+                <a href="./screens.html#livetv" style="font-size:12px;color:var(--text-secondary);">Full Schedule &rsaquo;</a>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);">
+                  <div><strong style="font-size:13px;display:block;">World Desk</strong><span style="font-size:11.5px;color:var(--text-muted);">3 Meridian News &middot; 21:30 - 22:30</span></div>
+                  <button type="button" class="k-btn k-btn-sm k-btn-secondary">Remind</button>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);">
+                  <div><strong style="font-size:13px;display:block;">Night Forests</strong><span style="font-size:11.5px;color:var(--text-muted);">5 Habitat Nature &middot; 21:45 - 22:30</span></div>
+                  <button type="button" class="k-btn k-btn-sm k-btn-secondary">Schedule REC</button>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);">
+                  <div><strong style="font-size:13px;display:block;">Kingsmoor (Broadcast)</strong><span style="font-size:11.5px;color:var(--text-muted);">1 Northlight One &middot; 22:30 - 23:30</span></div>
+                  <button type="button" class="k-btn k-btn-sm k-btn-secondary">Remind</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+  import { mountStudioBar, renderIcons, kPlayMark, THEME_PRESETS, ACCENTS } from './engine.js';
+  const ctrl = mountStudioBar('index');
+  document.getElementById('brandMarkSlot').innerHTML = kPlayMark(24);
+  renderIcons();
+
+  // Mount Theme Presets
+  const presetStrip = document.getElementById('presetStrip');
+  presetStrip.innerHTML = '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);">Kinora Presets:</span>' +
+    THEME_PRESETS.map((p) => `<button type="button" class="preset-btn" data-theme="${p.theme}" data-accent="${ACCENTS[p.accent]}"><span class="preset-dot" style="background:${ACCENTS[p.accent]}"></span>${p.name}</button>`).join('');
+
+  presetStrip.querySelectorAll('.preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ctrl.update({ theme: btn.dataset.theme, accent: btn.dataset.accent });
+      document.getElementById('stTheme').value = btn.dataset.theme;
+    });
+  });
+
+  const dirNames = {
+    A: 'Direction A: Architectural Cinema',
+    B: 'Direction B: Intelligent Floating',
+    C: 'Direction C: Next-Gen Broadcast',
+    unified: 'Unified Kinora Synthesis',
+  };
+
+  function syncDirCards(dir) {
+    document.querySelectorAll('.dir-card').forEach((c) => c.classList.toggle('is-selected', c.dataset.pick === dir));
+    document.getElementById('activeDirTag').textContent = dirNames[dir] || dir;
+  }
+  syncDirCards(ctrl.state.direction);
+
+  document.querySelectorAll('.dir-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      ctrl.update({ direction: card.dataset.pick });
+      document.getElementById('stDirection').value = card.dataset.pick;
+      syncDirCards(card.dataset.pick);
+    });
+  });
+  window.addEventListener('kinora-studio-state', (e) => syncDirCards(e.detail.direction));
+
+  // Interactive Floating Sidebar Collapse & Live TV Expand
+  document.getElementById('toggleSidebarBtn').addEventListener('click', () => {
+    document.getElementById('labShell').classList.toggle('is-collapsed');
+  });
+  document.getElementById('liveToggleBtn').addEventListener('click', () => {
+    document.getElementById('liveSubNav').classList.toggle('hidden');
+  });
+</script>
+</body>
+</html>

@@ -16,6 +16,7 @@ export interface AppNotification {
   timestamp: number
   read: boolean
   toastStyle?: ToastStyle
+  dedupeKey?: string
   action?: {
     label: string
     run: () => void
@@ -36,6 +37,7 @@ interface NotificationContextType {
       silent?: boolean
       inAppOnly?: boolean
       toastStyle?: ToastStyle
+      dedupeKey?: string
     },
   ) => void
   markRead: (id: string) => void
@@ -84,6 +86,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [isCenterOpen, setIsCenterOpen] = useState(false)
   const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number }>())
   const consumedActions = useRef(new Set<string>())
+  const notificationsRef = useRef<AppNotification[]>(notifications)
+  notificationsRef.current = notifications
+  const toastsRef = useRef<AppNotification[]>(toasts)
+  toastsRef.current = toasts
 
   const scheduleDismiss = useCallback((id: string, remaining: number) => {
     const entry = timers.current.get(id)
@@ -144,8 +150,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         silent?: boolean
         inAppOnly?: boolean
         toastStyle?: ToastStyle
+        dedupeKey?: string
       },
     ) => {
+      const dedupeKey = options?.dedupeKey?.trim() || undefined
       const notif: AppNotification = {
         id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         title,
@@ -156,15 +164,49 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         read: false,
         action: options?.action,
         toastStyle: options?.toastStyle,
+        dedupeKey,
       }
 
-      setNotifications((prev) => [notif, ...prev.slice(0, 49)])
+      setNotifications((prev) => {
+        const filtered = dedupeKey ? prev.filter((item) => item.dedupeKey !== dedupeKey) : prev
+        const next = [notif, ...filtered.slice(0, 49)]
+        notificationsRef.current = next
+        return next
+      })
 
       if (!options?.silent) {
-        // Trigger transient toast
-        setToasts((prev) => [...prev.slice(-2), notif])
-        timers.current.set(notif.id, { timer: null, deadline: 0, remaining: options?.duration ?? 4500 })
-        scheduleDismiss(notif.id, options?.duration ?? 4500)
+        const duration = options?.duration ?? 4500
+        setToasts((prev) => {
+          const withoutDupes = dedupeKey
+            ? prev.filter((item) => {
+                if (item.dedupeKey === dedupeKey) {
+                  const existingTimer = timers.current.get(item.id)
+                  if (existingTimer?.timer !== null && existingTimer?.timer !== undefined) {
+                    window.clearTimeout(existingTimer.timer)
+                  }
+                  timers.current.delete(item.id)
+                  return false
+                }
+                return true
+              })
+            : prev
+          const overflowCount = Math.max(0, withoutDupes.length - 2)
+          for (let i = 0; i < overflowCount; i += 1) {
+            const evicted = withoutDupes[i]
+            if (evicted) {
+              const evictedTimer = timers.current.get(evicted.id)
+              if (evictedTimer?.timer !== null && evictedTimer?.timer !== undefined) {
+                window.clearTimeout(evictedTimer.timer)
+              }
+              timers.current.delete(evicted.id)
+            }
+          }
+          const next = [...withoutDupes.slice(-2), notif]
+          toastsRef.current = next
+          return next
+        })
+        timers.current.set(notif.id, { timer: null, deadline: 0, remaining: duration })
+        scheduleDismiss(notif.id, duration)
 
         // Trigger native desktop notification if supported and granted
         if (!options?.inAppOnly && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
@@ -174,17 +216,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [dismissToast, scheduleDismiss],
+    [scheduleDismiss],
   )
 
   const runAction = useCallback((id: string) => {
-    const notification = notifications.find((n) => n.id === id)
+    const notification =
+      notificationsRef.current.find((n) => n.id === id) ??
+      toastsRef.current.find((n) => n.id === id)
     if (!notification?.action || typeof notification.action.run !== 'function' || consumedActions.current.has(id)) return
     consumedActions.current.add(id)
-    setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, action: undefined } : n))
+    setNotifications((prev) => {
+      const next = prev.map((n) => n.id === id ? { ...n, action: undefined } : n)
+      notificationsRef.current = next
+      return next
+    })
     dismissToast(id)
     notification.action.run()
-  }, [dismissToast, notifications])
+  }, [dismissToast])
 
   const markRead = useCallback((id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
@@ -225,10 +273,17 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     >
       {children}
 
-      <div role="status" aria-live="polite" aria-atomic="false">
+      <div className="ds-toast-stack" role="status" aria-live="polite" aria-atomic="false">
         <div className="toasts">
           {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
-            <div key={t.id} className="toast" onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocus={() => pauseToast(t.id)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}>
+            <div
+              key={t.id}
+              className={`toast toast-${t.level}`}
+              onMouseEnter={() => pauseToast(t.id)}
+              onMouseLeave={() => resumeToast(t.id)}
+              onFocus={() => pauseToast(t.id)}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}
+            >
               <span>{t.message}</span>
               {t.action && <button type="button" onClick={() => runAction(t.id)}>{t.action.label}</button>}
             </div>
@@ -236,29 +291,36 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         </div>
         <div className="ds-toast-container">
           {toasts.filter((t) => t.toastStyle !== 'legacy').map((t) => (
-          <div key={t.id} className={`ds-toast ds-toast-${t.level}`} onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocus={() => pauseToast(t.id)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}>
-            <div className="ds-toast-content">
-              <strong className="ds-toast-title">{t.title}</strong>
-              <span className="ds-toast-msg">{t.message}</span>
-            </div>
-            {t.action && (
+            <div
+              key={t.id}
+              className={`ds-toast ds-toast-${t.level}`}
+              onMouseEnter={() => pauseToast(t.id)}
+              onMouseLeave={() => resumeToast(t.id)}
+              onFocus={() => pauseToast(t.id)}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}
+            >
+              <div className="ds-toast-content">
+                <strong className="ds-toast-title">{t.title}</strong>
+                <span className="ds-toast-msg">{t.message}</span>
+              </div>
+              {t.action && (
+                <button
+                  type="button"
+                  className="ds-toast-action-btn"
+                  onClick={() => runAction(t.id)}
+                >
+                  {t.action.label}
+                </button>
+              )}
               <button
                 type="button"
-                className="ds-toast-action-btn"
-                onClick={() => runAction(t.id)}
+                className="ds-toast-close-btn"
+                aria-label="Dismiss toast"
+                onClick={() => dismissToast(t.id)}
               >
-                {t.action.label}
+                <Icon name="close" size={14} />
               </button>
-            )}
-            <button
-              type="button"
-              className="ds-toast-close-btn"
-              aria-label="Dismiss toast"
-              onClick={() => dismissToast(t.id)}
-            >
-              <Icon name="close" size={14} />
-            </button>
-          </div>
+            </div>
           ))}
         </div>
       </div>
@@ -403,7 +465,7 @@ function NotificationCenterDrawer({
 
         {/* Filter categories */}
         <div className="ds-notif-filters" role="group" aria-label="Notification category">
-          {(['all', 'sources', 'playback', 'epg', 'system'] as const).map((cat) => (
+          {(['all', 'sources', 'playback', 'epg', 'library', 'system'] as const).map((cat) => (
             <button
               key={cat}
               type="button"

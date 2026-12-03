@@ -18,11 +18,16 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
   if (!updater || !updater.notificationVisible) return null
 
   const { state, isBusy, downloadAndInstall, restartNow, dismissNotification } = updater
+  const canSelfInstall = state.canSelfInstall !== false
+  const externalLink = state.downloadUrl ?? state.releaseUrl
   const sizeLabel = formatDownloadSize(state.assetSizeBytes ?? state.totalBytes)
   const releaseDateShort = state.releaseDate ? state.releaseDate.slice(0, 10) : null
-  const summaryLine = state.releaseNotes
-    ? state.releaseNotes.split('\n').map((s) => s.trim()).find(Boolean)?.slice(0, 160) ?? null
-    : null
+  const summaryLine =
+    state.stage === 'available' && !canSelfInstall && state.installHint
+      ? state.installHint
+      : state.releaseNotes
+        ? state.releaseNotes.split('\n').map((s) => s.trim()).find(Boolean)?.slice(0, 160) ?? null
+        : null
 
   return (
     <aside
@@ -47,8 +52,14 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
               Installed v{state.currentVersion}
               {releaseDateShort ? ` | Released ${releaseDateShort}` : ''}
               {sizeLabel ? ` | ${sizeLabel}` : ''}
-              {state.hasSignature ? ' | Signed' : ' | Unsigned'}
-              {state.stage === 'available' ? ' | Restart required after install' : ''}
+              {canSelfInstall
+                ? state.hasSignature
+                  ? ' | Signed'
+                  : ' | Unsigned'
+                : state.installKind === 'android-apk'
+                  ? ' | Signed APK'
+                  : ' | Package update'}
+              {state.stage === 'available' && canSelfInstall ? ' | Restart required after install' : ''}
             </span>
           </div>
           {summaryLine && state.stage === 'available' && (
@@ -92,7 +103,7 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
           </button>
         )}
 
-        {state.stage === 'available' && inNativeShell() && state.hasSignature && (
+        {state.stage === 'available' && inNativeShell() && canSelfInstall && state.hasSignature && (
           <button
             type="button"
             className="btn btn-primary btn-small"
@@ -103,14 +114,18 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
           </button>
         )}
 
-        {state.stage === 'available' && !inNativeShell() && state.downloadUrl && (
+        {state.stage === 'available' && (!inNativeShell() || !canSelfInstall) && externalLink && (
           <a
-            href={state.downloadUrl}
+            href={externalLink}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-primary btn-small"
           >
-            Download
+            {state.installKind === 'android-apk'
+              ? 'Download APK'
+              : state.installKind === 'linux-flatpak' || state.installKind === 'linux-package'
+                ? 'View Release'
+                : 'Download'}
           </a>
         )}
 

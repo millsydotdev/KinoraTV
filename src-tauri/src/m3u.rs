@@ -48,6 +48,9 @@ pub struct Channel {
     pub http_user_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_referrer: Option<String>,
+    /// Optional hour shift declared by `tvg-shift` (-12..=12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tvg_shift: Option<i8>,
 }
 
 // Hand-written so a stray `{:?}` can never print a stream or logo address.
@@ -74,16 +77,36 @@ impl fmt::Debug for Channel {
                 "http_referrer",
                 &self.http_referrer.as_ref().map(|_| "<redacted>"),
             )
+            .field("tvg_shift", &self.tvg_shift)
             .finish()
     }
 }
 
-#[derive(Debug, Default)]
+const MAX_EPG_URLS: usize = 5;
+
+#[derive(Default)]
 pub struct Playlist {
     pub channels: Vec<Channel>,
     pub skipped: u32,
     pub duplicates: u32,
     pub warnings: Vec<String>,
+    /// Validated http(s) guide URLs declared in `#EXTM3U` `x-tvg-url` or `url-tvg` (never auto-fetched).
+    pub epg_urls: Vec<String>,
+    /// Optional header-level `tvg-shift` (-12..=12 hours).
+    pub tvg_shift: Option<i8>,
+}
+
+impl fmt::Debug for Playlist {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Playlist")
+            .field("channels", &self.channels.len())
+            .field("skipped", &self.skipped)
+            .field("duplicates", &self.duplicates)
+            .field("warnings", &self.warnings)
+            .field("epg_urls_count", &self.epg_urls.len())
+            .field("tvg_shift", &self.tvg_shift)
+            .finish()
+    }
 }
 
 impl Playlist {
@@ -161,6 +184,27 @@ pub fn parse(text: &str) -> Result<Playlist, IngestError> {
         if line.len() > MAX_LINE {
             if pending.take().is_some() || line.starts_with("#EXTINF") {
                 out.skip(n, "line is too long; entry skipped.");
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXTM3U") {
+            let header_attrs = attributes(rest);
+            if let Some(raw_shift) = header_attrs.get("tvg-shift") {
+                out.tvg_shift = parse_tvg_shift(raw_shift);
+            }
+            for key in ["x-tvg-url", "url-tvg"] {
+                if let Some(raw_urls) = header_attrs.get(key) {
+                    for candidate in raw_urls.split(',') {
+                        let trimmed = candidate.trim();
+                        if trimmed.is_empty() || out.epg_urls.len() >= MAX_EPG_URLS {
+                            continue;
+                        }
+                        if is_safe_guide_url(trimmed) && !out.epg_urls.iter().any(|u| u == trimmed)
+                        {
+                            out.epg_urls.push(trimmed.to_string());
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -337,6 +381,10 @@ pub fn parse(text: &str) -> Result<Playlist, IngestError> {
             stream_display,
             http_user_agent: final_ua,
             http_referrer: final_ref,
+            tvg_shift: attr("tvg-shift")
+                .as_deref()
+                .and_then(parse_tvg_shift)
+                .or(out.tvg_shift),
         });
     }
     if let Some(p) = pending {
@@ -443,6 +491,29 @@ pub fn format_m3u_catchup_url(
             }
         }
     }
+}
+
+fn parse_tvg_shift(raw: &str) -> Option<i8> {
+    let trimmed = raw.trim().trim_start_matches('+');
+    let parsed = trimmed.parse::<i8>().ok()?;
+    if (-12..=12).contains(&parsed) {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+fn is_safe_guide_url(raw: &str) -> bool {
+    if raw.len() > MAX_LOGO_URL || raw.chars().any(char::is_control) {
+        return false;
+    }
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
 /// Splits `-1 tvg-id="a,b" group-title="News",Channel Name` at the first comma outside quotes.
@@ -612,6 +683,7 @@ mod tests {
                 stream_display: "https://streams.example/…".into(),
                 http_user_agent: None,
                 http_referrer: None,
+                tvg_shift: None,
             }
         );
         let plain = &p.channels[1];
@@ -979,5 +1051,30 @@ mod tests {
             "http://stream.example/live.m3u8|User-Agent=CustomPlayer/1.0&Referer=https://portal.example/"
         );
         assert_eq!(ch.stream_display, "http://stream.example/…");
+    }
+
+    #[test]
+    fn parses_extm3u_epg_urls_and_tvg_shift() {
+        let text = "#EXTM3U x-tvg-url=\"https://epg.example/uk.xml,https://user:pass@bad.example/e.xml,http://epg.example/us.xml.gz\" tvg-shift=\"+2\"\n#EXTINF:-1 tvg-id=\"ch1\" tvg-shift=\"-3\",One\nhttp://stream.example/1.m3u8\n#EXTINF:-1 tvg-id=\"ch2\",Two\nhttp://stream.example/2.m3u8\n";
+        let p = ok(text);
+        assert_eq!(
+            p.epg_urls,
+            vec![
+                "https://epg.example/uk.xml".to_string(),
+                "http://epg.example/us.xml.gz".to_string(),
+            ]
+        );
+        assert_eq!(p.tvg_shift, Some(2));
+        assert_eq!(p.channels[0].tvg_shift, Some(-3));
+        assert_eq!(p.channels[1].tvg_shift, Some(2));
+    }
+
+    #[test]
+    fn rejects_out_of_range_tvg_shift_and_caps_epg_urls() {
+        let text = "#EXTM3U url-tvg=\"https://a.example/1.xml,https://b.example/2.xml,https://c.example/3.xml,https://d.example/4.xml,https://e.example/5.xml,https://f.example/6.xml\" tvg-shift=\"99\"\n#EXTINF:-1,Chan\nhttp://stream.example/1.m3u8\n";
+        let p = ok(text);
+        assert_eq!(p.epg_urls.len(), 5);
+        assert_eq!(p.tvg_shift, None);
+        assert_eq!(p.channels[0].tvg_shift, None);
     }
 }

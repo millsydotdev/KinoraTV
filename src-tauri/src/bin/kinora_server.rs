@@ -27,13 +27,21 @@ fn main() {
                 std::env::set_var("KINORA_DATA_DIR", &args[idx + 1]);
                 idx += 1;
             }
+            "--refresh-interval" if idx + 1 < args.len() => {
+                std::env::set_var("KINORA_REFRESH_INTERVAL_SECS", &args[idx + 1]);
+                idx += 1;
+            }
+            "--version" | "-V" => {
+                println!("kinora-server {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "--help" | "-h" => {
                 println!(
                     "Kinora Media Server v{} (Headless)",
                     env!("CARGO_PKG_VERSION")
                 );
-                println!("Usage: kinora-server [--port <PORT>] [--pin <PIN>] [--data-dir <DIR>]");
-                println!("Environment: KINORA_PORT, KINORA_PIN, KINORA_DATA_DIR");
+                println!("Usage: kinora-server [--port <PORT>] [--pin <PIN>] [--data-dir <DIR>] [--refresh-interval <SECS>] [--version]");
+                println!("Environment: KINORA_PORT, KINORA_PIN, KINORA_DATA_DIR, KINORA_REFRESH_INTERVAL_SECS");
                 return;
             }
             _ => {}

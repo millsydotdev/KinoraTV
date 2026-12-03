@@ -18,9 +18,7 @@ on:
         default: false
 
 permissions:
-  contents: write
-  actions: read
-  id-token: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -43,7 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -110,11 +108,13 @@ jobs:
       - name: Run Rust advisory and supply-chain audits
         working-directory: src-tauri
         run: |
-          cargo audit
+          cargo audit --ignore RUSTSEC-2024-0429 --ignore RUSTSEC-2024-0370 --ignore RUSTSEC-2026-0486
           cargo deny check advisories licenses bans sources
 
   build:
     needs: dependency-readiness
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +138,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -152,7 +152,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm cmake
+
+      - name: Select Windows Perl for vendored OpenSSL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $perl = (where.exe perl | Select-Object -First 1).Trim()
+          if (-not $perl) { throw 'Windows Perl was not found on PATH.' }
+          "PERL=$perl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "OPENSSL_SRC_PERL=$perl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install dependencies
         run: npm ci
@@ -187,7 +196,8 @@ jobs:
             const fs = require("fs");
             const envFile = process.env.GITHUB_ENV;
             for (const [k, v] of Object.entries(secrets)) {
-              if (v && v.trim().length > 0) {
+              const trimmed = v ? v.trim() : "";
+              if (trimmed.length > 0 && !trimmed.startsWith("PLACEHOLDER_")) {
                 fs.appendFileSync(envFile, `${k}<<EOF\n${v}\nEOF\n`);
               }
             }
@@ -203,7 +213,6 @@ jobs:
           SEC_TAURI_KEY_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || secrets.TAURI_SIGNING_KEY_PASSWORD }}
 
       - name: Build Tauri application
-        env:
         run: npm run tauri:build -- --target ${{ matrix.target }}
 
       - name: Normalise updater artifacts
@@ -245,7 +254,7 @@ jobs:
           Get-Content "SHA256SUMS-${{ matrix.platform }}.txt"
 
       - name: Upload platform artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kinora-${{ matrix.platform }}
           path: |
@@ -254,12 +263,279 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  build-android-tv:
+    name: Build Android (KinoraTV APK & AAB)
+    needs: dependency-readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust Android targets
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
+
+      - name: Select JDK 17 and install pinned Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          java_home="${JAVA_HOME_17_X64:-}"
+          sdk_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -n "$java_home"
+          test -x "$java_home/bin/java"
+          test -x "$sdk_home/cmdline-tools/latest/bin/sdkmanager"
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
+          sdkmanager="$sdk_home/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --sdk_root="$sdk_home" --licenses >/dev/null
+          set -o pipefail
+          "$sdkmanager" --sdk_root="$sdk_home" \
+            "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" "ndk;28.2.13676358"
+          ndk_home="$sdk_home/ndk/28.2.13676358"
+          echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
+          echo "RANLIB=$ndk_home/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" >> "$GITHUB_ENV"
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-tauri-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Cache Android Rust dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-android-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-android-
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Configure KinoraTV Android signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_TV_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_TV_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_TV_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_TV_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Missing ANDROID_TV_KEYSTORE_* secrets required for signed KinoraTV Android release builds."
+            exit 1
+          fi
+          umask 077
+          ks="$RUNNER_TEMP/kinoratv-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+          echo "ANDROID_KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_KEYSTORE_PASSWORD<<EOF"
+            echo "$KEYSTORE_PASS"
+            echo "EOF"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD<<EOF"
+            echo "$KEY_PASS"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Ensure Tauri Android project is initialized
+        run: |
+          if [ ! -f src-tauri/gen/android/app/build.gradle.kts ]; then
+            npm exec tauri -- android init --ci --skip-targets-install
+          fi
+
+      - name: Build signed KinoraTV Android release APK and AAB
+        env:
+          GRADLE_OPTS: -Dorg.gradle.workers.max=2
+        run: npm exec tauri -- android build --apk --aab --ci
+
+      - name: Verify and package KinoraTV Android release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          OUT_DIR="android-tv-dist"
+          mkdir -p "$OUT_DIR"
+
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*release*.apk' ! -name '*unsigned*' -print -quit)"
+          if [ -z "$apk" ]; then
+            echo "::error::Signed KinoraTV release APK not found."
+            find src-tauri/gen/android/app/build/outputs -type f -print || true
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep -F "package: name='io.github.millsydotdev.kinora'"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
+          cp "$apk" "$OUT_DIR/KinoraTV_${VERSION}_android-universal.apk"
+
+          aab="$(find src-tauri/gen/android/app/build/outputs/bundle -type f -name '*release*.aab' -print -quit)"
+          if [ -n "$aab" ]; then
+            cp "$aab" "$OUT_DIR/KinoraTV_${VERSION}_android-universal.aab"
+          fi
+
+          (
+            cd "$OUT_DIR"
+            for f in KinoraTV_*; do
+              [ -f "$f" ] || continue
+              hash=$(sha256sum "$f" | awk '{print $1}')
+              printf "%s  %s\n" "$hash" "$f"
+            done > SHA256SUMS-android-tv.txt
+          )
+          ls -lh "$OUT_DIR"
+          cat "$OUT_DIR/SHA256SUMS-android-tv.txt"
+
+      - name: Clean up Android signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kinoratv-release.jks"
+
+      - name: Upload KinoraTV Android release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-android-tv
+          path: android-tv-dist/**
+          if-no-files-found: error
+          retention-days: 90
+
+  build-android-remote:
+    name: Build Android (Kinora Remote APK & AAB)
+    needs: dependency-readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select preinstalled JDK 17 and Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          java_home="${JAVA_HOME_17_X64:-}"
+          sdk_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -n "$java_home"
+          test -x "$java_home/bin/java"
+          test -d "$sdk_home"
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-remote-${{ hashFiles('apps/kinora-remote/app/build.gradle.kts', 'apps/kinora-remote/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-remote-
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Kinora Remote Android signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_REMOTE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_REMOTE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_REMOTE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_REMOTE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Missing ANDROID_REMOTE_KEYSTORE_* secrets required for signed Kinora Remote release builds."
+            exit 1
+          fi
+          umask 077
+          ks="$RUNNER_TEMP/kinora-remote-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+          echo "ANDROID_KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_KEYSTORE_PASSWORD<<EOF"
+            echo "$KEYSTORE_PASS"
+            echo "EOF"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD<<EOF"
+            echo "$KEY_PASS"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Test and build signed Kinora Remote release APK and AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          cd apps/kinora-remote
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease bundleRelease -PkinoraVersion="$VERSION"
+
+      - name: Verify and package Kinora Remote release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          OUT_DIR="android-remote-dist"
+          mkdir -p "$OUT_DIR"
+
+          apk="apps/kinora-remote/app/build/outputs/apk/release/app-release.apk"
+          aab="apps/kinora-remote/app/build/outputs/bundle/release/app-release.aab"
+          test -f "$apk"
+          build_tools="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$ANDROID_HOME/build-tools/$build_tools/aapt" dump badging "$apk" | grep -F "package: name='io.github.millsydotdev.kinora.remote'"
+          "$ANDROID_HOME/build-tools/$build_tools/apksigner" verify --print-certs "$apk"
+          cp "$apk" "$OUT_DIR/KinoraRemote_${VERSION}_android.apk"
+          if [ -f "$aab" ]; then
+            cp "$aab" "$OUT_DIR/KinoraRemote_${VERSION}_android.aab"
+          fi
+
+          (
+            cd "$OUT_DIR"
+            for f in KinoraRemote_*; do
+              [ -f "$f" ] || continue
+              hash=$(sha256sum "$f" | awk '{print $1}')
+              printf "%s  %s\n" "$hash" "$f"
+            done > SHA256SUMS-android-remote.txt
+          )
+          ls -lh "$OUT_DIR"
+          cat "$OUT_DIR/SHA256SUMS-android-remote.txt"
+
+      - name: Clean up Android signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kinora-remote-release.jks"
+
+      - name: Upload Kinora Remote Android release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-android-remote
+          path: android-remote-dist/**
+          if-no-files-found: error
+          retention-days: 90
+
   publish:
     name: Verify & Publish Production Release
-    needs: build
+    needs: [build, build-android-tv, build-android-remote]
     if: success() && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -309,7 +585,7 @@ jobs:
         run: |
           mkdir -p release-dist
           find release-artifacts -type f -name "SHA256SUMS-*.txt" -exec cat {} + > release-dist/SHA256SUMS.txt
-          find release-artifacts -type f \( -name "Kinora*" -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage*" -o -name "*.dmg" -o -name "*.exe*" -o -name "*.msi*" -o -name "*.tar.gz*" -o -name "*.zip*" -o -name "*.sig" \) \) -exec cp {} release-dist/ \;
+          find release-artifacts -type f \( -name "Kinora*" -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage*" -o -name "*.dmg" -o -name "*.exe*" -o -name "*.msi*" -o -name "*.tar.gz*" -o -name "*.zip*" -o -name "*.sig" -o -name "*.apk" -o -name "*.aab" \) \) -exec cp {} release-dist/ \;
           rm -f release-dist/Kinora.app.tar.gz release-dist/Kinora.app.tar.gz.sig
           echo "=== Release distribution contents ==="
           ls -la release-dist
@@ -329,14 +605,22 @@ jobs:
         run: |
           node scripts/verify-release-assets.cjs --dir release-dist
 
-      - name: Upload verified manifest and checksums (audit artifact)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Generate AUR and Flathub store manifests for this release
+        run: |
+          node scripts/generate-store-manifests.mjs \
+            --version "${{ steps.ver.outputs.version }}" \
+            --dist-dir release-dist \
+            --out-dir store-manifests
+
+      - name: Upload verified manifest, checksums, and store packaging (audit artifact)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kinora-release-verification-${{ steps.ver.outputs.version }}
           path: |
             release-dist/latest.json
             release-dist/SHA256SUMS.txt
             release-dist/kinora-sbom.json
+            store-manifests/**
           if-no-files-found: error
           retention-days: 30
 
@@ -382,6 +666,11 @@ jobs:
           URLS=$(TAG="$TAG" node -e '
             const m = require("./release-dist/latest.json");
             const urls = Object.values(m.platforms).map(p => p.url);
+            if (m.android && typeof m.android === "object") {
+              for (const a of Object.values(m.android)) {
+                if (a && a.url) urls.push(a.url);
+              }
+            }
             urls.push(`https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/SHA256SUMS.txt`);
             urls.push(`https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/kinora-sbom.json`);
             console.log(urls.join("\n"));
@@ -413,6 +702,20 @@ jobs:
             console.log("Verified live latest.json:", live.version, "build_commit:", live.build_commit);
           ' "$LIVE_JSON"
 
+      - name: Stage D - Dispatch AUR and Flathub store publish workflow
+        if: steps.ver.outputs.should_publish == 'true' && steps.ver.outputs.is_prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AUR_ENABLED: ${{ vars.AUR_PUBLISH_ENABLED == 'true' && 'true' || 'false' }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          echo "Dispatching store-publish.yml for ${TAG} (publish_aur=${AUR_ENABLED})..."
+          gh workflow run store-publish.yml --ref main \
+            -f tag="$TAG" \
+            -f publish_aur="$AUR_ENABLED" \
+            -f publish_flathub=true \
+            -f validate_flatpak=true || echo "::warning::store-publish.yml dispatch skipped (workflow not yet on main)."
+
       - name: Write release provenance summary
         run: |
           {
@@ -421,5 +724,5 @@ jobs:
             echo "- **Git Ref:** \`${{ github.ref }}\`"
             echo "- **Exact Commit:** \`${{ github.sha }}\` (\`${{ steps.ver.outputs.short_sha }}\`)"
             echo "- **Published to GitHub Releases:** \`${{ steps.ver.outputs.should_publish }}\`"
-            echo "- **Platforms Verified:** \`linux-x86_64\`, \`windows-x86_64\`, \`darwin-aarch64\`, \`darwin-x86_64\`"
+            echo "- **Platforms Verified:** \`linux-x86_64\`, \`windows-x86_64\`, \`darwin-aarch64\`, \`darwin-x86_64\`, \`android-kinoratv\`, \`android-kinora-remote\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -11,7 +11,7 @@ export interface PdfCanvasViewerProps {
 interface PdfDocumentLike {
   numPages: number
   getPage: (pageNumber: number) => Promise<{
-    getViewport: (opts: { scale: number }) => { width: number; height: number }
+    getViewport: (opts: { scale: number; rotation?: number }) => { width: number; height: number }
     render: (opts: {
       canvasContext: CanvasRenderingContext2D
       viewport: { width: number; height: number }
@@ -32,14 +32,34 @@ export function PdfCanvasViewer({
   initialPage = 0,
   onPageChange,
 }: PdfCanvasViewerProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const docRef = useRef<PdfDocumentLike | null>(null)
   const [pageNumber, setPageNumber] = useState(Math.max(1, initialPage + 1))
+  const [pageInput, setPageInput] = useState(String(Math.max(1, initialPage + 1)))
   const [numPages, setNumPages] = useState(0)
   const [scale, setScale] = useState(1.25)
+  const [fitWidth, setFitWidth] = useState(false)
+  const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0)
+  const [containerWidth, setContainerWidth] = useState(0)
   const [loading, setLoading] = useState(true)
   const [rendering, setRendering] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setPageInput(String(pageNumber))
+  }, [pageNumber])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0
+      if (w > 0) setContainerWidth(Math.floor(w))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   // Load PDF document lazily when bytes change
   useEffect(() => {
@@ -114,7 +134,14 @@ export function PdfCanvasViewer({
         const page = await doc.getPage(pageNumber)
         if (cancelled) return
         const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
-        const viewport = page.getViewport({ scale })
+        let activeScale = scale
+        if (fitWidth && containerWidth > 64) {
+          const baseViewport = page.getViewport({ scale: 1, rotation })
+          if (baseViewport.width > 0) {
+            activeScale = Math.max(0.5, Math.min(2.5, (containerWidth - 24) / baseViewport.width))
+          }
+        }
+        const viewport = page.getViewport({ scale: activeScale, rotation })
         const ctx = canvas.getContext('2d')
         if (!ctx) {
           setError('Canvas 2D rendering context is unavailable.')
@@ -156,7 +183,7 @@ export function PdfCanvasViewer({
         // Safe ignore
       }
     }
-  }, [pageNumber, numPages, scale])
+  }, [pageNumber, numPages, scale, fitWidth, rotation, containerWidth])
 
   // Keyboard page navigation
   useEffect(() => {
@@ -176,6 +203,7 @@ export function PdfCanvasViewer({
 
   return (
     <div
+      ref={containerRef}
       data-testid="pdf-canvas-viewer"
       style={{
         width: '100%',
@@ -190,11 +218,13 @@ export function PdfCanvasViewer({
         style={{
           width: '100%',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '8px',
           borderRadius: '8px',
         }}
         aria-label="PDF document controls"
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="book-reader-tool-btn"
@@ -211,6 +241,29 @@ export function PdfCanvasViewer({
           >
             {numPages > 0 ? `Page ${pageNumber} of ${numPages}` : 'Loading PDF...'}
           </span>
+          {numPages > 1 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const target = Number.parseInt(pageInput, 10)
+                if (Number.isFinite(target)) {
+                  setPageNumber(Math.max(1, Math.min(numPages, target)))
+                }
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            >
+              <input
+                type="number"
+                min={1}
+                max={numPages}
+                value={pageInput}
+                onChange={(e) => setPageInput(e.target.value)}
+                aria-label="Jump to PDF page number"
+                style={{ width: '54px', padding: '3px 6px', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)' }}
+              />
+              <button type="submit" className="book-reader-tool-btn" aria-label="Go to page">Go</button>
+            </form>
+          )}
           <button
             type="button"
             className="book-reader-tool-btn"
@@ -223,24 +276,51 @@ export function PdfCanvasViewer({
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`book-reader-tool-btn ${fitWidth ? 'is-active' : ''}`}
+            onClick={() => setFitWidth((f) => !f)}
+            disabled={loading}
+            aria-pressed={fitWidth}
+            aria-label="Fit PDF to width"
+          >
+            Fit Width
+          </button>
           <button
             type="button"
             className="book-reader-tool-btn"
-            onClick={() => setScale((s) => Math.max(0.75, Math.round((s - 0.25) * 100) / 100))}
-            disabled={loading || scale <= 0.75}
+            onClick={() => setRotation((r) => (((r + 90) % 360) as 0 | 90 | 180 | 270))}
+            disabled={loading}
+            aria-label={`Rotate PDF page (${rotation} deg)`}
+            title="Rotate 90 degrees"
+          >
+            <Icon name="rotateCw" size={14} />
+            <span>{rotation}°</span>
+          </button>
+          <button
+            type="button"
+            className="book-reader-tool-btn"
+            onClick={() => {
+              setFitWidth(false)
+              setScale((s) => Math.max(0.75, Math.round((s - 0.25) * 100) / 100))
+            }}
+            disabled={loading || (!fitWidth && scale <= 0.75)}
             aria-label="Zoom out PDF"
           >
             -
           </button>
           <span style={{ fontSize: '0.82rem', minWidth: '46px', textAlign: 'center' }}>
-            {Math.round(scale * 100)}%
+            {fitWidth ? 'Fit' : `${Math.round(scale * 100)}%`}
           </span>
           <button
             type="button"
             className="book-reader-tool-btn"
-            onClick={() => setScale((s) => Math.min(2.25, Math.round((s + 0.25) * 100) / 100))}
-            disabled={loading || scale >= 2.25}
+            onClick={() => {
+              setFitWidth(false)
+              setScale((s) => Math.min(2.25, Math.round((s + 0.25) * 100) / 100))
+            }}
+            disabled={loading || (!fitWidth && scale >= 2.25)}
             aria-label="Zoom in PDF"
           >
             +

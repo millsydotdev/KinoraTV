@@ -966,7 +966,10 @@ impl ClientLanStreamBridge {
         }
 
         Ok(OpenedClientServerStream {
-            url: format!("kstream://localhost/server-stream/{session_key}/{root_handle}"),
+            url: format!(
+                "{}server-stream/{session_key}/{root_handle}",
+                crate::hls::HANDLE_BASE
+            ),
             session: id,
             format,
         })
@@ -1340,7 +1343,7 @@ impl ClientSseBridge {
         let client = pinned_client(server_url, fingerprint).await?;
 
         let target = format!("{server_base}/api/events");
-        let mut resp = client
+        let resp = client
             .get(&target)
             .header("Authorization", format!("Bearer {tok}"))
             .header("Accept", "text/event-stream")
@@ -1362,31 +1365,79 @@ impl ClientSseBridge {
         }
 
         tokio::spawn(async move {
-            let mut buf = String::new();
+            let mut active_resp = Some(resp);
+            let mut backoff_secs = 2u64;
+            const MAX_BACKOFF_SECS: u64 = 30;
+
             loop {
-                tokio::select! {
-                    _ = &mut cancel_rx => break,
-                    chunk_res = resp.chunk() => {
-                        match chunk_res {
-                            Ok(Some(chunk)) => {
-                                if buf.len() + chunk.len() > 256 * 1024 {
-                                    buf.clear();
-                                    continue;
-                                }
-                                buf.push_str(&String::from_utf8_lossy(&chunk));
-                                while let Some(idx) = buf.find('\n') {
-                                    let line = buf[..idx].trim_end_matches('\r').to_string();
-                                    buf.drain(..=idx);
-                                    if let Some(json_str) = line.strip_prefix("data: ") {
-                                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
-                                            on_event(val);
+                let mut current_resp = match active_resp.take() {
+                    Some(r) => r,
+                    None => {
+                        let wait = std::time::Duration::from_secs(backoff_secs);
+                        tokio::select! {
+                            _ = &mut cancel_rx => break,
+                            _ = tokio::time::sleep(wait) => {}
+                        }
+                        let reconnect = tokio::select! {
+                            _ = &mut cancel_rx => break,
+                            res = client
+                                .get(&target)
+                                .header("Authorization", format!("Bearer {tok}"))
+                                .header("Accept", "text/event-stream")
+                                .send() => res,
+                        };
+                        match reconnect {
+                            Ok(r) if r.status().is_success() => {
+                                backoff_secs = 2;
+                                r
+                            }
+                            Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                                // Token revoked or unauthorized: stop retrying.
+                                break;
+                            }
+                            _ => {
+                                backoff_secs =
+                                    (backoff_secs.saturating_mul(2)).min(MAX_BACKOFF_SECS);
+                                continue;
+                            }
+                        }
+                    }
+                };
+
+                let mut buf = String::new();
+                let mut cancelled = false;
+                loop {
+                    tokio::select! {
+                        _ = &mut cancel_rx => {
+                            cancelled = true;
+                            break;
+                        }
+                        chunk_res = current_resp.chunk() => {
+                            match chunk_res {
+                                Ok(Some(chunk)) => {
+                                    backoff_secs = 2;
+                                    if buf.len() + chunk.len() > 256 * 1024 {
+                                        buf.clear();
+                                        continue;
+                                    }
+                                    buf.push_str(&String::from_utf8_lossy(&chunk));
+                                    while let Some(idx) = buf.find('\n') {
+                                        let line = buf[..idx].trim_end_matches('\r').to_string();
+                                        buf.drain(..=idx);
+                                        if let Some(json_str) = line.strip_prefix("data: ") {
+                                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                                                on_event(val);
+                                            }
                                         }
                                     }
                                 }
+                                _ => break,
                             }
-                            _ => break,
                         }
                     }
+                }
+                if cancelled {
+                    break;
                 }
             }
         });
@@ -1399,7 +1450,7 @@ impl ClientSseBridge {
 /// `kstream://localhost/server-stream/<session_key>/` paths for Tauri WebKitGTK playback.
 pub fn rewrite_lan_playlist_for_kstream(playlist: &str, session_key: &str) -> String {
     let from = format!("/api/stream/h/{session_key}/");
-    let to = format!("kstream://localhost/server-stream/{session_key}/");
+    let to = format!("{}server-stream/{session_key}/", crate::hls::HANDLE_BASE);
     playlist.replace(&from, &to)
 }
 

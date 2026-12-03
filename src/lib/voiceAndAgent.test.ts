@@ -6,6 +6,7 @@ import {
   loadAiVoiceConfig,
   parseNaturalLanguageIntent,
   executeAgentIntent,
+  validateProviderIntent,
   voiceAndAgentManager,
 } from './voiceAndAgent'
 import { registerCommandHandler } from './commands'
@@ -232,5 +233,20 @@ describe('voiceAndAgentManager lifecycle and provider security', () => {
     const res = await voiceAndAgentManager.processNaturalCommand('make me a cup of tea')
     expect(res.success).toBe(false)
     expect(res.message).toContain('Could not understand command')
+  })
+
+  it('strictly validates structured provider intents', () => {
+    expect(validateProviderIntent({ type: 'search', query: 'noir thrillers' })).toEqual({
+      type: 'search',
+      query: 'noir thrillers',
+    })
+    expect(validateProviderIntent({ type: 'playback', action: 'pause' })).toEqual({
+      type: 'playback',
+      action: 'pause',
+      value: undefined,
+    })
+    expect(validateProviderIntent({ type: 'playback', action: 'exec_shell' })).toBeNull()
+    expect(validateProviderIntent({ type: 'unknown' })).toBeNull()
+    expect(validateProviderIntent(null)).toBeNull()
   })
 })

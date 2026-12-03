@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { nextEpisode } from '../data/catalog'
-import { channelRef, episodeCode, episodeRef, resolve } from '../data/refs'
+import { channelRef, episodeCode, episodeRef, findNextLocalEpisode, findNextMediaServerEpisode, resolve, type NextUpEpisode } from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
@@ -20,6 +20,7 @@ const subtitleOpacityStorageKey = ['kinora', 'sub_bg_opacity', 'v1'].join('.')
 import type { StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
+import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
 import { deriveLiveStreamBadges, formatBitrate, resolveActiveLevel } from '../lib/qualityBadges'
 import { ZappingOverlay } from '../components/ZappingOverlay'
@@ -174,10 +175,14 @@ export function Player() {
   const previewArt = (item?.kind === 'movie' || item?.kind === 'episode') ? item.art : null
   const [shutterFlash, setShutterFlash] = useState(false)
 
-  // Drawer states
+  // Drawer states & deterministic overlay mode
   const [activeDrawer, setActiveDrawer] = useState<'none' | 'servers' | 'diagnostics' | 'epg' | 'channels'>('none')
+  const [cinemaMode, setCinemaMode] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const hideTimerRef = useRef<number>(0)
+  const playerTopRef = useRef<HTMLDivElement | null>(null)
+  const playerBottomRef = useRef<HTMLDivElement | null>(null)
+  const playerDrawerRef = useRef<HTMLElement | null>(null)
 
   // Player capabilities expansion: sleep timer, diagnostics HUD, delay persistence flag, up next
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null)
@@ -289,6 +294,45 @@ export function Player() {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
     }
   }, [showControls])
+
+  // Deterministic mutual exclusivity between right contextual drawers (Layer 4) and Broadcast Hub (Layer 3)
+  useEffect(() => {
+    if (activeDrawer !== 'none') {
+      setNowNextBarOpen(false)
+      setCinemaMode(false)
+    }
+  }, [activeDrawer])
+
+  // Live ResizeObserver-driven overlay and subtitle-safe geometry (zero fixed drawer or caption offsets)
+  useEffect(() => {
+    const stageEl = shell.current
+    if (!stageEl) return
+    const syncGeometry = () => {
+      const topH = (!cinemaMode && controlsVisible && playerTopRef.current)
+        ? Math.round(playerTopRef.current.getBoundingClientRect().height)
+        : 0
+      const bottomH = (!cinemaMode && controlsVisible && playerBottomRef.current)
+        ? Math.round(playerBottomRef.current.getBoundingClientRect().height)
+        : 0
+      const drawerW = (activeDrawer !== 'none' && playerDrawerRef.current)
+        ? Math.round(playerDrawerRef.current.getBoundingClientRect().width)
+        : 0
+      const nowNextBonus = nowNextBarOpen ? 104 : 0
+      const safeBottom = Math.max(28, bottomH + nowNextBonus + 18)
+      stageEl.style.setProperty('--measured-top-hud-h', `${topH || 76}px`)
+      stageEl.style.setProperty('--measured-bottom-hud-h', `${bottomH || 24}px`)
+      stageEl.style.setProperty('--measured-drawer-w', `${drawerW}px`)
+      stageEl.style.setProperty('--player-subtitle-safe-bottom', `${safeBottom}px`)
+    }
+    syncGeometry()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(syncGeometry)
+    if (playerTopRef.current) ro.observe(playerTopRef.current)
+    if (playerBottomRef.current) ro.observe(playerBottomRef.current)
+    if (playerDrawerRef.current) ro.observe(playerDrawerRef.current)
+    ro.observe(stageEl)
+    return () => ro.disconnect()
+  }, [activeDrawer, cinemaMode, controlsVisible, nowNextBarOpen])
 
 
   // Stop background audio playback when video player mounts
@@ -1091,6 +1135,11 @@ export function Player() {
 
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (cinemaMode) {
+          setCinemaMode(false)
+          showControls()
+          return
+        }
         if (nowNextBarOpen) {
           setNowNextBarOpen(false)
           return
@@ -1107,18 +1156,46 @@ export function Player() {
         return
       }
 
-      if (e.key === 'f' || e.key === 'F') toggleFullscreen()
-      if (e.altKey && (e.key === 's' || e.key === 'S')) {
+      // Audited conflict-free modifier shortcuts
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 's' || e.key === 'S')) {
         e.preventDefault()
         void takeScreenshot()
         return
       }
-      if (e.key === 'a' || e.key === 'A') {
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault()
+        setCinemaMode((prev) => {
+          const next = !prev
+          if (next) {
+            setActiveDrawer('none')
+            setNowNextBarOpen(false)
+          }
+          showTransientNotice(next ? 'Cinema Mode (Shift+H to exit)' : 'Standard HUD restored')
+          return next
+        })
+        return
+      }
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
+        if (channelItem) {
+          e.preventDefault()
+          jumpToLiveEdge()
+          showTransientNotice('Jumped to Live Edge')
+          return
+        }
+      }
+
+      // Never intercept browser/OS Ctrl or Meta chords inside player single-key handlers
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return
+      }
+
+      if (!e.shiftKey && (e.key === 'f' || e.key === 'F')) { toggleFullscreen(); return }
+      if (!e.shiftKey && (e.key === 'a' || e.key === 'A')) {
         e.preventDefault()
         cycleAspectRatio()
         return
       }
-      if (e.key === 'b' || e.key === 'B') {
+      if (!e.shiftKey && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault()
         toggleAudioEnhancement()
         return
@@ -1151,7 +1228,10 @@ export function Player() {
         showTransientNotice(`Step: -1 Frame (${step.newTime.toFixed(2)}s)`)
         return
       }
-      if (e.key === 's' || e.key === 'S') setActiveDrawer((d) => (d === 'servers' ? 'none' : 'servers'))
+      if (!e.shiftKey && (e.key === 's' || e.key === 'S')) {
+        setActiveDrawer((d) => (d === 'servers' ? 'none' : 'servers'))
+        return
+      }
       if (e.key === 'i' || e.key === 'I') {
         if (e.shiftKey) {
           e.preventDefault()
@@ -1160,6 +1240,7 @@ export function Player() {
         }
         e.preventDefault()
         if (channelItem) {
+          setActiveDrawer('none')
           setNowNextBarOpen((prev) => !prev)
         } else {
           setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
@@ -1175,17 +1256,18 @@ export function Player() {
         setActiveDrawer((d) => (d === 'diagnostics' ? 'none' : 'diagnostics'))
         return
       }
-      if (e.key === 'g' || e.key === 'G' || e.key === 'e' || e.key === 'E') {
+      if (!e.shiftKey && (e.key === 'g' || e.key === 'G' || e.key === 'e' || e.key === 'E')) {
         if (nowNextBarOpen) {
           setNowNextBarOpen(false)
           setActiveDrawer('epg')
         } else {
           setActiveDrawer((d) => (d === 'epg' ? 'none' : 'epg'))
         }
+        return
       }
 
       if (channelItem) {
-        if (e.key === 'q' || e.key === 'Q') {
+        if (!e.shiftKey && (e.key === 'q' || e.key === 'Q')) {
           e.preventDefault()
           recallPreviousChannel()
           return
@@ -1200,16 +1282,20 @@ export function Player() {
           nudgeSubtitleSync(-0.25)
           return
         }
-        if (e.key === 'PageUp' || e.key === ']') { e.preventDefault(); stepChannel(1) }
-        if (e.key === 'PageDown' || e.key === '[') { e.preventDefault(); stepChannel(-1) }
-        if (e.key === 'v' || e.key === 'V') {
+        if (e.key === 'PageUp' || (!e.shiftKey && e.key === ']')) { e.preventDefault(); stepChannel(1); return }
+        if (e.key === 'PageDown' || (!e.shiftKey && e.key === '[')) { e.preventDefault(); stepChannel(-1); return }
+        if (!e.shiftKey && (e.key === 'v' || e.key === 'V')) {
           e.preventDefault()
           setMosaicOpen((o) => !o)
           return
         }
-        if (e.key === 'z' || e.key === 'Z' || e.key === 'l' || e.key === 'L' || e.key === 'h' || e.key === 'H' || (e.key === 'C' && e.shiftKey)) {
+        if (
+          (!e.shiftKey && (e.key === 'z' || e.key === 'Z' || e.key === 'l' || e.key === 'L')) ||
+          (e.shiftKey && (e.key === 'c' || e.key === 'C'))
+        ) {
           e.preventDefault()
           setActiveDrawer((d) => (d === 'channels' ? 'none' : 'channels'))
+          return
         }
       } else {
         if (e.key === ']' || (e.shiftKey && e.key === '}')) {
@@ -1225,9 +1311,9 @@ export function Player() {
       }
 
       if (hasRealStream) {
-        if ((e.key === 'm' || e.key === 'M') && playback.ready) playback.toggleMute()
+        if (!e.shiftKey && (e.key === 'm' || e.key === 'M') && playback.ready) playback.toggleMute()
         if (e.key === ' ' && playback.ready && t?.tagName !== 'BUTTON') { e.preventDefault(); playback.togglePlay() }
-        if ((e.key === 'c' || e.key === 'C') && playback.tracks.subtitles.length > 0) playback.setSubtitleTrack(playback.tracks.subtitleId >= 0 ? -1 : playback.tracks.subtitles[0]?.id ?? -1)
+        if (!e.shiftKey && (e.key === 'c' || e.key === 'C') && playback.tracks.subtitles.length > 0) playback.setSubtitleTrack(playback.tracks.subtitleId >= 0 ? -1 : playback.tracks.subtitles[0]?.id ?? -1)
         if (e.key === 'ArrowLeft' && !nowNextBarOpen) {
           e.preventDefault()
           if (channelItem) seekTimeshift(-10)
@@ -1243,8 +1329,8 @@ export function Player() {
         return
       }
 
-      if (e.key === 'm' || e.key === 'M') setMuted((m) => !m)
-      if (e.key === 'c' || e.key === 'C') store.setPref('subtitles', !prefs.subtitles)
+      if (!e.shiftKey && (e.key === 'm' || e.key === 'M')) setMuted((m) => !m)
+      if (!e.shiftKey && (e.key === 'c' || e.key === 'C')) store.setPref('subtitles', !prefs.subtitles)
       if (e.key === 'ArrowLeft' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos - 10) }
       if (e.key === 'ArrowRight' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos + 10) }
       if (e.key === 'ArrowUp') { e.preventDefault(); setVolume((v) => Math.min(100, v + 5)) }
@@ -1297,7 +1383,32 @@ export function Player() {
   const nextProg = item.kind === 'channel' ? store.nextProgramme(item.item, now) : undefined
   const audioTracks: string[] = demoMovie ? demoMovie.audio : ['English stereo', 'English Audio Description']
   const subtitleTracks: string[] = demoMovie ? demoMovie.subtitles : ['English', 'English (SDH)']
-  const next = item.kind === 'episode' && item.series && 'seasons' in item.series ? nextEpisode(item.series, item.item as any) : undefined
+  const nextUp: NextUpEpisode | undefined = (() => {
+    if (item.kind !== 'episode') return undefined
+    // 1. Demo / structured series with seasons array
+    if (item.series && 'seasons' in item.series && 'id' in item.series) {
+      const n = nextEpisode(item.series, item.item as any)
+      if (n) return { ref: episodeRef(item.series.id, n.id), title: n.title, code: episodeCode(n) }
+    }
+    // 2. Local Media episode (`local-episode:<id>`)
+    if (item.ref.startsWith('local-episode:')) {
+      return findNextLocalEpisode(item.ref.slice('local-episode:'.length))
+    }
+    // 3. Media Server episode (`episode:ms:<serverId>:<seriesId>/<epId>`)
+    if (item.ref.startsWith('episode:ms:')) {
+      const rest = item.ref.slice('episode:ms:'.length)
+      const slash = rest.indexOf('/')
+      if (slash > 0) {
+        const prefix = rest.slice(0, slash)
+        const epId = rest.slice(slash + 1)
+        const colon = prefix.indexOf(':')
+        if (colon > 0) {
+          return findNextMediaServerEpisode(prefix.slice(0, colon), prefix.slice(colon + 1), epId)
+        }
+      }
+    }
+    return undefined
+  })()
   const watched = library.watched.includes(item.ref)
   const heading = item.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title)
     : item.kind === 'recording' && recItem ? recItem.title
@@ -1520,7 +1631,7 @@ export function Player() {
 
   return (
     <div
-      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${!controlsVisible && activeDrawer === 'none' ? ' controls-hidden' : ''}`}
+      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${cinemaMode ? ' is-cinema-mode' : ''}${(!controlsVisible && activeDrawer === 'none') || cinemaMode ? ' controls-hidden' : ''}`}
       ref={shell}
       style={{ background: hasRealStream ? 'transparent' : '#000' }}
       onMouseMove={showControls}
@@ -1534,8 +1645,8 @@ export function Player() {
       {/* Background artwork when video has not yet rendered or playing demo */}
       {(!hasRealStream || playback.state.status !== 'playing') && (
         item.kind === 'channel' ? (
-          (programme?.art || programme?.icon) ? (
-            <ProgrammeArt programme={programme} focus={item.focus} eager className="player-art" />
+          (prefs.guideArt && (programme?.art || programme?.icon)) ? (
+            <ProgrammeArt programme={programme} channel={channelItem} focus={item.focus} eager className="player-art" />
           ) : (
             <div className="player-art player-channel-ambient" style={{ background: `radial-gradient(ellipse at 50% 35%, ${item.item.mark.tone}33 0%, rgba(10,12,18,0.95) 75%)` }} />
           )
@@ -1578,7 +1689,7 @@ export function Player() {
       )}
 
       {/* Top Header Bar */}
-      <div className="player-top">
+      <div className="player-top" ref={playerTopRef}>
         <div className="player-heading">
           <div className="player-heading-title">
             <button
@@ -1591,55 +1702,69 @@ export function Player() {
               <Icon name="left" />
             </button>
             {item.kind === 'channel' && <ChannelMark channel={item.item} size={36} />}
-            <h1>{channelItem ? `${channelItem.number} ${channelItem.cleanName || cleanChannelTitle(channelItem.name)}` : heading}</h1>
+            <div className="player-heading-identity">
+              <div className="player-heading-line">
+                <h1>{channelItem ? `${channelItem.number} ${channelItem.cleanName || cleanChannelTitle(channelItem.name)}` : heading}</h1>
+                {item.kind === 'movie' && 'year' in item.item && item.item.year ? (
+                  <span className="player-heading-year tnum">{item.item.year}</span>
+                ) : null}
+                {item.kind === 'movie' && 'certificate' in item.item && item.item.certificate ? (
+                  <AgeRatingBadge rating={item.item.certificate} />
+                ) : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series && item.series.certificate ? (
+                  <AgeRatingBadge rating={item.series.certificate} />
+                ) : null}
+              </div>
+              {(() => {
+                const liveQualityBadges = deriveLiveStreamBadges({
+                  videoWidth: videoRef.current?.videoWidth,
+                  videoHeight: videoRef.current?.videoHeight,
+                  tracks: playback.tracks,
+                  channel: channelItem ?? null,
+                  title: heading,
+                  isLive: item.kind === 'channel',
+                  hasRealStream,
+                })
+                const showSubLine = item.kind !== 'movie' && Boolean(sub)
+                if (!showSubLine && item.kind !== 'channel' && liveQualityBadges.length === 0) return null
+                return (
+                  <p className="muted player-heading-sub">
+                    {item.kind === 'channel' && (
+                      isTimeshiftDelayed ? (
+                        <>
+                          <span className="live-dot player-live-badge is-delayed" data-testid="timeshift-delay-badge">
+                            -{timecode(timeshiftOffsetSecs)}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-small"
+                            style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                            onClick={jumpToLiveEdge}
+                            data-testid="jump-to-live-btn"
+                          >
+                            Jump to Live
+                          </button>
+                        </>
+                      ) : (
+                        (!hasRealStream || playback.state.status === 'playing') && (
+                          <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
+                            Live
+                          </span>
+                        )
+                      )
+                    )}
+                    {showSubLine && <span>{sub}</span>}
+                    {liveQualityBadges.length > 0 && (
+                      <TechnicalBadgeGroup>
+                        {liveQualityBadges.slice(0, 5).map((b) => (
+                          <TechnicalBadge key={b} format={b} compact />
+                        ))}
+                      </TechnicalBadgeGroup>
+                    )}
+                  </p>
+                )
+              })()}
+            </div>
           </div>
-          {(() => {
-            const liveQualityBadges = deriveLiveStreamBadges({
-              videoWidth: videoRef.current?.videoWidth,
-              videoHeight: videoRef.current?.videoHeight,
-              tracks: playback.tracks,
-              channel: channelItem ?? null,
-              title: heading,
-              isLive: item.kind === 'channel',
-              hasRealStream,
-            })
-            return (
-              <p className="muted" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {item.kind === 'channel' && (
-                  isTimeshiftDelayed ? (
-                    <>
-                      <span className="live-dot player-live-badge is-delayed" data-testid="timeshift-delay-badge">
-                        -{timecode(timeshiftOffsetSecs)}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small"
-                        style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                        onClick={jumpToLiveEdge}
-                        data-testid="jump-to-live-btn"
-                      >
-                        Jump to Live
-                      </button>
-                    </>
-                  ) : (
-                    (!hasRealStream || playback.state.status === 'playing') && (
-                      <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
-                        Live
-                      </span>
-                    )
-                  )
-                )}
-                <span>{sub}</span>
-                {liveQualityBadges.length > 0 && (
-                  <TechnicalBadgeGroup>
-                    {liveQualityBadges.slice(0, 5).map((b) => (
-                      <TechnicalBadge key={b} format={b} compact />
-                    ))}
-                  </TechnicalBadgeGroup>
-                )}
-              </p>
-            )
-          })()}
           {hasRealStream ? (
             playback.state.status !== 'playing' && (
               <p className="player-status" role="status">
@@ -1794,16 +1919,14 @@ export function Player() {
       {shutterFlash && <div className="player-shutter-flash" aria-hidden="true" />}
 
       {/* Up Next Episode Card / Automated Binge Countdown */}
-      {isSmartBingeEnabled && store.prefs.autoplayNext && bingeSettings.enabled && next && item.kind === 'episode' && item.series && 'id' in item.series && !upNextDismissed && durationSec > 0 && (
+      {isSmartBingeEnabled && store.prefs.autoplayNext && bingeSettings.enabled && nextUp && item.kind === 'episode' && !upNextDismissed && durationSec > 0 && (
         <BingeCountdownOverlay
           open={durationSec - pos <= (bingeSettings.promptThresholdSeconds || 35)}
-          nextTitle={next.title}
-          nextEpisodeCode={episodeCode(next)}
+          nextTitle={nextUp.title}
+          nextEpisodeCode={nextUp.code}
           initialSeconds={bingeSettings.countdownSeconds}
           onPlayNext={() => {
-            if (item.series && 'id' in item.series) {
-              navigate(`/watch/${encodeURIComponent(episodeRef(item.series.id, next.id))}`, { replace: true })
-            }
+            navigate(`/watch/${encodeURIComponent(nextUp.ref)}`, { replace: true })
           }}
           onCancel={() => setUpNextDismissed(true)}
         />
@@ -1868,7 +1991,7 @@ export function Player() {
       )}
 
       {/* Bottom Controls Bar */}
-      <div className="player-bottom">
+      <div className="player-bottom" ref={playerBottomRef}>
         {durationSec > 0 && (
           <div
             className="scrub"
@@ -2074,8 +2197,8 @@ export function Player() {
               </button>
             )}
 
-            {next && item.kind === 'episode' && item.series && 'id' in item.series && (
-              <Link to={`/watch/${encodeURIComponent(episodeRef(item.series.id, next.id))}`} replace className="icon-btn" aria-label={`Next episode, ${episodeCode(next)}`} data-tip={`Next: ${episodeCode(next)}`}>
+            {nextUp && item.kind === 'episode' && (
+              <Link to={`/watch/${encodeURIComponent(nextUp.ref)}`} replace className="icon-btn" aria-label={`Next episode, ${nextUp.code}`} data-tip={`Next: ${nextUp.code}`}>
                 <Icon name="skip" />
               </Link>
             )}
@@ -2598,6 +2721,7 @@ export function Player() {
       {/* Unified Right-Side Tabbed Context Drawer: Servers, Info, Guide */}
       {(activeDrawer === 'servers' || activeDrawer === 'diagnostics' || (activeDrawer === 'epg' && channelItem)) && (
         <aside
+          ref={playerDrawerRef}
           className="player-drawer"
           role="region"
           aria-label={

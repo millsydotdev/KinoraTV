@@ -1,7 +1,7 @@
 /**
  * Casting Manager for Kinora.
  * Handles device discovery, connection lifecycle, and media handoff across
- * Chromecast, AirPlay, and DLNA / UPnP receivers.
+ * Google Cast, DLNA / UPnP, and Kinora receivers.
  * Strictly adheres to typography standard: zero em-dashes.
  */
 
@@ -12,6 +12,11 @@ import {
   discoverDlnaRenderers,
   castDlnaMedia,
   controlDlnaPlayback,
+  discoverGoogleCast,
+  startGoogleCast,
+  controlGoogleCast,
+  type GoogleCastAction,
+  type GoogleCastStatus,
   discoverKinoraServers,
   getTrustedDevices,
 } from '../native'
@@ -42,6 +47,10 @@ class CastingManager {
   private isScanning = false
   private lastError: string | null = null
   private preMuteVolume = 80
+  private castRequests = 0
+  private pendingCastVolume: number | undefined
+  private pendingCastAction: GoogleCastAction | undefined
+  private castTimer: ReturnType<typeof setInterval> | undefined
 
   public getDevices(): CastDevice[] {
     return [...this.devices]
@@ -90,16 +99,21 @@ class CastingManager {
   }
 
   public async startDiscovery(): Promise<void> {
+    if (this.isScanning) return
     this.isScanning = true
     this.lastError = null
     this.notify()
 
     try {
       if (isTauri()) {
-        const [discoveredDlna, discoveredKinora, trustedDevs] = await Promise.all([
+        const [discoveredDlna, discoveredKinora, trustedDevs, discoveredCast] = await Promise.all([
           discoverDlnaRenderers().catch(() => []),
           discoverKinoraServers(1).catch(() => []),
           getTrustedDevices().catch(() => []),
+          discoverGoogleCast().catch(() => {
+            this.lastError = 'Google Cast discovery could not run on this network.'
+            return []
+          }),
         ])
 
         const dlnaDevices: CastDevice[] = discoveredDlna.map((d) => ({
@@ -143,7 +157,14 @@ class CastingManager {
           }
         }
 
-        this.devices = [...kinoraDevices, ...dlnaDevices]
+        const castDevices: CastDevice[] = discoveredCast.map((device) => ({
+          ...device,
+          model: device.model ?? undefined,
+          port: 8009,
+          protocol: 'chromecast',
+          status: 'available',
+        }))
+        this.devices = [...kinoraDevices, ...dlnaDevices, ...castDevices]
         this.isScanning = false
         this.notify()
         return
@@ -161,13 +182,42 @@ class CastingManager {
   }
 
   public async connect(device: CastDevice, media?: CastMedia): Promise<boolean> {
+    if (this.castRequests) return false
     this.lastError = null
     this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'connecting' } : d))
     this.notify()
 
     let nextState: CastSession['state'] = 'connected'
+    let remoteStatus: GoogleCastStatus | null = null
 
-    if (device.protocol === 'kinora' && media) {
+    if (this.session?.device.protocol === 'chromecast') await this.stopGoogleCast()
+
+    if (device.protocol === 'chromecast') {
+      if (!media?.receiverSource) {
+        this.lastError = 'Start HLS video in Kinora, then choose a Google Cast receiver.'
+      } else {
+        this.castRequests++
+        try {
+          remoteStatus = await startGoogleCast({
+            deviceId: device.id,
+            source: media.receiverSource,
+            live: !!media.live,
+            position: media.position,
+          })
+        } catch (err) {
+          this.lastError = typeof err === 'string' ? err : 'The Google Cast receiver could not start playback.'
+        } finally {
+          this.castRequests--
+        }
+      }
+      if (!remoteStatus) {
+        this.lastError ??= 'Google Cast needs the Kinora desktop app.'
+        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+        this.notify()
+        return false
+      }
+      nextState = remoteStatus.state
+    } else if (device.protocol === 'kinora' && media) {
       const targetUrl = device.location || (device.ip && device.port ? `https://${device.ip}:${device.port}` : '')
       if (!targetUrl) {
         this.lastError = `Receiver "${device.name}" has no reachable Kinora Server address.`
@@ -218,8 +268,8 @@ class CastingManager {
       } else {
         nextState = 'playing'
       }
-    } else if (device.protocol === 'chromecast' || device.protocol === 'airplay') {
-      this.lastError = `${device.protocol === 'chromecast' ? 'Chromecast' : 'AirPlay'} casting is not supported in this build.`
+    } else if (device.protocol === 'airplay') {
+      this.lastError = 'AirPlay casting is not supported in this build.'
       this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
       this.notify()
       return false
@@ -231,13 +281,14 @@ class CastingManager {
       sessionId: `cast-sess-${Date.now()}`,
       device: { ...device, status: 'connected' },
       state: nextState,
-      media: media ?? null,
-      volume: 80,
-      isMuted: false,
-      currentTime: media?.position ?? 0,
-      duration: media?.duration ?? 0,
+      media: remoteStatus && media ? { title: media.title, streamUrl: '', live: media.live } : media ?? null,
+      volume: remoteStatus?.volume ?? 80,
+      isMuted: remoteStatus?.muted ?? false,
+      currentTime: remoteStatus?.position ?? media?.position ?? 0,
+      duration: remoteStatus?.duration ?? media?.duration ?? 0,
     }
 
+    if (remoteStatus) this.castTimer = setInterval(() => void this.sendGoogleCast({ kind: 'status' }), 2000)
     this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'connected' } : d))
     this.notify()
     return true
@@ -245,6 +296,10 @@ class CastingManager {
 
   public disconnect(): void {
     if (!this.session) return
+    if (this.session.device.protocol === 'chromecast') {
+      void this.stopGoogleCast()
+      return
+    }
     const devId = this.session.device.id
     if (isTauri() && this.session.device.protocol === 'dlna') {
       const controlUrl = resolveAvTransportUrl(this.session.device)
@@ -257,6 +312,10 @@ class CastingManager {
 
   public play(): void {
     if (this.session) {
+      if (this.session.device.protocol === 'chromecast') {
+        void this.sendGoogleCast({ kind: 'play' })
+        return
+      }
       this.session.state = 'playing'
       if (isTauri() && this.session.device.protocol === 'dlna') {
         const controlUrl = resolveAvTransportUrl(this.session.device)
@@ -268,6 +327,10 @@ class CastingManager {
 
   public pause(): void {
     if (this.session) {
+      if (this.session.device.protocol === 'chromecast') {
+        void this.sendGoogleCast({ kind: 'pause' })
+        return
+      }
       this.session.state = 'paused'
       if (isTauri() && this.session.device.protocol === 'dlna') {
         const controlUrl = resolveAvTransportUrl(this.session.device)
@@ -280,6 +343,10 @@ class CastingManager {
   public setVolume(vol: number): void {
     if (this.session) {
       const clamped = Math.max(0, Math.min(100, Math.round(vol)))
+      if (this.session.device.protocol === 'chromecast') {
+        void this.sendGoogleCast({ kind: 'volume', value: clamped })
+        return
+      }
       if (clamped > 0) this.preMuteVolume = clamped
       this.session.volume = clamped
       this.session.isMuted = clamped === 0
@@ -294,6 +361,10 @@ class CastingManager {
   public toggleMute(): void {
     if (!this.session) return
     const nextMuted = !this.session.isMuted
+    if (this.session.device.protocol === 'chromecast') {
+      void this.sendGoogleCast({ kind: 'mute', value: nextMuted })
+      return
+    }
     if (nextMuted) {
       if (this.session.volume > 0) this.preMuteVolume = this.session.volume
       this.session.isMuted = true
@@ -316,8 +387,80 @@ class CastingManager {
 
   public seek(seconds: number): void {
     if (this.session) {
+      if (this.session.device.protocol === 'chromecast') {
+        void this.sendGoogleCast({ kind: 'seek', value: seconds })
+        return
+      }
       this.session.currentTime = Math.max(0, Math.min(this.session.duration, seconds))
       this.notify()
+    }
+  }
+
+  private clearGoogleCast(): void {
+    clearInterval(this.castTimer)
+    this.castTimer = undefined
+    this.pendingCastVolume = undefined
+    this.pendingCastAction = undefined
+    const id = this.session?.device.id
+    this.session = null
+    this.devices = this.devices.map((device) => device.id === id ? { ...device, status: 'available' } : device)
+    this.notify()
+  }
+
+  private async stopGoogleCast(): Promise<void> {
+    this.castRequests++
+    this.clearGoogleCast()
+    try {
+      await controlGoogleCast({ kind: 'stop' })
+    } catch {
+      this.lastError = 'Could not confirm that the Google Cast receiver stopped.'
+      this.notify()
+    } finally {
+      this.castRequests--
+    }
+  }
+
+  private async sendGoogleCast(action: GoogleCastAction): Promise<void> {
+    const session = this.session
+    if (!session || session.device.protocol !== 'chromecast') return
+    if (this.castRequests) {
+      if (action.kind === 'volume') this.pendingCastVolume = action.value
+      else if (action.kind !== 'status') this.pendingCastAction = action
+      return
+    }
+    this.castRequests++
+    try {
+      const status = await controlGoogleCast(action)
+      if (this.session !== session) return
+      if (!status || status.state === 'idle') {
+        this.clearGoogleCast()
+        return
+      }
+      this.session = {
+        ...session,
+        state: status.state,
+        currentTime: status.position,
+        duration: status.duration,
+        isMuted: status.muted,
+        volume: status.volume,
+      }
+      this.notify()
+    } catch (err) {
+      if (this.session !== session) return
+      this.lastError = typeof err === 'string' ? err : 'The Google Cast receiver stopped responding.'
+      void this.stopGoogleCast()
+    } finally {
+      this.castRequests--
+      if (!this.castRequests && this.pendingCastAction) {
+        const pending = this.pendingCastAction
+        this.pendingCastAction = undefined
+        void this.sendGoogleCast(pending)
+      }
+      if (!this.castRequests && this.pendingCastVolume !== undefined) {
+        const value = this.pendingCastVolume
+        this.pendingCastVolume = undefined
+        void this.sendGoogleCast({ kind: 'volume', value })
+      }
     }
   }
 }

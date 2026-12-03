@@ -18,8 +18,8 @@
 }
 
 .share-modal-content {
-  background: var(--card, #13171f);
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: var(--surface);
+  border: 1px solid var(--line-2);
   border-radius: 16px;
   padding: 24px;
   display: flex;
@@ -64,8 +64,8 @@
 }
 
 .share-modal-close-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 /* Media Card */
@@ -74,8 +74,8 @@
   gap: 16px;
   align-items: center;
   padding: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: 12px;
 }
 
@@ -186,7 +186,7 @@
 .share-imdb-id {
   font-family: monospace;
   font-size: 0.85rem;
-  color: #e6edf3;
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -195,7 +195,7 @@
   align-items: center;
   gap: 4px;
   font-size: 0.75rem;
-  color: #3fb950;
+  color: var(--ok);
   margin-left: auto;
   font-weight: 500;
 }
@@ -211,10 +211,10 @@
   gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   font-size: 0.8rem;
-  color: var(--text-muted, #8b949e);
+  color: var(--text-2);
 }
 
 /* Kinora URL Input */
@@ -225,17 +225,17 @@
 
 .share-url-input {
   flex: 1;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 0.85rem;
-  color: var(--text-2, #b4b7bd);
+  color: var(--text);
   font-family: monospace;
 }
 
 .share-url-input:focus-visible {
-  outline: 2px solid var(--focus, #ff6b73);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
   border-color: var(--accent);
 }
@@ -249,31 +249,31 @@
 .share-link-format-pills {
   display: flex;
   gap: 4px;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--surface-2);
   padding: 2px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
 }
 
 .share-pill-btn {
   background: transparent;
   border: none;
-  color: var(--text-muted, #8b949e);
+  color: var(--text-2);
   font-size: 0.75rem;
   padding: 3px 8px;
   border-radius: 4px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   font-weight: 500;
 }
 
 .share-pill-btn:hover {
-  color: #ffffff;
+  color: var(--text);
 }
 
 .share-pill-btn.is-active {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  background: var(--surface-3);
+  color: var(--text);
   font-weight: 600;
 }
 

@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-direction="unified" data-density="comfortable">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kinora Studio 1B - Complete 16-Screen Application Design Studio</title>
+<link rel="stylesheet" href="./shared.css" />
+<style>
+  .screens-layout {
+    display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 18px;
+    max-width: 1560px; margin: 0 auto; padding: 18px 20px 44px;
+  }
+  @media (max-width: 1080px) { .screens-layout { grid-template-columns: 1fr; } }
+
+  .screen-index {
+    position: sticky; top: 64px; align-self: start;
+    background: var(--surface-sidebar); border: 1px solid var(--border-subtle);
+    border-radius: 16px; padding: 12px 8px; display: flex; flex-direction: column; gap: 3px;
+    max-height: calc(100vh - 84px); overflow-y: auto;
+  }
+  .screen-index-cat { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); padding: 8px 10px 4px; }
+  .screen-pick {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px;
+    font-size: 13px; font-weight: 550; color: var(--text-secondary); width: 100%; text-align: left;
+    border: 1px solid transparent;
+  }
+  .screen-pick:hover { background: var(--state-hover); color: var(--text-primary); }
+  .screen-pick.is-active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-primary); font-weight: 650; }
+  .screen-pick .ref-id { margin-left: auto; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); white-space: nowrap; flex: none; padding-left: 6px; }
+
+  .canvas-frame {
+    border-radius: 20px; overflow: hidden;
+    border: 1px solid var(--border-standard); box-shadow: var(--elevation-modal);
+    background: var(--surface-canvas); min-height: 780px;
+  }
+  .screen-pane { display: none; flex-direction: column; min-height: 780px; }
+  .screen-pane.is-active { display: flex; }
+  .pane-body { padding: 20px var(--gutter) 32px; display: flex; flex-direction: column; gap: 22px; flex: 1; }
+
+  /* Real Duration-Proportional EPG Grid (Fixes Section 12!) */
+  .epg-canvas { position: relative; border-top: 1px solid var(--border-subtle); flex: 0 0 auto; overflow: hidden; }
+  .epg-header-row {
+    display: grid; grid-template-columns: 226px 1fr; height: 38px;
+    background: var(--surface-sidebar); border-bottom: 1px solid var(--border-standard);
+  }
+  .epg-time-track { position: relative; height: 100%; }
+  .epg-tick {
+    position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border-subtle);
+    padding: 0 10px; display: flex; align-items: center; font-size: 12px; font-weight: 700; color: var(--text-muted);
+  }
+  .epg-now-marker {
+    position: absolute; top: 5px; transform: translateX(-50%); z-index: 8;
+    background: var(--broadcast-live-bg); color: #fff; font-size: 11px; font-weight: 800;
+    padding: 2px 7px; border-radius: var(--r-xs);
+  }
+  .epg-now-rule {
+    position: absolute; top: 38px; bottom: 0; width: 2px; background: var(--broadcast-live-bg); opacity: 0.85; z-index: 6; pointer-events: none;
+  }
+  .epg-channel-row {
+    display: grid; grid-template-columns: 226px 1fr; height: var(--epg-row-h);
+    border-bottom: 1px solid var(--border-subtle); background: var(--surface-1);
+  }
+  .epg-channel-row.is-watching { background: color-mix(in oklab, var(--accent) 6%, var(--surface-1)); }
+  .epg-ch-col { display: flex; align-items: center; gap: 10px; padding: 0 12px; border-right: 1px solid var(--border-subtle); }
+  .epg-lane { position: relative; height: 100%; overflow: hidden; }
+  .epg-slot {
+    position: absolute; top: 4px; bottom: 4px;
+    border-radius: 7px; padding: 6px 10px;
+    background: var(--surface-2); border: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; justify-content: center; gap: 2px;
+    overflow: hidden; text-align: left;
+  }
+  .epg-slot:hover { border-color: var(--border-strong); background: var(--surface-3); }
+  .epg-slot.is-on-air {
+    background: color-mix(in oklab, var(--accent) 10%, var(--surface-2));
+    border-color: var(--accent-border);
+    border-left: 3px solid var(--accent);
+  }
+  .epg-slot-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+  .epg-slot-time { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .g-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+  .g-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); }
+  .g-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+  .g-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+  .panel { background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: var(--card-radius); padding: 18px 20px; box-shadow: var(--surface-glow); }
+  .data-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); }
+  .data-row:last-child { border-bottom: 0; }
+  .matte-well { aspect-ratio: 1/1; background: var(--surface-2); padding: 20px; display: grid; place-items: center; position: relative; }
+  .matte-tile { width: 100%; height: 100%; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 1.05rem; }
+  .reader-page { max-width: 640px; margin: 0 auto; background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 36px 44px; line-height: 1.75; font-size: 16px; color: var(--text-primary); }
+  .step-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .step-pill { padding: 10px 14px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 13px; }
+  .step-pill.is-cur { border-color: var(--accent); background: var(--accent-soft); }
+  .pin-grid { display: flex; gap: 10px; justify-content: center; margin: 12px 0; }
+  .pin-box { width: 46px; height: 52px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border-standard); display: grid; place-items: center; font-size: 20px; font-weight: 800; }
+</style>
+</head>
+<body>
+
+<main class="screens-layout">
+  <!-- Complete 16-Screen Coverage Navigator -->
+  <nav class="screen-index" aria-label="Application Screen Inventory">
+    <div class="screen-index-cat">Core Viewing</div>
+    <button class="screen-pick is-active" data-s="home"><span data-ico="home" data-size="15"></span>Home<span class="ref-id">S-01</span></button>
+    <button class="screen-pick" data-s="livetv"><span data-ico="calendar" data-size="15"></span>Live TV: TV Guide (EPG)<span class="ref-id">S-02</span></button>
+    <button class="screen-pick" data-s="channels"><span data-ico="tv" data-size="15"></span>Channels, Catch-Up &amp; DVR<span class="ref-id">S-03</span></button>
+    <div class="screen-index-cat">Cinema &amp; Discovery</div>
+    <button class="screen-pick" data-s="movies"><span data-ico="film" data-size="15"></span>Movies Browse<span class="ref-id">S-04</span></button>
+    <button class="screen-pick" data-s="movie-detail"><span data-ico="info" data-size="15"></span>Movie Detail<span class="ref-id">S-05</span></button>
+    <button class="screen-pick" data-s="series"><span data-ico="series" data-size="15"></span>Series &amp; Episodes<span class="ref-id">S-06</span></button>
+    <button class="screen-pick" data-s="discover"><span data-ico="compass" data-size="15"></span>Discover &amp; Genres<span class="ref-id">S-07</span></button>
+    <button class="screen-pick" data-s="search"><span data-ico="search" data-size="15"></span>Search &amp; Command Hub<span class="ref-id">S-08</span></button>
+    <div class="screen-index-cat">Audio, Reading &amp; Hubs</div>
+    <button class="screen-pick" data-s="audio"><span data-ico="radio" data-size="15"></span>Radio, Music &amp; Now Playing<span class="ref-id">S-09</span></button>
+    <button class="screen-pick" data-s="podcasts"><span data-ico="podcast" data-size="15"></span>Podcasts &amp; Audiobooks<span class="ref-id">S-10</span></button>
+    <button class="screen-pick" data-s="books"><span data-ico="book" data-size="15"></span>Books &amp; Document Reader<span class="ref-id">S-11</span></button>
+    <button class="screen-pick" data-s="hubs"><span data-ico="news" data-size="15"></span>Specialist Topic Hubs<span class="ref-id">S-12</span></button>
+    <div class="screen-index-cat">Library, Sources &amp; System</div>
+    <button class="screen-pick" data-s="library"><span data-ico="library" data-size="15"></span>Library, Local &amp; Artwork<span class="ref-id">S-13</span></button>
+    <button class="screen-pick" data-s="sources"><span data-ico="sources" data-size="15"></span>Sources, Wizard &amp; Discovery<span class="ref-id">S-14</span></button>
+    <button class="screen-pick" data-s="settings"><span data-ico="settings" data-size="15"></span>Settings, Profiles &amp; PIN<span class="ref-id">S-15</span></button>
+    <button class="screen-pick" data-s="integrations"><span data-ico="cpu" data-size="15"></span>Devices, AI/MCP &amp; Shell<span class="ref-id">S-16</span></button>
+  </nav>
+
+  <!-- Dedicated Screen Render Canvas -->
+  <div class="canvas-frame">
+
+    <!-- S-01 HOME -->
+    <section class="screen-pane is-active" id="pane-home">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Home</span><span class="k-badge">S-01</span></div>
+        <div class="k-h-right">
+          <div class="k-search"><span data-ico="search" data-size="14"></span><span>Search Kinora...</span><kbd>/</kbd></div>
+          <button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="sliders" data-size="14"></span> Personalise</button>
+          <span class="tnum" style="font-weight:700;">21:20</span>
+        </div>
+      </div>
+      <div class="pane-body">
+        <div style="position:relative;height:300px;border-radius:16px;overflow:hidden;border:1px solid var(--border-subtle);display:flex;align-items:flex-end;padding:28px;color:#fff;">
+          <img src="./assets/art/harbour-lights.jpg" alt="Harbour Lights" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 22%;"/>
+          <div style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(5,5,7,0.92),rgba(5,5,7,0.5) 55%,transparent),linear-gradient(to top,rgba(5,5,7,0.94),transparent 60%);"></div>
+          <div style="position:relative;z-index:2;max-width:520px;display:flex;flex-direction:column;gap:10px;">
+            <span class="k-badge k-badge-watching" style="width:fit-content;">Featured Cinema</span>
+            <h2 style="font-size:2.1rem;font-weight:750;line-height:1.08;">Harbour Lights</h2>
+            <div style="display:flex;align-items:center;gap:10px;font-size:13px;color:#cfd4dc;"><span class="tnum">2024</span><span class="tnum">2h 11m</span><img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15"/><span class="k-badge k-badge-glass">Thriller</span></div>
+            <div style="display:flex;gap:10px;"><a class="k-btn k-btn-primary k-btn-pill" href="./player.html"><span data-ico="play" data-size="14"></span> Watch Now</a><button class="k-btn k-btn-ghost k-btn-pill" style="color:#fff;border-color:rgba(255,255,255,0.3);">More Info</button></div>
+          </div>
+        </div>
+        <div>
+          <h3 style="font-size:1rem;font-weight:700;margin-bottom:10px;">New Movies</h3>
+          <div class="g-5">
+            <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/velvet-hour.jpg" alt="Velvet Hour"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Velvet Hour</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2023 &middot; Noir</span></div></div>
+            <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/low-orbit.jpg" alt="Low Orbit"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Low Orbit</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2025 &middot; Sci-Fi</span></div></div>
+            <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/cartographer.jpg" alt="The Cartographer"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">The Cartographer</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2024 &middot; Drama</span></div></div>
+            <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/paper-kingdoms.jpg" alt="Paper Kingdoms"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Paper Kingdoms</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2024 &middot; Family</span></div></div>
+            <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/signal-fire.jpg" alt="Signal Fire"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Signal Fire</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2022 &middot; Thriller</span></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-02 LIVE TV: REAL PROPORTIONAL EPG -->
+    <section class="screen-pane" id="pane-livetv">
+      <div class="k-page-header">
+        <div class="k-h-left">
+          <span class="k-h-title">Live TV</span>
+          <div class="k-tabs">
+            <button class="k-tab is-active">TV Guide</button>
+            <button class="k-tab">Channels</button>
+            <button class="k-tab">Catch-Up</button>
+            <button class="k-tab">Recordings</button>
+          </div>
+        </div>
+        <div class="k-h-right">
+          <button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="calendar" data-size="14"></span> Thu 3 Dec (Today)</button>
+          <button class="k-btn k-btn-sm k-btn-secondary" style="border-color:var(--accent-border);color:var(--accent-text);">Now (21:20)</button>
+          <button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="filter" data-size="14"></span> Filters</button>
+          <button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="sliders" data-size="14"></span> Tools</button>
+        </div>
+      </div>
+      <div style="padding:8px var(--gutter);display:flex;gap:8px;overflow-x:auto;border-bottom:1px solid var(--border-subtle);">
+        <button class="k-btn k-btn-sm k-btn-primary">All (14)</button>
+        <button class="k-btn k-btn-sm k-btn-secondary">Favourites</button>
+        <button class="k-btn k-btn-sm k-btn-secondary">Entertainment</button>
+        <button class="k-btn k-btn-sm k-btn-secondary">Sports</button>
+        <button class="k-btn k-btn-sm k-btn-secondary">News</button>
+        <button class="k-btn k-btn-sm k-btn-secondary">Documentary</button>
+        <span style="margin-left:auto;font-size:12px;color:var(--text-muted);align-self:center;" class="tnum">Proportional 120m window (21:00 - 23:00) &middot; Exact 21:20 now-line (16.7%)</span>
+      </div>
+      <div class="epg-canvas" id="epgCanvas"></div>
+    </section>
+
+    <!-- S-03 CHANNELS, CATCH-UP & RECORDINGS -->
+    <section class="screen-pane" id="pane-channels">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Channels, Catch-Up &amp; DVR Recordings</span><span class="k-badge">S-03</span></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-primary"><span data-ico="grid" data-size="14"></span> Open Mosaic</button><button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="activity" data-size="14"></span> Stream Health</button></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-2">
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px;"><span data-ico="record" data-size="16" style="color:var(--broadcast-rec-fg);"></span> Active &amp; Scheduled Recordings (DVR)</h3>
+            <div class="data-row">
+              <div><strong style="font-size:13.5px;display:block;">Valley Cup Semi-Final</strong><span style="font-size:12px;color:var(--text-muted);" class="tnum">4 Pitchside HD &middot; Recording 35:14 elapsed &middot; 1.8 GB</span></div>
+              <span class="k-badge k-badge-rec">REC</span>
+            </div>
+            <div class="data-row">
+              <div><strong style="font-size:13.5px;display:block;">Kingsmoor (Series Rule)</strong><span style="font-size:12px;color:var(--text-muted);" class="tnum">1 Northlight One &middot; Tonight 22:30 - 23:30</span></div>
+              <span class="k-badge k-badge-info">Scheduled</span>
+            </div>
+            <div class="data-row">
+              <div><strong style="font-size:13.5px;display:block;">Philharmonic Live at the Hall</strong><span style="font-size:12px;color:var(--text-muted);" class="tnum">7 Encore Stage &middot; Completed yesterday &middot; 2.4 GB</span></div>
+              <button class="k-btn k-btn-sm k-btn-secondary">Play</button>
+            </div>
+          </div>
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px;"><span data-ico="rotateCw" data-size="16" style="color:var(--accent-text);"></span> 7-Day Catch-Up Archive</h3>
+            <div class="data-row">
+              <div><strong style="font-size:13.5px;display:block;">The Ninth Ward: S2 E2</strong><span style="font-size:12px;color:var(--text-muted);" class="tnum">1 Northlight One &middot; Aired 19:30 &middot; 58m</span></div>
+              <button class="k-btn k-btn-sm k-btn-primary">Watch Replay</button>
+            </div>
+            <div class="data-row">
+              <div><strong style="font-size:13.5px;display:block;">Deep Waters: Atlantic Shelf</strong><span style="font-size:12px;color:var(--text-muted);" class="tnum">5 Habitat Nature &middot; Aired Yesterday &middot; 45m</span></div>
+              <button class="k-btn k-btn-sm k-btn-secondary">Watch Replay</button>
+            </div>
+            <div class="data-row">
+              <div><strong style="font-size:13.5px;display:block;">World Desk Special Report</strong><span style="font-size:12px;color:var(--text-muted);" class="tnum">3 Meridian News &middot; Aired 18:00 &middot; 30m</span></div>
+              <button class="k-btn k-btn-sm k-btn-secondary">Watch Replay</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-04 MOVIES BROWSE -->
+    <section class="screen-pane" id="pane-movies">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Movies</span><div class="k-tabs"><button class="k-tab is-active">All Films</button><button class="k-tab">Recently Added</button><button class="k-tab">Unwatched</button><button class="k-tab">By Decade</button></div></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-secondary">Sort: Release Year</button><button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="grid" data-size="14"></span> 2:3 Posters</button></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-5">
+          <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/harbour-lights.jpg" alt="Harbour Lights"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Harbour Lights</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2024 &middot; 2h 11m</span></div></div>
+          <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/glasshouse.jpg" alt="Glasshouse"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Glasshouse</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2024 &middot; 1h 44m</span></div></div>
+          <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/northbound.jpg" alt="Northbound"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Northbound</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2023 &middot; 1h 57m</span></div></div>
+          <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/ash-and-ivory.jpg" alt="Ash and Ivory"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">Ash and Ivory</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2024 &middot; 2h 04m</span></div></div>
+          <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/the-archive.jpg" alt="The Archive"/></div><div style="padding:10px;"><strong style="font-size:13px;display:block;">The Archive</strong><span style="font-size:11.5px;color:var(--text-muted);" class="tnum">2022 &middot; 1h 49m</span></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-05 MOVIE DETAIL -->
+    <section class="screen-pane" id="pane-movie-detail">
+      <div class="k-page-header">
+        <div class="k-h-left"><button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="chevronLeft" data-size="14"></span> Movies</button><span style="font-size:13px;color:var(--text-muted);">Movies / Thriller / <strong style="color:var(--text-primary);">Harbour Lights</strong></span></div>
+        <div class="k-h-right"><span class="k-badge">S-05</span></div>
+      </div>
+      <div class="pane-body">
+        <div style="position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--border-subtle);padding:26px;display:grid;grid-template-columns:175px 1fr;gap:26px;align-items:end;min-height:300px;color:#fff;">
+          <img src="./assets/art/harbour-lights.jpg" alt="Backdrop" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"/>
+          <div style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(5,5,7,0.92),rgba(5,5,7,0.58) 60%,rgba(5,5,7,0.2)),linear-gradient(to top,rgba(5,5,7,0.95),transparent 65%);"></div>
+          <div style="position:relative;z-index:2;border-radius:10px;overflow:hidden;aspect-ratio:2/3;border:1px solid rgba(255,255,255,0.2);box-shadow:var(--elevation-modal);"><img src="./assets/art/harbour-lights.jpg" alt="Poster" style="width:100%;height:100%;object-fit:cover;"/></div>
+          <div style="position:relative;z-index:2;display:flex;flex-direction:column;gap:10px;">
+            <span style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#cfd4dc;">Feature Film &middot; Thriller &middot; Crime</span>
+            <h2 style="font-size:2.2rem;font-weight:750;line-height:1.06;">Harbour Lights</h2>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;color:#cfd4dc;">
+              <span class="tnum">2024</span><span class="tnum">2h 11m</span>
+              <img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15"/>
+              <img class="rating-svg-mpa" src="./assets/ratings/mpa/r.svg" alt="MPA R"/>
+              <span class="k-badge k-badge-glass">1080p</span><span class="k-badge k-badge-glass">5.1</span>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:4px;">
+              <a class="k-btn k-btn-primary k-btn-pill" href="./player.html"><span data-ico="play" data-size="14"></span> Resume 1:05:00</a>
+              <button class="k-btn k-btn-ghost k-btn-pill" style="color:#fff;border-color:rgba(255,255,255,0.3);"><span data-ico="plus" data-size="15"></span> Watchlist</button>
+              <button class="k-btn k-btn-ghost k-btn-pill" style="color:#fff;border-color:rgba(255,255,255,0.3);"><span data-ico="check" data-size="15"></span> Mark Watched</button>
+            </div>
+          </div>
+        </div>
+        <div class="g-2" style="grid-template-columns:1.5fr 1fr;">
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:8px;">Synopsis &amp; Credits</h3>
+            <p style="color:var(--text-secondary);font-size:14.5px;line-height:1.6;">A former customs officer is pulled back to the industrial harbour he once patrolled when an unclaimed freight container arrives bearing a manifest entry he buried twenty years ago. Honest metadata only: no fabricated cast or unverified HDR tags.</p>
+          </div>
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:8px;">Verified Technical Specifications</h3>
+            <div class="data-row"><span style="color:var(--text-muted);">Classification</span><img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15"/></div>
+            <div class="data-row"><span style="color:var(--text-muted);">Audio Tracks</span><span>English 5.1, English Stereo</span></div>
+            <div class="data-row"><span style="color:var(--text-muted);">Subtitles</span><span>English (SDH), French</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-06 SERIES & EPISODES -->
+    <section class="screen-pane" id="pane-series">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">The Ninth Ward</span><div class="k-tabs"><button class="k-tab is-active">Season 2 (6)</button><button class="k-tab">Season 1 (6)</button><button class="k-tab">Details</button></div></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-primary"><span data-ico="play" data-size="14"></span> Resume S2 E3</button></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-3">
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/ninth-ward.jpg" alt="S2 E1"/><div style="position:absolute;top:10px;right:10px;z-index:2;"><span class="k-badge k-badge-ok">Watched</span></div><div style="position:absolute;left:12px;bottom:10px;z-index:2;color:#fff;"><strong style="font-size:13.5px;">S2 E1 &middot; Night Shift</strong></div></div><div style="padding:12px;font-size:12.5px;color:var(--text-secondary);">52m &middot; A late dispatch from the river lock opens a fresh inquiry.</div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/fathom.jpg" alt="S2 E2"/><div style="position:absolute;top:10px;right:10px;z-index:2;"><span class="k-badge k-badge-ok">Watched</span></div><div style="position:absolute;left:12px;bottom:10px;z-index:2;color:#fff;"><strong style="font-size:13.5px;">S2 E2 &middot; Low Water</strong></div></div><div style="padding:12px;font-size:12.5px;color:var(--text-secondary);">50m &middot; Harbor logs contradict the ferry operator's timeline.</div></div>
+          <div class="k-card" style="border-color:var(--accent);"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/wildfire-season.jpg" alt="S2 E3"/><div style="position:absolute;top:10px;right:10px;z-index:2;"><span class="k-badge k-badge-watching">Up Next</span></div><div style="position:absolute;left:12px;bottom:14px;z-index:2;color:#fff;"><strong style="font-size:13.5px;">S2 E3 &middot; Overtime</strong></div><div class="k-progress" style="position:absolute;left:12px;right:12px;bottom:7px;z-index:2;"><i style="width:40%;"></i></div></div><div style="padding:12px;font-size:12.5px;color:var(--text-secondary);">52m &middot; 31m remaining &middot; Calloway traces a customs seal back to Pier 9.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-07 DISCOVER & GENRES -->
+    <section class="screen-pane" id="pane-discover">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Discover &amp; Canonical Genres</span><div class="k-tabs"><button class="k-tab is-active">All Media</button><button class="k-tab">Movies</button><button class="k-tab">Series</button><button class="k-tab">Live TV</button><button class="k-tab">Audio</button></div></div>
+        <div class="k-h-right"><span class="k-badge">S-07</span></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-4">
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/action.jpg" alt="Action"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Action</strong><div style="font-size:11.5px;color:#cfd4dc;">Thriller &middot; Heist &middot; Adventure</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/science-fiction.jpg" alt="Sci-Fi"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Science Fiction</strong><div style="font-size:11.5px;color:#cfd4dc;">Space Opera &middot; Near Future</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/documentary.jpg" alt="Documentary"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Documentary</strong><div style="font-size:11.5px;color:#cfd4dc;">Nature &middot; History &middot; Science</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/drama.jpg" alt="Drama"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Drama</strong><div style="font-size:11.5px;color:#cfd4dc;">Crime &middot; Period &middot; Prestige</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/sports.jpg" alt="Sports"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Sports</strong><div style="font-size:11.5px;color:#cfd4dc;">Live Matches &middot; Highlights</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/music.jpg" alt="Music"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Music &amp; Concerts</strong><div style="font-size:11.5px;color:#cfd4dc;">Live Radio &middot; Albums</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/podcasts.jpg" alt="Podcasts"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Podcasts</strong><div style="font-size:11.5px;color:#cfd4dc;">Subscribed Feeds &middot; Spoken</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/genres/books-fiction.jpg" alt="Books"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong>Books &amp; Reading</strong><div style="font-size:11.5px;color:#cfd4dc;">OPDS &middot; PDF &middot; Audiobooks</div></div></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-08 SEARCH & GLOBAL COMMAND INTERFACE -->
+    <section class="screen-pane" id="pane-search">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Global Search &amp; Command Interface</span><span class="k-badge">S-08</span></div>
+        <div class="k-h-right"><span class="k-badge k-badge-info">Ctrl+K Palette &middot; / Search</span></div>
+      </div>
+      <div class="pane-body">
+        <div class="panel" style="max-width:740px;margin:0 auto;width:100%;box-shadow:var(--elevation-float);">
+          <div style="display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--border-subtle);">
+            <span data-ico="command" data-size="18" style="color:var(--accent-text);"></span>
+            <input type="text" value="ninth ward" aria-label="Command search" style="flex:1;background:transparent;border:0;font-size:15px;font-weight:600;outline:none;"/>
+            <button class="k-btn k-btn-sm k-btn-secondary" title="Optional voice search (capability-gated)"><span data-ico="mic" data-size="14"></span> Voice (Beta)</button>
+            <kbd style="padding:2px 7px;border-radius:5px;background:var(--surface-2);border:1px solid var(--border-subtle);font-size:11px;">ESC</kbd>
+          </div>
+          <div style="padding-top:12px;display:flex;flex-direction:column;gap:4px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);padding:4px 8px;">On Air Right Now</div>
+            <div class="data-row" style="padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);">
+              <div><strong>The Ninth Ward</strong><div style="font-size:12px;color:var(--text-secondary);">Live on 1 Northlight One &middot; 21:00 - 22:00</div></div>
+              <span class="k-badge k-badge-live">Tune Live</span>
+            </div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);padding:8px 8px 4px;">Catalogue &amp; Actions</div>
+            <div class="data-row" style="padding:10px 12px;"><div><strong>The Ninth Ward (Series)</strong><div style="font-size:12px;color:var(--text-muted);">Resume S2 E3 &middot; 31m left</div></div><span class="k-badge">Series</span></div>
+            <div class="data-row" style="padding:10px 12px;"><div><strong>Action: Switch to 10ft TV Mode</strong><div style="font-size:12px;color:var(--text-muted);">Keyboard: Ctrl+Shift+T &middot; Routed via commands.ts</div></div><span class="k-badge k-badge-info">Command</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-09 RADIO, MUSIC & EXPANDED NOW PLAYING -->
+    <section class="screen-pane" id="pane-audio">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Radio &amp; Music</span><div class="k-tabs"><button class="k-tab is-active">Radio</button><button class="k-tab">Music</button><button class="k-tab">Queue (4)</button><button class="k-tab">Lyrics</button></div></div>
+        <div class="k-h-right"><span class="k-badge">S-09</span></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-4">
+          <div class="k-card" style="border-color:var(--accent);"><div class="matte-well"><div class="matte-tile" style="background:#f4f4f6;color:#b80000;">BBC WORLD</div><span class="k-badge k-badge-live" style="position:absolute;top:10px;left:10px;">Playing</span></div><div style="padding:12px;"><strong style="font-size:13.5px;display:block;">BBC World Service</strong><span style="font-size:12px;color:var(--text-muted);">UK &middot; Public Broadcaster</span></div></div>
+          <div class="k-card"><div class="matte-well"><div class="matte-tile" style="background:#f5b700;color:#111318;">KEXP 90.3</div></div><div style="padding:12px;"><strong style="font-size:13.5px;display:block;">KEXP Seattle</strong><span style="font-size:12px;color:var(--text-muted);">USA &middot; Independent</span></div></div>
+          <div class="k-card"><div class="matte-well" style="padding:0;"><img src="./assets/art/live-concert.jpg" alt="SomaFM" style="width:100%;height:100%;object-fit:cover;"/></div><div style="padding:12px;"><strong style="font-size:13.5px;display:block;">SomaFM Drone Zone</strong><span style="font-size:12px;color:var(--text-muted);">Ambient Electronic</span></div></div>
+          <div class="k-card"><div class="matte-well"><div class="matte-tile" style="background:#f4f4f6;color:#d6006e;">fip</div></div><div style="padding:12px;"><strong style="font-size:13.5px;display:block;">FIP Radio France</strong><span style="font-size:12px;color:var(--text-muted);">France &middot; Eclectic</span></div></div>
+        </div>
+        <!-- Persistent Audio Bar + Expanded Visualizer Preview -->
+        <div class="panel" style="margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div style="width:44px;height:44px;border-radius:8px;background:#f4f4f6;color:#b80000;display:grid;place-items:center;font-weight:800;font-size:11px;">BBC</div>
+            <div><strong style="font-size:14px;display:block;">BBC World Service</strong><span style="font-size:12px;color:var(--text-muted);">Global Newsroom &middot; 48 kHz Web Audio DSP (Vocal EQ)</span></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="k-btn-icon"><span data-ico="skipPrev" data-size="16"></span></button>
+            <button class="k-btn k-btn-primary k-btn-pill" style="width:40px;height:40px;padding:0;"><span data-ico="pause" data-size="16"></span></button>
+            <button class="k-btn-icon"><span data-ico="skipNext" data-size="16"></span></button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="k-btn k-btn-sm k-btn-secondary">EQ: Vocal</button>
+            <button class="k-btn k-btn-sm k-btn-secondary">Lyrics</button>
+            <button class="k-btn k-btn-sm k-btn-secondary">Sleep: 30m</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-10 PODCASTS & AUDIOBOOKS -->
+    <section class="screen-pane" id="pane-podcasts">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Podcasts &amp; Audiobooks</span><div class="k-tabs"><button class="k-tab is-active">Subscribed Shows</button><button class="k-tab">Audiobooks</button><button class="k-tab">Chapters</button></div></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-primary"><span data-ico="plus" data-size="14"></span> Add RSS / OPML</button></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-2">
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;">In-Progress Episodes</h3>
+            <div class="data-row"><div><strong>Ep. 142: Broadcast Engineering Today</strong><div style="font-size:12px;color:var(--text-muted);" class="tnum">24:10 / 51:00 &middot; 1.25x speed</div></div><button class="k-btn k-btn-sm k-btn-primary"><span data-ico="play" data-size="13"></span> Resume</button></div>
+            <div class="data-row"><div><strong>Chapter 4: The Northern Route (Audiobook)</strong><div style="font-size:12px;color:var(--text-muted);" class="tnum">12m remaining in chapter &middot; Bookmark saved</div></div><button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="play" data-size="13"></span> Resume</button></div>
+          </div>
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;">Chapter Navigation</h3>
+            <div class="data-row"><span class="tnum">00:00 &middot; Ch. 1: Prologue</span><span class="k-badge k-badge-ok">Done</span></div>
+            <div class="data-row"><span class="tnum">18:40 &middot; Ch. 2: Harbour Manifest</span><span class="k-badge k-badge-ok">Done</span></div>
+            <div class="data-row"><span class="tnum" style="color:var(--accent-text);font-weight:700;">42:15 &middot; Ch. 3: The Signal Tower</span><span class="k-badge k-badge-watching">Current</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-11 BOOKS & DOCUMENT READER -->
+    <section class="screen-pane" id="pane-books">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Books &amp; Document Reader</span><div class="k-tabs"><button class="k-tab">Bookshelf</button><button class="k-tab">OPDS Catalogues</button><button class="k-tab is-active">Reader View</button></div></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-secondary">Font 16px</button><button class="k-btn k-btn-sm k-btn-secondary"><span data-ico="bookmark" data-size="14"></span> Bookmark</button></div>
+      </div>
+      <div class="pane-body">
+        <div class="reader-page">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:18px;border-bottom:1px solid var(--border-subtle);padding-bottom:10px;">
+            <span>The Cartographer's Ledger (Local EPUB / PDF)</span>
+            <span class="tnum">Page 48 of 214 &middot; 22%</span>
+          </div>
+          <h3 style="font-size:1.35rem;font-weight:750;margin-bottom:12px;">Chapter IV: Soundings Along the Meridian</h3>
+          <p style="margin-bottom:14px;">The reader adopts Kinora's active theme surface (Dark, Dim, OLED, or Daylight) with calibrated line-length (60-68ch), tabular page telemetry, keyboard arrow page turning, and isolated per-profile bookmarks.</p>
+          <p style="color:var(--text-secondary);">PDF documents render via Kinora's local canvas viewer (`PdfCanvasViewer.tsx`) with zero external network leaks.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-12 SPECIALIST TOPIC HUBS -->
+    <section class="screen-pane" id="pane-hubs">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Specialist Topic Hubs</span><div class="k-tabs"><button class="k-tab is-active">Sports</button><button class="k-tab">News</button><button class="k-tab">Documentaries</button><button class="k-tab">Archives</button><button class="k-tab">Nature &amp; Science</button></div></div>
+        <div class="k-h-right"><span class="k-badge">S-12</span></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-3">
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-football.jpg" alt="Sports"/><div style="position:absolute;top:10px;right:10px;z-index:2;"><span class="k-badge k-badge-live">Live</span></div><div style="position:absolute;left:12px;bottom:12px;z-index:2;color:#fff;"><strong>Valley Cup Semi-Final</strong><div style="font-size:12px;color:#cfd4dc;">Pitchside HD &middot; 50fps</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-news.jpg" alt="News"/><div style="position:absolute;top:10px;right:10px;z-index:2;"><span class="k-badge k-badge-live">Live</span></div><div style="position:absolute;left:12px;bottom:12px;z-index:2;color:#fff;"><strong>The Briefing</strong><div style="font-size:12px;color:#cfd4dc;">Meridian News &middot; 1080p</div></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-ocean.jpg" alt="Nature"/><div style="position:absolute;top:10px;right:10px;z-index:2;"><span class="k-badge k-badge-info">Archive</span></div><div style="position:absolute;left:12px;bottom:12px;z-index:2;color:#fff;"><strong>Deep Ocean Expeditions</strong><div style="font-size:12px;color:#cfd4dc;">Documentary Collection</div></div></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-13 LIBRARY, LOCAL MEDIA & ARTWORK MANAGER -->
+    <section class="screen-pane" id="pane-library">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Media Library</span><div class="k-tabs"><button class="k-tab is-active">Overview</button><button class="k-tab">Local Media</button><button class="k-tab">Artwork Manager</button><button class="k-tab">Watchlist</button><button class="k-tab">Collections</button></div></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-primary"><span data-ico="plus" data-size="14"></span> New Smart Collection</button></div>
+      </div>
+      <div class="pane-body">
+        <!-- Replaces generic 4-stat dashboard box with actual actionable media collections & local folders -->
+        <div class="g-2">
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;">Curated &amp; Smart Collections</h3>
+            <div class="data-row"><div><strong>Rainy Sunday Cinema</strong><div style="font-size:12px;color:var(--text-muted);" class="tnum">4 titles &middot; Manual collection</div></div><button class="k-btn k-btn-sm k-btn-secondary">Open</button></div>
+            <div class="data-row"><div><strong>Unwatched Thrillers (Smart)</strong><div style="font-size:12px;color:var(--text-muted);" class="tnum">Dynamic rule: Genre=Thriller, Watched=false</div></div><button class="k-btn k-btn-sm k-btn-secondary">Open</button></div>
+          </div>
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:8px;"><span data-ico="folder" data-size="16" style="color:var(--accent-text);"></span> Local Media &amp; Custom Artwork</h3>
+            <div class="data-row"><div><strong>/media/Films (Local Folder)</strong><div style="font-size:12px;color:var(--text-muted);">Sidecar .srt / .vtt subtitles auto-detected</div></div><span class="k-badge k-badge-ok">Indexed</span></div>
+            <div class="data-row"><div><strong>Artwork Diagnostics</strong><div style="font-size:12px;color:var(--text-muted);">Guarded local cache &middot; Zero external hotlinks</div></div><button class="k-btn k-btn-sm k-btn-secondary">Manage</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-14 SOURCES, ADD WIZARD & DISCOVERY -->
+    <section class="screen-pane" id="pane-sources">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Sources &amp; Providers</span><div class="k-tabs"><button class="k-tab is-active">Active Sources (4)</button><button class="k-tab">Add Source</button><button class="k-tab">Discovery Indexes</button><button class="k-tab">Technical &amp; EPG</button></div></div>
+        <div class="k-h-right"><button class="k-btn k-btn-sm k-btn-primary"><span data-ico="plus" data-size="14"></span> Add Source</button></div>
+      </div>
+      <div class="pane-body">
+        <div class="step-bar">
+          <div class="step-pill"><span class="k-badge k-badge-ok">1</span> Discover / Choose Type</div>
+          <div class="step-pill is-cur"><span class="k-badge k-badge-watching">2</span> Guarded Scan &amp; Validate</div>
+          <div class="step-pill"><span class="k-badge">3</span> Save Encrypted Source</div>
+        </div>
+        <div class="panel">
+          <div class="data-row"><div><strong>UK Broadcast Playlist (M3U)</strong><div style="font-size:12px;color:var(--text-muted);" class="tnum">AES-GCM encrypted at rest &middot; Checked 14m ago</div></div><span class="k-badge k-badge-ok tnum">301 Channels</span></div>
+          <div class="data-row"><div><strong>XMLTV 7-Day Guide Feed</strong><div style="font-size:12px;color:var(--text-muted);" class="tnum">96% matched via xmltv::normalize_id + hand matches</div></div><span class="k-badge k-badge-info tnum">14,280 Programmes</span></div>
+          <div class="data-row"><div><strong>Living Room Jellyfin Server</strong><div style="font-size:12px;color:var(--text-muted);">Personal Media Server &middot; Movies &amp; Series sync</div></div><span class="k-badge k-badge-ok">Connected</span></div>
+          <div class="data-row"><div><strong>Xtream / Stalker Portal</strong><div style="font-size:12px;color:var(--text-muted);">On-demand server validation via guarded fetch.rs</div></div><button class="k-btn k-btn-sm k-btn-secondary">Test Connection</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-15 SETTINGS, PROFILES & PARENTAL PIN -->
+    <section class="screen-pane" id="pane-settings">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Settings</span><span style="font-size:13px;color:var(--text-muted);">Single header (de-duplicated) &middot; Consistent floating nav language</span></div>
+        <div class="k-h-right"><span class="k-badge">S-15</span></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-2" style="grid-template-columns:230px 1fr;">
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <button class="k-nav-item is-active"><span data-ico="palette" data-size="16"></span>Appearance</button>
+            <button class="k-nav-item"><span data-ico="play" data-size="16"></span>Playback &amp; Video</button>
+            <button class="k-nav-item"><span data-ico="audio" data-size="16"></span>Audio &amp; Sound</button>
+            <button class="k-nav-item"><span data-ico="subtitles" data-size="16"></span>Subtitles</button>
+            <button class="k-nav-item"><span data-ico="users" data-size="16"></span>Profiles &amp; Kids Mode</button>
+            <button class="k-nav-item"><span data-ico="shield" data-size="16"></span>Privacy &amp; Security</button>
+            <button class="k-nav-item"><span data-ico="activity" data-size="16"></span>Advanced &amp; Diagnostics</button>
+          </div>
+          <div class="g-2">
+            <div class="panel">
+              <h3 style="font-size:14.5px;font-weight:700;margin-bottom:10px;">Household Profiles (Isolated Storage)</h3>
+              <div class="data-row"><div style="display:flex;align-items:center;gap:10px;"><span class="k-avatar">M</span><div><strong>Primary User</strong><div style="font-size:11.5px;color:var(--text-muted);">All ratings &middot; Active</div></div></div><span class="k-badge k-badge-ok">Active</span></div>
+              <div class="data-row"><div style="display:flex;align-items:center;gap:10px;"><span class="k-avatar" style="background:#0b7d74;">K</span><div><strong>Kids Room</strong><div style="font-size:11.5px;color:var(--text-muted);">BBFC U / PG only &middot; PIN protected exit</div></div></div><span class="k-badge k-badge-info">Kids Mode</span></div>
+            </div>
+            <div class="panel">
+              <h3 style="font-size:14.5px;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:8px;"><span data-ico="lock" data-size="15" style="color:var(--accent-text);"></span> Parental Lock Verification</h3>
+              <p style="font-size:12.5px;color:var(--text-muted);">Salted SHA-256 PIN (`kinora.parental_pin_secure.v1`) with 30s lockout after 5 failed attempts.</p>
+              <div class="pin-grid"><span class="pin-box">&bull;</span><span class="pin-box">&bull;</span><span class="pin-box">&bull;</span><span class="pin-box" style="border-color:var(--accent);"></span></div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;"><button class="k-btn k-btn-sm k-btn-secondary">On-Screen Keypad</button><button class="k-btn k-btn-sm k-btn-primary">Unlock</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S-16 FUTURE-FACING DEVICES, HOME CINEMA, AI/MCP AGENT & SHELL OVERLAYS -->
+    <section class="screen-pane" id="pane-integrations">
+      <div class="k-page-header">
+        <div class="k-h-left"><span class="k-h-title">Devices, Home Cinema, External AI/MCP &amp; Shell</span><span class="k-badge">S-16 &middot; Section 13</span></div>
+        <div class="k-h-right"><span class="k-badge k-badge-warn">Capability-Gated Architecture</span></div>
+      </div>
+      <div class="pane-body">
+        <div class="g-2">
+          <!-- Clear Separation: Audio Output Routing vs. Video Casting -->
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px;"><span data-ico="speaker" data-size="16" style="color:var(--accent-text);"></span> Audio Output Routing (Local OS / Web)</h3>
+            <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;">Explicitly separated from video casting. Unimplemented hardware outputs are never claimed as active.</p>
+            <div class="data-row"><div><strong>System Default Output</strong><div style="font-size:12px;color:var(--text-muted);">Desktop / HDMI / Bluetooth managed by OS mixer</div></div><span class="k-badge k-badge-ok">Active</span></div>
+            <div class="data-row"><div><strong>AV Receiver / Soundbar Passthrough</strong><div style="font-size:12px;color:var(--text-muted);">Future native capability boundary (not active in WebKit)</div></div><span class="k-badge">Capability-Gated</span></div>
+          </div>
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px;"><span data-ico="cast" data-size="16" style="color:var(--accent-text);"></span> Video Casting &amp; Device Handoff</h3>
+            <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;">Gated behind <code>dlnaCasting</code> feature flag &amp; <code>src/lib/casting/manager.ts</code>.</p>
+            <div class="data-row"><div><strong>Living Room Android TV (Kinora Receiver)</strong><div style="font-size:12px;color:var(--text-muted);">LAN Pairing &middot; Handoff playback state</div></div><span class="k-badge k-badge-info">Ready to Pair</span></div>
+            <div class="data-row"><div><strong>Google Cast / DLNA Targets</strong><div style="font-size:12px;color:var(--text-muted);">Discovery runs only when enabled in Settings</div></div><span class="k-badge">Beta Flag</span></div>
+          </div>
+          <!-- External AI / MCP Loopback Pairing & Scoped Audit (Section 13 + ai-control-architecture.md) -->
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px;"><span data-ico="cpu" data-size="16" style="color:var(--accent-text);"></span> External AI Agent / MCP Control (127.0.0.1 Only)</h3>
+            <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;">Routes through <code>capabilities.ts</code>. Never bypasses Kids Mode, Parental PINs, or exposes raw stream URLs.</p>
+            <div class="data-row"><div><strong>Pairing Ritual</strong><div style="font-size:12px;color:var(--text-muted);">6-digit screen PIN &middot; 256-bit scoped bearer token</div></div><span class="k-badge k-badge-info tnum">PIN: 482-910</span></div>
+            <div class="data-row"><div><strong>HomeAssistant-LivingRoom</strong><div style="font-size:12px;color:var(--text-muted);">Scopes: read:epg, control:playback (Audited)</div></div><button class="k-btn k-btn-sm k-btn-danger">Revoke</button></div>
+          </div>
+          <!-- Notifications & Background Tasks Shell Surface -->
+          <div class="panel">
+            <h3 style="font-size:15px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px;"><span data-ico="bell" data-size="16" style="color:var(--accent-text);"></span> Notifications, Reminders &amp; Background Tasks</h3>
+            <div class="data-row"><div><strong>Upcoming: World Desk in 10 min</strong><div style="font-size:12px;color:var(--text-muted);">3 Meridian News &middot; EPG Reminder</div></div><button class="k-btn k-btn-sm k-btn-primary">Tune In</button></div>
+            <div class="data-row"><div><strong>XMLTV Refresh Completed</strong><div style="font-size:12px;color:var(--text-muted);">14,280 programmes cached locally</div></div><span class="k-badge k-badge-ok">Done</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<script type="module">
+  import { mountStudioBar, renderIcons } from './engine.js';
+  mountStudioBar('screens');
+  renderIcons();
+
+  // Build real duration-proportional EPG grid (Window: 21:00 = 0m to 23:00 = 120m; Now = 21:20 = 20m -> 16.67%)
+  const epgChannels = [
+    { num: 1, code: 'N1', bg: '#384b6e', name: 'Northlight One', meta: 'Watching · HD · 2 servers', watching: true, progs: [
+      { title: 'The Ninth Ward', start: 0, dur: 60, time: '21:00 - 22:00', live: true },
+      { title: 'Evening News', start: 60, dur: 30, time: '22:00 - 22:30' },
+      { title: 'Kingsmoor', start: 90, dur: 60, time: '22:30 - 23:30' },
+    ]},
+    { num: 2, code: 'N2', bg: '#564278', name: 'Northlight Two', meta: 'HD · Catch-up', progs: [
+      { title: 'Station Life', start: 0, dur: 45, time: '21:00 - 21:45', live: true },
+      { title: 'Late Arts Review', start: 45, dur: 45, time: '21:45 - 22:30' },
+      { title: 'Static', start: 90, dur: 45, time: '22:30 - 23:15' },
+    ]},
+    { num: 3, code: 'MN', bg: '#7a2e2e', name: 'Meridian News', meta: '1080p · 3 servers', progs: [
+      { title: 'The Briefing', start: 0, dur: 30, time: '21:00 - 21:30', live: true },
+      { title: 'World Desk', start: 30, dur: 60, time: '21:30 - 22:30' },
+      { title: 'Press Preview', start: 90, dur: 30, time: '22:30 - 23:00' },
+    ]},
+    { num: 4, code: 'PS', bg: '#1e6b46', name: 'Pitchside HD', meta: '1080p 50fps · REC', progs: [
+      { title: 'Valley Cup Semi-Final', start: -15, dur: 90, time: '20:45 - 22:15 (Cont.)', live: true, rec: true },
+      { title: 'Full-Time Analysis', start: 75, dur: 30, time: '22:15 - 22:45' },
+      { title: 'Matchday Highlights', start: 105, dur: 45, time: '22:45 - 23:30' },
+    ]},
+    { num: 5, code: 'HB', bg: '#4b6a2c', name: 'Habitat Nature', meta: 'HD · Subtitles', progs: [
+      { title: 'Coastal Tides', start: 0, dur: 45, time: '21:00 - 21:45', live: true },
+      { title: 'Night Forests', start: 45, dur: 45, time: '21:45 - 22:30' },
+      { title: 'Deep Waters', start: 90, dur: 60, time: '22:30 - 23:30' },
+    ]},
+    { num: 6, code: 'RC', bg: '#7d5324', name: 'Reel Classics', meta: 'SD · Archive', progs: [
+      { title: 'The Long Quiet', start: -30, dur: 105, time: '20:30 - 22:15 (Cont.)', live: true },
+      { title: 'Director Profile', start: 75, dur: 30, time: '22:15 - 22:45' },
+      { title: 'Velvet Hour', start: 105, dur: 60, time: '22:45 - 23:45' },
+    ]},
+  ];
+  const nowPct = (20 / 120) * 100;
+  const epgEl = document.getElementById('epgCanvas');
+  epgEl.innerHTML = `
+    <div class="epg-header-row">
+      <div class="epg-ch-col" style="font-size:12px;font-weight:700;color:var(--text-secondary);">Channels (1-6 shown)</div>
+      <div class="epg-time-track">
+        <div class="epg-tick tnum" style="left:0%;">21:00</div>
+        <div class="epg-tick tnum" style="left:25%;">21:30</div>
+        <div class="epg-tick tnum" style="left:50%;">22:00</div>
+        <div class="epg-tick tnum" style="left:75%;">22:30</div>
+        <span class="epg-now-marker tnum" style="left:${nowPct}%;">21:20</span>
+      </div>
+    </div>
+    <div class="epg-now-rule" style="left:calc(226px + (100% - 226px) * ${nowPct / 100});"></div>
+    ${epgChannels.map((ch) => `
+      <div class="epg-channel-row${ch.watching ? ' is-watching' : ''}">
+        <div class="epg-ch-col">
+          <span class="tnum" style="width:18px;font-size:12px;font-weight:700;color:var(--text-muted);text-align:right;">${ch.num}</span>
+          <span class="k-ch-mark" style="background:${ch.bg};">${ch.code}</span>
+          <div style="min-width:0;"><strong style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ch.name}</strong><span style="font-size:11px;color:var(--text-muted);">${ch.meta}</span></div>
+        </div>
+        <div class="epg-lane">
+          ${ch.progs.map((p) => {
+            const clampedStart = Math.max(0, p.start);
+            const clampedEnd = Math.min(120, p.start + p.dur);
+            const left = (clampedStart / 120) * 100;
+            const width = ((clampedEnd - clampedStart) / 120) * 100;
+            const badge = p.rec ? '<span class="k-badge k-badge-rec">REC</span>' : p.live ? '<span class="k-badge k-badge-live">Live</span>' : '';
+            return `<div class="epg-slot${p.live ? ' is-on-air' : ''}" style="left:calc(${left}% + 2px);width:calc(${width}% - 4px);">
+              <div class="epg-slot-title">${badge}<span>${p.start < 0 ? '&lsaquo; ' : ''}${p.title}</span></div>
+              <div class="epg-slot-time tnum">${p.time}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+    `).join('')}
+  `;
+
+  function showScreen(id) {
+    document.querySelectorAll('.screen-pick').forEach((b) => b.classList.toggle('is-active', b.dataset.s === id));
+    document.querySelectorAll('.screen-pane').forEach((p) => p.classList.toggle('is-active', p.id === 'pane-' + id));
+  }
+  document.querySelectorAll('.screen-pick').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      showScreen(btn.dataset.s);
+      history.replaceState(null, '', '#' + btn.dataset.s);
+    });
+  });
+  if (location.hash && document.getElementById('pane-' + location.hash.slice(1))) {
+    showScreen(location.hash.slice(1));
+  }
+</script>
+</body>
+</html>

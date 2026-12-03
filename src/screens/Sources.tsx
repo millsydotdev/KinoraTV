@@ -23,6 +23,8 @@ import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { StalkerServerModal } from '../components/StalkerServerModal'
 import { MediaServerModal } from '../components/MediaServerModal'
 import { useMediaServers } from '../state/mediaServers'
+import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
+import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import {
   connectStalker,
   loadStalkerCatalogue,
@@ -417,8 +419,19 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const connTokenRef = useRef(0)
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<ConnectionTestResult | null>(null)
+  const { startTask, completeTask, failTask } = useBackgroundTasks()
   const busy = s.status === 'importing'
   const groups = channelGroups(s.channels).length
+
+  const handleRefreshPlaylist = async () => {
+    const taskId = startTask(`Refreshing ${s.name}`, 'Downloading playlist…')
+    try {
+      await store.refreshPlaylist(s)
+      completeTask(taskId)
+    } catch (err) {
+      failTask(taskId, err instanceof Error ? err.message : 'Playlist refresh failed.')
+    }
+  }
 
   const handleTestConnection = async () => {
     if (!s.url) return
@@ -475,7 +488,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       <div className="title-actions">
         {s.origin === 'url' ? (
           <>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => void store.refreshPlaylist(s)} disabled={busy}>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleRefreshPlaylist()} disabled={busy}>
               <Icon name="refresh" size={16} />{busy ? 'Refreshing…' : 'Refresh now'}
             </button>
             {busy && (
@@ -700,6 +713,16 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
     return [`${c?.id ?? m.channel}:${m.xmltvId}`, { m, c }] as const
   })).values()]
   const togglePlaylist = (id: string, on: boolean) => store.setGuidePlaylists(g.id, on ? [...g.playlists, id] : g.playlists.filter((p) => p !== id))
+  const { startTask, completeTask, failTask } = useBackgroundTasks()
+  const handleRefreshGuide = async () => {
+    const taskId = startTask(`Updating ${g.name}`, 'Fetching XMLTV guide…')
+    try {
+      await store.refreshGuide(g)
+      completeTask(taskId)
+    } catch (err) {
+      failTask(taskId, err instanceof Error ? err.message : 'Guide update failed.')
+    }
+  }
   return (
     <div className="source-detail">
       <p><span className={`pill pill-${guideStatusTone(g, now)}`}>{guideStatusText(g, now)}</span></p>
@@ -719,14 +742,14 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
         <div><dt>Added</dt><dd>{relative(g.addedAt, now)}</dd></div>
         <div><dt>Last update</dt><dd>{g.lastSuccess ? relative(g.lastSuccess, now) : 'Never'}</dd></div>
         <div><dt>Listings</dt><dd className="tnum">{s ? listings(s, now, store.prefs.timeFormat) : 'Not loaded'}</dd></div>
-        {s && <div><dt>Guide</dt><dd className="tnum">{s.channels} channels, {s.programmes} programmes kept (from 12 hours ago to 8 days ahead)</dd></div>}
+        {s && <div><dt>Guide</dt><dd className="tnum">{s.channels} channels, {s.programmes} programmes kept (from 7 days ago to 8 days ahead)</dd></div>}
         {s && <div><dt>Skipped</dt><dd className="tnum">{s.skipped} unusable, {s.duplicates} repeats</dd></div>}
         <div><dt>Saved</dt><dd>On this device, with its programmes. Icons and links in the guide are never downloaded.</dd></div>
       </dl>
       <div className="title-actions">
         {g.origin === 'url' ? (
           <>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => void store.refreshGuide(g)} disabled={busy}>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleRefreshGuide()} disabled={busy}>
               <Icon name="refresh" size={16} />{busy ? 'Updating…' : 'Update now'}
             </button>
             <button
@@ -998,6 +1021,8 @@ export function AddSource() {
   const isXtream = kind === 'xtream'
   const isStalker = kind === 'stalker'
   const [stalkerMac, setStalkerMac] = useState('00:1A:79:')
+  const [vkOpen, setVkOpen] = useState(false)
+  const [importBundledEpg, setImportBundledEpg] = useState(false)
   const [stalkerPreview, setStalkerPreview] = useState<StalkerCatalogue | null>(null)
   const sourceToReconnect = store.xtreamSources.find((source) => source.id === sourceParam)
   useEffect(() => {
@@ -1297,8 +1322,33 @@ export function AddSource() {
       return
     }
     if (!preview) return
-    store.addPlaylist({ name: name.trim(), origin: preview.origin, url: preview.url, label: preview.label }, preview.report)
+    const playlistId = store.addPlaylist({ name: name.trim(), origin: preview.origin, url: preview.url, label: preview.label }, preview.report)
     const n = preview.report.channels.length
+    const bundledUrl = importBundledEpg ? preview.report.epgUrls?.[0] : undefined
+    if (bundledUrl) {
+      const bundledGuideId = `gd-${Date.now().toString(36)}`
+      const guideName = `${name.trim()} Guide`
+      void fetchGuide(bundledGuideId, bundledUrl)
+        .then((summary) => {
+          if (summary) {
+            store.addGuide(
+              bundledGuideId,
+              {
+                name: guideName,
+                origin: 'url',
+                url: bundledUrl,
+                label: addressLabel(bundledUrl),
+                playlists: [playlistId],
+              },
+              summary,
+            )
+            toast(`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`)
+          }
+        })
+        .catch(() => {
+          toast('Saved playlist, but the bundled XMLTV guide could not be fetched.')
+        })
+    }
     toast(`Added ${name.trim()}: ${n} channels. Streams have not been playback-tested.`)
     navigate('/sources')
   }
@@ -1519,9 +1569,15 @@ export function AddSource() {
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
             <label className="field">
               <span>{isGuide ? 'Paste a guide URL' : 'Paste a playlist URL'}</span>
-              <input className="input input-lg" type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={checkUrl} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={checkUrl} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
+                <button type="button" className="btn btn-ghost btn-icon-only" onClick={() => setVkOpen(true)} aria-label="Open on-screen keyboard" title="On-screen keyboard" disabled={busy}>
+                  <Icon name="keyboard" size={18} />
+                </button>
+              </div>
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Only add sources you have permission to use.</span>}
             </label>
+            <VirtualKeyboard open={vkOpen} value={url} onChange={setUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
             <div className="field">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
@@ -1758,9 +1814,22 @@ export function AddSource() {
               <div><dt>{preview.origin === 'url' ? 'Address' : 'File'}</dt><dd className="source-url-full">{preview.label}</dd></div>
               <div><dt>Type</dt><dd>{preview.origin === 'url' && (kind === 'm3u' || kind === 'm3u8' || kind === 'xmltv' || kind === 'url-list') ? kindLabel[kind] : 'M3U playlist file'}</dd></div>
               <div><dt>Channels</dt><dd className="tnum">{report.channels.length}</dd></div>
+              {report.epgUrls && report.epgUrls.length > 0 && (
+                <div><dt>TV Guide</dt><dd className="source-url-full">{report.epgUrls.map((u) => addressLabel(u)).join(', ')}</dd></div>
+              )}
               <div><dt>Playback</dt><dd>Not tested</dd></div>
               <div><dt>Saved</dt><dd>On this device</dd></div>
             </dl>
+            {report.epgUrls && report.epgUrls.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0 4px', fontSize: '0.875rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={importBundledEpg}
+                  onChange={(e) => setImportBundledEpg(e.target.checked)}
+                />
+                <span>Also import bundled XMLTV guide from {addressLabel(report.epgUrls[0]!)}</span>
+              </label>
+            )}
             <p className="muted">Its channels replace the demonstration channels in Live TV while you have imported playlists.</p>
             <div className="add-actions">
               <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button>

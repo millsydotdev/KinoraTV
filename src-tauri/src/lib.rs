@@ -19,11 +19,15 @@ mod downloader;
 #[cfg(feature = "desktop")]
 mod dvr;
 mod fetch;
+#[cfg(feature = "desktop")]
+mod google_cast;
 mod guides;
 mod headless;
 mod hls;
 mod ingest;
 pub mod lan_proxy;
+#[cfg(feature = "desktop")]
+mod linux_speech;
 #[cfg(feature = "desktop")]
 mod local_media;
 mod m3u;
@@ -32,6 +36,8 @@ mod metadata_vault;
 pub mod parking;
 #[cfg(feature = "desktop")]
 mod pin;
+#[cfg(feature = "desktop")]
+mod receiver_relay;
 mod remote_server;
 mod source_index;
 mod source_index_store;
@@ -40,7 +46,6 @@ mod sources;
 mod stalker;
 #[cfg(feature = "desktop")]
 mod stream;
-#[cfg(feature = "desktop")]
 mod updater;
 mod xmltv;
 #[cfg(feature = "desktop")]
@@ -163,6 +168,15 @@ mod desktop {
         fetch::fetch_subtitle(&url, api_key.as_deref()).await
     }
 
+    /// Downloads a subtitle file via OpenSubtitles REST API v1 POST `/api/v1/download`.
+    #[tauri::command]
+    async fn download_opensubtitles_file(
+        file_id: u64,
+        api_key: Option<String>,
+    ) -> Result<String, ingest::IngestError> {
+        fetch::download_opensubtitles_file(file_id, api_key.as_deref()).await
+    }
+
     /// Fetches a public podcast RSS/Atom feed or OPDS catalogue XML/JSON through the guarded client.
     #[tauri::command]
     async fn fetch_feed_xml(
@@ -256,17 +270,20 @@ mod desktop {
         allow_prereleases: Option<bool>,
         force: Option<bool>,
         cache: tauri::State<'_, updater::UpdaterCache>,
+        remote_mgr: tauri::State<'_, remote_server::RemoteServerManager>,
         app: tauri::AppHandle,
     ) -> Result<updater::UpdateCheckResult, ingest::IngestError> {
         let current_version = app.package_info().version.to_string();
-        updater::check_for_updates_cached(
+        let result = updater::check_for_updates_cached(
             &cache,
             endpoint,
             &current_version,
             allow_prereleases.unwrap_or(false),
             force.unwrap_or(false),
         )
-        .await
+        .await?;
+        remote_mgr.set_update_status(&result).await;
+        Ok(result)
     }
 
     #[derive(serde::Serialize, Clone)]
@@ -298,40 +315,27 @@ mod desktop {
         use tauri_plugin_updater::UpdaterExt;
 
         let allow_loopback = cfg!(dev) && cfg!(feature = "loopback-fixtures");
+        let caps = updater::current_install_capabilities();
+        if !caps.can_self_install && !allow_loopback {
+            return Ok(UpdateInstallOutcome {
+                success: false,
+                restart_required: false,
+                installed_version: None,
+                error: Some(
+                    caps.hint
+                        .unwrap_or(
+                            "In-app self-update is not available for this package format. Download the latest release from GitHub.",
+                        )
+                        .to_string(),
+                ),
+            });
+        }
+
         let target_endpoint = manifest_url
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(updater::DEFAULT_UPDATE_ENDPOINT);
         let validated_url = updater::is_trusted_manifest_endpoint(target_endpoint, allow_loopback)?;
-
-        let local_build_ts = updater::current_build_timestamp();
-        let updater_client = app
-            .updater_builder()
-            .endpoints(vec![validated_url.clone()])
-            .map_err(|e| {
-                ingest::IngestError::new(
-                    ingest::ErrorCode::InvalidUrl,
-                    format!("Could not configure updater endpoint: {e}"),
-                )
-            })?
-            .version_comparator(move |current, remote| {
-                if remote.version > current {
-                    return true;
-                }
-                if remote.version == current {
-                    if let (Some(remote_dt), Some(local_ts)) = (remote.pub_date, local_build_ts) {
-                        return remote_dt.unix_timestamp() > local_ts;
-                    }
-                }
-                false
-            })
-            .build()
-            .map_err(|e| {
-                ingest::IngestError::new(
-                    ingest::ErrorCode::Network,
-                    format!("Could not initialize updater: {e}"),
-                )
-            })?;
 
         let manifest_text = match fetch::fetch_updater_json(validated_url.as_str(), None).await? {
             fetch::UpdaterHttpReply::Ok { body, .. } => body,
@@ -342,6 +346,52 @@ mod desktop {
                 ));
             }
         };
+        let parsed_manifest: updater::UpdateManifest = serde_json::from_str(&manifest_text)
+            .map_err(|_| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::InvalidUrl,
+                    "Update manifest is invalid JSON.",
+                )
+            })?;
+        let current_version = app.package_info().version.to_string();
+        let allow_same_version_refresh = updater::is_newer_same_version_build(
+            &parsed_manifest,
+            &current_version,
+            updater::current_build_commit(),
+            updater::current_build_timestamp(),
+        );
+        if !updater::is_newer(&parsed_manifest.version, &current_version)
+            && !allow_same_version_refresh
+        {
+            return Ok(UpdateInstallOutcome {
+                success: false,
+                restart_required: false,
+                installed_version: None,
+                error: Some("Kinora is already on this version and build.".into()),
+            });
+        }
+
+        let updater_client = app
+            .updater_builder()
+            .endpoints(vec![validated_url.clone()])
+            .map_err(|e| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::InvalidUrl,
+                    format!("Could not configure updater endpoint: {e}"),
+                )
+            })?
+            .version_comparator(move |current, remote| {
+                remote.version > current
+                    || (remote.version == current && allow_same_version_refresh)
+            })
+            .build()
+            .map_err(|e| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Network,
+                    format!("Could not initialize updater: {e}"),
+                )
+            })?;
+
         let manifest: serde_json::Value = serde_json::from_str(&manifest_text).map_err(|_| {
             ingest::IngestError::new(
                 ingest::ErrorCode::InvalidUrl,
@@ -667,6 +717,52 @@ mod desktop {
         dlna::discover_renderers().await
     }
 
+    #[tauri::command]
+    async fn discover_google_cast(
+        cast: tauri::State<'_, google_cast::GoogleCast>,
+    ) -> Result<Vec<google_cast::Device>, String> {
+        cast.discover().await
+    }
+
+    #[tauri::command]
+    async fn start_google_cast(
+        request: google_cast::Start,
+        streams: tauri::State<'_, stream::Streams>,
+        cast: tauri::State<'_, google_cast::GoogleCast>,
+    ) -> Result<google_cast::Status, String> {
+        cast.start(&streams, request).await
+    }
+
+    #[tauri::command]
+    async fn control_google_cast(
+        action: google_cast::Action,
+        cast: tauri::State<'_, google_cast::GoogleCast>,
+    ) -> Result<Option<google_cast::Status>, String> {
+        cast.control(action).await
+    }
+
+    #[tauri::command]
+    fn linux_speech_available(app: tauri::AppHandle) -> bool {
+        linux_speech::SpeechSessions::available(&app)
+    }
+
+    #[tauri::command]
+    async fn transcribe_linux_speech(
+        session_id: u32,
+        app: tauri::AppHandle,
+        speech: tauri::State<'_, linux_speech::SpeechSessions>,
+    ) -> Result<Option<String>, String> {
+        speech.transcribe(&app, session_id).await
+    }
+
+    #[tauri::command]
+    fn cancel_linux_speech(
+        session_id: u32,
+        speech: tauri::State<'_, linux_speech::SpeechSessions>,
+    ) {
+        speech.cancel(session_id)
+    }
+
     /// Casts media to a DLNA MediaRenderer by setting its URI and initiating playback.
     #[tauri::command]
     async fn cast_dlna_media(
@@ -869,7 +965,7 @@ mod desktop {
         let recs = dvr.get_recordings();
         if recs.iter().any(|r| r.id == recording_id) {
             Ok(stream::Opened {
-                url: format!("kstream://localhost/dvr/{}/playlist.m3u8", recording_id),
+                url: format!("{}dvr/{}/playlist.m3u8", hls::HANDLE_BASE, recording_id),
                 session: 0,
                 format: "hls",
             })
@@ -1018,8 +1114,64 @@ mod desktop {
     #[tauri::command]
     async fn test_source_connection(
         url: String,
+        providers: tauri::State<'_, xtream::Providers>,
+        stalker: tauri::State<'_, stalker::StalkerEngine>,
     ) -> Result<fetch::ConnectionTestResult, ingest::IngestError> {
-        Ok(fetch::test_connection(&url, &fetch::Policy::connection_test()).await)
+        let resolved_url = if url.starts_with("xtream://") {
+            let without = url.trim_start_matches("xtream://");
+            let (host_and_path, search) = without.split_once('?').unwrap_or((without, ""));
+            let mut parts = host_and_path.split('/');
+            let source_id = parts.next().unwrap_or("");
+            let stream_type = parts.next().unwrap_or("live");
+            let item_id = parts.next().unwrap_or("");
+            let ext = search
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("ext="))
+                .map(|s| s.to_owned());
+            match providers.get_stream_url(source_id, stream_type, item_id, ext.as_deref()) {
+                Ok(u) => u.to_string(),
+                Err(_) => {
+                    return Ok(fetch::ConnectionTestResult {
+                        ok: false,
+                        status: None,
+                        host: "xtream-provider".to_owned(),
+                        round_trip_ms: 0,
+                        message: "Xtream provider is not connected in this session.".to_owned(),
+                        category: fetch::ConnectionResultCategory::AuthRequired,
+                        detected_format: None,
+                    });
+                }
+            }
+        } else if url.starts_with("stalker://") || url.starts_with("stalker-vod://") {
+            let is_vod = url.starts_with("stalker-vod://");
+            let cmd = if is_vod {
+                url.trim_start_matches("stalker-vod://")
+            } else {
+                url.trim_start_matches("stalker://")
+            };
+            let res = if is_vod {
+                stalker.create_playback_link_typed(cmd, "vod").await
+            } else {
+                stalker.create_playback_link(cmd).await
+            };
+            match res {
+                Ok(u) => u,
+                Err(_) => {
+                    return Ok(fetch::ConnectionTestResult {
+                        ok: false,
+                        status: None,
+                        host: "stalker-portal".to_owned(),
+                        round_trip_ms: 0,
+                        message: "Stalker portal is not connected in this session.".to_owned(),
+                        category: fetch::ConnectionResultCategory::AuthRequired,
+                        detected_format: None,
+                    });
+                }
+            }
+        } else {
+            url
+        };
+        Ok(fetch::test_connection(&resolved_url, &fetch::Policy::connection_test()).await)
     }
 
     /// Parses M3U text from a file the user picked in the webview. Rust receives text, never a path.
@@ -1462,7 +1614,7 @@ mod desktop {
         });
         if is_movie || is_ep {
             Ok(stream::Opened {
-                url: format!("kstream://localhost/local/{}/stream", media_id),
+                url: format!("{}local/{}/stream", hls::HANDLE_BASE, media_id),
                 session: 0,
                 format: "direct",
             })
@@ -1646,14 +1798,14 @@ mod desktop {
     }
 
     /// The page origin allowed to read `kstream` responses: the dev server in `tauri dev`, otherwise
-    /// the bundled app's origin (verified as `tauri://localhost` on Linux in the D4A spike).
+    /// the bundled app's origin (`http://tauri.localhost` on Windows/Android, `tauri://localhost` on Linux/macOS).
     fn app_origin(config: &tauri::Config) -> String {
         if tauri::is_dev() {
             if let Some(dev) = &config.build.dev_url {
                 return dev.origin().ascii_serialization();
             }
         }
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "android")) {
             "http://tauri.localhost".into()
         } else {
             "tauri://localhost".into()
@@ -1711,6 +1863,8 @@ mod desktop {
                 });
                 app.manage(lan_proxy::ClientLanStreamBridge::new(origin.clone()));
                 app.manage(lan_proxy::ClientSseBridge::new());
+                app.manage(google_cast::GoogleCast::default());
+                app.manage(linux_speech::SpeechSessions::default());
                 app.manage(stream::Streams::new(
                     fetch::Policy::default(),
                     stream::Limits::default(),
@@ -1914,6 +2068,7 @@ mod desktop {
                 verify_parental_pin,
                 fetch_metadata,
                 fetch_subtitle,
+                download_opensubtitles_file,
                 fetch_feed_xml,
                 media_server_request,
                 fetch_trakt,
@@ -1949,6 +2104,12 @@ mod desktop {
                 delete_download,
                 get_downloads,
                 discover_dlna_renderers,
+                discover_google_cast,
+                start_google_cast,
+                control_google_cast,
+                linux_speech_available,
+                transcribe_linux_speech,
+                cancel_linux_speech,
                 cast_dlna_media,
                 control_dlna_playback,
                 get_trusted_devices,

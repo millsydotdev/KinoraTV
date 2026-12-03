@@ -22,6 +22,14 @@ Ask your AI coding tool directly (no special slash command or plugin syntax need
 - `"Review my UI and player changes using .agents/agents/ui-ux-reviewer.md."`
 - `"Run .agents/agents/release-qa.md before I open this PR."`
 
+## Developer Tool Flow
+
+- `npm run doctor` checks local readiness without installing dependencies, changing configuration, or contacting media sources.
+- `npm run guard` checks security and repository hygiene rules.
+- `npm run typecheck`, `npm test`, and `npm run test:rust` run focused verification; `npm run test:gate` runs the local gate, and `npm run ci` runs fuller CI parity.
+- Use `scripts/native-smoke/` for isolated native launches. Never use the owner's real Kinora data folder for smoke tests.
+- Run the specialist playbook that matches the files changed. Keep all tool output and reports free of source URLs, tokens, and credentials.
+
 ## Local Enforcement Hooks
 
 Install Kinora's repository-managed Git hooks once (also runs automatically on `npm install` and `make setup`):

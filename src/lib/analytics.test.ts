@@ -22,6 +22,7 @@ describe('Viewing Habits & Analytics Engine', () => {
     const report = calculateViewingAnalytics(emptyLibrary)
     expect(report.totalWatchMinutes).toBe(0)
     expect(report.totalWatchHoursFormatted).toBe('0m')
+    expect(report.activeStreakDays).toBe(0)
     expect(report.last7DaysDaily.length).toBe(7)
     expect(report.completedCount).toBe(0)
     expect(report.inProgressCount).toBe(0)
@@ -34,8 +35,27 @@ describe('Viewing Habits & Analytics Engine', () => {
     expect(detectFormatCategory('series:breaking-bad')).toBe('Series')
     expect(detectFormatCategory('episode:stranger-things/s1e1')).toBe('Series')
     expect(detectFormatCategory('local:movie-123')).toBe('Local Media')
+    expect(detectFormatCategory('local-movie:lm-1')).toBe('Local Media')
+    expect(detectFormatCategory('local-episode:le-1')).toBe('Local Media')
     expect(detectFormatCategory('res-rad-somafm')).toBe('Audio & Radio')
     expect(detectFormatCategory('audio:track-1')).toBe('Audio & Radio')
+  })
+
+  it('uses custom metadata resolver for real-catalogue titles and genres', () => {
+    const fixedNow = new Date('2026-11-23T12:00:00Z').getTime()
+    const report = calculateViewingAnalytics(
+      {
+        ...emptyLibrary,
+        history: [{ ref: 'channel:pl-1~bbc', at: fixedNow }],
+      },
+      fixedNow,
+      (ref) =>
+        ref === 'channel:pl-1~bbc'
+          ? { title: 'BBC News Live', genres: ['News'], format: 'Live TV' }
+          : undefined,
+    )
+    expect(report.topItems[0]?.title).toBe('BBC News Live')
+    expect(report.topGenres[0]?.genre).toBe('News')
   })
 
   it('calculates watch minutes and format distribution from progress and history', () => {

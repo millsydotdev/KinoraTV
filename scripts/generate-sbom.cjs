@@ -34,7 +34,7 @@ const rootComponent = {
   name: pkg.name || 'kinora',
   version: pkg.version || '0.6.0',
   description: 'Kinora desktop entertainment platform (React + Tauri 2)',
-  licenses: [{ license: { id: pkg.license || 'UNLICENSED' } }],
+  licenses: [{ license: { id: pkg.license || 'MIT' } }],
   purl: `pkg:npm/${pkg.name}@${pkg.version}`
 };
 

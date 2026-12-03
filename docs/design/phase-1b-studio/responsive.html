@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-direction="unified" data-density="comfortable">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kinora Studio 1B - 12-Mode Universal Responsive &amp; Input Design System</title>
+<link rel="stylesheet" href="./shared.css" />
+<style>
+  .resp-wrap { max-width: 1520px; margin: 0 auto; padding: 20px 22px 48px; display: flex; flex-direction: column; gap: 22px; }
+  .resp-switcher {
+    background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: 16px;
+    padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  }
+  .r-btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 12px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border-subtle); color: var(--text-secondary);
+  }
+  .r-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .r-btn.is-active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+  .resp-stage { display: none; flex-direction: column; gap: 18px; }
+  .resp-stage.is-active { display: flex; }
+  .spec-banner {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 14px 18px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--border-subtle);
+  }
+
+  /* Genuine Reflow Frames */
+  .tv-canvas {
+    border-radius: 20px; overflow: hidden; border: 2px solid var(--border-standard);
+    background: #050507; color: #f5f5f5; box-shadow: var(--elevation-modal);
+    display: flex; flex-direction: column;
+  }
+  .tv-focus {
+    border: 3px solid var(--accent); border-radius: 14px; overflow: hidden;
+    transform: scale(1.035); box-shadow: 0 16px 38px rgba(0,0,0,0.8), 0 0 0 3px var(--accent-glow-color);
+  }
+  .mobile-trio { display: grid; grid-template-columns: repeat(3, 375px); justify-content: center; gap: 24px; }
+  @media (max-width: 1220px) { .mobile-trio { grid-template-columns: repeat(auto-fit, 360px); } }
+  .phone-shell {
+    width: 375px; height: 730px; border-radius: 30px; overflow: hidden;
+    border: 3px solid var(--border-strong); background: var(--surface-canvas);
+    box-shadow: var(--elevation-modal); display: flex; flex-direction: column; position: relative;
+  }
+  .phone-bar {
+    height: 52px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+    background: var(--surface-sidebar); border-bottom: 1px solid var(--border-subtle); flex: none;
+  }
+  .phone-tabs {
+    height: 60px; display: grid; grid-template-columns: repeat(5, 1fr);
+    background: var(--surface-sidebar); border-top: 1px solid var(--border-subtle); flex: none;
+  }
+  .phone-tab {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    font-size: 10.5px; font-weight: 600; color: var(--text-muted);
+  }
+  .phone-tab.is-active { color: var(--accent-text); }
+
+  .tablet-shell {
+    max-width: 960px; width: 100%; margin: 0 auto; border-radius: 22px; overflow: hidden;
+    border: 2px solid var(--border-standard); background: var(--surface-canvas);
+    box-shadow: var(--elevation-modal); display: grid; grid-template-columns: 84px 1fr; min-height: 600px;
+  }
+  .landscape-phone {
+    max-width: 812px; width: 100%; height: 375px; margin: 0 auto; border-radius: 28px; overflow: hidden;
+    border: 3px solid var(--border-strong); background: #040507; color: #f5f5f5;
+    position: relative; box-shadow: var(--elevation-modal);
+  }
+  .input-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 960px) { .input-grid { grid-template-columns: 1fr; } }
+  .input-card { background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .k-row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--border-subtle); font-size: 13px; }
+  .k-row:last-child { border-bottom: 0; }
+</style>
+</head>
+<body>
+
+<main class="resp-wrap">
+  <section class="resp-switcher" aria-label="12-Mode Responsive Environment Selector">
+    <span style="font-size:11px;font-weight:750;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);margin-right:4px;">Responsive &amp; Input Modes:</span>
+    <button type="button" class="r-btn is-active" data-r="mobile"><span data-ico="mobile" data-size="15"></span> Mobile Portrait (375x812)</button>
+    <button type="button" class="r-btn" data-r="mobile-land"><span data-ico="mobile" data-size="15"></span> Mobile Landscape (812x375)</button>
+    <button type="button" class="r-btn" data-r="tablet"><span data-ico="desktop" data-size="15"></span> Compact Desktop &amp; Tablet (768-1100px)</button>
+    <button type="button" class="r-btn" data-r="tv"><span data-ico="tv" data-size="15"></span> 10ft Living Room &amp; Android TV</button>
+    <button type="button" class="r-btn" data-r="ultrawide"><span data-ico="desktop" data-size="15"></span> Ultrawide / 4K Desktop</button>
+    <button type="button" class="r-btn" data-r="inputs"><span data-ico="gamepad" data-size="15"></span> Remote, Gamepad &amp; Keyboard Maps</button>
+  </section>
+
+  <!-- 1. MOBILE PORTRAIT (375 x 812) -->
+  <section class="resp-stage is-active" id="r-mobile">
+    <div class="spec-banner">
+      <div><strong>Mobile Portrait Reflow (375 x 812)</strong><div style="font-size:12.5px;color:var(--text-muted);">Genuine mobile architecture: 52px 1-row header, 5-tab bottom navigation, filter bottom sheet (70%+ EPG visible), and top-anchored Player Channel Card with zero transport occlusion.</div></div>
+      <span class="k-badge k-badge-ok">All Tap Targets &gt;= 44px</span>
+    </div>
+    <div class="mobile-trio">
+      <!-- Mobile Home -->
+      <div class="phone-shell">
+        <div class="phone-bar">
+          <strong style="font-family:var(--font-brand);letter-spacing:0.04em;">KINORA <span style="color:var(--accent);font-size:11px;">TV</span></strong>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="k-btn-icon" style="width:44px;height:44px;" aria-label="Search"><span data-ico="search" data-size="18"></span></button>
+            <span class="k-avatar" style="width:32px;height:32px;">M</span>
+          </div>
+        </div>
+        <div style="flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:14px;">
+          <div style="position:relative;height:215px;border-radius:16px;overflow:hidden;display:flex;align-items:flex-end;padding:14px;color:#fff;">
+            <img src="./assets/art/harbour-lights.jpg" alt="Harbour Lights" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"/>
+            <div style="position:absolute;inset:0;background:linear-gradient(to top,rgba(5,5,7,0.95),transparent 65%);"></div>
+            <div style="position:relative;z-index:2;width:100%;">
+              <span class="k-badge k-badge-watching" style="margin-bottom:5px;">Featured</span>
+              <strong style="display:block;font-size:1.3rem;line-height:1.15;">Harbour Lights</strong>
+              <div style="display:flex;gap:8px;margin-top:8px;">
+                <button type="button" class="k-btn k-btn-primary" style="flex:1;height:44px;"><span data-ico="play" data-size="14"></span> Watch</button>
+                <button type="button" class="k-btn k-btn-ghost" style="height:44px;color:#fff;border-color:rgba(255,255,255,0.3);">Info</button>
+              </div>
+            </div>
+          </div>
+          <div>
+            <strong style="font-size:14px;display:block;margin-bottom:8px;">Continue Watching</strong>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="k-card"><div class="k-media-16x9"><img src="./assets/art/glasshouse.jpg" alt="Glasshouse"/></div><div style="padding:8px;"><strong style="font-size:12.5px;display:block;">Glasshouse</strong><span style="font-size:11px;color:var(--text-muted);" class="tnum">39m left</span></div></div>
+              <div class="k-card"><div class="k-media-16x9"><img src="./assets/art/ninth-ward.jpg" alt="Ninth Ward"/></div><div style="padding:8px;"><strong style="font-size:12.5px;display:block;">The Ninth Ward</strong><span style="font-size:11px;color:var(--text-muted);" class="tnum">S2 E3 &middot; 31m</span></div></div>
+            </div>
+          </div>
+          <div style="padding:12px;border-radius:12px;background:var(--surface-1);border:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;">
+            <div><strong style="font-size:13px;display:block;">1 Northlight One</strong><span style="font-size:11.5px;color:var(--text-muted);">The Ninth Ward &middot; 40m left</span></div>
+            <span class="k-badge k-badge-live">Live</span>
+          </div>
+        </div>
+        <nav class="phone-tabs" aria-label="Mobile Bottom Navigation">
+          <button type="button" class="phone-tab is-active"><span data-ico="home" data-size="18"></span><span>Home</span></button>
+          <button type="button" class="phone-tab"><span data-ico="tv" data-size="18"></span><span>Live</span></button>
+          <button type="button" class="phone-tab"><span data-ico="film" data-size="18"></span><span>Movies</span></button>
+          <button type="button" class="phone-tab"><span data-ico="library" data-size="18"></span><span>Library</span></button>
+          <button type="button" class="phone-tab"><span data-ico="settings" data-size="18"></span><span>More</span></button>
+        </nav>
+      </div>
+
+      <!-- Mobile Live TV (2 compact rows -> 70%+ vertical EPG!) -->
+      <div class="phone-shell">
+        <div class="phone-bar">
+          <strong style="font-size:1rem;">Live TV</strong>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="k-btn k-btn-sm k-btn-secondary" style="height:36px;"><span data-ico="filter" data-size="14"></span> Filters</button>
+            <button type="button" class="k-btn k-btn-sm k-btn-secondary" style="height:36px;color:var(--accent-text);">Now</button>
+          </div>
+        </div>
+        <div style="padding:8px 12px;display:flex;gap:6px;overflow-x:auto;border-bottom:1px solid var(--border-subtle);flex:none;">
+          <span class="k-badge k-badge-watching" style="padding:5px 10px;">TV Guide</span>
+          <span class="k-badge" style="padding:5px 10px;">Channels</span>
+          <span class="k-badge" style="padding:5px 10px;">Catch-Up</span>
+          <span class="k-badge" style="padding:5px 10px;">Recordings</span>
+        </div>
+        <div style="flex:1;overflow-y:auto;">
+          <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);background:var(--accent-soft);border-left:3px solid var(--accent);">
+            <div style="display:flex;justify-content:space-between;align-items:center;"><strong>1 Northlight One</strong><span class="k-badge k-badge-live">Live</span></div>
+            <div style="font-size:13px;margin-top:3px;">The Ninth Ward <span class="tnum" style="color:var(--text-muted);">21:00 - 22:00</span></div>
+            <div style="font-size:11.5px;color:var(--text-muted);">Next 22:00 &middot; Evening News</div>
+          </div>
+          <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);">
+            <div style="display:flex;justify-content:space-between;"><strong>2 Northlight Two</strong><span class="k-badge">HD</span></div>
+            <div style="font-size:13px;margin-top:3px;">Station Life <span class="tnum" style="color:var(--text-muted);">21:00 - 21:45</span></div>
+          </div>
+          <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);">
+            <div style="display:flex;justify-content:space-between;"><strong>3 Meridian News</strong><span class="k-badge">1080p</span></div>
+            <div style="font-size:13px;margin-top:3px;">The Briefing <span class="tnum" style="color:var(--text-muted);">21:00 - 21:30</span></div>
+          </div>
+          <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);">
+            <div style="display:flex;justify-content:space-between;"><strong>4 Pitchside HD</strong><span class="k-badge k-badge-rec">REC</span></div>
+            <div style="font-size:13px;margin-top:3px;">Valley Cup Semi-Final <span class="tnum" style="color:var(--text-muted);">20:45 - 22:15</span></div>
+          </div>
+          <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);">
+            <div style="display:flex;justify-content:space-between;"><strong>5 Habitat Nature</strong><span class="k-badge">HD</span></div>
+            <div style="font-size:13px;margin-top:3px;">Coastal Tides <span class="tnum" style="color:var(--text-muted);">21:00 - 21:45</span></div>
+          </div>
+        </div>
+        <nav class="phone-tabs">
+          <button type="button" class="phone-tab"><span data-ico="home" data-size="18"></span><span>Home</span></button>
+          <button type="button" class="phone-tab is-active"><span data-ico="tv" data-size="18"></span><span>Live</span></button>
+          <button type="button" class="phone-tab"><span data-ico="film" data-size="18"></span><span>Movies</span></button>
+          <button type="button" class="phone-tab"><span data-ico="library" data-size="18"></span><span>Library</span></button>
+          <button type="button" class="phone-tab"><span data-ico="settings" data-size="18"></span><span>More</span></button>
+        </nav>
+      </div>
+
+      <!-- Mobile Player (Zero Occlusion! Top-floating Channel Card + 44px+ Bottom Transport) -->
+      <div class="phone-shell force-dark" style="background:#040507;color:#f5f5f5;">
+        <img src="./assets/art/ninth-ward.jpg" alt="Mobile video" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:brightness(0.76);"/>
+        <div style="position:absolute;inset:0;background:linear-gradient(to bottom,rgba(5,5,7,0.84),transparent 36%,transparent 62%,rgba(5,5,7,0.96));"></div>
+        <div style="position:relative;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;">
+          <button type="button" style="width:44px;height:44px;border-radius:99px;background:rgba(0,0,0,0.55);color:#fff;display:grid;place-items:center;" aria-label="Back"><span data-ico="chevronLeft" data-size="20"></span></button>
+          <div style="text-align:center;"><strong style="font-size:14px;display:block;">1 Northlight One</strong><span class="k-badge k-badge-live" style="margin-top:2px;">Live</span></div>
+          <button type="button" style="width:44px;height:44px;border-radius:99px;background:rgba(0,0,0,0.55);color:#fff;display:grid;place-items:center;" aria-label="Close"><span data-ico="close" data-size="18"></span></button>
+        </div>
+        <div style="position:relative;z-index:5;margin:4px 14px 0;padding:12px 14px;border-radius:14px;background:rgba(15,18,26,0.92);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,0.16);">
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;"><strong>Now: The Ninth Ward</strong><span class="tnum" style="color:#b4b7bd;">21:00 - 22:00</span></div>
+          <div class="k-progress" style="margin:7px 0;"><i style="width:34%;"></i></div>
+          <div style="font-size:11.5px;color:#b4b7bd;">Next: Evening News &middot; 22:00 (Clear of bottom transport!)</div>
+        </div>
+        <div style="position:relative;z-index:5;margin-top:auto;padding:16px 14px 22px;display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;justify-content:center;align-items:center;gap:18px;">
+            <button type="button" style="width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,0.14);color:#fff;font-weight:700;" class="tnum">-15s</button>
+            <button type="button" style="width:58px;height:58px;border-radius:50%;background:#fff;color:#050507;display:grid;place-items:center;"><span data-ico="pause" data-size="22"></span></button>
+            <button type="button" style="width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,0.14);color:#fff;font-weight:700;" class="tnum">+15s</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
+            <button type="button" style="height:44px;border-radius:9px;background:rgba(255,255,255,0.12);color:#fff;font-size:12px;font-weight:600;">Guide</button>
+            <button type="button" style="height:44px;border-radius:9px;background:rgba(255,255,255,0.12);color:#fff;font-size:12px;font-weight:600;">Servers</button>
+            <button type="button" style="height:44px;border-radius:9px;background:rgba(255,255,255,0.12);color:#fff;font-size:12px;font-weight:600;">Audio/CC</button>
+            <button type="button" style="height:44px;border-radius:9px;background:rgba(255,255,255,0.12);color:#fff;font-size:12px;font-weight:600;">Controls</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. MOBILE LANDSCAPE (812 x 375) -->
+  <section class="resp-stage" id="r-mobile-land">
+    <div class="spec-banner">
+      <div><strong>Mobile Landscape Playback (812 x 375)</strong><div style="font-size:12.5px;color:var(--text-muted);">Edge-to-edge video canvas, safe-area inset margins for display cutouts, single compact bottom rail, swipe brightness/volume zones.</div></div>
+      <span class="k-badge k-badge-info">Safe-Area Inset Aware</span>
+    </div>
+    <div class="landscape-phone force-dark">
+      <img src="./assets/art/live-football.jpg" alt="Landscape mobile player" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:brightness(0.8);"/>
+      <div style="position:absolute;inset:0;background:linear-gradient(to bottom,rgba(5,5,7,0.8),transparent 32%,transparent 62%,rgba(5,5,7,0.92));"></div>
+      <div style="position:relative;z-index:4;display:flex;justify-content:space-between;align-items:center;padding:14px 28px;">
+        <div style="display:flex;align-items:center;gap:10px;"><span data-ico="chevronLeft" data-size="18"></span><strong>4 Pitchside HD</strong><span class="k-badge k-badge-live">Live</span><span style="font-size:12.5px;color:#cfd4dc;">Valley Cup Semi-Final</span></div>
+        <span class="k-badge k-badge-glass">Left edge: Brightness &middot; Right edge: Volume</span>
+      </div>
+      <div style="position:absolute;left:28px;right:28px;bottom:14px;z-index:4;display:flex;flex-direction:column;gap:8px;">
+        <div class="k-progress" style="height:5px;"><i style="width:45%;"></i></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;gap:8px;align-items:center;"><button class="k-btn k-btn-sm k-btn-primary k-btn-pill"><span data-ico="pause" data-size="14"></span></button><button class="k-btn k-btn-sm k-btn-secondary tnum">-15s</button><button class="k-btn k-btn-sm k-btn-secondary tnum">+15s</button></div>
+          <div style="display:flex;gap:8px;"><button class="k-btn k-btn-sm k-btn-secondary">Guide Sheet</button><button class="k-btn k-btn-sm k-btn-secondary">Controls Sheet</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. COMPACT DESKTOP & TABLET (768 - 1100px) -->
+  <section class="resp-stage" id="r-tablet">
+    <div class="spec-banner">
+      <div><strong>Compact Desktop &amp; Tablet Layout (768px - 1100px)</strong><div style="font-size:12.5px;color:var(--text-muted);">Floating rounded sidebar smoothly compresses into a 72px touch-sized icon rail; 3-column adaptive grid; drawers open as slide-over overlays without squeezing content.</div></div>
+      <span class="k-badge k-badge-ok">72px Floating Icon Rail</span>
+    </div>
+    <div class="tablet-shell">
+      <div style="padding:10px 0 10px 10px;display:flex;">
+        <div style="width:100%;border-radius:18px;background:var(--surface-sidebar);border:1px solid var(--border-subtle);padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <span class="k-badge k-badge-watching" style="padding:6px 8px;border-radius:10px;">K</span>
+          <button type="button" class="k-btn-icon" style="width:44px;height:44px;background:var(--accent-soft);color:var(--accent-text);border:1px solid var(--accent-border);border-radius:12px;" aria-label="Home"><span data-ico="home" data-size="19"></span></button>
+          <button type="button" class="k-btn-icon" style="width:44px;height:44px;border-radius:12px;" aria-label="Live TV"><span data-ico="tv" data-size="19"></span></button>
+          <button type="button" class="k-btn-icon" style="width:44px;height:44px;border-radius:12px;" aria-label="Movies"><span data-ico="film" data-size="19"></span></button>
+          <button type="button" class="k-btn-icon" style="width:44px;height:44px;border-radius:12px;" aria-label="Library"><span data-ico="library" data-size="19"></span></button>
+          <button type="button" class="k-btn-icon" style="width:44px;height:44px;border-radius:12px;margin-top:auto;" aria-label="Settings"><span data-ico="settings" data-size="19"></span></button>
+        </div>
+      </div>
+      <div style="padding:18px 22px;display:flex;flex-direction:column;gap:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Live TV Channels (Compact 3-Column)</strong><span class="k-badge">Tablet / Compact Window</span></div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;">
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/ninth-ward.jpg" alt="N1"/><div style="position:absolute;left:10px;bottom:10px;z-index:2;color:#fff;"><strong style="font-size:13px;">1 Northlight One</strong></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-football.jpg" alt="PS"/><div style="position:absolute;left:10px;bottom:10px;z-index:2;color:#fff;"><strong style="font-size:13px;">4 Pitchside HD</strong></div></div></div>
+          <div class="k-card"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-news.jpg" alt="MN"/><div style="position:absolute;left:10px;bottom:10px;z-index:2;color:#fff;"><strong style="font-size:13px;">3 Meridian News</strong></div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 10FT LIVING ROOM & ANDROID TV -->
+  <section class="resp-stage" id="r-tv">
+    <div class="spec-banner">
+      <div><strong>10ft Living Room &amp; Android TV Interface (1920 x 1080)</strong><div style="font-size:12.5px;color:var(--text-muted);">Leanback top navigation rail, enlarged type scale (110%+), deterministic D-pad focus elevation (1.035x scale + crisp accent ring), and reserved non-overlapping RemoteHintBar strip.</div></div>
+      <span class="k-badge k-badge-watching">Zero Overlap Remote Bar</span>
+    </div>
+    <div class="tv-canvas force-dark">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 36px;border-bottom:1px solid rgba(255,255,255,0.09);">
+        <div style="display:flex;align-items:center;gap:28px;">
+          <strong style="font-family:var(--font-brand);font-size:1.35rem;letter-spacing:0.05em;">KINORA <span style="color:var(--accent);font-size:0.8rem;">TV</span></strong>
+          <div style="display:flex;gap:18px;font-size:16.5px;font-weight:700;">
+            <span style="color:#fff;border-bottom:3px solid var(--accent);padding-bottom:4px;">Home</span>
+            <span style="color:#9298a4;">Live TV</span><span style="color:#9298a4;">Movies</span><span style="color:#9298a4;">Series</span><span style="color:#9298a4;">Library</span><span style="color:#9298a4;">Settings</span>
+          </div>
+        </div>
+        <span class="tnum" style="font-size:1.2rem;font-weight:750;">21:20</span>
+      </div>
+      <div style="padding:28px 36px;display:flex;flex-direction:column;gap:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong style="font-size:1.35rem;">Live TV Right Now</strong><span style="font-size:14px;color:#9298a4;">D-Pad Left/Right &middot; OK to Tune</span></div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:22px;">
+          <div class="tv-focus">
+            <div class="k-media-16x9 k-dual-scrim">
+              <img src="./assets/art/ninth-ward.jpg" alt="Focused"/>
+              <span class="k-badge k-badge-live" style="position:absolute;top:10px;right:10px;z-index:2;">Focused &middot; Live</span>
+              <div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong style="font-size:16px;display:block;">1 Northlight One</strong><span style="font-size:13.5px;color:#cfd4dc;">The Ninth Ward</span></div>
+            </div>
+          </div>
+          <div class="k-card" style="opacity:0.78;"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-football.jpg" alt="PS"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong style="font-size:15.5px;display:block;">4 Pitchside HD</strong><span style="font-size:13px;color:#cfd4dc;">Valley Cup Semi-Final</span></div></div></div>
+          <div class="k-card" style="opacity:0.78;"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-news.jpg" alt="MN"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong style="font-size:15.5px;display:block;">3 Meridian News</strong><span style="font-size:13px;color:#cfd4dc;">The Briefing</span></div></div></div>
+          <div class="k-card" style="opacity:0.78;"><div class="k-media-16x9 k-dual-scrim"><img src="./assets/art/live-wildlife.jpg" alt="HB"/><div style="position:absolute;left:14px;bottom:12px;z-index:2;color:#fff;"><strong style="font-size:15.5px;display:block;">5 Habitat Nature</strong><span style="font-size:13px;color:#cfd4dc;">Coastal Tides</span></div></div></div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 36px;background:#090c11;border-top:1px solid rgba(255,255,255,0.09);font-size:13.5px;color:#cfd4dc;">
+        <div style="display:flex;gap:20px;"><span><strong style="color:#ff5c6c;">&bull;</strong> Red: Library</span><span><strong style="color:#3ecf8e;">&bull;</strong> Green: Live Guide</span><span><strong style="color:#f2b84b;">&bull;</strong> Yellow: Command</span><span><strong style="color:#7db8ff;">&bull;</strong> Blue: Sources</span></div>
+        <div><kbd style="padding:2px 7px;border:1px solid rgba(255,255,255,0.22);border-radius:4px;">OK</kbd> Select &nbsp; <kbd style="padding:2px 7px;border:1px solid rgba(255,255,255,0.22);border-radius:4px;">BACK</kbd> Unwind Layer</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. ULTRAWIDE / 4K DESKTOP -->
+  <section class="resp-stage" id="r-ultrawide">
+    <div class="spec-banner">
+      <div><strong>Ultrawide &amp; 4K Desktop (Wide Layout, max-width 2560px)</strong><div style="font-size:12.5px;color:var(--text-muted);">Expands cleanly to 6-column poster rails and 4-hour EPG horizon without over-stretching prose blocks (64ch reading cap).</div></div>
+      <span class="k-badge k-badge-info">Max 2560px Canvas</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:14px;">
+      <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/harbour-lights.jpg" alt="1"/></div></div>
+      <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/velvet-hour.jpg" alt="2"/></div></div>
+      <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/low-orbit.jpg" alt="3"/></div></div>
+      <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/cartographer.jpg" alt="4"/></div></div>
+      <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/paper-kingdoms.jpg" alt="5"/></div></div>
+      <div class="k-card"><div class="k-media-2x3"><img src="./assets/art/signal-fire.jpg" alt="6"/></div></div>
+    </div>
+  </section>
+
+  <!-- 6. REMOTE, GAMEPAD & KEYBOARD INPUT ARCHITECTURE -->
+  <section class="resp-stage" id="r-inputs">
+    <div class="spec-banner">
+      <div><strong>Unified Multi-Input Command Architecture (commands.ts + capabilities.ts)</strong><div style="font-size:12.5px;color:var(--text-muted);">Keyboard, TV Remote, Gamepad, Touch Gestures, Mobile Companion, and Authorized AI/MCP Agents all execute the exact same validated handlers.</div></div>
+      <span class="k-badge k-badge-ok">Audited Conflict-Free</span>
+    </div>
+    <div class="input-grid">
+      <div class="input-card">
+        <strong style="display:flex;align-items:center;gap:8px;"><span data-ico="tv" data-size="16" style="color:var(--accent-text);"></span> TV Remote Control</strong>
+        <div class="k-row"><span>D-Pad / OK</span><span>Spatial Focus / Confirm</span></div>
+        <div class="k-row"><span>Back / Exit</span><span>Deterministic Layer Unwind</span></div>
+        <div class="k-row"><span>0 - 9 Keypad</span><span>Numeric Channel Entry HUD</span></div>
+        <div class="k-row"><span>Ch+ / Ch-</span><span>Step Live Channel</span></div>
+        <div class="k-row"><span>Red / Green / Yellow / Blue</span><span>Library / Guide / Search / Sources</span></div>
+      </div>
+      <div class="input-card">
+        <strong style="display:flex;align-items:center;gap:8px;"><span data-ico="gamepad" data-size="16" style="color:var(--accent-text);"></span> Gamepad Controller</strong>
+        <div class="k-row"><span>D-Pad / Left Stick</span><span>Directional Navigation</span></div>
+        <div class="k-row"><span>A / Cross</span><span>Select / Play-Pause</span></div>
+        <div class="k-row"><span>B / Circle</span><span>Back / Close Topmost Layer</span></div>
+        <div class="k-row"><span>LB / RB</span><span>Channel Down / Up (or -15s/+15s)</span></div>
+        <div class="k-row"><span>Y / Triangle</span><span>Open Mini Guide / Recall</span></div>
+      </div>
+      <div class="input-card">
+        <strong style="display:flex;align-items:center;gap:8px;"><span data-ico="command" data-size="16" style="color:var(--accent-text);"></span> Keyboard (Conflict-Resolved)</strong>
+        <div class="k-row"><span>Ctrl+K / /</span><span>Command Palette / Search</span></div>
+        <div class="k-row"><span>Shift+H / Shift+L</span><span>Cinema Mode / Jump to Live</span></div>
+        <div class="k-row"><span>Z or L / G</span><span>Channel Hub / Mini Guide</span></div>
+        <div class="k-row"><span>C (no Shift)</span><span>Toggle Subtitles (Fixed!)</span></div>
+        <div class="k-row"><span>Alt+S / S</span><span>Snapshot / Servers (Fixed!)</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+  import { mountStudioBar, renderIcons } from './engine.js';
+  mountStudioBar('responsive');
+  renderIcons();
+
+  document.querySelectorAll('.r-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.r-btn').forEach((b) => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      const target = btn.dataset.r;
+      document.querySelectorAll('.resp-stage').forEach((s) => s.classList.toggle('is-active', s.id === 'r-' + target));
+    });
+  });
+</script>
+</body>
+</html>

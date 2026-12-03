@@ -635,11 +635,12 @@
 .home-hero-cinematic {
   position: relative;
   width: 100%;
-  min-height: clamp(480px, 50vh, 560px);
-  border-radius: 16px;
+  min-height: clamp(460px, 49vh, 540px);
+  border-radius: var(--shell-radius, 20px);
   overflow: hidden;
   background: #080a0e;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: var(--elevation-modal), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.08));
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -1075,8 +1076,8 @@
   position: absolute;
   top: 10px;
   left: 10px;
-  background: var(--accent);
-  color: var(--accent-ink, #ffffff);
+  background: var(--broadcast-live-bg, #dc2626);
+  color: var(--broadcast-live-ink, #ffffff);
   font-size: 0.6875rem;
   font-weight: 800;
   padding: 2px 8px;
@@ -1508,7 +1509,17 @@
   }
   .home-hero-btns {
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
+  }
+  .home-btn-watch {
+    height: 40px;
+    padding: 0 16px;
+    font-size: 0.875rem;
+  }
+  .home-btn-info {
+    height: 40px;
+    padding: 0 14px;
+    font-size: 0.875rem;
   }
   .home-hero-nav-arrow {
     top: 14px;

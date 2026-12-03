@@ -385,19 +385,124 @@ export async function fetchWatchedShows(accessToken?: string, clientId?: string)
 }
 
 /**
+ * Local watched item descriptor for two-way Trakt history push.
+ */
+export interface TraktLocalWatchedItem {
+  ref: string
+  kind: 'movie' | 'episode'
+  title?: string
+  year?: number
+  tmdbId?: number
+  imdbId?: string
+  showTitle?: string
+  season?: number
+  episode?: number
+  watchedAt?: string
+}
+
+/**
  * Result summary from a two-way synchronization operation.
  */
 export interface TraktSyncSummary {
   moviesImported: number
   episodesImported: number
+  moviesExported: number
+  episodesExported: number
   timestamp: string
+}
+
+/**
+ * Pushes locally watched movies and episodes to Trakt.tv via POST /sync/history.
+ */
+export async function pushWatchedHistory(
+  items: TraktLocalWatchedItem[],
+  accessToken?: string,
+  clientId?: string,
+): Promise<{ moviesExported: number; episodesExported: number }> {
+  const config = loadTraktConfig()
+  const token = accessToken || config.accessToken
+  const cId = (clientId || config.clientId).trim()
+  if (!token || !cId || items.length === 0) {
+    return { moviesExported: 0, episodesExported: 0 }
+  }
+
+  const moviesPayload: Array<Record<string, unknown>> = []
+  const showsMap = new Map<string, { title: string; year?: number; seasons: Map<number, Array<{ number: number; watched_at?: string }>> }>()
+
+  for (const item of items) {
+    if (item.kind === 'movie') {
+      const ids: Record<string, string | number> = {}
+      if (item.tmdbId) ids.tmdb = item.tmdbId
+      if (item.imdbId) ids.imdb = item.imdbId
+      if (Object.keys(ids).length === 0 && !item.title?.trim()) continue
+      moviesPayload.push({
+        ...(item.title?.trim() ? { title: item.title.trim() } : {}),
+        ...(item.year ? { year: item.year } : {}),
+        ...(Object.keys(ids).length > 0 ? { ids } : {}),
+        ...(item.watchedAt ? { watched_at: item.watchedAt } : {}),
+      })
+    } else if (item.kind === 'episode' && item.showTitle?.trim() && item.season && item.episode) {
+      const key = item.showTitle.trim().toLowerCase()
+      let entry = showsMap.get(key)
+      if (!entry) {
+        entry = { title: item.showTitle.trim(), year: item.year, seasons: new Map() }
+        showsMap.set(key, entry)
+      }
+      const epList = entry.seasons.get(item.season) ?? []
+      if (!epList.some((e) => e.number === item.episode)) {
+        epList.push({
+          number: item.episode,
+          ...(item.watchedAt ? { watched_at: item.watchedAt } : {}),
+        })
+      }
+      entry.seasons.set(item.season, epList)
+    }
+  }
+
+  const showsPayload = Array.from(showsMap.values()).map((show) => ({
+    title: show.title,
+    ...(show.year ? { year: show.year } : {}),
+    seasons: Array.from(show.seasons.entries()).map(([number, episodes]) => ({
+      number,
+      episodes,
+    })),
+  }))
+
+  if (moviesPayload.length === 0 && showsPayload.length === 0) {
+    return { moviesExported: 0, episodesExported: 0 }
+  }
+
+  const body: Record<string, unknown> = {}
+  if (moviesPayload.length > 0) body.movies = moviesPayload
+  if (showsPayload.length > 0) body.shows = showsPayload
+
+  try {
+    const raw = await fetchTrakt(
+      'https://api.trakt.tv/sync/history',
+      'POST',
+      cId,
+      token,
+      JSON.stringify(body),
+    )
+    const parsed = JSON.parse(raw) as { added?: { movies?: number; episodes?: number } }
+    return {
+      moviesExported: typeof parsed?.added?.movies === 'number' ? parsed.added.movies : moviesPayload.length,
+      episodesExported: typeof parsed?.added?.episodes === 'number'
+        ? parsed.added.episodes
+        : showsPayload.reduce((acc, s) => acc + s.seasons.reduce((n, sn) => n + sn.episodes.length, 0), 0),
+    }
+  } catch (e) {
+    console.error('Failed to push Trakt watched history:', e)
+    return { moviesExported: 0, episodesExported: 0 }
+  }
 }
 
 /**
  * Performs a two-way synchronization between Trakt.tv and Kinora viewing history.
  */
 export async function performTraktSync(
-  onImportWatchedRef: (ref: string, title: string, timestamp: number) => void
+  onImportWatchedRef: (ref: string, title: string, timestamp: number) => void,
+  localWatchedItems: TraktLocalWatchedItem[] = [],
 ): Promise<TraktSyncSummary> {
   const config = loadTraktConfig()
   if (!config.enabled || !config.accessToken) {
@@ -411,24 +516,30 @@ export async function performTraktSync(
 
   let moviesImported = 0
   let episodesImported = 0
+  const remoteMovieKeys = new Set<string>()
+  const remoteEpisodeKeys = new Set<string>()
 
-  // 1. Process movies
+  // 1. Process remote watched movies
   for (const m of movies) {
     const title = m.movie.title
     const tmdbId = m.movie.ids?.tmdb
     const imdbId = m.movie.ids?.imdb
     const ref = tmdbId ? `movie:tmdb:${tmdbId}` : imdbId ? `movie:imdb:${imdbId}` : `movie:name:${title.toLowerCase()}`
+    if (tmdbId) remoteMovieKeys.add(`tmdb:${tmdbId}`)
+    if (imdbId) remoteMovieKeys.add(`imdb:${imdbId}`)
+    remoteMovieKeys.add(`title:${title.toLowerCase()}`)
     const time = new Date(m.lastWatchedAt).getTime() || Date.now()
     onImportWatchedRef(ref, title, time)
     moviesImported++
   }
 
-  // 2. Process series and episodes
+  // 2. Process remote watched series and episodes
   for (const s of shows) {
     const showTitle = s.show.title
     for (const season of s.seasons) {
       for (const ep of season.episodes) {
         const epRef = `episode:${showTitle.toLowerCase()}:s${season.number}e${ep.number}`
+        remoteEpisodeKeys.add(`${showTitle.toLowerCase()}:s${season.number}e${ep.number}`)
         const time = new Date(ep.lastWatchedAt).getTime() || Date.now()
         onImportWatchedRef(epRef, `${showTitle} S${season.number}E${ep.number}`, time)
         episodesImported++
@@ -436,12 +547,34 @@ export async function performTraktSync(
     }
   }
 
+  // 3. Push local watched items missing from Trakt
+  const toExport = localWatchedItems.filter((item) => {
+    if (item.kind === 'movie') {
+      if (item.tmdbId && remoteMovieKeys.has(`tmdb:${item.tmdbId}`)) return false
+      if (item.imdbId && remoteMovieKeys.has(`imdb:${item.imdbId}`)) return false
+      if (item.title && remoteMovieKeys.has(`title:${item.title.trim().toLowerCase()}`)) return false
+      return Boolean(item.tmdbId || item.imdbId || item.title?.trim())
+    }
+    if (item.kind === 'episode' && item.showTitle && item.season && item.episode) {
+      return !remoteEpisodeKeys.has(`${item.showTitle.trim().toLowerCase()}:s${item.season}e${item.episode}`)
+    }
+    return false
+  })
+
+  const { moviesExported, episodesExported } = await pushWatchedHistory(
+    toExport,
+    config.accessToken,
+    config.clientId,
+  )
+
   const now = new Date().toISOString()
   saveTraktConfig({ lastSyncAt: now })
 
   return {
     moviesImported,
     episodesImported,
+    moviesExported,
+    episodesExported,
     timestamp: now,
   }
 }

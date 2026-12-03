@@ -1,12 +1,26 @@
-// Reusable universal spatial navigation and remote control manager for Kinora 0.6.0.
-// Supports keyboard directional controls, television remotes, and game controllers.
+// Reusable universal spatial navigation and remote control manager for Kinora.
+// Supports keyboards, Firestick / Android TV / PC remotes (IR, RF, MCE, CEC, AirMouse),
+// and game controllers (Xbox, PlayStation PS4/PS5, Nintendo Switch, generic HID).
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 import {
   kinoraChangeChannel,
   kinoraNavigate,
+  kinoraToggleMute,
   kinoraTogglePlayback,
 } from './commands'
+import {
+  dispatchUnifiedInputAction,
+  getEffectiveInputProfile,
+  isInputCaptureMode,
+  loadInputConfig,
+  reportInputActivity,
+  resolveKeyboardAction,
+  type InputAction,
+  type InputSourceKind,
+  type ResolvedInputProfile,
+} from './inputManager'
+import { playNavTickSound } from './soundEffects'
 
 export type NavDirection = 'up' | 'down' | 'left' | 'right'
 
@@ -58,11 +72,11 @@ export function isTypingActive(): boolean {
   )
 }
 
-/** Finds the active containment boundary (e.g. open modal dialog, app shell including sidebar, or main window). */
+/** Finds the active containment boundary (e.g. open modal dialog, drawer, app shell including sidebar, or main window). */
 export function getActiveContainer(): HTMLElement {
   if (typeof document === 'undefined') return {} as HTMLElement
   const openModal = document.querySelector(
-    'dialog[open], [role="dialog"][aria-modal="true"], .modal-backdrop, .ds-command-backdrop'
+    'dialog[open], [role="dialog"][aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .player-drawer, .epg-drawer, .qcd-drawer'
   ) as HTMLElement | null
 
   if (openModal) {
@@ -122,28 +136,28 @@ export function calculateSpatialScore(
 
   switch (direction) {
     case 'right':
-      if (toRect.left < fromRect.right - 6) return null // Must be to the right
+      if (toRect.left < fromRect.right - 6) return null
       primaryDist = toRect.left - fromRect.right
       orthogonalDist = Math.abs(toCenter.y - fromCenter.y)
       isAligned = Math.max(fromRect.top, toRect.top) < Math.min(fromRect.bottom, toRect.bottom)
       break
 
     case 'left':
-      if (toRect.right > fromRect.left + 6) return null // Must be to the left
+      if (toRect.right > fromRect.left + 6) return null
       primaryDist = fromRect.left - toRect.right
       orthogonalDist = Math.abs(toCenter.y - fromCenter.y)
       isAligned = Math.max(fromRect.top, toRect.top) < Math.min(fromRect.bottom, toRect.bottom)
       break
 
     case 'down':
-      if (toRect.top < fromRect.bottom - 6) return null // Must be below
+      if (toRect.top < fromRect.bottom - 6) return null
       primaryDist = toRect.top - fromRect.bottom
       orthogonalDist = Math.abs(toCenter.x - fromCenter.x)
       isAligned = Math.max(fromRect.left, toRect.left) < Math.min(fromRect.right, toRect.right)
       break
 
     case 'up':
-      if (toRect.bottom > fromRect.top + 6) return null // Must be above
+      if (toRect.bottom > fromRect.top + 6) return null
       primaryDist = fromRect.top - toRect.bottom
       orthogonalDist = Math.abs(toCenter.x - fromCenter.x)
       isAligned = Math.max(fromRect.left, toRect.left) < Math.min(fromRect.right, toRect.right)
@@ -238,6 +252,9 @@ export function navigateSpatial(direction: NavDirection): boolean {
 export function focusAndReveal(element: HTMLElement) {
   if (!element || typeof element.focus !== 'function') return
   element.focus()
+  if (typeof document !== 'undefined' && document.documentElement.dataset.mode === 'tv') {
+    playNavTickSound()
+  }
   element.setAttribute('data-tv-focused', 'true')
   element.addEventListener(
     'blur',
@@ -267,7 +284,6 @@ export function saveRouteFocus(pathname: string) {
   const active = document.activeElement as HTMLElement | null
   if (!active || active === document.body) return
 
-  // Build a unique selector or identifier if possible
   const id = active.id ? `#${active.id}` : null
   const role = active.getAttribute('role')
   const navTag = active.getAttribute('data-nav-id')
@@ -317,9 +333,24 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
   return false
 }
 
-// Gamepad API integration
+function activateFocusedElement(): boolean {
+  if (typeof document === 'undefined') return false
+  const active = document.activeElement as HTMLElement | null
+  if (active && active !== document.body && typeof active.click === 'function') {
+    active.click()
+    return true
+  }
+  const container = getActiveContainer()
+  const candidates = getFocusableCandidates(container)
+  const fallback = candidates.find((c) => c.matches('[data-nav-default="true"]')) || candidates[0]
+  if (fallback) {
+    focusAndReveal(fallback)
+    return true
+  }
+  return false
+}
 
-function handleRemoteBack() {
+export function handleRemoteBack(): boolean {
   // If an overlay, modal, drawer, screensaver, or search popover is open, dismiss it
   // and never fall through to router back navigation.
   const openOverlay = document.querySelector(
@@ -327,7 +358,7 @@ function handleRemoteBack() {
   ) as HTMLElement | null
   if (openOverlay) {
     if (openOverlay.id === 'header-search-dropdown') {
-      return
+      return true
     }
     const closeBtn = openOverlay.querySelector<HTMLElement>(
       'button[aria-label="Close"], button.close-btn, .dialog-close'
@@ -335,13 +366,13 @@ function handleRemoteBack() {
     if (closeBtn) {
       closeBtn.click()
     }
-    return
+    return true
   }
 
   // Otherwise perform navigation back (if not already at home)
   if (typeof window !== 'undefined') {
     if (window.location.pathname === '/' || window.location.pathname === '') {
-      return
+      return false
     }
     const nav = (window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate
     if (nav) {
@@ -349,84 +380,238 @@ function handleRemoteBack() {
     } else {
       window.history.back()
     }
+    return true
   }
+  return false
 }
 
 function handleRemoteHome() {
   kinoraNavigate('/')
 }
 
+function hasOpenOverlayOrDrawer(): boolean {
+  if (typeof document === 'undefined') return false
+  return Boolean(
+    document.querySelector(
+      'dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .player-drawer, .epg-drawer, .qcd-drawer'
+    )
+  )
+}
+
 /**
- * Initializes global remote navigation listeners for keyboard and gamepads.
+ * Executes a canonical InputAction from any device (keyboard, Firestick remote,
+ * PC IR/RF/CEC remote, Xbox, PlayStation, Nintendo, or generic gamepad).
+ * Returns true if the action was handled.
+ */
+export function executeInputAction(
+  action: InputAction,
+  meta: {
+    source: InputSourceKind
+    profile?: ResolvedInputProfile
+    deviceLabel?: string
+    rawInput?: string
+    fromKeyboard?: boolean
+  },
+): boolean {
+  if (typeof window === 'undefined') return false
+
+  const profile = meta.profile ?? getEffectiveInputProfile()
+  const deviceLabel = meta.deviceLabel ?? (meta.source === 'gamepad' ? 'Controller' : meta.source === 'remote' ? 'Remote' : 'Keyboard')
+  const rawInput = meta.rawInput ?? action
+
+  // 1. Give screen-local handlers (Player, LiveTV, modals) first chance via cancelable event
+  const consumedByScreen = dispatchUnifiedInputAction(action, {
+    source: meta.source,
+    profile,
+    deviceLabel,
+    rawInput,
+  })
+  if (consumedByScreen) return true
+
+  const onWatchRoute = window.location.pathname.startsWith('/watch/')
+  const overlayOpen = hasOpenOverlayOrDrawer()
+
+  switch (action) {
+    case 'up':
+    case 'down': {
+      if (onWatchRoute && !overlayOpen) return false
+      return navigateSpatial(action)
+    }
+    case 'left':
+    case 'right': {
+      if (onWatchRoute && !overlayOpen) return false
+      const active = document.activeElement
+      if (active?.closest('.guide-grid')) {
+        if (!meta.fromKeyboard) {
+          const syntheticKey = action === 'left' ? 'ArrowLeft' : 'ArrowRight'
+          active.dispatchEvent(new KeyboardEvent('keydown', { key: syntheticKey, bubbles: true, cancelable: true }))
+          return true
+        }
+        return false
+      }
+      return navigateSpatial(action)
+    }
+    case 'select': {
+      if (meta.fromKeyboard) return false
+      return activateFocusedElement()
+    }
+    case 'back': {
+      if (onWatchRoute && meta.fromKeyboard && rawInput === 'Escape') {
+        return false
+      }
+      return handleRemoteBack()
+    }
+    case 'home': {
+      handleRemoteHome()
+      return true
+    }
+    case 'guide': {
+      kinoraNavigate('/live')
+      return true
+    }
+    case 'search':
+    case 'menu': {
+      window.dispatchEvent(new CustomEvent('kinora:command-palette'))
+      return true
+    }
+    case 'recall': {
+      window.dispatchEvent(new CustomEvent('kinora:recall-channel'))
+      return true
+    }
+    case 'playPause': {
+      kinoraTogglePlayback()
+      return true
+    }
+    case 'stop': {
+      window.dispatchEvent(new Event('kinora:remote_stop'))
+      return true
+    }
+    case 'seekBack': {
+      window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: -10 } }))
+      return true
+    }
+    case 'seekForward': {
+      window.dispatchEvent(new CustomEvent('kinora:remote_seek_delta', { detail: { deltaSec: 10 } }))
+      return true
+    }
+    case 'volumeUp': {
+      window.dispatchEvent(new CustomEvent('kinora:remote_volume_delta', { detail: { delta: 0.08 } }))
+      return true
+    }
+    case 'volumeDown': {
+      window.dispatchEvent(new CustomEvent('kinora:remote_volume_delta', { detail: { delta: -0.08 } }))
+      return true
+    }
+    case 'mute': {
+      kinoraToggleMute()
+      return true
+    }
+    case 'channelUp': {
+      if (window.location.pathname.startsWith('/live') || document.querySelector('.pip-dock-container')) {
+        kinoraChangeChannel('up')
+        return true
+      }
+      return false
+    }
+    case 'channelDown': {
+      if (window.location.pathname.startsWith('/live') || document.querySelector('.pip-dock-container')) {
+        kinoraChangeChannel('down')
+        return true
+      }
+      return false
+    }
+    case 'pageUp': {
+      window.scrollBy({ top: -Math.round(window.innerHeight * 0.7), behavior: 'smooth' })
+      return true
+    }
+    case 'pageDown': {
+      window.scrollBy({ top: Math.round(window.innerHeight * 0.7), behavior: 'smooth' })
+      return true
+    }
+    case 'colorRed': {
+      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'red' } }))
+      return true
+    }
+    case 'colorGreen': {
+      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'green' } }))
+      return true
+    }
+    case 'colorYellow': {
+      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'yellow' } }))
+      return true
+    }
+    case 'colorBlue': {
+      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'blue' } }))
+      return true
+    }
+    case 'info':
+    case 'subtitles':
+    case 'fullscreen':
+    case 'channelsDrawer':
+      return false
+  }
+}
+
+/**
+ * Initializes global remote navigation listeners for keyboards and hardware remotes.
  * Returns an unregister cleanup function.
  */
 export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void {
   if (typeof window === 'undefined') return () => {}
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || isTypingActive()) return
+    if (e.defaultPrevented || isInputCaptureMode()) return
+
+    const typing = isTypingActive()
+    if (typing) return
 
     const onWatchRoute = window.location.pathname.startsWith('/watch/')
+    const tvMode = typeof document !== 'undefined' && document.documentElement.dataset.mode === 'tv'
+    const config = loadInputConfig()
 
-    // Directional keys (Player owns arrow keys for seeking, volume, and zapping)
-    if (e.key === 'ArrowUp') {
-      if (onWatchRoute) return
-      if (navigateSpatial('up')) e.preventDefault()
-    } else if (e.key === 'ArrowDown') {
-      if (onWatchRoute) return
-      if (navigateSpatial('down')) e.preventDefault()
-    } else if (e.key === 'ArrowLeft') {
-      if (onWatchRoute) return
-      // In Live TV guide grid, horizontal keys may be handled by the grid itself
-      const active = document.activeElement
-      if (active?.closest('.guide-grid')) return
-      if (navigateSpatial('left')) e.preventDefault()
-    } else if (e.key === 'ArrowRight') {
-      if (onWatchRoute) return
-      const active = document.activeElement
-      if (active?.closest('.guide-grid')) return
-      if (navigateSpatial('right')) e.preventDefault()
-    } else if (e.key === 'Escape' || e.key === 'BrowserBack') {
-      // Player screen owns its own layered Escape stack (drawer -> popover -> fullscreen -> exit)
-      if (onWatchRoute && e.key === 'Escape') return
-      handleRemoteBack()
-    } else if (
-      (e.key === 'Home' && e.altKey && !e.ctrlKey && !e.metaKey) ||
-      (e.key === 'Home' && !e.ctrlKey && !e.metaKey && !e.shiftKey && document.documentElement.dataset.mode === 'tv')
-    ) {
-      e.preventDefault()
-      handleRemoteHome()
-    } else if (e.key === 'MediaPlayPause' || e.key === 'Play' || e.key === 'Pause') {
-      e.preventDefault()
-      kinoraTogglePlayback()
-    } else if (e.key === 'ChannelUp' || e.key === 'PageUp') {
-      // If Live TV is active, change channel up
-      if (window.location.pathname.startsWith('/live') || document.querySelector('.pip-dock-container')) {
+    // Non-native clickable cards/tiles activated by Enter / NumpadEnter
+    if ((e.key === 'Enter' || e.key === 'NumpadEnter') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active &&
+        active !== document.body &&
+        !['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY'].includes(active.tagName) &&
+        active.matches('[role="button"], [role="tab"], [role="menuitem"], .tile, .card, .rail-card, .chip, [data-nav-item="true"]')
+      ) {
         e.preventDefault()
-        kinoraChangeChannel('up')
+        reportInputActivity({
+          action: 'select',
+          source: 'keyboard',
+          profile: getEffectiveInputProfile(config),
+          deviceLabel: 'Keyboard / Remote',
+          rawInput: e.key,
+        })
+        active.click()
+        return
       }
-    } else if (e.key === 'ChannelDown' || e.key === 'PageDown') {
-      // If Live TV is active, change channel down
-      if (window.location.pathname.startsWith('/live') || document.querySelector('.pip-dock-container')) {
-        e.preventDefault()
-        kinoraChangeChannel('down')
-      }
-    } else if (e.key === 'ColorF0Red' || (e.key === 'F1' && !e.ctrlKey && !e.altKey)) {
-      // TV Remote Red: Library and Favourites
+    }
+
+    const resolved = resolveKeyboardAction(e, config, { tvMode, onWatchRoute, typing })
+    if (!resolved) return
+
+    const profile: ResolvedInputProfile =
+      resolved.inferredProfile ?? (resolved.source === 'remote' ? 'pc-remote' : getEffectiveInputProfile(config))
+
+    // For Select / Accept / GamepadSelect hardware keys, allow activation immediately
+    const fromKeyboard = resolved.action === 'select' && resolved.source === 'remote' ? false : true
+
+    const handled = executeInputAction(resolved.action, {
+      source: resolved.source,
+      profile,
+      deviceLabel: resolved.source === 'remote' ? 'Hardware Remote' : 'Keyboard',
+      rawInput: e.key || e.code || String(e.keyCode),
+      fromKeyboard,
+    })
+
+    if (handled && resolved.action !== 'back') {
       e.preventDefault()
-      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'red' } }))
-    } else if (e.key === 'ColorF1Green' || (e.key === 'F2' && !e.ctrlKey && !e.altKey)) {
-      // TV Remote Green: Live TV Guide
+    } else if (handled && resolved.action === 'back' && resolved.source === 'remote') {
       e.preventDefault()
-      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'green' } }))
-    } else if (e.key === 'ColorF2Yellow' || (e.key === 'F3' && !e.ctrlKey && !e.altKey)) {
-      // TV Remote Yellow: Universal Search and Command Palette
-      e.preventDefault()
-      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'yellow' } }))
-    } else if (e.key === 'ColorF3Blue' || (e.key === 'F4' && !e.ctrlKey && !e.altKey)) {
-      // TV Remote Blue: Sources and Discovery
-      e.preventDefault()
-      window.dispatchEvent(new CustomEvent('kinora:remote-color', { detail: { color: 'blue' } }))
     }
   }
 

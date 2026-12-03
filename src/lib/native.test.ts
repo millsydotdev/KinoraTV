@@ -195,12 +195,16 @@ describe('stream session boundary', () => {
   const ok = { url: `kstream://localhost/${'0123456789abcdef'.repeat(2)}`, session: 3 }
 
   it('accepts only an opaque kstream address and a positive session id', () => {
+    const androidOk = { url: `http://kstream.localhost/${'0123456789abcdef'.repeat(2)}`, session: 3 }
     expect(parseOpenedStream({ ...ok, extra: 'https://cdn.example/a.m3u8' })).toEqual(ok)
+    expect(parseOpenedStream({ ...androidOk, extra: 'https://cdn.example/a.m3u8' })).toEqual(androidOk)
     expect(parseOpenedStream({ ...ok, format: 'direct' })).toEqual({ ...ok, format: 'direct' })
     expect(parseOpenedStream({ ...ok, format: 'dash' })).toEqual({ ...ok, format: 'dash' })
     expect(parseOpenedStream({ ...ok, format: 'hls' })).toEqual({ ...ok, format: 'hls' })
     for (const bad of [
       null, { ...ok, url: 'https://cdn.example/a.m3u8' }, { ...ok, url: 'kstream://localhost/abc' },
+      { ...ok, url: `http://evil.localhost/${'0'.repeat(32)}` },
+      { ...ok, url: `https://kstream.localhost/${'0'.repeat(32)}` },
       { ...ok, url: `kstream://localhost/${'A'.repeat(32)}` }, { ...ok, url: `kstream://evil.example/${'0'.repeat(32)}` },
       { ...ok, url: `${ok.url}?u=https://cdn.example` }, { ...ok, session: 0 }, { ...ok, session: 1.5 }, { ...ok, session: '3' },
     ]) expect(() => parseOpenedStream(bad)).toThrow()

@@ -71,6 +71,9 @@ export class AudioEnhancer {
 
   public attach(video: HTMLVideoElement): boolean {
     if (this.attached && this.videoEl === video) return true
+    if (this.attached && this.videoEl !== video) {
+      this.detach()
+    }
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -235,6 +238,12 @@ export class AudioEnhancer {
   public resume(): void {
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {})
+    }
+  }
+
+  public suspend(): void {
+    if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+      void this.ctx.suspend().catch(() => {})
     }
   }
 

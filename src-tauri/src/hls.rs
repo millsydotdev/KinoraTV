@@ -55,7 +55,12 @@ pub struct Limits {
 }
 
 const MAX_REFERENCE: usize = 4096;
-/// `kstream://localhost/<handle>`: verified in the D4A spike as the address WebKitGTK serves.
+/// Custom `kstream` URI prefix matching each platform's Tauri WebView scheme mapping:
+/// WebKitGTK/WKWebView use `kstream://localhost/`, whereas Android WebView and Windows WebView2
+/// route custom URI schemes through `http://kstream.localhost/`.
+#[cfg(any(windows, target_os = "android"))]
+pub const HANDLE_BASE: &str = "http://kstream.localhost/";
+#[cfg(not(any(windows, target_os = "android")))]
 pub const HANDLE_BASE: &str = "kstream://localhost/";
 
 /// Rewrites `text` (fetched from `base`, at `depth`) so every reference is a handle from `mint`
@@ -254,6 +259,18 @@ fn has_uri_attribute(line: &str) -> bool {
     attributes(line)
         .iter()
         .any(|(n, ..)| *n == "URI" || n.ends_with("-URI"))
+}
+
+pub(crate) fn receiver_uri_attributes_are_opaque(line: &str) -> bool {
+    attributes(line).into_iter().all(|(name, start, end)| {
+        (name != "URI" && !name.ends_with("-URI"))
+            || line[start..end].strip_prefix('/').is_some_and(|handle| {
+                handle.len() == 32
+                    && handle
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+    })
 }
 
 /// Replaces the quoted `URI` attribute with `f(value)`; `None` when the line has no URI.

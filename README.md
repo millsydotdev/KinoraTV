@@ -11,11 +11,11 @@
 [![Docker](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/docker.yml?branch=main&style=flat-square&label=docker&logo=docker&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/docker.yml)
 [![Downloads](https://img.shields.io/github/downloads/millsydotdev/KinoraTV/total?style=flat-square&color=1b2332)](https://github.com/millsydotdev/KinoraTV/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1b2332?style=flat-square)](#installation)
-[![Licence](https://img.shields.io/badge/licence-Source--Available-1b2332?style=flat-square)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-1b2332?style=flat-square)](LICENSE)
 
 <br />
 
-[Download](https://github.com/millsydotdev/KinoraTV/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [Supported Sources](#supported-sources-and-integrations) · [Architecture](#architecture-and-security) · [Development](#development) · [Docs](#documentation)
+[Download](https://github.com/millsydotdev/KinoraTV/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [Supported Sources](#supported-sources-and-integrations) · [Architecture](#architecture-and-security) · [Development](#development) · [Contributing](#contributing) · [Docs](#documentation)
 
 <br />
 
@@ -172,7 +172,7 @@ Select any image to inspect it at full resolution.
 
 | Source / Integration | Status | Notes and Limitations |
 |---|---|---|
-| **M3U / M3U8 Playlists** (URL or local file) | `Complete` | Parsed in Rust (up to 25 MB / 50,000 channels), saved locally, refreshed at startup. HLS over HTTP(S) plays via `kstream`; raw MPEG-TS, RTMP, RTSP, UDP, and DRM streams are refused explicitly. |
+| **M3U / M3U8 Playlists** (URL or local file) | `Complete` | Parsed in Rust (up to 25 MB / 50,000 channels), saved locally, refreshed at startup. HLS, MPEG-DASH, direct media, and MPEG-TS streams play through the guarded `kstream` path; RTMP, RTSP, UDP, and DRM are refused explicitly. |
 | **XMLTV Guides** (`.xml` / `.xml.gz` URL or file) | `Complete` | Parsed with `quick-xml` (DTD loading and custom entities disabled; 64 MB download / 128 MB decompressed cap). Cached per guide for offline startup. |
 | **User Source Indexes** (GitHub / Markdown / JSON) | `Complete` | Paste any public GitHub repository, Markdown table index, JSON manifest, or playlist/guide list URL in Discovery to browse a private native cache and import entries on demand. Token-bearing URLs stay out of browser-readable storage. Zero hardcoded third-party playlists bundled. |
 | **Xtream Codes API Providers** | `Complete` | Live TV, VOD movies, series, and EPG via guarded native Rust commands; credentials never exposed in URLs or logs. |
@@ -259,25 +259,26 @@ flowchart LR
 - **Strict Content Security Policy:** `tauri.conf.json` locks down scripts, fonts, and media (`connect-src kstream://localhost`, `media-src blob:`). Logos and artwork are fetched through guarded Rust commands and validated as raster bytes.
 
 > [!NOTE]
-> **Storage &amp; Known Limitations:** Sources and guides are stored atomically (`0700`/`0600`) under `<app data>/sources/sources.json` (Linux: `~/.local/share/io.github.millsydotdev.kinora/sources/`). Playlist and guide addresses are AES-GCM encrypted with a per-installation derived key; copied data without the original machine identifier cannot be decrypted. This is not OS-keychain protection and does not protect against software running as the same user. Exclude this folder from untrusted cloud sync tools if you do not want source metadata synced (see [docs/PRIVACY.md](docs/PRIVACY.md)). Because `no_proxy()` and private-IP guards are mandatory in release builds, corporate proxy-only networks and LAN-only tuners are not supported by the public fetcher; non-HLS live streams and DRM streams are refused explicitly.
+> **Storage &amp; Known Limitations:** Sources and guides are stored atomically (`0700`/`0600`) under `<app data>/sources/sources.json` (Linux: `~/.local/share/io.github.millsydotdev.kinora/sources/`). Playlist and guide addresses are AES-GCM encrypted with a per-installation derived key; copied data without the original machine identifier cannot be decrypted. This is not OS-keychain protection and does not protect against software running as the same user. Exclude this folder from untrusted cloud sync tools if you do not want source metadata synced (see [docs/PRIVACY.md](docs/PRIVACY.md)). Because `no_proxy()` and private-IP guards are mandatory in release builds, corporate proxy-only networks and LAN-only tuners are not supported by the public fetcher. Kinora does not support DRM streams.
 
 ---
 
 ## Development
 
-**Prerequisites:** Node.js `22+` (`.nvmrc` included), npm `10+`, and Rust `1.90+` (`clippy` and `rustfmt`).
+**Prerequisites:** Node.js `22+` (`.nvmrc` included), npm `10+`, and Rust `1.90+` (`clippy` and `rustfmt`). Linux x86_64 development and packaging also build the offline English speech helper from pinned whisper.cpp source and include its verified 31 MiB model. The helper uses a local PulseAudio or PipeWire Pulse socket; microphone speech is unavailable on Linux systems without that socket.
 
 <details>
 <summary>Platform build dependencies (Fedora, Ubuntu/Debian, macOS, Windows)</summary>
 
-- **Fedora:** `sudo dnf install webkit2gtk4.1-devel openssl-devel curl file libayatana-appindicator-gtk3-devel librsvg2-devel gtk3-devel libsoup3-devel javascriptcoregtk4.1-devel patchelf rpm-build`
-- **Ubuntu / Debian:** `sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm build-essential curl`
+- **Fedora:** `sudo dnf install webkit2gtk4.1-devel openssl-devel curl file libayatana-appindicator-gtk3-devel librsvg2-devel gtk3-devel libsoup3-devel javascriptcoregtk4.1-devel patchelf rpm-build cmake pkgconf-pkg-config pulseaudio-libs-devel`
+- **Ubuntu / Debian:** `sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm build-essential curl cmake pkg-config libpulse-dev`
 - **macOS / Windows:** Follow [Tauri 2 Prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 </details>
 
 ```bash
 npm install                  # Install dependencies, Tauri CLI, and .githooks/
+npm run doctor               # Read-only check for local development readiness
 npm run dev                  # Run React UI in a browser at http://localhost:5199
 npm run tauri:dev            # Launch native desktop app in development mode
 npm run tauri:dev:staging    # Launch isolated staging desktop app
@@ -295,6 +296,7 @@ npm run tauri:build          # Build native release binary and platform packages
 
 | Document | Purpose |
 |---|---|
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Fork-and-PR workflow, coding standards, local checks, and ways to contribute |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Developer onboarding, prerequisites, environment setup, and local commands |
 | [AGENTS.md](AGENTS.md) &amp; [.agents/README.md](.agents/README.md) | Architecture invariants and portable, tool-agnostic AI contributor protocols |
 | [DOCKER.md](DOCKER.md) | Multi-stage Docker builds, mock IPTV/EPG fixtures, and Compose services |
@@ -308,15 +310,22 @@ npm run tauri:build          # Build native release binary and platform packages
 
 ---
 
-## Contributing, Security, and Licensing
+## Contributing
 
-**Created and maintained by [millsydotdev](https://github.com/millsydotdev)** · Canonical repository: [github.com/millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV)
+Kinora is open source and welcomes contributions of all sizes: bug reports, documentation fixes, platform packaging improvements, UI and accessibility fixes, and new features.
 
-- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before submitting changes.
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the fork-and-PR workflow, local setup (`make setup`), and required checks (`npm run guard`, `npm run typecheck`, `npm test`, `npm run test:rust`).
+2. Review [AGENTS.md](AGENTS.md) to understand the React/Rust architecture boundaries and security invariants before modifying native networking, IPC, or storage code.
+3. Browse open [Issues](https://github.com/millsydotdev/KinoraTV/issues) or open a feature request before starting large changes so we can align on design.
+4. Follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all issues, pull requests, and reviews.
+
 - **Support &amp; Bug Reports:** Check [docs/SUPPORT.md](docs/SUPPORT.md) and always scrub private URLs, tokens, or credentials before sharing logs.
 - **Security Vulnerabilities:** Report privately via [SECURITY.md](SECURITY.md) (never open public issues for security bugs).
-- **Community Standards:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
-Kinora is published under the **Kinora Proprietary Source-Available Licence - All Rights Reserved** ([LICENSE](LICENSE)). This is **not** an OSI-approved open-source licence; commercial use, public redistribution, unauthorised forks, and AI/ML training ingestion are prohibited without prior written permission (see [docs/legal/kinora-licensing-and-ip-protection.md](docs/legal/kinora-licensing-and-ip-protection.md)).
+## License
 
-Third-party runtime libraries and bundled fonts are documented in [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt). Kinora ships with no built-in TV providers, playlists, or third-party channel catalogues.
+Created by [millsydotdev](https://github.com/millsydotdev) and maintained with Kinora contributors at [github.com/millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV).
+
+Kinora is open-source software licensed under the **MIT License** ([LICENSE](LICENSE)). You may use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the software in accordance with the MIT License terms. For third-party dependency licences, contribution licensing, and trademark notes, see [docs/legal/kinora-licensing-and-ip-protection.md](docs/legal/kinora-licensing-and-ip-protection.md) and [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt).
+
+Kinora ships with no built-in TV providers, playlists, or third-party channel catalogues.

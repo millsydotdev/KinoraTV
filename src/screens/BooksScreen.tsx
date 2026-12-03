@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { BookReaderModal } from '../components/BookReaderModal'
@@ -7,7 +7,16 @@ import { useToast } from '../components/Toast'
 import { useProfiles } from '../state/profiles'
 import { fetchOpdsCatalogue, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
 import { getOpdsCatalogs, removeOpdsCatalog, saveOpdsCatalog } from '../state/opdsCatalogs'
-import { loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
+import {
+  cacheBookFile,
+  loadBookshelf,
+  loadCachedBookFile,
+  removeBookshelfEntry,
+  saveBookshelfEntry,
+  type BookshelfEntry,
+} from '../state/bookshelf'
+import { loadAllBookProgress, parseLocalBookFile, extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
+import { fetchMetadata, inNativeShell, startDownload } from '../lib/native'
 
 export function BooksScreen() {
   const toast = useToast()
@@ -29,6 +38,11 @@ export function BooksScreen() {
 
   const [readerOpen, setReaderOpen] = useState(false)
   const [activeBook, setActiveBook] = useState<ParsedBook | null>(null)
+  const [bookshelf, setBookshelf] = useState<BookshelfEntry[]>(() => loadBookshelf(profileId))
+
+  useEffect(() => {
+    setBookshelf(loadBookshelf(profileId))
+  }, [profileId])
 
   const recentProgress = Object.values(loadAllBookProgress(profileId))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -40,12 +54,48 @@ export function BooksScreen() {
     if (!file) return
     try {
       const parsed = await parseLocalBookFile(file)
+      const cached = await cacheBookFile(parsed.id, file)
+      const now = new Date().toISOString()
+      setBookshelf(
+        saveBookshelfEntry(
+          {
+            id: parsed.id,
+            title: parsed.title,
+            author: parsed.author,
+            format: parsed.format,
+            addedAt: now,
+            lastOpenedAt: now,
+            fileName: file.name,
+            hasCachedFile: cached,
+          },
+          profileId,
+        ),
+      )
       setActiveBook(parsed)
       setReaderOpen(true)
       toast(`Opened "${parsed.title}"`)
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to open book file.')
     }
+  }
+
+  const handleReopenBookshelfItem = async (entry: BookshelfEntry) => {
+    if (entry.hasCachedFile) {
+      const cachedFile = await loadCachedBookFile(entry.id)
+      if (cachedFile) {
+        try {
+          const parsed = await parseLocalBookFile(cachedFile)
+          setBookshelf(saveBookshelfEntry({ ...entry, lastOpenedAt: new Date().toISOString() }, profileId))
+          setActiveBook(parsed)
+          setReaderOpen(true)
+          return
+        } catch {
+          // Fall through to file picker prompt
+        }
+      }
+    }
+    toast(`Select "${entry.fileName || entry.title}" to resume reading.`)
+    fileInputRef.current?.click()
   }
 
   const handleBrowseOpds = async (catalog?: OpdsCatalogConfig) => {
@@ -131,9 +181,53 @@ export function BooksScreen() {
         {recentProgress.length > 0 && (
           <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>
             <span>Reading progress:</span>
-            {recentProgress.map((item) => (
-              <span key={item.bookKey} style={{ padding: '2px 8px', borderRadius: '6px', background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
-                {item.title} ({item.percent}%)
+            {recentProgress.map((item) => {
+              const shelfHit = bookshelf.find((b) => b.title.toLowerCase() === item.title.toLowerCase())
+              return (
+                <button
+                  key={item.bookKey}
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  style={{ padding: '3px 9px', fontSize: '0.78rem' }}
+                  onClick={() => {
+                    if (shelfHit) {
+                      void handleReopenBookshelfItem(shelfHit)
+                    } else {
+                      toast(`Re-open "${item.title}" to resume at ${item.percent}%`)
+                      fileInputRef.current?.click()
+                    }
+                  }}
+                >
+                  {item.title} ({item.percent}%)
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {bookshelf.length > 0 && (
+          <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>
+            <span>My Bookshelf ({bookshelf.length}):</span>
+            {bookshelf.slice(0, 8).map((entry) => (
+              <span key={entry.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() => void handleReopenBookshelfItem(entry)}
+                >
+                  {entry.title} ({entry.format.toUpperCase()})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  aria-label={`Remove ${entry.title} from bookshelf`}
+                  onClick={() => {
+                    setBookshelf(removeBookshelfEntry(entry.id, profileId))
+                    toast(`Removed "${entry.title}" from bookshelf`)
+                  }}
+                >
+                  x
+                </button>
               </span>
             ))}
           </div>
@@ -207,15 +301,64 @@ export function BooksScreen() {
                         <strong style={{ fontSize: '0.875rem' }}>{book.title}</strong>
                         <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>{book.authors.join(', ') || 'Unknown Author'}</span>
                         {epubOrPdf && (
-                          <a
-                            href={epubOrPdf.href}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
                             className="text-link"
-                            style={{ fontSize: '0.75rem', marginTop: '4px' }}
+                            style={{ fontSize: '0.75rem', marginTop: '4px', textAlign: 'left', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                            onClick={async () => {
+                              const lowerType = (epubOrPdf.type || '').toLowerCase()
+                              const lowerHref = epubOrPdf.href.split('?')[0]?.toLowerCase() ?? ''
+                              const isHtml = lowerType.includes('html') || lowerHref.endsWith('.html') || lowerHref.endsWith('.htm')
+                              const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
+                              if (isHtml || isPlain) {
+                                try {
+                                  const raw = await fetchMetadata(epubOrPdf.href)
+                                  if (raw && raw.trim()) {
+                                    const chapters = isHtml
+                                      ? (() => {
+                                          const p = extractParagraphsFromHtml(raw)
+                                          return p.paragraphs.length > 0
+                                            ? [{ title: p.title || book.title, content: p.paragraphs }]
+                                            : parsePlainTextToChapters(raw, book.title)
+                                        })()
+                                      : parsePlainTextToChapters(raw, book.title)
+                                    if (chapters.length > 0) {
+                                      setActiveBook({
+                                        id: `opds-${book.id}`,
+                                        title: book.title,
+                                        author: book.authors.join(', ') || 'OPDS Catalogue',
+                                        format: isHtml ? 'html' : 'txt',
+                                        chapters,
+                                      })
+                                      setReaderOpen(true)
+                                      return
+                                    }
+                                  }
+                                } catch {
+                                  // Fallback below
+                                }
+                              }
+                              if (inNativeShell()) {
+                                const ext = lowerType.includes('pdf') || lowerHref.endsWith('.pdf') ? 'pdf' : 'epub'
+                                try {
+                                  const item = await startDownload(epubOrPdf.href, book.title, 'book', ext, book.coverUrl ?? null)
+                                  if (item) {
+                                    toast(`Download started: ${book.title}`, {
+                                      label: 'View Downloads',
+                                      run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+                                    })
+                                    return
+                                  }
+                                } catch (err) {
+                                  toast(err instanceof Error ? err.message : `Could not download ${book.title}.`)
+                                  return
+                                }
+                              }
+                              window.open(epubOrPdf.href, '_blank', 'noopener,noreferrer')
+                            }}
                           >
                             Acquire ({formatLabel})
-                          </a>
+                          </button>
                         )}
                       </div>
                     )
@@ -247,6 +390,10 @@ export function BooksScreen() {
         onClose={() => {
           setOpdsModalOpen(false)
           setCatalogs(getOpdsCatalogs())
+        }}
+        onOpenBook={(book) => {
+          setActiveBook(book)
+          setReaderOpen(true)
         }}
       />
     </>

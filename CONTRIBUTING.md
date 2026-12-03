@@ -1,97 +1,127 @@
-# Contributing to Kinora (v0.6.0)
+# Contributing to Kinora
 
-Thank you for your interest in contributing to Kinora.
+Kinora is open-source software licensed under the [MIT License](LICENSE), and contributions from the community are welcome.
 
-Kinora is a desktop entertainment platform combining a modern React 19 + TypeScript frontend with a high-performance, security-hardened Rust + Tauri 2 native shell.
-
-Before contributing, please review these architectural rules, onboarding instructions, and development guidelines.
+Whether you want to report a bug, fix a UI issue, improve documentation, test packaging on Windows/macOS/Linux, or build a new feature, this guide covers how the repository works and what checks pull requests need to pass.
 
 ---
 
-## 1. Core Architecture Principles
+## 1. Ways to Contribute
 
-1. **Strict Division of Responsibility:**
-   - React (`src/`) owns all UI components, screens, routing, theme variables, and client-side view state.
-   - Rust (`src-tauri/`) owns native OS integration, window management, atomic filesystem persistence, network fetching, and HLS stream proxying.
-   - Never implement the same logic in both layers.
+- **Report bugs:** Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) and scrub any private playlist URLs, stream tokens, or credentials before posting.
+- **Suggest features:** Open a [Feature Request](.github/ISSUE_TEMPLATE/feature_request.md) before starting large changes so we can agree on scope and architecture boundaries up front.
+- **Submit fixes and improvements:** Pick an open issue (or open one first for larger work), fork the repository, and submit a pull request.
+- **Improve docs and platform support:** Clearer setup notes, codec troubleshooting, accessibility fixes, and cross-platform packaging tests are always useful.
 
-2. **IPC Boundary Discipline:**
-   - `src/lib/native.ts` is the single authoritative bridge between React and Rust.
-   - All Rust commands must be declared in `build.rs`, granted in `capabilities/default.json`, and mirrored in `src/lib/native.ts` with strict TypeScript types and runtime response validation.
-
-3. **Network and Security Boundaries:**
-   - Outbound network requests must only occur within Rust via `src-tauri/src/fetch.rs`.
-   - Never fetch upstream stream URLs in the webview.
-   - System proxies are disabled by design (`no_proxy()`) to enforce strict destination verification and block SSRF attacks against loopback or private networks.
-   - Upstream URLs and tokens must never be logged, persisted in plaintext, or rendered in DOM elements.
-
-4. **Media Handling:**
-   - Playback is strictly HLS over HTTP(S) served through Kinora's native protocol (`kstream://localhost/<handle>`).
-   - DRM and non-HLS streams are refused by design.
-
-5. **Typography and Style Standard:**
-   - Em-dashes are strictly prohibited across all code, comments, documentation, and UI text. Use hyphens (-), colons (:), or parentheses () instead.
-   - All visual styling must use CSS design tokens declared in `src/styles/global.css`. Never introduce hard-coded hex colors into component CSS.
+All participants agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md). To report a security vulnerability, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ---
 
-## 2. Developer Quickstart and Onboarding
+## 2. Local Setup (Fork and Clone)
 
-### Automated Pre-Flight Setup
-To verify system prerequisites and set up your local environment in a single command:
+1. Fork [millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV) on GitHub.
+2. Clone your fork and add the upstream remote:
+   ```bash
+   git clone https://github.com/<your-username>/KinoraTV.git
+   cd KinoraTV
+   git remote add upstream https://github.com/millsydotdev/KinoraTV.git
+   ```
+3. Run the onboarding script (or install dependencies directly):
+   ```bash
+   make setup
+   # Or directly:
+   npm install
+   ```
+   `npm install` also activates the repository Git hooks in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`). See [DEVELOPMENT.md](DEVELOPMENT.md) for OS build dependencies on Linux, macOS, and Windows.
 
-```bash
-make setup
-# Or execute the setup script directly:
-bash scripts/onboarding.sh
-```
-
-### Essential Developer Commands
+### Common Commands
 
 | Task | Command | Description |
 |---|---|---|
-| **Install Git Hooks** | `make hooks` (`npm run hooks:install`) | Enables `.githooks/` pre-commit, commit-msg, and pre-push checks |
-| **Run Repo Security/Hygiene Guard** | `make guard` (`npm run guard`) | Checks untracked files, secrets, em-dashes, CSP, Rust SSRF & IPC parity |
-| **Full Native Desktop App** | `make dev` | Launches Tauri native desktop application with hot reloading |
-| **Browser Web Mode** | `make dev-web` | Launches React web UI at `http://localhost:5199` |
-| **Mock IPTV / EPG Fixtures** | `make docker-fixtures` | Starts local mock streaming fixture server on port 18765 |
-| **Run Unit Tests** | `make test` | Executes frontend Vitest test suite |
-| **Run Rust Engine Tests** | `make test-rust` | Executes Rust unit and integration tests |
-| **Run Static Typecheck** | `make typecheck` | Validates TypeScript compiler without emitting files |
-| **Run Master Quality Gate** | `make gate` | Executes complete 5-gate application validation pipeline |
-| **Run Security Audits** | `make audit` | Runs NPM audit, Cargo audit, and Cargo deny policies |
-| **Build Desktop Packages** | `make build` | Compiles production desktop packages (`.rpm`, `.deb`, `.AppImage`) |
-| **Build Staging Packages** | `make build-staging` | Compiles isolated staging packages (`Kinora Staging`) |
+| Check local development readiness | `npm run doctor` | Read-only Node/npm/dependency check; reports optional Rust, Docker, and Linux WebKitGTK tools |
+| Install Git hooks | `npm run hooks:install` | Activates `.githooks/` locally |
+| Repo security & hygiene guard | `npm run guard` | Checks secrets, em-dashes, CSP, Rust SSRF rules, and IPC parity |
+| Browser web mode | `npm run dev` | Runs the React UI at `http://localhost:5199` (no Rust rebuild needed) |
+| Full native desktop app | `npm run tauri:dev` | Runs the native Tauri 2 desktop window with hot reload |
+| TypeScript check | `npm run typecheck` | Runs `tsc -b` with no emit |
+| Frontend tests | `npm test` | Runs the Vitest suite |
+| Rust tests | `npm run test:rust` | Runs Cargo unit and integration tests in `src-tauri/` |
+| Full quality gate | `npm run test:gate` | Runs the multi-gate local verification pipeline |
+| Security & licence audits | `make audit` | Runs `npm audit`, `cargo audit`, and `cargo deny` |
+| Mock IPTV / EPG fixtures | `make docker-fixtures` | Starts a local mock streaming and EPG server on port `18765` |
 
-### Contributing with AI Coding Agents
+Use `npm run doctor` for a quick preflight, `npm run test:gate` before handing off a change, and `npm run ci` when you need the fuller local CI parity run. For native changes, add the Rust checks in [DEVELOPMENT.md](DEVELOPMENT.md). The doctor is read-only; it does not install software or probe real stream addresses.
 
-Kinora includes portable, tool-agnostic contributor agents in `.agents/` wired into `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`. Any AI coding assistant that reads `AGENTS.md` can run them directly:
+---
 
-- `.agents/agents/contributor.md` - feature and bug-fix workflow
+## 3. Core Architecture and Security Rules
+
+Before editing code, read [AGENTS.md](AGENTS.md) for the full technical specification. The key boundaries are:
+
+1. **Clear React / Rust ownership:**
+   - React (`src/`) owns UI screens, routing, themes, and client-side view state.
+   - Rust (`src-tauri/`) owns native OS integration, atomic storage, outbound HTTP requests, M3U/XMLTV parsing, and the `kstream://` media proxy.
+   - Do not duplicate business logic across both layers.
+
+2. **Single IPC bridge:**
+   - `src/lib/native.ts` is the only React-to-Rust bridge. Keep browser dev mode and Vitest working when running outside Tauri.
+   - Any new Rust Tauri command must be registered in `src-tauri/src/lib.rs`, declared in `src-tauri/build.rs`, granted in `src-tauri/capabilities/default.json`, and typed/validated in `src/lib/native.ts`.
+
+3. **Network and credential safety:**
+   - Outbound network requests live only in Rust via `src-tauri/src/fetch.rs` with `no_proxy()`, guarded DNS resolution, and private/loopback SSRF blocks.
+   - Never expose upstream stream URLs, credentials, or tokens in the DOM, plain-text storage, error messages, or logs.
+   - Media playback routes through the guarded `kstream://localhost/<handle>` boundary (HLS, MPEG-DASH, direct media, and MPEG-TS). DRM, RTMP, RTSP, and UDP streams are refused.
+   - Keep the Content Security Policy in `src-tauri/tauri.conf.json` strict.
+
+4. **UI, styling, and typography:**
+   - Use theme tokens from `src/styles/global.css` instead of hard-coding colours in screen CSS.
+   - Em-dashes are prohibited across code, comments, documentation, and UI text. Use hyphens (`-`), colons (`:`), or parentheses (`()`) instead.
+
+---
+
+## 4. Submitting a Pull Request
+
+1. **Create a focused branch** from `main` (or the target branch requested on the issue):
+   ```bash
+   git fetch upstream
+   git checkout -b fix/my-change upstream/main
+   ```
+2. **Write tests for your change:**
+   - Add or update Vitest tests (`src/**/*.test.ts(x)`) or Cargo tests (`src-tauri/src/*.rs`).
+   - Tests must never make live network requests.
+3. **Use Conventional Commits:**
+   - Prefix commit messages with `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `perf:`, or `ci:`.
+4. **Run verification locally before opening your PR:**
+   ```bash
+   npm run guard
+   npm run typecheck
+   npm test
+   ```
+   If you modified anything under `src-tauri/`, also run:
+   ```bash
+   (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
+   npm run test:rust
+   ```
+5. **Keep working files clean:**
+   - Keep temporary screenshots, notes, or debug artefacts inside `.local/` (gitignored). Verify `git status --short` has no unintended untracked files.
+6. **Open the pull request:**
+   - Fill out the [Pull Request template](.github/PULL_REQUEST_TEMPLATE.md), link any related issue, and include screenshots for visible UI changes.
+
+---
+
+## 5. Contributing with AI Coding Agents
+
+Kinora includes portable, tool-agnostic contributor checklists in `.agents/` wired into `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`:
+
+- `.agents/agents/contributor.md` - feature, refactor, and bug-fix workflow
 - `.agents/agents/security-auditor.md` - Rust/CSP/IPC/credential/dependency security audit
 - `.agents/agents/ui-ux-reviewer.md` - UI, Player, dock/z-index, theme, and accessibility review
 - `.agents/agents/release-qa.md` - pre-push and release readiness verification
 
-See `.agents/README.md` for usage instructions.
+See [.agents/README.md](.agents/README.md) for usage details. You remain responsible for reviewing, testing, and understanding every line you submit.
 
 ---
 
-## 3. Pull Request and Git Workflow
+## 6. Licensing of Contributions
 
-1. **Branching Strategy:**
-   - Create a dedicated feature branch from `staging` (or `main` for hotfixes):
-     ```bash
-     git checkout staging
-     git pull origin staging
-     git checkout -b feature/stream-buffering
-     ```
-2. **Quality Gate Compliance:**
-   - Every pull request must pass `make gate` and `make audit` locally before submission.
-3. **Focused Commits:**
-   - Use conventional commit messages: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `perf:`, `ci:`.
-4. **Test Coverage:**
-   - New features and bug fixes must include tests in Vitest (`src/screens/*.test.tsx`) or Cargo tests (`src-tauri/src/*.rs`).
-5. **Zero Em-Dash Enforcement:**
-   - Confirm that no em-dash or en-dash characters are introduced in code or documentation.
-6. **Local Artefacts and Images:**
-   - Keep temporary reports, debug screenshots, and artwork experiments inside `.local/` (ignored by Git). Follow the permanent asset rules in `DEVELOPMENT.md` when adding production icons, UI artwork, or README screenshots.
+By submitting a pull request or other contribution to Kinora, you agree that your contributions are licensed under the project's [MIT License](LICENSE).

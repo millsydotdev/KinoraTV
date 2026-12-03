@@ -238,4 +238,60 @@ describe('Release manifest generation and asset verification scripts', () => {
     }
     expect(stderr).toContain('invalid filename')
   })
+
+  it('includes signed Android KinoraTV and Kinora Remote APKs with verified SHA-256 hashes when present', () => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    const tvApk = `KinoraTV_${PKG_VERSION}_android-universal.apk`
+    const remoteApk = `KinoraRemote_${PKG_VERSION}_android.apk`
+    const tvBytes = Buffer.from(`ANDROID-TV-APK:${PKG_VERSION}`, 'utf8')
+    const remoteBytes = Buffer.from(`ANDROID-REMOTE-APK:${PKG_VERSION}`, 'utf8')
+    writeFileSync(join(dir, tvApk), tvBytes)
+    writeFileSync(join(dir, remoteApk), remoteBytes)
+    const existingSums = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8')
+    writeFileSync(
+      join(dir, 'SHA256SUMS.txt'),
+      `${existingSums}${sha256(tvBytes)}  ${tvApk}\n${sha256(remoteBytes)}  ${remoteApk}\n`,
+      'utf8',
+    )
+
+    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
+      release_url?: string
+      android?: Record<string, { url: string; sha256: string }>
+    }
+    expect(manifest.release_url).toBe(`https://github.com/millsydotdev/KinoraTV/releases/tag/v${PKG_VERSION}`)
+    expect(manifest.android?.['kinora-tv']).toEqual({
+      url: `https://github.com/millsydotdev/KinoraTV/releases/download/v${PKG_VERSION}/${tvApk}`,
+      sha256: sha256(tvBytes),
+    })
+    expect(manifest.android?.['kinora-remote']).toEqual({
+      url: `https://github.com/millsydotdev/KinoraTV/releases/download/v${PKG_VERSION}/${remoteApk}`,
+      sha256: sha256(remoteBytes),
+    })
+
+    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: fixtureEnv,
+    })
+    expect(verifyOut).toContain('[RELEASE VERIFY OK]')
+
+    // Tampering with Android APK sha256 in latest.json must fail verification
+    manifest.android!['kinora-remote']!.sha256 = '0'.repeat(64)
+    writeFileSync(join(dir, 'latest.json'), JSON.stringify(manifest))
+    let failed = false
+    let stderr = ''
+    try {
+      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: fixtureEnv,
+      })
+    } catch (err) {
+      failed = true
+      stderr = (err as { stderr?: string }).stderr ?? ''
+    }
+    expect(failed).toBe(true)
+    expect(stderr).toContain('Android entry "kinora-remote" SHA-256 mismatch')
+  })
 })

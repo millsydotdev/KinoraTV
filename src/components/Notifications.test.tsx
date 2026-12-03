@@ -89,4 +89,44 @@ describe('unified toast and notification provider', () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(opener)
   })
+
+  it('stacks legacy and standard toasts inside a single live container, deduplicates by dedupeKey, and filters library notifications', async () => {
+    function DedupeHarness() {
+      const toast = useToast()
+      const notifications = useNotifications()
+      return (
+        <>
+          <button id="both" onClick={() => {
+            toast('Saved profile')
+            notifications.push('Update available', 'Kinora v0.6.3 is ready.', { level: 'info', category: 'system', dedupeKey: 'upd-0.6.3', inAppOnly: true })
+            notifications.push('Update available', 'Kinora v0.6.3 is ready (refreshed).', { level: 'info', category: 'system', dedupeKey: 'upd-0.6.3', inAppOnly: true })
+            notifications.push('Recording completed', 'Evening News', { level: 'success', category: 'library', inAppOnly: true, silent: true })
+          }}>Trigger</button>
+          <button id="open-center" onClick={notifications.openCenter}>Open center</button>
+        </>
+      )
+    }
+
+    await act(async () => root.render(
+      <NotificationProvider>
+        <ToastProvider><DedupeHarness /></ToastProvider>
+      </NotificationProvider>,
+    ))
+
+    await act(async () => host.querySelector<HTMLButtonElement>('#both')!.click())
+
+    const stack = host.querySelector('.ds-toast-stack[role="status"][aria-live="polite"]')
+    expect(stack).not.toBeNull()
+    expect(stack?.querySelector('.toast.toast-success')?.textContent).toContain('Saved profile')
+    expect(stack?.querySelectorAll('.ds-toast')).toHaveLength(1)
+    expect(stack?.querySelector('.ds-toast')?.textContent).toContain('refreshed')
+
+    await act(async () => host.querySelector<HTMLButtonElement>('#open-center')!.click())
+    const filterButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('.ds-notif-filter-chip'))
+    const libraryChip = filterButtons.find((b) => b.textContent?.trim() === 'Library')
+    expect(libraryChip).toBeDefined()
+    await act(async () => libraryChip!.click())
+    expect(host.querySelector('.ds-notif-list')?.textContent).toContain('Recording completed')
+    expect(host.querySelector('.ds-notif-list')?.textContent).not.toContain('Update available')
+  })
 })

@@ -13,8 +13,9 @@ Execute these steps in order whenever implementing a feature, refactor, or bug f
    ```bash
    git branch --show-current && git status -s && git log -n 3 --oneline
    ```
-2. Verify local hooks are active (`git config core.hooksPath` returns `.githooks`). If unset, run `npm run hooks:install`.
-3. Read `AGENTS.md` for architecture boundaries and `DESIGN.md` before any UI change.
+2. Run `npm run doctor` to identify missing local toolchains without changing the machine. Native tools reported as optional by the doctor are required only for native builds and Rust checks.
+3. Verify local hooks are active (`git config core.hooksPath` returns `.githooks`). If unset, run `npm run hooks:install`.
+4. Read `AGENTS.md` for architecture boundaries and `DESIGN.md` before any UI change.
 
 **Done when:** Branch, clean starting state, and applicable constraints are known.
 

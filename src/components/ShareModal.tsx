@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
+import { AgeRatingBadge } from './AgeRatingBadge'
 import { useToast } from './Toast'
 import './ShareModal.css'
 
@@ -193,7 +194,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
             <h4 className="share-media-title">{item.title}</h4>
             <div className="share-media-meta">
               {item.year && <span>{item.year}</span>}
-              {item.certificate && <span className="share-cert-badge">{item.certificate}</span>}
+              {item.certificate && <AgeRatingBadge rating={item.certificate} className="share-cert-badge-mark" />}
               {item.genres && item.genres.length > 0 && <span>{item.genres.slice(0, 2).join(', ')}</span>}
             </div>
             {item.synopsis && (

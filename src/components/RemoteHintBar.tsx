@@ -1,4 +1,5 @@
 import { Icon, type IconName } from './Icon'
+import { getProfileHintGlyphs, type ResolvedInputProfile } from '../lib/inputManager'
 import './RemoteHintBar.css'
 
 export interface RemoteCustomHint {
@@ -16,6 +17,8 @@ export interface RemoteHintBarProps {
   back?: string
   info?: string
   playPause?: string
+  profile?: ResolvedInputProfile
+  swapConfirmBack?: boolean
   customHints?: RemoteCustomHint[]
   className?: string
   visible?: boolean
@@ -30,11 +33,14 @@ export function RemoteHintBar({
   back = 'Back',
   info,
   playPause,
+  profile,
+  swapConfirmBack = false,
   customHints = [],
   className = '',
   visible = true,
 }: RemoteHintBarProps) {
   if (!visible) return null
+  const glyphs = profile ? getProfileHintGlyphs(profile, swapConfirmBack) : null
 
   return (
     <div
@@ -83,13 +89,13 @@ export function RemoteHintBar({
         <div className="remote-hint-group remote-hint-actions">
           {ok && (
             <div className="remote-hint-item" data-testid="remote-hint-ok">
-              <span className="remote-badge-key">OK</span>
+              <span className="remote-badge-key">{glyphs?.ok ?? 'OK'}</span>
               <span className="remote-hint-label">{ok}</span>
             </div>
           )}
           {back && (
             <div className="remote-hint-item" data-testid="remote-hint-back">
-              <span className="remote-badge-key">BACK</span>
+              <span className="remote-badge-key">{glyphs?.back ?? 'BACK'}</span>
               <span className="remote-hint-label">{back}</span>
             </div>
           )}

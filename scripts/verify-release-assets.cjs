@@ -146,6 +146,54 @@ if (errors.length === 0) {
           check(diskSig === String(entry.signature || '').trim(), `Platform "${plat}" signature in latest.json does not match ${filename}.sig on disk.`);
         }
       }
+
+      if (manifest.release_url !== undefined) {
+        const expectedReleaseUrl = `https://github.com/${repoSlug}/releases/tag/${tag}`;
+        check(
+          manifest.release_url === expectedReleaseUrl,
+          `latest.json release_url (${manifest.release_url}) must equal ${expectedReleaseUrl}.`,
+        );
+      }
+
+      if (manifest.android !== undefined) {
+        check(
+          manifest.android && typeof manifest.android === 'object' && !Array.isArray(manifest.android),
+          'latest.json android section must be an object when present.',
+        );
+        if (manifest.android && typeof manifest.android === 'object') {
+          for (const [appKey, entry] of Object.entries(manifest.android)) {
+            if (!entry || typeof entry !== 'object') {
+              errors.push(`Android entry "${appKey}" in latest.json is invalid.`);
+              continue;
+            }
+            if (typeof entry.url !== 'string' || !entry.url.startsWith(expectedPrefix)) {
+              errors.push(`Android entry "${appKey}" URL (${entry.url}) does not start with ${expectedPrefix}.`);
+              continue;
+            }
+            const filename = entry.url.slice(expectedPrefix.length);
+            if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*\.apk$/i.test(filename)) {
+              errors.push(`Android entry "${appKey}" URL points to an invalid APK filename "${filename}".`);
+              continue;
+            }
+            const assetPath = path.join(distDir, filename);
+            check(
+              fs.existsSync(assetPath) && fs.statSync(assetPath).size > 0,
+              `Android entry "${appKey}" asset "${filename}" is missing or empty in ${distDir}.`,
+            );
+            check(
+              typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(entry.sha256),
+              `Android entry "${appKey}" is missing a valid 64-char hex sha256.`,
+            );
+            if (fs.existsSync(assetPath) && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(entry.sha256)) {
+              const actualHash = sha256File(assetPath);
+              check(
+                actualHash === entry.sha256.toLowerCase(),
+                `Android entry "${appKey}" SHA-256 mismatch for "${filename}": expected ${entry.sha256.toLowerCase()}, got ${actualHash}.`,
+              );
+            }
+          }
+        }
+      }
     }
   }
 

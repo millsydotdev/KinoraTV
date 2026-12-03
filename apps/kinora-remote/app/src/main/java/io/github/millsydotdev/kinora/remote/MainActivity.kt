@@ -1,5 +1,9 @@
 package io.github.millsydotdev.kinora.remote
 
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -12,6 +16,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatActivity
 import com.journeyapps.barcodescanner.ScanContract
@@ -21,6 +26,7 @@ import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val updateWorker = Executors.newSingleThreadExecutor()
     private val requestGate = RemoteRequestGate()
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
@@ -30,6 +36,14 @@ class MainActivity : AppCompatActivity() {
     private var requestInFlight = false
     private lateinit var qrScanner: ActivityResultLauncher<ScanOptions>
     private var pairingInputs: List<EditText>? = null
+    private var updateBanner: LinearLayout? = null
+    private var discoveredUpdate: RemoteUpdateInfo? = null
+    private var updateCheckInFlight = false
+
+    companion object {
+        private const val UPDATE_PREFS = "kinora_remote_updater_prefs"
+        private const val KEY_DISMISSED_VERSION = "dismissed_version"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,25 +52,138 @@ class MainActivity : AppCompatActivity() {
             val pairing = runCatching { PairingQr.parse(result.contents) }.getOrNull()
             if (pairing == null) {
                 if (::status.isInitialized) status.text = "That QR code is not a valid Kinora pairing code."
+                showToast("Invalid Kinora pairing QR code.")
             } else if (::root.isInitialized) {
                 pairingInputs?.let { (server, fingerprint, pin) ->
                     server.setText(pairing.server)
                     fingerprint.setText(pairing.fingerprint)
                     pin.setText(pairing.pin)
                     status.text = "Compare the fingerprint shown on the TV, then confirm it to pair."
+                    showToast("Pairing code loaded. Confirm the TV fingerprint to pair.")
                 }
             }
         }
         tokenStore = TokenStore(this)
         val savedPairing = tokenStore.load()
         if (savedPairing == null) showPairing() else showControls(savedPairing)
+        checkForAppUpdates(manual = false)
+    }
+
+    private fun currentVersionName(): String {
+        return runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            info.versionName?.takeIf { it.isNotBlank() } ?: "0.1.0"
+        }.getOrDefault("0.1.0")
+    }
+
+    private fun showToast(message: String, longDuration: Boolean = false) {
+        Toast.makeText(
+            this,
+            message,
+            if (longDuration) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun dismissedUpdateVersion(): String? =
+        getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).getString(KEY_DISMISSED_VERSION, null)
+
+    private fun saveDismissedUpdateVersion(version: String?) {
+        getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().apply {
+            if (version == null) remove(KEY_DISMISSED_VERSION) else putString(KEY_DISMISSED_VERSION, version)
+        }.apply()
+    }
+
+    private fun checkForAppUpdates(manual: Boolean) {
+        if (updateCheckInFlight) return
+        updateCheckInFlight = true
+        val installed = currentVersionName()
+        if (manual) {
+            showToast("Checking official Kinora releases...")
+        }
+        updateWorker.execute {
+            val result = runCatching { ReleaseUpdateChecker.fetchLatestUpdate(installed) }
+            runOnUiThread {
+                updateCheckInFlight = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val update = result.getOrNull()
+                if (result.isFailure) {
+                    if (manual) {
+                        showToast("Update check failed: could not reach GitHub Releases.", longDuration = true)
+                    }
+                    return@runOnUiThread
+                }
+                if (update == null) {
+                    discoveredUpdate = null
+                    renderUpdateBanner()
+                    if (manual) {
+                        showToast("Kinora Remote is up to date (v$installed).")
+                    }
+                    return@runOnUiThread
+                }
+                if (manual) {
+                    saveDismissedUpdateVersion(null)
+                }
+                val isDismissed = !manual && dismissedUpdateVersion() == update.latestVersion
+                discoveredUpdate = if (isDismissed) null else update
+                renderUpdateBanner()
+                if (!isDismissed) {
+                    showToast("Update available: Kinora Remote v${update.latestVersion}", longDuration = true)
+                }
+            }
+        }
+    }
+
+    private fun renderUpdateBanner() {
+        val banner = updateBanner ?: return
+        banner.removeAllViews()
+        val update = discoveredUpdate
+        if (update == null) {
+            banner.visibility = View.GONE
+            return
+        }
+        banner.visibility = View.VISIBLE
+        banner.addView(label("Update available: Kinora Remote v${update.latestVersion} (installed v${currentVersionName()})"))
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        actions.addView(button("Download Update") {
+            if (ReleaseUpdateChecker.isTrustedReleaseLink(update.downloadUrl)) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)))
+            }
+        })
+        actions.addView(button("Dismiss") {
+            saveDismissedUpdateVersion(update.latestVersion)
+            discoveredUpdate = null
+            renderUpdateBanner()
+            showToast("Dismissed update v${update.latestVersion} until next release.")
+        })
+        banner.addView(actions)
+    }
+
+    private fun attachUpdateBanner(parent: LinearLayout) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(12, 12, 12, 16)
+            visibility = View.GONE
+        }
+        updateBanner = container
+        parent.addView(container)
+        renderUpdateBanner()
     }
 
     private fun showPairing() {
         pairingButton = null
         pairingConfirmed = false
         root = column()
-        root.addView(label("Kinora Remote"))
+        attachUpdateBanner(root)
+        root.addView(label("Kinora Remote v${currentVersionName()}"))
         root.addView(label("Enter the TV address and compare its SHA-256 fingerprint on the TV before pairing."))
         val server = input("https://192.168.1.10:5198", "")
         val fingerprint = input("TV certificate SHA-256 fingerprint", "")
@@ -98,8 +225,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 runOnUiThread {
                     requestGate.finish()
-                    if (result.isSuccess) showControls(result.getOrThrow())
-                    else setBusy(false, result.exceptionOrNull()?.message ?: "Pairing failed.")
+                    if (result.isSuccess) {
+                        showToast("Paired securely with Kinora TV.")
+                        showControls(result.getOrThrow())
+                    } else {
+                        val err = result.exceptionOrNull()?.message ?: "Pairing failed."
+                        setBusy(false, err)
+                        showToast(err, longDuration = true)
+                    }
                 }
             }
         }.apply { isEnabled = false }
@@ -122,8 +255,12 @@ class MainActivity : AppCompatActivity() {
         fingerprint.addTextChangedListener(invalidateConfirmation)
         root.addView(server); root.addView(fingerprint); root.addView(pin); root.addView(verifiedFingerprint); root.addView(status)
         root.addView(pairButton)
+        root.addView(button("Check for updates") {
+            checkForAppUpdates(manual = true)
+        })
         root.addView(button("Unpair and forget this TV") {
             tokenStore.clear()
+            showToast("Cleared saved TV pairing.")
             showPairing()
         })
         setContentView(ScrollView(this).apply { addView(root) })
@@ -131,8 +268,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showControls(pairing: Triple<String, String, String>) {
         pairingInputs = null
+        pairingButton = null
+        requestInFlight = false
         root = column()
-        root.addView(label("Kinora Remote"))
+        attachUpdateBanner(root)
+        root.addView(label("Kinora Remote v${currentVersionName()}"))
         root.addView(label("Paired to ${pairing.first}. Certificate pin is checked on every request."))
         root.addView(button("▲") { send(pairing, "dpad_up") }.apply { contentDescription = "Navigate up" })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -145,7 +285,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(button("Back") { send(pairing, "back") })
         status = label("Ready")
         root.addView(status)
-        root.addView(button("Unpair") { tokenStore.clear(); showPairing() })
+        root.addView(button("Check for updates") { checkForAppUpdates(manual = true) })
+        root.addView(button("Unpair") {
+            tokenStore.clear()
+            showToast("Unpaired from Kinora TV.")
+            showPairing()
+        })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -164,7 +309,12 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 requestGate.finish()
-                setBusy(false, if (result.isSuccess) "Ready" else "Request failed. Check the TV and pin.")
+                if (result.isSuccess) {
+                    setBusy(false, "Ready")
+                } else {
+                    setBusy(false, "Request failed. Check the TV and pin.")
+                    showToast("Command failed. Check the TV connection and pin.")
+                }
             }
         }
     }
@@ -195,6 +345,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         worker.shutdownNow()
+        updateWorker.shutdownNow()
         super.onDestroy()
     }
 }

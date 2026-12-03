@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Icon } from './Icon'
 import { useCasting } from '../lib/casting/manager'
 import type { CastMedia } from '../lib/casting/types'
+import { receiverSource } from '../lib/playback'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import './CastModal.css'
 
@@ -12,7 +13,7 @@ interface CastModalProps {
 }
 
 export function CastModal({ open, onClose, media }: CastModalProps) {
-  const { activeStream } = useUniversalPlayback()
+  const { activeStream, playbackState, videoRef, pause: pauseLocal } = useUniversalPlayback()
   const { duration, currentTime } = usePlaybackTime()
   const {
     devices,
@@ -65,6 +66,9 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
   }, [open, onClose])
 
   if (!open) return null
+  const availableSource = activeMedia && (playbackState.status === 'playing' || playbackState.status === 'paused')
+    ? receiverSource(videoRef.current)
+    : undefined
 
   return (
     <div className="cast-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="cast-modal-heading">
@@ -102,7 +106,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                   <strong style={{ fontSize: '1rem', color: 'var(--text)' }}>{session.device.name}</strong>
                   {session.media && (
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-                      {session.state === 'paused' ? 'Paused' : 'Playing'}: {session.media.title}
+                      {session.state === 'paused' ? 'Paused' : session.state === 'buffering' ? 'Buffering' : 'Playing'}: {session.media.title}
                     </div>
                   )}
                 </div>
@@ -181,23 +185,36 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
             ) : (
               devices.map((device) => {
                 const active = session?.device.id === device.id
+                const isGoogleCast = device.protocol === 'chromecast'
                 return (
                   <button
                     type="button"
                     key={device.id}
                     className={`cast-device-item ${active ? 'is-connected' : ''}`}
+                    disabled={device.status === 'connecting' || (isGoogleCast && !active && !availableSource)}
                     onClick={() => {
                       if (active) disconnect()
-                      else void connect(device, activeMedia)
+                      else if (isGoogleCast && activeMedia && availableSource) {
+                        void connect(device, {
+                          title: activeMedia.title,
+                          streamUrl: '',
+                          live: activeMedia.live,
+                          position: activeMedia.position,
+                          receiverSource: availableSource,
+                        }).then((ok) => {
+                          if (ok && receiverSource(videoRef.current) === availableSource) pauseLocal()
+                        })
+                      } else if (!isGoogleCast) void connect(device, activeMedia)
                     }}
-                    aria-label={`${active ? 'Disconnect from' : 'Connect to'} ${device.name}`}
+                    aria-label={`${active ? 'Disconnect from' : isGoogleCast ? 'Cast to' : 'Connect to'} ${device.name}${isGoogleCast ? ` (${device.ip})` : ''}`}
                   >
                     <div className="cast-device-info">
                       <span className="cast-device-name">{device.name}</span>
                       <span className="cast-device-sub">
-                        <span className="cast-proto-badge">{device.protocol}</span>
-                        <span>{device.location || device.model}</span>
+                        <span className="cast-proto-badge">{isGoogleCast ? 'Google Cast' : device.protocol}</span>
+                        <span>{isGoogleCast ? [device.model, device.ip].filter(Boolean).join(' · ') : device.location || device.model}</span>
                       </span>
+                      {isGoogleCast && !active && !availableSource && <span className="cast-device-sub">Start HLS video to cast.</span>}
                     </div>
                     <div>
                       {active ? (
@@ -205,7 +222,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                           Connected
                         </span>
                       ) : (
-                        <Icon name="right" size={16} />
+                        device.status === 'connecting' ? <span>Connecting…</span> : <Icon name="right" size={16} />
                       )}
                     </div>
                   </button>
@@ -226,7 +243,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
             <span>{isScanning ? 'Scanning network...' : 'Scan for Devices'}</span>
           </button>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-            DLNA / UPnP · Kinora TV
+            Google Cast · DLNA / UPnP · Kinora TV
           </span>
         </div>
       </div>

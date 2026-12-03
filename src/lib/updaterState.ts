@@ -34,7 +34,11 @@ export interface UpdaterState {
   currentVersion: string
   targetVersion: string | null
   buildCommit?: string | null
+  currentBuildCommit?: string | null
   sameVersionRefresh?: boolean
+  installKind?: string | null
+  canSelfInstall?: boolean
+  installHint?: string | null
   releaseDate: string | null
   releaseNotes: string | null
   downloadUrl: string | null
@@ -272,13 +276,23 @@ export function reduceUpdateCheckResult(state: UpdaterState, res: UpdateCheckRes
     const label = res.sameVersionRefresh && res.buildCommit
       ? `Kinora v${res.latestVersion ?? 'latest'} (maintenance build ${res.buildCommit})`
       : `Kinora v${res.latestVersion ?? 'latest'}`
+    const canSelfInstall = res.canSelfInstall ?? true
+    const statusSuffix = !canSelfInstall
+      ? (res.installHint ? ` (${res.installHint})` : ' (external update required)')
+      : res.hasSignature
+        ? ' (signed release)'
+        : ' (signature missing)'
     return {
       ...state,
       stage: 'available',
       currentVersion: res.currentVersion,
       targetVersion: res.latestVersion,
       buildCommit: res.buildCommit ?? null,
+      currentBuildCommit: res.currentBuildCommit ?? state.currentBuildCommit ?? null,
       sameVersionRefresh: Boolean(res.sameVersionRefresh),
+      installKind: res.installKind ?? null,
+      canSelfInstall,
+      installHint: res.installHint ?? null,
       releaseDate: res.releaseDate,
       releaseNotes: res.releaseNotes,
       downloadUrl: res.downloadUrl,
@@ -289,7 +303,7 @@ export function reduceUpdateCheckResult(state: UpdaterState, res: UpdateCheckRes
       signatureVerified: false,
       percent: null,
       error: null,
-      message: `Update available: ${label}${res.hasSignature ? ' (signed release)' : ' (signature missing)'}.`,
+      message: `Update available: ${label}${statusSuffix}.`,
       lastCheckedAt: checkedAt,
       lastSuccessfulCheckAt: checkedAt,
     }
@@ -302,6 +316,10 @@ export function reduceUpdateCheckResult(state: UpdaterState, res: UpdateCheckRes
       stage: 'upToDate',
       currentVersion: res.currentVersion,
       targetVersion: res.latestVersion,
+      currentBuildCommit: res.currentBuildCommit ?? state.currentBuildCommit ?? null,
+      installKind: res.installKind ?? state.installKind ?? null,
+      canSelfInstall: res.canSelfInstall ?? state.canSelfInstall,
+      installHint: res.installHint ?? state.installHint ?? null,
       releaseDate: res.releaseDate,
       releaseNotes: res.releaseNotes,
       downloadUrl: res.downloadUrl,
@@ -323,6 +341,10 @@ export function reduceUpdateCheckResult(state: UpdaterState, res: UpdateCheckRes
       stage: 'unsupportedPlatform',
       currentVersion: res.currentVersion,
       targetVersion: res.latestVersion,
+      currentBuildCommit: res.currentBuildCommit ?? state.currentBuildCommit ?? null,
+      installKind: res.installKind ?? state.installKind ?? null,
+      canSelfInstall: false,
+      installHint: res.installHint ?? null,
       releaseDate: res.releaseDate,
       releaseNotes: res.releaseNotes,
       downloadUrl: null,

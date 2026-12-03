@@ -22,7 +22,7 @@ allow = [
 ]
 
 [licenses.private]
-# Kinora uses a proprietary source-available licence (see LICENSE).
+# Kinora is an unpublished application crate licensed under MIT (see LICENSE).
 ignore = true
 
 [bans]

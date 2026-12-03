@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-direction="unified" data-density="comfortable">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kinora Studio 1B - Complete Component &amp; Interaction-State Library</title>
+<link rel="stylesheet" href="./shared.css" />
+<style>
+  .comp-wrap { max-width: 1480px; margin: 0 auto; padding: 22px 24px 48px; display: flex; flex-direction: column; gap: 22px; }
+  .comp-card {
+    background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: 16px;
+    padding: 20px 24px; box-shadow: var(--elevation-1), var(--surface-glow);
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .comp-head { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px; gap: 12px; flex-wrap: wrap; }
+  .comp-head h2 { font-size: 1.02rem; font-weight: 750; }
+  .comp-head span { font-size: 12.5px; color: var(--text-muted); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .g-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .g-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 960px) { .g-3, .g-4 { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 600px) { .g-3, .g-4 { grid-template-columns: 1fr; } }
+
+  .k-input, .k-select {
+    height: 40px; padding: 0 12px; border-radius: var(--r-sm); width: 274px;
+    background: var(--surface-2); border: 1px solid var(--border-standard); color: var(--text-primary); font-size: 13.5px;
+  }
+  .k-input.is-error { border-color: var(--bad); }
+  .k-select-btn {
+    height: 40px; width: 224px; padding: 0 12px; border-radius: var(--r-sm);
+    background: var(--surface-2); border: 1px solid var(--border-standard); color: var(--text-primary);
+    font-size: 13.5px; display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .k-select-btn:hover { border-color: var(--border-strong); background: var(--surface-3); }
+  .k-segmented { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border-subtle); gap: 3px; }
+  .k-segmented button { height: 32px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+  .k-segmented button.is-active { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border-subtle); box-shadow: var(--elevation-1); }
+
+  .k-switch { width: 44px; height: 24px; border-radius: 99px; background: var(--surface-3); border: 1px solid var(--border-standard); position: relative; transition: background-color 150ms var(--ease); }
+  .k-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-secondary); transition: transform 150ms var(--ease); }
+  .k-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+  .k-switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent-ink); }
+
+  .state-box { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+  .skel { height: 12px; border-radius: 5px; background: var(--surface-3); }
+  .demo-focus { outline: 2px solid var(--accent-text) !important; outline-offset: 2px !important; }
+</style>
+</head>
+<body>
+
+<main class="comp-wrap">
+  <section class="comp-card">
+    <div class="comp-head">
+      <h2>1. Buttons, Icon Buttons, Segmented Controls &amp; Tabs</h2>
+      <span>Interactive states: Resting, Hover, Active, Focus-Visible, Disabled, Loading &middot; Real Tabler SVGs</span>
+    </div>
+    <div class="row">
+      <button type="button" class="k-btn k-btn-primary"><span data-ico="play" data-size="14"></span> Primary Action</button>
+      <button type="button" class="k-btn k-btn-primary k-btn-pill"><span data-ico="play" data-size="14"></span> Hero Pill CTA</button>
+      <button type="button" class="k-btn k-btn-secondary"><span data-ico="info" data-size="15"></span> Secondary</button>
+      <button type="button" class="k-btn k-btn-ghost">Ghost Outline</button>
+      <button type="button" class="k-btn k-btn-danger"><span data-ico="close" data-size="14"></span> Remove</button>
+      <button type="button" class="k-btn k-btn-primary demo-focus">Focus Ring (:focus-visible)</button>
+      <button type="button" class="k-btn k-btn-secondary" disabled>Disabled</button>
+      <button type="button" class="k-btn-icon" aria-label="Favourite"><span data-ico="heart" data-size="18"></span></button>
+      <button type="button" class="k-btn-icon" aria-label="Subtitles"><span data-ico="subtitles" data-size="18"></span></button>
+    </div>
+    <div class="row" style="justify-content:space-between;">
+      <div class="k-segmented" id="demoSeg" role="radiogroup" aria-label="Demo view switch">
+        <button type="button" class="is-active">TV Guide</button>
+        <button type="button">Channels</button>
+        <button type="button">Catch-Up</button>
+      </div>
+      <div class="k-tabs" role="tablist">
+        <button type="button" class="k-tab is-active">Overview</button>
+        <button type="button" class="k-tab">Cast &amp; Crew</button>
+        <button type="button" class="k-tab">Episodes</button>
+        <button type="button" class="k-tab">Related</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="comp-card">
+    <div class="comp-head">
+      <h2>2. Inputs, Single-Caret Selectors, Interactive Switches &amp; Sliders</h2>
+      <span>Zero double dropdown carets &middot; Explicit validation feedback</span>
+    </div>
+    <div class="row" style="align-items:flex-start;">
+      <div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">Default Text Field</div>
+        <input class="k-input" value="https://feeds.example.org/guide.xml" aria-label="Source address" />
+      </div>
+      <div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">Validation Error State</div>
+        <input class="k-input is-error" value="http://127.0.0.1/internal" aria-invalid="true" aria-label="Blocked URL" />
+        <div style="font-size:11.5px;color:var(--bad);margin-top:4px;">Loopback destinations are blocked by fetch.rs SSRF policy.</div>
+      </div>
+      <div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">Single-Caret Select</div>
+        <button type="button" class="k-select-btn" id="singleSelectBtn" role="combobox" aria-expanded="false" aria-label="Refresh interval">
+          <span id="singleSelectLabel">Every 12 hours</span>
+          <span data-ico="chevronDown" data-size="16" style="color:var(--text-muted);" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px;padding-top:26px;">
+        <button type="button" class="k-switch" id="sw1" role="switch" aria-checked="true" aria-label="Toggle switch 1"></button>
+        <button type="button" class="k-switch" id="sw2" role="switch" aria-checked="false" aria-label="Toggle switch 2"></button>
+        <input type="range" min="0" max="100" value="72" style="width:140px;accent-color:var(--accent);" aria-label="Volume level"/>
+      </div>
+    </div>
+  </section>
+
+  <section class="comp-card">
+    <div class="comp-head">
+      <h2>3. Accent-Independent Broadcast States, Technical Badges &amp; Official Classifications</h2>
+      <span>Try switching to Green, Amber, or Blue accent above: LIVE, REC, Delayed, Watching &amp; Preview remain distinct!</span>
+    </div>
+    <div class="row">
+      <span class="k-badge k-badge-live">Live Edge</span>
+      <span class="k-badge k-badge-rec tnum">REC 14:22</span>
+      <span class="k-badge k-badge-delay tnum">Delayed -02:15</span>
+      <span class="k-badge k-badge-watching">Watching (Accent)</span>
+      <span class="k-badge k-badge-preview">Previewing (Neutral)</span>
+      <span class="k-badge k-badge-ok tnum">Healthy &middot; 28 ms</span>
+      <span class="k-badge k-badge-bad">Stream Offline</span>
+      <span class="k-badge k-badge-info">Catch-Up</span>
+      <span class="k-badge">1080p</span>
+      <span class="k-badge">50fps</span>
+      <span class="k-badge">5.1</span>
+      <span class="k-badge">Subtitles</span>
+    </div>
+    <div class="row">
+      <span style="font-size:12px;font-weight:700;color:var(--text-muted);">Official BBFC SVGs:</span>
+      <img class="rating-svg" src="./assets/ratings/bbfc/u.svg" alt="BBFC U" />
+      <img class="rating-svg" src="./assets/ratings/bbfc/pg.svg" alt="BBFC PG" />
+      <img class="rating-svg" src="./assets/ratings/bbfc/12a.svg" alt="BBFC 12A" />
+      <img class="rating-svg" src="./assets/ratings/bbfc/12.svg" alt="BBFC 12" />
+      <img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15" />
+      <img class="rating-svg" src="./assets/ratings/bbfc/18.svg" alt="BBFC 18" />
+      <span style="font-size:12px;font-weight:700;color:var(--text-muted);margin-left:12px;">Official MPA SVGs:</span>
+      <img class="rating-svg-mpa" src="./assets/ratings/mpa/g.svg" alt="MPA G" />
+      <img class="rating-svg-mpa" src="./assets/ratings/mpa/pg.svg" alt="MPA PG" />
+      <img class="rating-svg-mpa" src="./assets/ratings/mpa/pg-13.svg" alt="MPA PG-13" />
+      <img class="rating-svg-mpa" src="./assets/ratings/mpa/r.svg" alt="MPA R" />
+      <img class="rating-svg-mpa" src="./assets/ratings/mpa/nc-17.svg" alt="MPA NC-17" />
+    </div>
+  </section>
+
+  <section class="comp-card">
+    <div class="comp-head">
+      <h2>4. Media Card Archetypes &amp; Three Mandatory Data States</h2>
+      <span>Dual-scrim 16:9 Live Tile, 2:3 Poster Card, Empty / Loading / Error recovery blocks (Antislop R-27)</span>
+    </div>
+    <div class="g-3">
+      <div class="state-box">
+        <span class="k-badge" style="width:fit-content;">Empty State</span>
+        <strong>No XMLTV Guide Connected</strong>
+        <p style="font-size:13px;color:var(--text-secondary);">Channels stream normally, while programme listings appear once an XMLTV feed is imported.</p>
+        <button type="button" class="k-btn k-btn-sm k-btn-primary" style="width:fit-content;"><span data-ico="plus" data-size="14"></span> Add XMLTV Feed</button>
+      </div>
+      <div class="state-box">
+        <span class="k-badge k-badge-info" style="width:fit-content;">Loading State</span>
+        <strong style="font-size:13.5px;">Refreshing UK Broadcast (301 channels)...</strong>
+        <div class="skel" style="width:82%;"></div>
+        <div class="skel" style="width:58%;"></div>
+        <div class="k-progress" style="background:var(--surface-3);margin-top:4px;"><i style="width:48%;"></i></div>
+      </div>
+      <div class="state-box" style="border-color:var(--bad-border);">
+        <span class="k-badge k-badge-bad" style="width:fit-content;">Error State</span>
+        <strong>Primary Feed Timed Out</strong>
+        <p style="font-size:13px;color:var(--text-secondary);">Could not open stream within 10 seconds. Two alternative servers are available for this channel.</p>
+        <div class="row"><button type="button" class="k-btn k-btn-sm k-btn-primary">Switch Server</button><button type="button" class="k-btn k-btn-sm k-btn-secondary">Retry</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+  import { mountStudioBar, renderIcons } from './engine.js';
+  mountStudioBar('components');
+  renderIcons();
+
+  document.querySelectorAll('#demoSeg button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#demoSeg button').forEach((x) => x.classList.remove('is-active'));
+    b.classList.add('is-active');
+  }));
+  document.querySelectorAll('.k-switch').forEach((sw) => sw.addEventListener('click', () => {
+    sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+  }));
+  const selectOpts = ['Every 12 hours', 'Every 24 hours', 'Manual only'];
+  let selIdx = 0;
+  document.getElementById('singleSelectBtn').addEventListener('click', () => {
+    selIdx = (selIdx + 1) % selectOpts.length;
+    document.getElementById('singleSelectLabel').textContent = selectOpts[selIdx];
+  });
+</script>
+</body>
+</html>

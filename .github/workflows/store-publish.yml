@@ -1,0 +1,301 @@
+name: Store Publish (AUR & Flathub)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to package/publish (e.g. v0.6.1; defaults to latest GitHub Release)'
+        required: false
+        type: string
+        default: ''
+      publish_aur:
+        description: 'Push updated PKGBUILD and .SRCINFO to AUR (kinora-bin)'
+        required: true
+        type: boolean
+        default: false
+      publish_flathub:
+        description: 'Open update PR on flathub/io.github.millsydotdev.kinora (requires FLATHUB_TOKEN)'
+        required: true
+        type: boolean
+        default: false
+      validate_flatpak:
+        description: 'Build Flatpak bundle and run flatpak-builder-lint validation'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-publish-${{ inputs.tag || github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-manifests:
+    name: Generate & Validate Store Manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      should_publish_aur: ${{ steps.meta.outputs.should_publish_aur }}
+      should_publish_flathub: ${{ steps.meta.outputs.should_publish_flathub }}
+      should_validate_flatpak: ${{ steps.meta.outputs.should_validate_flatpak }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install metadata validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream desktop-file-utils
+
+      - name: Resolve release metadata and verified checksums
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH_AUR: ${{ inputs.publish_aur }}
+          INPUT_PUBLISH_FLATHUB: ${{ inputs.publish_flathub }}
+          INPUT_VALIDATE_FLATPAK: ${{ inputs.validate_flatpak }}
+          VAR_AUR_ENABLED: ${{ vars.AUR_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$RELEASE_TAG}"
+          if [ -z "$TAG" ]; then
+            TAG="$(gh release view --json tagName --jq '.tagName')"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Target tag must be a stable release tag like v0.6.1 (got: $TAG)."
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          DEB_NAME="Kinora_${VERSION}_amd64.deb"
+
+          mkdir -p /tmp/store-meta
+          gh release download "$TAG" -p "SHA256SUMS.txt" -D /tmp/store-meta --clobber
+          DEB_SHA="$(awk -v f="$DEB_NAME" '$2 == f || $2 == "*"f {print $1; exit}' /tmp/store-meta/SHA256SUMS.txt)"
+          if [[ ! "$DEB_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Could not locate SHA-256 for ${DEB_NAME} in ${TAG} SHA256SUMS.txt."
+            cat /tmp/store-meta/SHA256SUMS.txt
+            exit 1
+          fi
+
+          LICENSE_SHA="$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/LICENSE" | sha256sum | awk '{print $1}')"
+          if [[ ! "$LICENSE_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Could not compute SHA-256 for LICENSE at ${TAG}."
+            exit 1
+          fi
+
+          node scripts/generate-store-manifests.mjs \
+            --version "$VERSION" \
+            --deb-sha256 "$DEB_SHA" \
+            --license-sha256 "$LICENSE_SHA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --out-dir store-packaging
+
+          desktop-file-validate store-packaging/flathub/io.github.millsydotdev.kinora.desktop
+          appstreamcli validate --pedantic store-packaging/flathub/io.github.millsydotdev.kinora.metainfo.xml
+
+          if [ "$EVENT_NAME" = "release" ]; then
+            if [ "$VAR_AUR_ENABLED" = "true" ]; then
+              PUB_AUR="true"
+            else
+              PUB_AUR="false"
+              echo "::notice::AUR automated publishing is paused (set repository variable AUR_PUBLISH_ENABLED=true when AUR reopens). PKGBUILD and .SRCINFO are still uploaded as artifacts."
+            fi
+            PUB_FLATHUB="true"
+            VAL_FLATPAK="true"
+          else
+            PUB_AUR="$INPUT_PUBLISH_AUR"
+            PUB_FLATHUB="$INPUT_PUBLISH_FLATHUB"
+            VAL_FLATPAK="$INPUT_VALIDATE_FLATPAK"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "should_publish_aur=$PUB_AUR" >> "$GITHUB_OUTPUT"
+          echo "should_publish_flathub=$PUB_FLATHUB" >> "$GITHUB_OUTPUT"
+          echo "should_validate_flatpak=$VAL_FLATPAK" >> "$GITHUB_OUTPUT"
+
+      - name: Upload generated store manifests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-store-manifests-${{ steps.meta.outputs.version }}
+          path: store-packaging/**
+          if-no-files-found: error
+          retention-days: 30
+
+  validate-flatpak:
+    name: Build & Lint Flatpak Bundle
+    needs: generate-manifests
+    if: needs.generate-manifests.outputs.should_validate_flatpak == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Download generated store manifests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: kinora-store-manifests-${{ needs.generate-manifests.outputs.version }}
+          path: store-packaging
+
+      - name: Install Flatpak and Flathub builder runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.flatpak.Builder org.gnome.Platform//51 org.gnome.Sdk//51
+
+      - name: Lint Flatpak manifest with Flathub linter
+        working-directory: store-packaging/flathub
+        run: |
+          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.millsydotdev.kinora.yml
+
+      - name: Build Flatpak repo and standalone bundle
+        working-directory: store-packaging/flathub
+        env:
+          VERSION: ${{ needs.generate-manifests.outputs.version }}
+        run: |
+          set -euo pipefail
+          flatpak-builder --user --force-clean --repo=repo build-dir io.github.millsydotdev.kinora.yml
+          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder repo repo
+          flatpak build-bundle repo "Kinora_${VERSION}_x86_64.flatpak" io.github.millsydotdev.kinora
+          sha256sum "Kinora_${VERSION}_x86_64.flatpak" > "Kinora_${VERSION}_x86_64.flatpak.sha256"
+          ls -lh "Kinora_${VERSION}_x86_64.flatpak"
+
+      - name: Upload verified Flatpak bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-flatpak-${{ needs.generate-manifests.outputs.version }}
+          path: |
+            store-packaging/flathub/Kinora_*_x86_64.flatpak
+            store-packaging/flathub/Kinora_*_x86_64.flatpak.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-aur:
+    name: Publish to AUR (kinora-bin)
+    needs: generate-manifests
+    if: needs.generate-manifests.outputs.should_publish_aur == 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - name: Download generated store manifests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: kinora-store-manifests-${{ needs.generate-manifests.outputs.version }}
+          path: store-packaging
+
+      - name: Push PKGBUILD and .SRCINFO to AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_GIT_NAME: ${{ vars.AUR_GIT_NAME || 'millsydotdev' }}
+          AUR_GIT_EMAIL: ${{ vars.AUR_GIT_EMAIL || '231802394+millsydotdev@users.noreply.github.com' }}
+          VERSION: ${{ needs.generate-manifests.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::warning::AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR publish."
+            exit 0
+          fi
+
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur_ed25519
+          chmod 600 ~/.ssh/aur_ed25519
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+
+          git clone ssh://aur@aur.archlinux.org/kinora-bin.git aur-repo
+          cd aur-repo
+          git config user.name "$AUR_GIT_NAME"
+          git config user.email "$AUR_GIT_EMAIL"
+
+          cp ../store-packaging/aur/PKGBUILD ./PKGBUILD
+          cp ../store-packaging/aur/.SRCINFO ./.SRCINFO
+
+          if git status --porcelain | grep -q .; then
+            git add PKGBUILD .SRCINFO
+            git commit -m "chore(aur): update kinora-bin to ${VERSION}"
+            git push origin HEAD:master
+            echo "Published kinora-bin ${VERSION} to AUR."
+          else
+            echo "AUR kinora-bin is already up to date at ${VERSION}."
+          fi
+
+      - name: Clean up AUR SSH key
+        if: always()
+        run: rm -f ~/.ssh/aur_ed25519
+
+  publish-flathub:
+    name: Sync Flathub Repository (io.github.millsydotdev.kinora)
+    needs: [generate-manifests, validate-flatpak]
+    if: needs.generate-manifests.outputs.should_publish_flathub == 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - name: Download generated store manifests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: kinora-store-manifests-${{ needs.generate-manifests.outputs.version }}
+          path: store-packaging
+
+      - name: Open Flathub update PR when accepted repository exists
+        env:
+          GH_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+          VERSION: ${{ needs.generate-manifests.outputs.version }}
+          FLATHUB_REPO: flathub/io.github.millsydotdev.kinora
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::FLATHUB_TOKEN secret is not set; skipping automated Flathub PR sync (Flathub external-data-checker handles manifest updates once accepted)."
+            exit 0
+          fi
+
+          if ! gh repo view "$FLATHUB_REPO" >/dev/null 2>&1; then
+            echo "::notice::Repository ${FLATHUB_REPO} does not exist yet (initial Flathub submission still pending). Skipping automated PR sync."
+            exit 0
+          fi
+
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${FLATHUB_REPO}.git" flathub-repo
+          cd flathub-repo
+          git config user.name "millsydotdev"
+          git config user.email "231802394+millsydotdev@users.noreply.github.com"
+
+          BRANCH="update/v${VERSION}"
+          git checkout -B "$BRANCH"
+          cp ../store-packaging/flathub/io.github.millsydotdev.kinora.yml .
+          cp ../store-packaging/flathub/io.github.millsydotdev.kinora.desktop .
+          cp ../store-packaging/flathub/io.github.millsydotdev.kinora.metainfo.xml .
+          cp ../store-packaging/flathub/flathub.json .
+
+          if git status --porcelain | grep -q .; then
+            git add io.github.millsydotdev.kinora.yml io.github.millsydotdev.kinora.desktop io.github.millsydotdev.kinora.metainfo.xml flathub.json
+            git commit -m "Update Kinora to v${VERSION}"
+            git push -f origin "$BRANCH"
+            if ! gh pr list --repo "$FLATHUB_REPO" --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q .; then
+              gh pr create \
+                --repo "$FLATHUB_REPO" \
+                --head "$BRANCH" \
+                --title "Update Kinora to v${VERSION}" \
+                --body "Automated release update for Kinora v${VERSION} from millsydotdev/KinoraTV."
+            fi
+          else
+            echo "Flathub repository is already up to date at v${VERSION}."
+          fi

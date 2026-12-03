@@ -79,6 +79,10 @@ export function EncryptedBackupModal({
     restorePersonalMedia: true,
     restoreCustomArtwork: true,
     restoreDvr: true,
+    restoreMediaServers: true,
+    restorePodcasts: true,
+    restoreOpds: true,
+    restoreStalker: true,
   })
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -662,6 +666,46 @@ export function EncryptedBackupModal({
                     onChange={(e) => setOptions({ ...options, restoreDvr: e.target.checked })}
                   />
                   <span>DVR Recording Rules and Storage Configuration</span>
+                </label>
+                <label className="enc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={options.restorePersonalMedia !== false}
+                    onChange={(e) => setOptions({ ...options, restorePersonalMedia: e.target.checked })}
+                  />
+                  <span>Personal Media Library, Saved Resources, and Ratings</span>
+                </label>
+                <label className="enc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={options.restoreMediaServers !== false}
+                    onChange={(e) => setOptions({ ...options, restoreMediaServers: e.target.checked })}
+                  />
+                  <span>Personal Media Servers (Jellyfin, Emby, Plex)</span>
+                </label>
+                <label className="enc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={options.restorePodcasts !== false}
+                    onChange={(e) => setOptions({ ...options, restorePodcasts: e.target.checked })}
+                  />
+                  <span>Podcast Subscriptions and Playback Progress</span>
+                </label>
+                <label className="enc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={options.restoreOpds !== false}
+                    onChange={(e) => setOptions({ ...options, restoreOpds: e.target.checked })}
+                  />
+                  <span>OPDS Book Catalogs and Reading Progress</span>
+                </label>
+                <label className="enc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={options.restoreStalker !== false}
+                    onChange={(e) => setOptions({ ...options, restoreStalker: e.target.checked })}
+                  />
+                  <span>Stalker / MAG Portal Configurations</span>
                 </label>
               </div>
 

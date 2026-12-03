@@ -72,6 +72,9 @@ pub struct Report {
     pub warnings: Vec<String>,
     /// Host the playlist came from; `None` for a local file.
     pub host: Option<String>,
+    /// Optional guide URLs declared in `#EXTM3U` `x-tvg-url` or `url-tvg` (never auto-fetched).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epg_urls: Vec<String>,
 }
 
 fn report(playlist: m3u::Playlist, host: Option<String>) -> Report {
@@ -81,6 +84,7 @@ fn report(playlist: m3u::Playlist, host: Option<String>) -> Report {
         duplicates: playlist.duplicates,
         warnings: playlist.warnings,
         host,
+        epg_urls: playlist.epg_urls,
     }
 }
 

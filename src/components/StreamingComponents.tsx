@@ -5,6 +5,7 @@ import { useStore } from '../state/store'
 import { useToast } from './Toast'
 import { useCardContextMenu, XtreamArt } from './Tiles'
 import { Art } from './ui'
+import { AgeRatingBadge } from './AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { useArtwork } from '../lib/useArtwork'
@@ -168,7 +169,7 @@ export function StreamingHero({
 
         <div className="streaming-hero-meta">
           {current.ageRating && (
-            <span className="streaming-badge-gold">{current.ageRating}</span>
+            <AgeRatingBadge rating={current.ageRating} />
           )}
           {current.badges?.map((b) => (
             <TechnicalBadge key={b} format={b as TechnicalFormat} />
@@ -488,7 +489,7 @@ export function StreamingCard({
   itemRef?: string
   watched?: boolean
   progress?: number | null
-  layout?: 'wide' | 'poster'
+  layout?: 'wide' | 'poster' | 'landscape'
 }) {
   const { onContextMenu, menu } = useCardContextMenu(to, title, itemRef)
   const isPoster = layout === 'poster'

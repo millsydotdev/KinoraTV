@@ -18,7 +18,7 @@ Keep the existing desktop app and release identity intact while the Android apps
 - The per-user Android toolchain is installed under `~/Android/Sdk`, with Temurin JDK 17 under `~/.local/share/jdk/temurin-17`; `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `NDK_HOME`, `JAVA_HOME`, and `PATH` are configured in `~/.zprofile`. All four Android Rust targets are installed. Android SDK package licenses were accepted after the owner authorized it.
 - Tauri generated `src-tauri/gen/android/` for `io.github.millsydotdev.kinora`. The first `aarch64-linux-android` debug APK build succeeded at `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`. The native cross-compile required vendored OpenSSL on Android; the desktop Linux build continues to use system OpenSSL.
 - A separate native Kotlin app exists at `apps/kinora-remote/` with package ID `io.github.millsydotdev.kinora.remote`. It supports explicit fingerprint comparison, pinned HTTPS pairing, d-pad/select/back/play-pause commands, pin checks on every connection, and an AES-GCM token encrypted by Android Keystore. It restores the paired session after restart. The pairing screen supports manual entry and scans the desktop pairing QR code. CI builds and uploads debug APKs for both apps; the Remote job also runs JVM unit tests.
-- Both debug APKs have launched on an API 36 emulator without a crash. QR pairing, pairing to a real TV, physical-device lifecycle, and playback have not been verified. KinoraTV's desktop-only features still need the planned capability audit and per-feature emulator checks.
+- Both debug APKs have launched on an API 36 emulator without a crash. QR pairing, pairing to a real TV, physical-device lifecycle, and playback still need acceptance runs.
 
 ## KinoraTV Android capability status
 
@@ -28,13 +28,16 @@ This matrix records evidence, not desktop parity. A successful APK build proves 
 |---|---|---|
 | Package build and identity | CI builds an all-ABI debug APK and checks package ID | Verified in CI |
 | Launch | API 36 emulator launch was observed without a crash | Smoke-tested |
-| Screens, touch navigation, accessibility | No Android-specific screen-by-screen audit | Not audited |
-| Media playback and audio focus | No Android playback acceptance run | Not verified |
-| Local files, downloads, DVR, and storage permissions | Device-specific paths and lifecycle are not audited | Not verified |
-| Credentials, updater, and remote-server commands | Shared setup and command behavior are not audited on Android | Not verified |
+| Screens, touch, Back, and accessibility | Android uses the same React routes and responsive styles. The [Android activity](../src-tauri/gen/android/app/src/main/java/io/github/millsydotdev/kinora/MainActivity.kt) enables edge-to-edge. | Check onboarding, navigation, overlays, gesture Back, TV remote focus, and accessibility on-device. |
+| Live TV, movies, series, and audio playback | Tauri serves Android custom protocols at `http(s)://{scheme}.localhost`. Kinora's [native setup](../src-tauri/src/lib.rs) expects `tauri://localhost` on Android and the [stream handler](../src-tauri/src/stream.rs) enforces an exact origin. Player URLs and CSP still use `kstream://localhost`. | Align the app origin and internal media URLs before checking tune, seek, tracks, audio focus, and playback after backgrounding. |
+| Local media | The [folder selection command](../src-tauri/src/lib.rs) opens a system picker on Linux and macOS only. Android falls through without opening a picker. | Add Android folder access with persisted permission, then check scan, playback, and restart. |
+| Downloads and recordings | Rust initializes these engines under the app data directory and schedules DVR work inside the app process. | Check storage, pause and resume, and behavior when Android suspends or kills the app. |
+| Reminders and notifications | [Programme reminders](../src/components/PageHeader.tsx) run from the React page. [Notifications](../src/components/Notifications.tsx) use the browser API when available. | Android system notifications and reminders while the app is closed lack an implementation. |
+| Credentials and LAN server | Android shares the Rust vault and LAN server setup. | Check credential restore, server pairing, and foreground and background behavior on-device. |
+| App updates | The [updater platform map](../src-tauri/src/updater.rs) covers Linux, macOS, and Windows. | Android updates depend on the chosen distribution channel. |
 | Kinora Remote QR scan and pinned pairing | Code is implemented on `v0.6.2`; no real-device / real-TV handshake evidence | Not verified |
 
-The next KinoraTV gate is the screen-and-command audit followed by device acceptance. Do not claim full Android feature parity until each shipped feature has device evidence.
+Use these findings to scope the first KinoraTV slice. A full screen and command inventory and device acceptance remain pending. Do not claim full Android feature parity until each shipped feature has device evidence.
 
 ## App boundaries
 

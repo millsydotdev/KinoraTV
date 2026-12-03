@@ -1,0 +1,133 @@
+/**
+ * Profile-scoped persistent Bookshelf metadata store with optional IndexedDB blob cache.
+ * Lets users reopen local EPUB/PDF/TXT books and OPDS titles across restarts.
+ * Strictly adheres to project typography standards: zero em-dashes.
+ */
+
+export interface BookshelfEntry {
+  id: string
+  title: string
+  author: string
+  format: 'epub' | 'pdf' | 'txt' | 'html' | 'md'
+  addedAt: string
+  lastOpenedAt: string
+  fileName?: string
+  hasCachedFile?: boolean
+  opdsHref?: string
+}
+
+const MAX_CACHED_BOOK_BYTES = 25 * 1024 * 1024
+const DB_NAME = 'kinora.bookshelf.blobs.v1'
+const STORE_NAME = 'books'
+
+export function getBookshelfStorageKey(profileId = 'default'): string {
+  return `kinora.bookshelf.v1.${profileId}`
+}
+
+export function loadBookshelf(profileId = 'default'): BookshelfEntry[] {
+  try {
+    const raw = localStorage.getItem(getBookshelfStorageKey(profileId))
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+export function saveBookshelfEntry(entry: BookshelfEntry, profileId = 'default'): BookshelfEntry[] {
+  const existing = loadBookshelf(profileId)
+  const filtered = existing.filter((e) => e.id !== entry.id)
+  const next = [entry, ...filtered].slice(0, 60)
+  try {
+    localStorage.setItem(getBookshelfStorageKey(profileId), JSON.stringify(next))
+  } catch {
+    // Storage quota guard
+  }
+  return next
+}
+
+export function removeBookshelfEntry(id: string, profileId = 'default'): BookshelfEntry[] {
+  const next = loadBookshelf(profileId).filter((e) => e.id !== id)
+  try {
+    localStorage.setItem(getBookshelfStorageKey(profileId), JSON.stringify(next))
+  } catch {
+    // Storage safety
+  }
+  void deleteCachedBookFile(id)
+  return next
+}
+
+function openBlobDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB_NAME, 1)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME)
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+export async function cacheBookFile(id: string, file: File): Promise<boolean> {
+  if (file.size <= 0 || file.size > MAX_CACHED_BOOK_BYTES) return false
+  const db = await openBlobDb()
+  if (!db) return false
+  try {
+    const buffer = await file.arrayBuffer()
+    return await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      tx.objectStore(STORE_NAME).put({ name: file.name, type: file.type, buffer }, id)
+      tx.oncomplete = () => resolve(true)
+      tx.onerror = () => resolve(false)
+    })
+  } catch {
+    return false
+  } finally {
+    db.close()
+  }
+}
+
+export async function loadCachedBookFile(id: string): Promise<File | null> {
+  const db = await openBlobDb()
+  if (!db) return null
+  try {
+    const rec = await new Promise<{ name: string; type: string; buffer: ArrayBuffer } | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly')
+      const req = tx.objectStore(STORE_NAME).get(id)
+      req.onsuccess = () => resolve((req.result as { name: string; type: string; buffer: ArrayBuffer } | undefined) ?? null)
+      req.onerror = () => resolve(null)
+    })
+    if (!rec?.buffer) return null
+    return new File([rec.buffer], rec.name, { type: rec.type || 'application/octet-stream' })
+  } catch {
+    return null
+  } finally {
+    db.close()
+  }
+}
+
+export async function deleteCachedBookFile(id: string): Promise<void> {
+  const db = await openBlobDb()
+  if (!db) return
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      tx.objectStore(STORE_NAME).delete(id)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+    })
+  } catch {
+    // Safe ignore
+  } finally {
+    db.close()
+  }
+}

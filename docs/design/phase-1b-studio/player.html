@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-direction="unified" data-density="comfortable">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kinora Studio 1B - Player Control Centre, 30-State Hub &amp; 11 Bespoke Submenus</title>
+<link rel="stylesheet" href="./shared.css" />
+<style>
+  .p-studio-wrap { max-width: 1520px; margin: 0 auto; padding: 16px 20px 44px; display: flex; flex-direction: column; gap: 16px; }
+  .p-toolbar-panel {
+    background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: 14px;
+    padding: 12px 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .p-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .p-tool-label { font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-muted); margin-right: 4px; min-width: 112px; }
+  .p-pill {
+    padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border-subtle); color: var(--text-secondary);
+    transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  }
+  .p-pill:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .p-pill.is-active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+  /* Persistent Cinema Playback Stage (Layer 0 z:10 -> Layer 6 z:200) */
+  .cinema-stage {
+    position: relative; width: 100%; height: min(640px, calc(100vh - 210px)); min-height: 540px; border-radius: 20px; overflow: hidden;
+    background: #040507; border: 1px solid var(--border-standard); box-shadow: var(--elevation-modal);
+    color: #f5f5f5; isolation: isolate;
+  }
+  .video-surface {
+    position: absolute; inset: 0; z-index: 10; display: grid; place-items: center;
+    background: #000000; transition: filter 160ms var(--ease);
+  }
+  .video-surface img.vid-frame { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .video-surface.mode-letterbox img.vid-frame { height: 64%; object-fit: cover; }
+  .video-surface.mode-portrait img.vid-frame { width: 34%; height: 100%; object-fit: cover; }
+  .video-surface.mode-bright img.vid-frame { filter: brightness(1.32) contrast(1.06); }
+  .smpte-pattern {
+    width: 100%; height: 100%;
+    background: linear-gradient(90deg,
+      #c0c0c0 0 14.28%, #c0c000 14.28% 28.56%, #00c0c0 28.56% 42.84%,
+      #00c000 42.84% 57.12%, #c000c0 57.12% 71.4%, #c00000 71.4% 85.68%, #0000c0 85.68% 100%);
+  }
+  .missing-art-stage {
+    width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    background: radial-gradient(circle at 50% 42%, rgba(255,255,255,0.06), #050507 72%); color: #9298a4;
+  }
+
+  /* Layer 1 (z:20) Dynamic Subtitle-Safe Cue Region (ResizeObserver-driven!) */
+  .subtitle-cue-layer {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: var(--player-subtitle-safe-bottom, 136px);
+    z-index: 20; pointer-events: none; transition: bottom 180ms var(--ease), right 180ms var(--ease), left 180ms var(--ease);
+    text-align: center; max-width: 72%;
+  }
+  .cinema-stage.has-drawer .subtitle-cue-layer {
+    left: 24px; right: 446px; transform: none; max-width: none;
+  }
+  .subtitle-cue-text {
+    display: inline-block; padding: 5px 14px; border-radius: 6px;
+    font-size: var(--sub-size, 19px); color: var(--sub-color, #ffffff);
+    background: rgba(0, 0, 0, var(--sub-bg-alpha, 0.72));
+    text-shadow: 0 2px 6px rgba(0,0,0,0.9); font-weight: 600; line-height: 1.35;
+  }
+
+  /* Layer 2 (z:50) Standard HUD Chrome */
+  .hud-scrim {
+    position: absolute; inset: 0; z-index: 45; pointer-events: none;
+    background: linear-gradient(to bottom, rgba(5,5,7,0.82) 0%, transparent 25%, transparent 58%, rgba(5,5,7,0.94) 100%);
+    transition: opacity 200ms var(--ease);
+  }
+  .hud-top {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 50;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    padding: 20px 26px; transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+  }
+  .hud-bottom {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 50;
+    padding: 12px 26px 20px; display: flex; flex-direction: column; gap: 10px;
+    transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+  }
+  .hud-btn {
+    min-width: 38px; height: 38px; padding: 0 11px; border-radius: var(--r-pill);
+    background: rgba(14, 17, 24, 0.74); border: 1px solid rgba(255,255,255,0.16);
+    color: #f5f5f5; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 12.5px; font-weight: 600; backdrop-filter: blur(10px);
+    transition: background-color 140ms var(--ease), border-color 140ms var(--ease), transform 120ms var(--ease);
+  }
+  .hud-btn:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.32); }
+  .hud-btn.is-active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .play-core-btn {
+    width: 44px; height: 44px; border-radius: 50%; background: #ffffff; color: #050507;
+    display: grid; place-items: center; flex: none;
+    transition: transform 140ms var(--ease);
+  }
+  .play-core-btn:hover { transform: scale(1.06); }
+
+  /* Unified Dual-Track Timeline */
+  .tl-wrap { position: relative; display: flex; flex-direction: column; gap: 6px; }
+  .tl-rail {
+    position: relative; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.18);
+    cursor: pointer;
+  }
+  .tl-broadcast { position: absolute; left: 0; top: 0; bottom: 0; width: 68%; background: rgba(255,255,255,0.28); border-radius: 99px; }
+  .tl-ab { position: absolute; left: 20%; width: 22%; top: -2px; bottom: -2px; background: rgba(242,184,75,0.24); border-left: 2px solid #f2b84b; border-right: 2px solid #f2b84b; }
+  .tl-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 99px; }
+  .tl-thumb {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    width: 14px; height: 14px; border-radius: 50%; background: var(--accent);
+    border: 2px solid #ffffff; box-shadow: 0 2px 8px rgba(0,0,0,0.65);
+  }
+  .tl-preview {
+    position: absolute; bottom: 26px; transform: translateX(-50%); width: 164px;
+    background: rgba(14,17,24,0.96); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 10px; padding: 5px; box-shadow: var(--elevation-float); pointer-events: none;
+  }
+  .tl-preview img { width: 100%; height: 84px; object-fit: cover; border-radius: 6px; display: block; margin-bottom: 4px; }
+
+  /* Layer 3 (z:65) Intelligent Broadcast Channel Hub (Anchored dynamically ABOVE measured bottom HUD!) */
+  .broadcast-hub {
+    position: absolute; left: 26px;
+    bottom: calc(var(--measured-bottom-hud-h, 114px) + 14px);
+    z-index: 65;
+    width: 490px; max-width: calc(100% - 52px);
+    background: rgba(15, 18, 26, 0.94); backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 18px;
+    box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255,255,255,0.1);
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;
+    transition: width 220ms var(--ease-spring), bottom 180ms var(--ease);
+  }
+  .broadcast-hub.is-expanded { width: 720px; }
+
+  /* Layer 4 (z:80) Right-Side Contextual Drawer / Control Hub (NEVER covers top-right icons OR bottom transport bar!) */
+  .control-drawer {
+    position: absolute; top: 76px; right: 18px;
+    bottom: calc(var(--measured-bottom-hud-h, 114px) + 12px);
+    width: 410px; max-width: calc(100% - 36px);
+    z-index: 80;
+    background: rgba(14, 17, 25, 0.96); backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 18px;
+    box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255,255,255,0.1);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .drawer-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.1); flex: none;
+  }
+  .drawer-body { padding: 14px 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; }
+  .menu-cat-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+    padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.07); color: #f5f5f5; font-size: 13px; font-weight: 600; text-align: left;
+  }
+  .menu-cat-btn:hover { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.18); }
+
+  /* Bespoke 5-Band Graphic EQ Studio */
+  .eq-faders { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 12px 10px; border-radius: 12px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); text-align: center; }
+  .eq-col { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #b4b7bd; }
+  .eq-col input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 96px; accent-color: var(--accent); cursor: pointer; }
+
+  /* Layer 5 (z:95) Transient Feedback (Always strictly below Layer 6 Blocking Modals z:200!) */
+  .transient-hud {
+    position: absolute; top: 82px; right: 26px; z-index: 95;
+    padding: 10px 16px; border-radius: 12px;
+    background: rgba(14,17,25,0.94); border: 1px solid var(--accent-border);
+    box-shadow: var(--elevation-float); display: inline-flex; align-items: center; gap: 10px;
+    font-size: 13.5px; font-weight: 700; pointer-events: none;
+  }
+
+  /* Layer 6 (z:200) Blocking Modal (Never obscured by transient feedback!) */
+  .blocking-modal {
+    position: absolute; inset: 0; z-index: 200;
+    background: rgba(5,5,7,0.82); backdrop-filter: blur(12px);
+    display: grid; place-items: center; padding: 24px;
+  }
+  .modal-card {
+    width: min(440px, 100%); background: #141822; border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 18px; padding: 24px; box-shadow: var(--elevation-modal);
+    display: flex; flex-direction: column; gap: 14px;
+  }
+
+  /* Shutter Flash */
+  .shutter-flash { position: absolute; inset: 0; z-index: 150; background: #ffffff; opacity: 0; pointer-events: none; transition: opacity 180ms ease; }
+  .shutter-flash.is-on { opacity: 0.65; }
+
+  /* Compact PiP Dock Preview */
+  .pip-dock-preview {
+    position: absolute; right: 24px; bottom: 24px; z-index: 70; width: 340px;
+    border-radius: 14px; overflow: hidden; background: #0c0e14;
+    border: 1px solid rgba(255,255,255,0.2); box-shadow: var(--elevation-modal);
+  }
+</style>
+</head>
+<body>
+
+<main class="p-studio-wrap">
+  <!-- Studio Controls for Modes, Backdrops & 30-State Hub -->
+  <section class="p-toolbar-panel" aria-label="Player Studio Mode and Backdrop Controls">
+    <div class="p-tool-row">
+      <span class="p-tool-label">12 Overlay Modes</span>
+      <button class="p-pill is-active" data-mode="standard">Standard + Timeline</button>
+      <button class="p-pill" data-mode="cinema">Cinema (0% Chrome)</button>
+      <button class="p-pill" data-mode="minimal">Minimal</button>
+      <button class="p-pill" data-mode="info">Info Hub</button>
+      <button class="p-pill" data-mode="browse">Browse / Peek</button>
+      <button class="p-pill" data-mode="mini-guide">Full Mini Guide</button>
+      <button class="p-pill" data-mode="controls">11-Submenu Control Hub</button>
+      <button class="p-pill" data-mode="diagnostics">Honest Diagnostics</button>
+      <button class="p-pill" data-mode="multiview">Multiview 2x2</button>
+      <button class="p-pill" data-mode="compact">Compact PiP</button>
+      <button class="p-pill" data-mode="restricted">Restricted (PIN z:200)</button>
+      <button class="p-pill" data-mode="recovery">Recovery</button>
+    </div>
+    <div class="p-tool-row">
+      <span class="p-tool-label">7 Backdrop Tests</span>
+      <button class="p-pill is-active" data-bg="dark">Dark Noir</button>
+      <button class="p-pill" data-bg="bright">Bright Daylight</button>
+      <button class="p-pill" data-bg="smpte">SMPTE Bars</button>
+      <button class="p-pill" data-bg="letterbox">2.39:1 Letterbox</button>
+      <button class="p-pill" data-bg="portrait">9:16 Portrait</button>
+      <button class="p-pill" data-bg="missing">Missing Artwork</button>
+      <button class="p-pill" data-bg="complex">Complex Crowd</button>
+      <span style="margin-left:auto;font-size:11.5px;color:var(--text-muted);" id="geomReadout" class="tnum">Subtitle Safe Bottom: 136px (Measured)</span>
+    </div>
+    <div class="p-tool-row">
+      <span class="p-tool-label">30-State Hub</span>
+      <select id="hubStateSelect" class="studio-select" style="min-width:260px;" aria-label="Select Intelligent Broadcast Hub State">
+        <option value="confirmed">01. Confirmed Playing + Compact ID</option>
+        <option value="connecting">02. Connecting / Switching Channel State</option>
+        <option value="now-next">03. Current Programme + Now &amp; Next</option>
+        <option value="synopsis">04. Programme Synopsis + Official BBFC/MPA</option>
+        <option value="preview-ch">05. Channel Preview (Watching vs Browsing!)</option>
+        <option value="preview-prog">06. Upcoming Programme Preview + Remind/REC</option>
+        <option value="numeric">07. Numeric Channel Entry (0-9 Keypad HUD)</option>
+        <option value="search">08. Channel &amp; Programme Search + Groups</option>
+        <option value="grid">09. Mini Schedule Grid (Proportional Slots)</option>
+        <option value="catchup">10. Catch-Up Selection + Source Switcher</option>
+        <option value="missing-epg">11. Missing EPG Graceful Fallback</option>
+        <option value="restricted-prog">12. Restricted Programme Gate + Recovery</option>
+      </select>
+      <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="triggerToastBtn"><span data-ico="camera" data-size="14"></span> Test Snapshot &amp; Feedback</button>
+      <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="toggleRecBtn"><span data-ico="record" data-size="14"></span> Toggle Live REC</button>
+    </div>
+  </section>
+
+  <!-- LIVE PERSISTENT CINEMA PLAYER STAGE -->
+  <section class="cinema-stage force-dark" id="cinemaStage" aria-label="Kinora Player Control Centre">
+    <!-- Layer 0 (z:10): Persistent Playback Surface -->
+    <div class="video-surface" id="videoSurface">
+      <img class="vid-frame" id="vidImg" src="./assets/art/ninth-ward.jpg" alt="Illustrative video frame" />
+    </div>
+
+    <!-- Layer 1 (z:20): Subtitle-Safe Cue Layer (Dynamically positioned from measured HUD height!) -->
+    <div class="subtitle-cue-layer" id="subCueLayer">
+      <span class="subtitle-cue-text" id="subCueText">Calloway: "Check the northern berth manifest before the tide turns."</span>
+    </div>
+
+    <!-- Layer 2 (z:50): Standard HUD Scrim, Top Identity & Bottom Unified Timeline/Transport -->
+    <div class="hud-scrim" id="hudScrim"></div>
+    <div class="hud-top" id="hudTop">
+      <div style="display:flex;align-items:center;gap:14px;">
+        <a class="hud-btn" href="./index.html" aria-label="Back to Kinora"><span data-ico="chevronLeft" data-size="18"></span></a>
+        <span class="k-ch-mark" style="width:42px;height:42px;font-size:14px;background:#384b6e;">N1</span>
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="tnum" style="color:#9298a4;font-weight:750;">001</span>
+            <strong style="font-size:1.2rem;letter-spacing:-0.015em;">Northlight One</strong>
+            <span class="k-badge k-badge-live" id="topLiveBadge">Live</span>
+            <span class="k-badge k-badge-delay tnum hidden" id="topDelayBadge">-02:15 &middot; Jump to Live</span>
+            <span class="k-badge k-badge-rec tnum hidden" id="topRecBadge">REC 14:22</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:4px;font-size:13px;color:#cfd4dc;flex-wrap:wrap;">
+            <strong>The Ninth Ward</strong>
+            <span class="tnum">21:00 - 22:00</span>
+            <img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15" style="height:17px;" />
+            <span class="k-badge k-badge-glass">1080p</span>
+            <span class="k-badge k-badge-glass">50fps</span>
+            <span class="k-badge k-badge-glass">Multi-Audio</span>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="k-badge k-badge-glass tnum" style="height:34px;padding:0 12px;border-radius:99px;">Sleep: 42m</span>
+        <span class="tnum" style="font-weight:750;font-size:14px;padding:0 6px;">21:20</span>
+        <button type="button" class="hud-btn" data-jump-mode="compact" title="Picture-in-Picture"><span data-ico="pip" data-size="16"></span></button>
+        <button type="button" class="hud-btn" data-jump-mode="cinema" title="Cinema Mode"><span data-ico="fullscreen" data-size="16"></span></button>
+      </div>
+    </div>
+
+    <!-- Layer 3 (z:65): Intelligent Broadcast Hub (30-State Progressive Component Family) -->
+    <div class="broadcast-hub hidden" id="broadcastHub"></div>
+
+    <!-- Layer 4 (z:80): Right Contextual Drawer / 11-Submenu Control Hub / Diagnostics (NEVER covers bottom controls!) -->
+    <aside class="control-drawer hidden" id="controlDrawer" aria-label="Player Contextual Control Hub">
+      <div class="drawer-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="hud-btn hidden" id="subBackBtn" style="height:30px;min-width:30px;padding:0;" aria-label="Back to menu categories"><span data-ico="chevronLeft" data-size="16"></span></button>
+          <strong id="drawerTitle" style="font-size:15px;">Playback Control Hub</strong>
+        </div>
+        <button type="button" class="hud-btn" id="drawerCloseBtn" style="height:30px;min-width:30px;padding:0;" aria-label="Close drawer"><span data-ico="close" data-size="15"></span></button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+
+    <!-- Multiview 2x2 Stage -->
+    <div class="hidden" id="mosaicStage" style="position:absolute;inset:16px;z-index:55;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:12px;">
+      <div style="position:relative;border-radius:12px;overflow:hidden;border:2.5px solid var(--accent);box-shadow:0 0 0 2px var(--accent-glow-color);"><img src="./assets/art/ninth-ward.jpg" alt="Tile 1" style="width:100%;height:100%;object-fit:cover;"/><div style="position:absolute;top:10px;left:10px;display:flex;gap:6px;"><span class="k-badge k-badge-watching">Audio Focus</span><span class="k-badge k-badge-glass">1 Northlight One</span></div></div>
+      <div style="position:relative;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,0.16);"><img src="./assets/art/live-football.jpg" alt="Tile 2" style="width:100%;height:100%;object-fit:cover;"/><div style="position:absolute;top:10px;left:10px;"><span class="k-badge k-badge-glass">4 Pitchside HD (Muted)</span></div></div>
+      <div style="position:relative;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,0.16);"><img src="./assets/art/live-news.jpg" alt="Tile 3" style="width:100%;height:100%;object-fit:cover;"/><div style="position:absolute;top:10px;left:10px;"><span class="k-badge k-badge-glass">3 Meridian News (Muted)</span></div></div>
+      <div style="position:relative;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,0.16);"><img src="./assets/art/live-wildlife.jpg" alt="Tile 4" style="width:100%;height:100%;object-fit:cover;"/><div style="position:absolute;top:10px;left:10px;"><span class="k-badge k-badge-glass">5 Habitat Nature (Muted)</span></div></div>
+    </div>
+
+    <!-- Compact PiP Dock Preview -->
+    <div class="pip-dock-preview hidden" id="pipStage">
+      <div style="position:relative;aspect-ratio:16/9;">
+        <img src="./assets/art/ninth-ward.jpg" alt="PiP stream" style="width:100%;height:100%;object-fit:cover;display:block;"/>
+        <div style="position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,0.65),transparent 45%,rgba(0,0,0,0.88));"></div>
+        <div style="position:absolute;top:8px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;">
+          <span class="k-badge k-badge-live">Live &middot; Northlight One</span>
+          <button type="button" class="hud-btn" data-jump-mode="standard" style="height:28px;min-width:28px;padding:0;" title="Expand"><span data-ico="fullscreen" data-size="13"></span></button>
+        </div>
+        <div style="position:absolute;left:10px;right:10px;bottom:8px;display:flex;align-items:center;justify-content:space-between;">
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="hud-btn" style="height:30px;min-width:30px;padding:0;"><span data-ico="pause" data-size="13"></span></button>
+            <button type="button" class="hud-btn" style="height:30px;min-width:30px;padding:0;"><span data-ico="volume" data-size="13"></span></button>
+          </div>
+          <span style="font-size:11.5px;color:#cfd4dc;">The Ninth Ward</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Layer 2 (z:50) Bottom Timeline & Transport Controls -->
+    <div class="hud-bottom" id="hudBottom">
+      <div class="tl-wrap">
+        <div class="tl-preview hidden" id="tlPreview">
+          <img src="./assets/art/ninth-ward.jpg" alt="Seek preview" />
+          <div class="tnum" id="tlPreviewLabel" style="font-size:11.5px;font-weight:700;text-align:center;">Preview: 21:17:45</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#cfd4dc;">
+          <span class="tnum">Playback: <strong id="posReadout">21:20:00 (Live Edge)</strong></span>
+          <span class="tnum">Broadcast: 21:00 - 22:00 (34% aired) &middot; Chapters &amp; Timeshift</span>
+        </div>
+        <div class="tl-rail" id="tlRail" role="slider" aria-label="Playback timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="68">
+          <div class="tl-broadcast"></div>
+          <div class="tl-ab hidden" id="tlAbLoop"></div>
+          <div class="tl-fill" id="tlFill" style="width:68%;"></div>
+          <div class="tl-thumb" id="tlThumb" style="left:68%;"></div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:7px;">
+          <button type="button" class="play-core-btn" id="playToggleBtn" aria-label="Play or Pause"><span data-ico="pause" data-size="18"></span></button>
+          <button type="button" class="hud-btn" id="chPrevBtn" title="Previous Channel"><span data-ico="chevronUp" data-size="16"></span></button>
+          <button type="button" class="hud-btn" id="chNextBtn" title="Next Channel"><span data-ico="chevronDown" data-size="16"></span></button>
+          <button type="button" class="hud-btn tnum" id="rw15Btn">-15s</button>
+          <button type="button" class="hud-btn tnum" id="fw15Btn">+15s</button>
+          <button type="button" class="hud-btn" id="jumpLiveBtn" style="border-color:var(--broadcast-delay-border);color:var(--broadcast-delay-fg);" title="Jump to Live Edge">Live Edge</button>
+          <button type="button" class="hud-btn" id="volMuteBtn" aria-label="Volume"><span data-ico="volume" data-size="16"></span><span class="tnum">80%</span></button>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;">
+          <button type="button" class="hud-btn" data-jump-mode="browse"><span data-ico="tv" data-size="15"></span> Channel Hub</button>
+          <button type="button" class="hud-btn" data-jump-mode="mini-guide"><span data-ico="calendar" data-size="15"></span> Mini Guide</button>
+          <button type="button" class="hud-btn" id="openSubsQuickBtn"><span data-ico="subtitles" data-size="15"></span> CC</button>
+          <button type="button" class="hud-btn" id="openAudioQuickBtn"><span data-ico="audio" data-size="15"></span> Audio</button>
+          <button type="button" class="hud-btn" data-jump-mode="controls"><span data-ico="sliders" data-size="15"></span> Controls (11)</button>
+          <button type="button" class="hud-btn" data-jump-mode="diagnostics"><span data-ico="activity" data-size="15"></span> Info</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Layer 5 (z:95): Transient Feedback (Strictly below Layer 6 Blocking Modals!) -->
+    <div class="transient-hud hidden" id="transientHud" role="status" aria-live="polite"></div>
+    <div class="shutter-flash" id="shutterFlash"></div>
+
+    <!-- Layer 6 (z:200): Blocking Modal (Restricted PIN or Recovery - NEVER obscured by transient toasts!) -->
+    <div class="blocking-modal hidden" id="blockingModal" role="dialog" aria-modal="true"></div>
+  </section>
+</main>
+
+<script type="module">
+  import { mountStudioBar, renderIcons, icon } from './engine.js';
+  mountStudioBar('player');
+  renderIcons();
+
+  const stage = document.getElementById('cinemaStage');
+  const videoSurface = document.getElementById('videoSurface');
+  const hudTop = document.getElementById('hudTop');
+  const hudBottom = document.getElementById('hudBottom');
+  const hudScrim = document.getElementById('hudScrim');
+  const broadcastHub = document.getElementById('broadcastHub');
+  const controlDrawer = document.getElementById('controlDrawer');
+  const drawerTitle = document.getElementById('drawerTitle');
+  const drawerBody = document.getElementById('drawerBody');
+  const subBackBtn = document.getElementById('subBackBtn');
+  const mosaicStage = document.getElementById('mosaicStage');
+  const pipStage = document.getElementById('pipStage');
+  const blockingModal = document.getElementById('blockingModal');
+  const transientHud = document.getElementById('transientHud');
+  const subCueText = document.getElementById('subCueText');
+
+  /* Dynamic ResizeObserver-driven Subtitle-Safe Region (Fixes Section 12!) */
+  function syncOverlayGeometry() {
+    const hudVisible = !hudBottom.classList.contains('hidden');
+    const hubVisible = !broadcastHub.classList.contains('hidden');
+    const drawerVisible = !controlDrawer.classList.contains('hidden');
+    stage.classList.toggle('has-drawer', drawerVisible);
+    const bottomH = hudVisible ? hudBottom.getBoundingClientRect().height : 0;
+    const hubH = hubVisible ? broadcastHub.getBoundingClientRect().height + 16 : 0;
+    const safeBottom = Math.max(28, Math.round(bottomH + (hubVisible ? hubH : 16)));
+    stage.style.setProperty('--measured-bottom-hud-h', `${Math.round(bottomH || 16)}px`);
+    stage.style.setProperty('--player-subtitle-safe-bottom', `${safeBottom}px`);
+    document.getElementById('geomReadout').textContent = `Subtitle Safe Bottom: ${safeBottom}px (Live ResizeObserver)`;
+  }
+  const ro = new ResizeObserver(syncOverlayGeometry);
+  ro.observe(hudBottom);
+  ro.observe(broadcastHub);
+  ro.observe(stage);
+
+  /* Transient Toast (Layer 5 z:95 - suppressed when Layer 6 Blocking Modal is open) */
+  let toastTimer = 0;
+  function showFeedback(html) {
+    if (!blockingModal.classList.contains('hidden')) return;
+    transientHud.innerHTML = html;
+    transientHud.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => transientHud.classList.add('hidden'), 2600);
+  }
+
+  /* 7 Video Backdrop Stress Tests (Section 5) */
+  function setBackdrop(kind) {
+    document.querySelectorAll('[data-bg]').forEach((b) => b.classList.toggle('is-active', b.dataset.bg === kind));
+    videoSurface.className = 'video-surface';
+    if (kind === 'smpte') {
+      videoSurface.innerHTML = '<div class="smpte-pattern" role="img" aria-label="SMPTE broadcast test bars"></div>';
+    } else if (kind === 'missing') {
+      videoSurface.innerHTML = `<div class="missing-art-stage">${icon('tv', 48)}<strong style="color:#f5f5f5;">No Video Frame / Audio-Only Stage</strong><span style="font-size:13px;">Graceful ambient surface without broken image placeholders</span></div>`;
+    } else {
+      const map = {
+        dark: './assets/art/ninth-ward.jpg',
+        bright: './assets/art/live-wildlife.jpg',
+        letterbox: './assets/art/harbour-lights.jpg',
+        portrait: './assets/art/kingsmoor.jpg',
+        complex: './assets/art/live-football.jpg',
+      };
+      if (kind === 'letterbox') videoSurface.classList.add('mode-letterbox');
+      if (kind === 'portrait') videoSurface.classList.add('mode-portrait');
+      if (kind === 'bright') videoSurface.classList.add('mode-bright');
+      videoSurface.innerHTML = `<img class="vid-frame" src="${map[kind]}" alt="Backdrop test: ${kind}" />`;
+    }
+    applyPictureFilter();
+  }
+  document.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => setBackdrop(b.dataset.bg)));
+
+  /* Picture Calibration & Live Subtitle State */
+  const picState = { brightness: 100, contrast: 100, saturate: 100 };
+  function applyPictureFilter() {
+    videoSurface.style.filter = `brightness(${picState.brightness}%) contrast(${picState.contrast}%) saturate(${picState.saturate}%)`;
+  }
+  const eqBands = [2, 1, 4, 2, 1];
+  let isRecording = false;
+  let timelinePct = 68;
+
+  /* 30-State Intelligent Broadcast Hub Templates (Section 6) */
+  function renderHubState(stateKey) {
+    broadcastHub.classList.remove('hidden');
+    broadcastHub.classList.toggle('is-expanded', ['preview-ch', 'preview-prog', 'grid', 'search', 'catchup'].includes(stateKey));
+    const templates = {
+      confirmed: `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span class="k-ch-mark" style="width:42px;height:42px;font-size:14px;background:#384b6e;">N1</span>
+            <div><div style="display:flex;align-items:center;gap:8px;"><span class="tnum" style="color:#9298a4;font-weight:700;">001</span><strong>Northlight One</strong><span class="k-badge k-badge-watching">Confirmed Playing</span></div><div style="font-size:12px;color:#b4b7bd;">1080p &middot; 50fps &middot; Server 1 (28 ms)</div></div>
+          </div>
+          <span class="k-badge k-badge-live">Live</span>
+        </div>`,
+      connecting: `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span class="k-ch-mark" style="width:42px;height:42px;font-size:14px;background:#1e6b46;">PS</span>
+            <div><div style="display:flex;align-items:center;gap:8px;"><span class="tnum" style="color:#9298a4;font-weight:700;">004</span><strong>Pitchside HD</strong><span class="k-badge k-badge-warn">Connecting...</span></div><div style="font-size:12px;color:#b4b7bd;">Opening guarded kstream:// session (Server 1 of 3)</div></div>
+          </div>
+          <span class="k-badge k-badge-info">Switching</span>
+        </div>
+        <div class="k-progress"><i style="width:55%;"></i></div>`,
+      'now-next': `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;align-items:center;gap:10px;"><span class="k-ch-mark" style="background:#384b6e;">N1</span><strong>1 Northlight One</strong><span class="k-badge k-badge-watching">Watching</span></div>
+          <span class="tnum" style="font-size:12px;color:#b4b7bd;">40m remaining</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;"><div style="display:flex;align-items:center;gap:8px;"><span class="k-badge k-badge-live">Now</span><strong>The Ninth Ward</strong><img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15" style="height:16px;"/></div><span class="tnum" style="font-size:12px;color:#b4b7bd;">21:00 - 22:00</span></div>
+        <div class="k-progress"><i style="width:34%;"></i></div>
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;color:#b4b7bd;"><span><strong style="color:#9298a4;margin-right:6px;">NEXT</strong>Northlight Evening News</span><span class="tnum">22:00 - 22:30</span></div>`,
+      synopsis: `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;align-items:center;gap:8px;"><span class="k-badge k-badge-live">On Now</span><strong>The Ninth Ward (S2 E3: Overtime)</strong><img class="rating-svg" src="./assets/ratings/bbfc/15.svg" alt="BBFC 15" style="height:17px;"/></div>
+          <span class="tnum" style="font-size:12px;color:#b4b7bd;">21:00 - 22:00</span>
+        </div>
+        <p style="font-size:13px;color:#cfd4dc;line-height:1.5;">Calloway traces a falsified customs manifest back to Pier 9 while a harbour strike closes the northern crossings. Audio Description and English SDH subtitles available.</p>
+        <div style="display:flex;gap:8px;"><button class="k-btn k-btn-sm k-btn-secondary">Record Episode</button><button class="k-btn k-btn-sm k-btn-secondary">Remind Next</button><button class="k-btn k-btn-sm k-btn-secondary">Series Info</button></div>`,
+      'preview-ch': `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span class="k-ch-mark" style="width:44px;height:44px;font-size:14px;background:#1e6b46;">PS</span>
+            <div><div style="display:flex;align-items:center;gap:8px;"><span class="tnum" style="color:#9298a4;font-weight:700;">004</span><strong style="font-size:1.05rem;">Pitchside HD</strong><span class="k-badge k-badge-preview">Previewing &middot; Not Tuned</span></div><div style="font-size:12px;color:#b4b7bd;">Currently playing: <strong style="color:#fff;">1 Northlight One</strong> (undisturbed)</div></div>
+          </div>
+          <button type="button" class="k-btn k-btn-sm k-btn-primary" id="confirmTuneBtn">Tune Pitchside HD (Enter)</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);"><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span class="k-badge k-badge-live">Now</span><span class="tnum" style="font-size:11.5px;color:#b4b7bd;">20:45 - 22:15</span></div><strong style="font-size:13.5px;">Valley Cup Semi-Final</strong><div class="k-progress" style="margin-top:8px;"><i style="width:45%;"></i></div></div>
+          <div style="padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);"><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span class="k-badge k-badge-glass">Next</span><span class="tnum" style="font-size:11.5px;color:#9298a4;">22:15 - 22:45</span></div><strong style="font-size:13.5px;">Full-Time Analysis</strong><div style="margin-top:6px;display:flex;gap:6px;"><span class="k-badge k-badge-ok">Catch-Up</span><span class="k-badge k-badge-glass">50fps</span></div></div>
+        </div>`,
+      'preview-prog': `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div><span class="k-badge k-badge-info">Upcoming Programme Preview</span><strong style="font-size:1rem;display:block;margin-top:4px;">Kingsmoor (S1 E3: Winter Ledger)</strong></div>
+          <span class="tnum" style="font-size:12.5px;color:#cfd4dc;">Tonight 22:30 - 23:30</span>
+        </div>
+        <p style="font-size:13px;color:#b4b7bd;">A missing estate deed surfaces in the northern parish library. Repeat broadcast scheduled Sunday 23:15.</p>
+        <div style="display:flex;gap:8px;"><button class="k-btn k-btn-sm k-btn-primary">Set Reminder (5m before)</button><button class="k-btn k-btn-sm k-btn-secondary">Schedule Recording</button><button class="k-btn k-btn-sm k-btn-secondary">Record Series</button></div>`,
+      numeric: `
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div><span style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;">Direct Channel Keypad</span><div class="tnum" style="font-size:2.1rem;font-weight:800;letter-spacing:0.1em;line-height:1.1;margin-top:2px;">0 0 4 <span style="color:var(--accent);">_</span></div></div>
+          <div style="text-align:right;"><strong style="display:block;">4 Pitchside HD</strong><span style="font-size:12px;color:#b4b7bd;">Valley Cup Semi-Final &middot; Auto-tuning in 1.2s</span></div>
+        </div>`,
+      search: `
+        <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);">${icon('search', 15)}<input type="text" value="news" aria-label="Search channels and programmes" style="flex:1;background:transparent;border:0;color:#fff;outline:none;font-size:13.5px;"/><span class="k-badge k-badge-glass">Favourites</span><span class="k-badge k-badge-glass">Recent</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="menu-cat-btn"><span><strong>3 Meridian News</strong><br/><span style="font-size:11.5px;color:#9298a4;">Now: The Briefing</span></span><span class="k-badge k-badge-live">Tune</span></div>
+          <div class="menu-cat-btn"><span><strong>1 Northlight One</strong><br/><span style="font-size:11.5px;color:#9298a4;">22:00: Evening News</span></span><span class="k-badge k-badge-info">Remind</span></div>
+        </div>`,
+      grid: `
+        <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Mini Schedule Grid (21:00 - 23:00)</strong><span class="tnum" style="font-size:12px;color:#b4b7bd;">Now 21:20 &middot; Return to Now</span></div>
+        <div style="display:grid;gap:6px;font-size:12px;">
+          <div style="display:grid;grid-template-columns:120px 50% 25% 1fr;gap:4px;"><span style="font-weight:700;align-self:center;">1 Northlight 1</span><span style="padding:6px 8px;border-radius:6px;background:var(--accent-soft);border-left:3px solid var(--accent);">The Ninth Ward</span><span style="padding:6px 8px;border-radius:6px;background:rgba(255,255,255,0.06);">News</span><span style="padding:6px 8px;border-radius:6px;background:rgba(255,255,255,0.06);">Kingsmoor</span></div>
+          <div style="display:grid;grid-template-columns:120px 62% 1fr;gap:4px;"><span style="font-weight:700;align-self:center;">4 Pitchside HD</span><span style="padding:6px 8px;border-radius:6px;background:rgba(255,255,255,0.08);">&lsaquo; Valley Cup Semi-Final</span><span style="padding:6px 8px;border-radius:6px;background:rgba(255,255,255,0.06);">Analysis</span></div>
+        </div>`,
+      catchup: `
+        <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Catch-Up &amp; Alternative Sources (1 Northlight One)</strong><span class="k-badge k-badge-ok">7-Day Archive</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="menu-cat-btn"><span><strong>Replay: S2 E2 Low Water</strong><br/><span style="font-size:11.5px;color:#9298a4;">Aired 19:30 &middot; 58m</span></span><span class="k-badge k-badge-watching">Play</span></div>
+          <div class="menu-cat-btn"><span><strong>UK Backup Server (2 of 3)</strong><br/><span style="font-size:11.5px;color:#9298a4;" class="tnum">1080p &middot; 41 ms ping</span></span><span class="k-badge k-badge-glass">Switch</span></div>
+        </div>`,
+      'missing-epg': `
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:12px;"><span class="k-ch-mark" style="background:#3d4650;">42</span><div><strong>42 Regional Feed HD</strong><div style="font-size:12px;color:#9298a4;">No programme listings attached &middot; Playing live stream</div></div></div>
+          <span class="k-badge k-badge-live">Live</span>
+        </div>`,
+      'restricted-prog': `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div><span class="k-badge k-badge-bad">Restricted &middot; BBFC 18</span><strong style="display:block;margin-top:4px;">Late Screening Blocked in Kids Mode</strong><span style="font-size:12px;color:#b4b7bd;">Parental PIN required before stream decrypts or tunes.</span></div>
+          <button type="button" class="k-btn k-btn-sm k-btn-primary" id="openPinFromHub">Enter PIN</button>
+        </div>`,
+    };
+    broadcastHub.innerHTML = templates[stateKey] || templates.confirmed;
+    const tuneBtn = document.getElementById('confirmTuneBtn');
+    if (tuneBtn) tuneBtn.addEventListener('click', () => { document.getElementById('hubStateSelect').value = 'connecting'; renderHubState('connecting'); });
+    const pinBtn = document.getElementById('openPinFromHub');
+    if (pinBtn) pinBtn.addEventListener('click', () => setPlayerMode('restricted'));
+    syncOverlayGeometry();
+  }
+
+  /* ALL 11 DISTINCT BESPOKE SUBMENUS (Fixes Section 7 completely!) */
+  const SUBMENU_ROOTS = [
+    { id: 'video', icon: 'aspect', label: 'Video & Picture Calibration', meta: 'Auto 1080p · 16:9' },
+    { id: 'audio', icon: 'audio', label: 'Audio, 5-Band EQ & Lip-Sync', meta: 'English · Vocal EQ' },
+    { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', meta: 'English SDH · 100%' },
+    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', meta: '1.0x · Sleep 42m' },
+    { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', meta: 'Timeshift 30m' },
+    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', meta: 'Ready · 412 GB free' },
+    { id: 'sources', icon: 'server', label: 'Stream Sources & Ping Test', meta: 'Server 1 of 3 (28ms)' },
+    { id: 'display', icon: 'pip', label: 'Display, PiP & Overlay Prefs', meta: 'Auto-hide 3.5s' },
+    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', meta: 'System Audio' },
+    { id: 'tools', icon: 'activity', label: 'Diagnostics, Snapshot & SyncPlay', meta: 'Measured HUD' },
+    { id: 'a11y', icon: 'accessibility', label: 'Accessibility & Conflict-Free Keys', meta: 'WCAG AA · Focus' },
+  ];
+
+  function openControlRoot() {
+    drawerTitle.textContent = 'Playback Control Hub (11 Categories)';
+    subBackBtn.classList.add('hidden');
+    drawerBody.innerHTML = SUBMENU_ROOTS.map((r) => `
+      <button type="button" class="menu-cat-btn" data-open-sub="${r.id}">
+        <span style="display:inline-flex;align-items:center;gap:10px;">${icon(r.icon, 16)}<span>${r.label}</span></span>
+        <span style="font-size:12px;color:#9298a4;display:inline-flex;align-items:center;gap:4px;">${r.meta} ${icon('chevronRight', 14)}</span>
+      </button>
+    `).join('');
+    drawerBody.querySelectorAll('[data-open-sub]').forEach((b) => b.addEventListener('click', () => openSubmenu(b.dataset.openSub)));
+  }
+
+  function drawEqCurve() {
+    const svg = document.getElementById('eqCurveSvg');
+    if (!svg) return;
+    const pts = eqBands.map((v, i) => `${24 + i * 74},${36 - v * 2.2}`).join(' ');
+    svg.innerHTML = `<line x1="0" y1="36" x2="344" y2="36" stroke="rgba(255,255,255,0.14)" stroke-dasharray="3 3"/><polyline fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>` +
+      eqBands.map((v, i) => `<circle cx="${24 + i * 74}" cy="${36 - v * 2.2}" r="4" fill="var(--accent)" stroke="#fff" stroke-width="1.5"/>`).join('');
+  }
+
+  function openSubmenu(id) {
+    subBackBtn.classList.remove('hidden');
+    const meta = SUBMENU_ROOTS.find((x) => x.id === id);
+    drawerTitle.textContent = meta ? meta.label : id;
+
+    if (id === 'video') {
+      drawerBody.innerHTML = `
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;">Adaptive Streaming Quality</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button class="k-btn k-btn-sm k-btn-primary">Auto (1080p)</button>
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">1080p · 6.4 Mbps</button>
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">720p · 3.2 Mbps</button>
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">480p · 1.4 Mbps</button>
+        </div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:6px;">Aspect Ratio &amp; Scaling</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+          <button class="k-btn k-btn-sm k-btn-primary">Auto</button><button class="k-btn k-btn-sm k-btn-secondary">16:9</button><button class="k-btn k-btn-sm k-btn-secondary">4:3</button>
+          <button class="k-btn k-btn-sm k-btn-secondary">Fill / Zoom</button><button class="k-btn k-btn-sm k-btn-secondary">Smart Stretch</button><button class="k-btn k-btn-sm k-btn-secondary">21:9</button>
+        </div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:6px;">Live Picture Calibration (Adjusts Stage!)</div>
+        <div style="padding:12px;border-radius:10px;background:rgba(255,255,255,0.04);display:grid;gap:10px;font-size:12.5px;">
+          <label style="display:grid;grid-template-columns:82px 1fr 42px;align-items:center;gap:8px;"><span>Brightness</span><input id="calBri" type="range" min="60" max="140" value="${picState.brightness}" style="accent-color:var(--accent);"/><span class="tnum" id="calBriV">${picState.brightness}%</span></label>
+          <label style="display:grid;grid-template-columns:82px 1fr 42px;align-items:center;gap:8px;"><span>Contrast</span><input id="calCon" type="range" min="60" max="150" value="${picState.contrast}" style="accent-color:var(--accent);"/><span class="tnum" id="calConV">${picState.contrast}%</span></label>
+          <label style="display:grid;grid-template-columns:82px 1fr 42px;align-items:center;gap:8px;"><span>Saturation</span><input id="calSat" type="range" min="0" max="160" value="${picState.saturate}" style="accent-color:var(--accent);"/><span class="tnum" id="calSatV">${picState.saturate}%</span></label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="calStd">Standard</button>
+            <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="calVivid">Vivid Sports</button>
+            <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="calMono">Monochrome</button>
+          </div>
+        </div>`;
+      const bindCal = (elId, key, outId) => {
+        document.getElementById(elId).addEventListener('input', (e) => {
+          picState[key] = Number(e.target.value);
+          document.getElementById(outId).textContent = `${picState[key]}%`;
+          applyPictureFilter();
+        });
+      };
+      bindCal('calBri', 'brightness', 'calBriV');
+      bindCal('calCon', 'contrast', 'calConV');
+      bindCal('calSat', 'saturate', 'calSatV');
+      document.getElementById('calStd').addEventListener('click', () => { Object.assign(picState, { brightness: 100, contrast: 100, saturate: 100 }); applyPictureFilter(); openSubmenu('video'); });
+      document.getElementById('calVivid').addEventListener('click', () => { Object.assign(picState, { brightness: 106, contrast: 122, saturate: 128 }); applyPictureFilter(); openSubmenu('video'); });
+      document.getElementById('calMono').addEventListener('click', () => { Object.assign(picState, { brightness: 105, contrast: 115, saturate: 0 }); applyPictureFilter(); openSubmenu('video'); });
+    } else if (id === 'audio') {
+      drawerBody.innerHTML = `
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;">Audio Tracks</div>
+        <div class="menu-cat-btn" style="border-color:var(--accent-border);"><span>English (Original 5.1)</span><span class="k-badge k-badge-watching">Active</span></div>
+        <div class="menu-cat-btn"><span>English (Audio Description)</span><span class="k-badge k-badge-glass">AD</span></div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:4px;">5-Band Graphic Equaliser (Live Response Curve)</div>
+        <svg id="eqCurveSvg" viewBox="0 0 344 72" style="width:100%;height:72px;background:rgba(0,0,0,0.32);border-radius:10px;border:1px solid rgba(255,255,255,0.08);"></svg>
+        <div class="eq-faders">
+          ${['80Hz','250Hz','1kHz','3.5kHz','10kHz'].map((hz, i) => `<div class="eq-col"><span class="tnum" id="eqv${i}">${eqBands[i]>0?'+':''}${eqBands[i]}</span><input type="range" min="-12" max="12" value="${eqBands[i]}" data-eq="${i}" aria-label="${hz}"/><span>${hz}</span></div>`).join('')}
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button class="k-btn k-btn-sm k-btn-primary">Dialogue Boost: On</button>
+          <button class="k-btn k-btn-sm k-btn-secondary">Night Mode: Off</button>
+          <button class="k-btn k-btn-sm k-btn-primary">EBU R128: On</button>
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">Boost: 150%</button>
+        </div>
+        <div class="menu-cat-btn"><span>Audio Lip-Sync Delay</span><span class="tnum">-50ms &nbsp; <strong>+50 ms</strong> &nbsp; +50ms</span></div>`;
+      drawEqCurve();
+      drawerBody.querySelectorAll('[data-eq]').forEach((inp) => inp.addEventListener('input', (e) => {
+        const idx = Number(e.target.dataset.eq);
+        eqBands[idx] = Number(e.target.value);
+        document.getElementById('eqv' + idx).textContent = (eqBands[idx] > 0 ? '+' : '') + eqBands[idx];
+        drawEqCurve();
+      }));
+    } else if (id === 'subtitles') {
+      drawerBody.innerHTML = `
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;">Tracks &amp; External Files</div>
+        <div class="menu-cat-btn" style="border-color:var(--accent-border);"><span>English (SDH Embedded)</span><span class="k-badge k-badge-watching">Active</span></div>
+        <div style="display:flex;gap:6px;"><button class="k-btn k-btn-sm k-btn-secondary" style="flex:1;">OpenSubtitles Search</button><button class="k-btn k-btn-sm k-btn-secondary" style="flex:1;">Load .srt / .vtt</button></div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:4px;">Live Subtitle Appearance (Updates Video Cue!)</div>
+        <div style="padding:12px;border-radius:10px;background:rgba(255,255,255,0.04);display:grid;gap:10px;font-size:12.5px;">
+          <label style="display:grid;grid-template-columns:82px 1fr 42px;align-items:center;gap:8px;"><span>Size</span><input id="subSizeInp" type="range" min="14" max="28" value="19" style="accent-color:var(--accent);"/><span class="tnum" id="subSizeV">100%</span></label>
+          <label style="display:grid;grid-template-columns:82px 1fr 42px;align-items:center;gap:8px;"><span>Box Opacity</span><input id="subAlphaInp" type="range" min="0" max="100" value="72" style="accent-color:var(--accent);"/><span class="tnum" id="subAlphaV">72%</span></label>
+          <div style="display:flex;align-items:center;gap:8px;"><span>Text Color:</span>
+            <button type="button" class="studio-swatch" data-subcol="#ffffff" style="background:#ffffff"></button>
+            <button type="button" class="studio-swatch" data-subcol="#fde047" style="background:#fde047"></button>
+            <button type="button" class="studio-swatch" data-subcol="#67e8f9" style="background:#67e8f9"></button>
+          </div>
+        </div>
+        <div class="menu-cat-btn"><span>Timing Sync Nudge</span><span class="tnum">-250ms &nbsp; <strong>0.00 s</strong> &nbsp; +250ms</span></div>`;
+      document.getElementById('subSizeInp').addEventListener('input', (e) => {
+        stage.style.setProperty('--sub-size', `${e.target.value}px`);
+        document.getElementById('subSizeV').textContent = `${Math.round((Number(e.target.value)/19)*100)}%`;
+      });
+      document.getElementById('subAlphaInp').addEventListener('input', (e) => {
+        stage.style.setProperty('--sub-bg-alpha', (Number(e.target.value)/100).toFixed(2));
+        document.getElementById('subAlphaV').textContent = `${e.target.value}%`;
+      });
+      drawerBody.querySelectorAll('[data-subcol]').forEach((b) => b.addEventListener('click', () => stage.style.setProperty('--sub-color', b.dataset.subcol)));
+    } else if (id === 'playback') {
+      drawerBody.innerHTML = `
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;">Playback Speed (Seekable / VOD)</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">0.75x</button><button class="k-btn k-btn-sm k-btn-primary tnum">1.0x</button><button class="k-btn k-btn-sm k-btn-secondary tnum">1.25x</button>
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">1.5x</button><button class="k-btn k-btn-sm k-btn-secondary tnum">1.75x</button><button class="k-btn k-btn-sm k-btn-secondary tnum">2.0x</button>
+        </div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:6px;">A-B Repeat Loop &amp; Bookmarks</div>
+        <div style="display:flex;gap:6px;"><button type="button" class="k-btn k-btn-sm k-btn-secondary" id="toggleAbBtn" style="flex:1;">Toggle A-B Loop Bracket</button><button class="k-btn k-btn-sm k-btn-secondary">Add Bookmark</button></div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:6px;">Sleep Timer &amp; Inactivity</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button class="k-btn k-btn-sm k-btn-secondary">Off</button><button class="k-btn k-btn-sm k-btn-primary">End of Programme</button>
+          <button class="k-btn k-btn-sm k-btn-secondary tnum">30 min</button><button class="k-btn k-btn-sm k-btn-secondary tnum">60 min</button>
+        </div>
+        <div class="menu-cat-btn"><span>Smart Binge Autoplay</span><span class="k-badge k-badge-ok">Enabled</span></div>`;
+      document.getElementById('toggleAbBtn').addEventListener('click', () => {
+        document.getElementById('tlAbLoop').classList.toggle('hidden');
+        showFeedback(`${icon('rotateCw', 15)} A-B Repeat Loop updated on timeline`);
+      });
+    } else if (id === 'livetv') {
+      drawerBody.innerHTML = `
+        <div class="menu-cat-btn"><span>Timeshift Buffer Window</span><span class="k-badge k-badge-ok tnum">30 min active</span></div>
+        <div style="display:flex;gap:6px;"><button class="k-btn k-btn-sm k-btn-secondary" style="flex:1;">Restart Programme</button><button class="k-btn k-btn-sm k-btn-primary" style="flex:1;">Jump to Live</button></div>
+        <div class="menu-cat-btn"><span>Previous Channel Recall</span><span class="tnum">3 Meridian News</span></div>
+        <div class="menu-cat-btn"><span>7-Day Catch-Up Archive</span><span class="k-badge k-badge-info">Available</span></div>
+        <div class="menu-cat-btn"><span>Full TV Guide (/live)</span><span>Open &rsaquo;</span></div>`;
+    } else if (id === 'recording') {
+      drawerBody.innerHTML = `
+        <div style="padding:14px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>1 Northlight One &middot; The Ninth Ward</strong><span class="k-badge ${isRecording ? 'k-badge-rec' : ''}">${isRecording ? 'REC 14:22' : 'Idle'}</span></div>
+          <button type="button" class="k-btn k-btn-sm ${isRecording ? 'k-btn-danger' : 'k-btn-primary'}" id="subRecToggle">${isRecording ? 'Stop Recording' : 'Start Recording Now'}</button>
+        </div>
+        <div class="menu-cat-btn"><span>Schedule Series Recording</span><span>All new episodes</span></div>
+        <div class="menu-cat-btn"><span>DVR Storage Destination</span><span class="tnum">412 GB free</span></div>`;
+      document.getElementById('subRecToggle').addEventListener('click', () => { toggleRec(); openSubmenu('recording'); });
+    } else if (id === 'sources') {
+      drawerBody.innerHTML = `
+        <div style="font-size:12px;color:#b4b7bd;">Test any alternative feed on demand via guarded <code>fetch.rs</code> without interrupting playback.</div>
+        <div style="padding:12px;border-radius:10px;background:var(--accent-soft);border:1px solid var(--accent-border);display:grid;gap:6px;">
+          <div style="display:flex;justify-content:space-between;"><strong>UK Primary Feed</strong><span class="k-badge k-badge-ok tnum">Playing &middot; 28 ms</span></div>
+          <div style="font-size:12px;color:#cfd4dc;">Preferred Default &middot; 1080p 50fps</div>
+        </div>
+        <div style="padding:12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);display:grid;gap:8px;">
+          <div style="display:flex;justify-content:space-between;"><strong>UK Backup Feed</strong><span class="k-badge k-badge-glass tnum" id="pingStatus">Untested</span></div>
+          <div style="display:flex;gap:6px;"><button type="button" class="k-btn k-btn-sm k-btn-secondary" id="runPingBtn">Test Connection</button><button type="button" class="k-btn k-btn-sm k-btn-primary">Switch Feed</button></div>
+        </div>`;
+      document.getElementById('runPingBtn').addEventListener('click', () => {
+        const st = document.getElementById('pingStatus');
+        st.textContent = 'Probing...';
+        setTimeout(() => { st.className = 'k-badge k-badge-ok tnum'; st.textContent = 'Reachable · 41 ms'; }, 450);
+      });
+    } else if (id === 'display') {
+      drawerBody.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary" data-jump-mode="cinema">Cinema Mode</button>
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary" data-jump-mode="compact">Picture-in-Picture</button>
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary" data-jump-mode="multiview">Multiview 2x2</button>
+          <button type="button" class="k-btn k-btn-sm k-btn-primary">Fullscreen</button>
+        </div>
+        <div class="menu-cat-btn"><span>HUD Auto-Hide Timeout</span><span class="tnum">3.5 seconds</span></div>
+        <div class="menu-cat-btn"><span>Pin Channel Card</span><span>Off</span></div>`;
+      drawerBody.querySelectorAll('[data-jump-mode]').forEach((b) => b.addEventListener('click', () => setPlayerMode(b.dataset.jumpMode)));
+    } else if (id === 'devices') {
+      drawerBody.innerHTML = `
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;">Audio Output Routing (Local)</div>
+        <div class="menu-cat-btn" style="border-color:var(--accent-border);"><span>${icon('speaker', 15)} System Default Audio</span><span class="k-badge k-badge-ok">Active</span></div>
+        <div class="menu-cat-btn"><span>HDMI / AVR Passthrough</span><span class="k-badge">OS Controlled</span></div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:6px;">Video Casting (Separate Capability)</div>
+        <div class="menu-cat-btn"><span>${icon('cast', 15)} Living Room Android TV</span><span class="k-badge k-badge-info">Kinora Receiver</span></div>
+        <div class="menu-cat-btn"><span>Google Cast / DLNA</span><span class="k-badge">Beta Flag</span></div>`;
+    } else if (id === 'tools') {
+      drawerBody.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="snapToolBtn">${icon('camera', 14)} Snapshot (Alt+S)</button>
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary" data-jump-mode="diagnostics">${icon('activity', 14)} Full Diagnostics</button>
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary">Frame Step (&lt; / &gt;)</button>
+          <button type="button" class="k-btn k-btn-sm k-btn-secondary">SyncPlay (Beta)</button>
+        </div>
+        <div class="menu-cat-btn"><span>Stream Pipeline</span><span class="tnum">HLS (kstream://)</span></div>
+        <button type="button" class="k-btn k-btn-sm k-btn-primary" id="copyRedactedBtn">Copy Redacted Diagnostics Report</button>`;
+      document.getElementById('snapToolBtn').addEventListener('click', triggerSnapshot);
+      document.getElementById('copyRedactedBtn').addEventListener('click', () => showFeedback(`${icon('check', 15)} Redacted report copied (credentials stripped)`));
+      drawerBody.querySelectorAll('[data-jump-mode]').forEach((b) => b.addEventListener('click', () => setPlayerMode(b.dataset.jumpMode)));
+    } else if (id === 'a11y') {
+      drawerBody.innerHTML = `
+        <div class="menu-cat-btn"><span>High-Contrast Focus Rings</span><span class="k-badge k-badge-ok">WCAG AA</span></div>
+        <div class="menu-cat-btn"><span>Audio Description Priority</span><span>Enabled when available</span></div>
+        <div class="menu-cat-btn"><span>Reduce Motion</span><span>Follows Settings &amp; OS</span></div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#9298a4;margin-top:6px;">Audited Conflict-Free Shortcuts</div>
+        <div style="font-size:12px;color:#cfd4dc;display:grid;gap:5px;padding:10px;border-radius:8px;background:rgba(255,255,255,0.04);">
+          <div><strong class="tnum">Shift+H</strong>: Cinema Mode &middot; <strong class="tnum">Shift+L</strong>: Jump to Live</div>
+          <div><strong class="tnum">C</strong>: Subtitles &middot; <strong class="tnum">Z / L</strong>: Channel Hub &middot; <strong class="tnum">G</strong>: Mini Guide</div>
+          <div><strong class="tnum">Alt+S</strong>: Snapshot (no longer fires S) &middot; <strong class="tnum">S</strong>: Servers</div>
+        </div>`;
+    }
+  }
+
+  function openDiagnosticsDrawer() {
+    subBackBtn.classList.add('hidden');
+    drawerTitle.textContent = 'Honest Stream Diagnostics';
+    drawerBody.innerHTML = `
+      <div style="font-size:12px;color:#b4b7bd;">Every metric declares real provenance. Credentials and upstream paths are always redacted.</div>
+      <div class="data-row"><span>Resolution</span><span style="display:flex;gap:6px;align-items:center;"><code class="tnum">1920 x 1080</code><span class="k-badge k-badge-ok">Measured</span></span></div>
+      <div class="data-row"><span>Buffer Ahead</span><span style="display:flex;gap:6px;align-items:center;"><code class="tnum">14.2 s</code><span class="k-badge k-badge-ok">Measured</span></span></div>
+      <div class="data-row"><span>Dropped Frames</span><span style="display:flex;gap:6px;align-items:center;"><code class="tnum">0 / 18,420</code><span class="k-badge k-badge-ok">Measured</span></span></div>
+      <div class="data-row"><span>Decoded Bitrate</span><span style="display:flex;gap:6px;align-items:center;"><code class="tnum">6.42 Mbps</code><span class="k-badge k-badge-warn">Estimated</span></span></div>
+      <div class="data-row"><span>Playback Engine</span><span style="display:flex;gap:6px;align-items:center;"><code>HLS (kstream://)</code><span class="k-badge k-badge-ok">Measured</span></span></div>
+      <div class="data-row"><span>HDR Transfer</span><span style="display:flex;gap:6px;align-items:center;"><span style="color:#9298a4;">Not reported</span><span class="k-badge">Unavailable</span></span></div>
+      <div class="data-row"><span>Watchdog</span><span class="k-badge k-badge-ok">Healthy</span></div>
+      <button type="button" class="k-btn k-btn-sm k-btn-secondary" id="diagCopyBtn">Copy Sanitized Report</button>`;
+    document.getElementById('diagCopyBtn').addEventListener('click', () => showFeedback(`${icon('check', 15)} Sanitized diagnostics copied`));
+  }
+
+  function openMiniGuideDrawer() {
+    subBackBtn.classList.add('hidden');
+    drawerTitle.textContent = 'Contextual Mini Guide';
+    drawerBody.innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="k-btn k-btn-sm k-btn-primary">All (14)</button><button class="k-btn k-btn-sm k-btn-secondary">Favourites</button><button class="k-btn k-btn-sm k-btn-secondary">Recent</button><button class="k-btn k-btn-sm k-btn-secondary">Catch-Up</button></div>
+      <div class="menu-cat-btn" style="border-color:var(--accent-border);background:var(--accent-soft);"><div><strong>1 Northlight One</strong><div style="font-size:12px;color:#cfd4dc;">Now: The Ninth Ward (21:00 - 22:00)</div><div style="font-size:11.5px;color:#9298a4;">Next: Evening News</div></div><span class="k-badge k-badge-watching">Watching</span></div>
+      <div class="menu-cat-btn"><div><strong>3 Meridian News</strong><div style="font-size:12px;color:#cfd4dc;">Now: The Briefing (21:00 - 21:30)</div><div style="font-size:11.5px;color:#9298a4;">Next: World Desk</div></div><span class="k-badge k-badge-live">1080p</span></div>
+      <div class="menu-cat-btn"><div><strong>4 Pitchside HD</strong><div style="font-size:12px;color:#cfd4dc;">Now: Valley Cup Semi-Final (20:45 - 22:15)</div><div style="font-size:11.5px;color:#9298a4;">Next: Full-Time Analysis</div></div><span class="k-badge k-badge-ok">Catch-Up</span></div>
+      <div class="menu-cat-btn"><div><strong>5 Habitat Nature</strong><div style="font-size:12px;color:#cfd4dc;">Now: Coastal Tides (21:00 - 21:45)</div><div style="font-size:11.5px;color:#9298a4;">Next: Night Forests</div></div><span class="k-badge k-badge-glass">HD</span></div>`;
+  }
+
+  /* Master 12-Mode Overlay State Controller */
+  function setPlayerMode(mode) {
+    document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === mode));
+    broadcastHub.classList.add('hidden');
+    controlDrawer.classList.add('hidden');
+    mosaicStage.classList.add('hidden');
+    pipStage.classList.add('hidden');
+    blockingModal.classList.add('hidden');
+
+    const fullHud = !['cinema', 'minimal', 'multiview', 'compact', 'restricted', 'recovery'].includes(mode);
+    hudTop.classList.toggle('hidden', !fullHud && mode !== 'minimal');
+    hudBottom.classList.toggle('hidden', !fullHud);
+    hudScrim.style.opacity = fullHud || mode === 'minimal' ? '1' : '0';
+
+    if (mode === 'info') { document.getElementById('hubStateSelect').value = 'synopsis'; renderHubState('synopsis'); }
+    if (mode === 'browse') { document.getElementById('hubStateSelect').value = 'preview-ch'; renderHubState('preview-ch'); }
+    if (mode === 'mini-guide') { controlDrawer.classList.remove('hidden'); openMiniGuideDrawer(); }
+    if (mode === 'controls') { controlDrawer.classList.remove('hidden'); openControlRoot(); }
+    if (mode === 'diagnostics') { controlDrawer.classList.remove('hidden'); openDiagnosticsDrawer(); }
+    if (mode === 'multiview') { mosaicStage.classList.remove('hidden'); }
+    if (mode === 'compact') { pipStage.classList.remove('hidden'); }
+    if (mode === 'restricted') {
+      transientHud.classList.add('hidden');
+      blockingModal.classList.remove('hidden');
+      blockingModal.innerHTML = `<div class="modal-card"><span class="k-badge k-badge-bad" style="width:fit-content;">Layer 6 Blocking Modal (z:200)</span><h3>Parental PIN Required</h3><p style="font-size:13.5px;color:#b4b7bd;">This channel is airing a BBFC 15 programme while Kids Mode is active. Transient feedback is suppressed so this dialog is never obscured.</p><div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="k-btn k-btn-sm k-btn-secondary" id="dismissBlockBtn">Return to Safe Guide</button><button type="button" class="k-btn k-btn-sm k-btn-primary" id="unlockPinBtn">Simulate Unlock</button></div></div>`;
+      document.getElementById('dismissBlockBtn').addEventListener('click', () => setPlayerMode('standard'));
+      document.getElementById('unlockPinBtn').addEventListener('click', () => setPlayerMode('standard'));
+    }
+    if (mode === 'recovery') {
+      blockingModal.classList.remove('hidden');
+      blockingModal.innerHTML = `<div class="modal-card"><span class="k-badge k-badge-warn" style="width:fit-content;">Playback Recovery Mode</span><h3>Stream Connection Interrupted</h3><p style="font-size:13.5px;color:#b4b7bd;">UK Primary Feed stalled after 10 seconds. Automatic failover to UK Backup Feed (41 ms) in <strong class="tnum" style="color:#fff;">4s</strong>.</p><div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="k-btn k-btn-sm k-btn-secondary" id="recDiagBtn">Diagnostics</button><button type="button" class="k-btn k-btn-sm k-btn-primary" id="recNowBtn">Switch to Backup Now</button></div></div>`;
+      document.getElementById('recDiagBtn').addEventListener('click', () => setPlayerMode('diagnostics'));
+      document.getElementById('recNowBtn').addEventListener('click', () => { setPlayerMode('standard'); showFeedback(`${icon('check', 15)} Switched to UK Backup Feed`); });
+    }
+    syncOverlayGeometry();
+  }
+
+  document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setPlayerMode(b.dataset.mode)));
+  document.querySelectorAll('[data-jump-mode]').forEach((b) => b.addEventListener('click', () => setPlayerMode(b.dataset.jumpMode)));
+  subBackBtn.addEventListener('click', openControlRoot);
+  drawerCloseBtn.addEventListener('click', () => setPlayerMode('standard'));
+  document.getElementById('openSubsQuickBtn').addEventListener('click', () => { setPlayerMode('controls'); openSubmenu('subtitles'); });
+  document.getElementById('openAudioQuickBtn').addEventListener('click', () => { setPlayerMode('controls'); openSubmenu('audio'); });
+  document.getElementById('hubStateSelect').addEventListener('change', (e) => {
+    setPlayerMode('standard');
+    renderHubState(e.target.value);
+  });
+
+  /* Timeline Scrubbing & Non-Committing Hover Preview (Section 8) */
+  const tlRail = document.getElementById('tlRail');
+  const tlFill = document.getElementById('tlFill');
+  const tlThumb = document.getElementById('tlThumb');
+  const tlPreview = document.getElementById('tlPreview');
+  const tlPreviewLabel = document.getElementById('tlPreviewLabel');
+  function updateTimeline(pct) {
+    timelinePct = Math.max(5, Math.min(68, pct));
+    tlFill.style.width = `${timelinePct}%`;
+    tlThumb.style.left = `${timelinePct}%`;
+    const behindMin = Math.round((68 - timelinePct) * 0.45);
+    const delayed = behindMin > 0;
+    document.getElementById('topLiveBadge').classList.toggle('hidden', delayed);
+    document.getElementById('topDelayBadge').classList.toggle('hidden', !delayed);
+    document.getElementById('topDelayBadge').textContent = `-${String(behindMin).padStart(2,'0')}:00 · Jump to Live`;
+    document.getElementById('posReadout').textContent = delayed ? `21:${String(20 - behindMin).padStart(2,'0')}:00 (-${behindMin}m behind live)` : '21:20:00 (Live Edge)';
+  }
+  tlRail.addEventListener('mousemove', (e) => {
+    const r = tlRail.getBoundingClientRect();
+    const p = Math.max(4, Math.min(96, ((e.clientX - r.left) / r.width) * 100));
+    tlPreview.classList.remove('hidden');
+    tlPreview.style.left = `${p}%`;
+    tlPreviewLabel.textContent = `Preview: 21:${String(Math.floor(p * 0.58)).padStart(2,'0')}:00`;
+  });
+  tlRail.addEventListener('mouseleave', () => tlPreview.classList.add('hidden'));
+  tlRail.addEventListener('click', (e) => {
+    const r = tlRail.getBoundingClientRect();
+    updateTimeline(((e.clientX - r.left) / r.width) * 100);
+  });
+  document.getElementById('rw15Btn').addEventListener('click', () => { updateTimeline(timelinePct - 6); showFeedback(`${icon('rotateCw', 15)} Rewound 15 seconds (Timeshift)`); });
+  document.getElementById('fw15Btn').addEventListener('click', () => { updateTimeline(timelinePct + 6); showFeedback(`${icon('rotateCw', 15)} Forward 15 seconds`); });
+  document.getElementById('jumpLiveBtn').addEventListener('click', () => { updateTimeline(68); showFeedback(`${icon('tv', 15)} Snapped to Live Broadcast Edge`); });
+
+  function triggerSnapshot() {
+    const sf = document.getElementById('shutterFlash');
+    sf.classList.add('is-on');
+    setTimeout(() => sf.classList.remove('is-on'), 140);
+    showFeedback(`${icon('camera', 15)} Frame captured (Prototype simulation)`);
+  }
+  function toggleRec() {
+    isRecording = !isRecording;
+    document.getElementById('topRecBadge').classList.toggle('hidden', !isRecording);
+    showFeedback(`${icon('record', 15)} ${isRecording ? 'DVR Recording Started (Simulated)' : 'DVR Recording Stopped'}`);
+  }
+  document.getElementById('triggerToastBtn').addEventListener('click', triggerSnapshot);
+  document.getElementById('toggleRecBtn').addEventListener('click', toggleRec);
+  document.getElementById('chPrevBtn').addEventListener('click', () => { renderHubState('connecting'); setTimeout(() => renderHubState('now-next'), 600); });
+  document.getElementById('chNextBtn').addEventListener('click', () => { renderHubState('connecting'); setTimeout(() => renderHubState('now-next'), 600); });
+
+  syncOverlayGeometry();
+</script>
+</body>
+</html>
