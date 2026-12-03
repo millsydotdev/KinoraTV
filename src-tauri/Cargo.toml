@@ -46,7 +46,7 @@ tokio = { version = "1", features = ["net", "time", "sync", "io-util", "macros",
 tokio-openssl = "0.6"
 oxicast = { version = "=0.0.5", optional = true }
 # Already in the tree through Tauri: the OS random source for unguessable stream handles.
-getrandom = "0.3"
+getrandom = "0.4"
 # Already in the tree through Tauri (plist, png). XMLTV guides (xmltv.rs): quick-xml never fetches
 # external resources or expands declared entities; flate2 decompresses `.xml.gz` guides with a cap.
 quick-xml = "0.42"

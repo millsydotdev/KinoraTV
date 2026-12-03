@@ -1896,7 +1896,7 @@ version = "0.6.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "libc",
  "minisign-verify",
  "openssl",
