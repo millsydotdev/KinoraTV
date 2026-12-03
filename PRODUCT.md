@@ -8,7 +8,7 @@ web
 
 ## Users
 
-KinoraTV serves individuals and households who want a simple entertainment experience, as well as IPTV users, cord-cutters, home-cinema and self-hosting enthusiasts, home-automation users, and people who connect multiple media devices. Advanced users want control over a broad media environment; casual users want to start watching without dealing with technical setup.
+KinoraTV serves casual viewers and media enthusiasts equally. Casual viewers want an easy place to watch and listen; IPTV users, home-cinema fans, and self-hosters want control over their sources and personal libraries. Both groups need the app to work without requiring technical setup for everyday use.
 
 ## Product Purpose
 
