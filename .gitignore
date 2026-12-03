@@ -91,6 +91,7 @@ yarn-debug.log*
 yarn-error.log*
 
 # Test harnesses and temporary local environments
+/.playwright-mcp/
 /test-env/
 /local-fixtures/
 /scripts/native-smoke/tmp/
