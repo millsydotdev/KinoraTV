@@ -4,7 +4,7 @@
 
 ## Repository and publication
 
-Initial branch was `codex/audit-10-10`; initial local HEAD and `origin/v0.6.2` were `8db6463d629bb1daf848bfcc224dad1395dba773`. Existing product work across UI, Rust, Android, tests, CI and docs was preserved for review. Consolidation commit `51e2fcccb628e858b625ed48e64913a2c7d8b526` was pushed normally to `origin/v0.6.2`; the fetched remote ref, `git ls-remote`, local HEAD and local `v0.6.2` branch all matched that SHA before this report-only follow-up. Application version remains 0.6.2.
+Initial branch was `codex/audit-10-10`; initial local HEAD and `origin/v0.6.2` were `8db6463d629bb1daf848bfcc224dad1395dba773`. Existing product work across UI, Rust, Android, tests, CI and docs was preserved for review. Consolidation commit `51e2fcccb628e858b625ed48e64913a2c7d8b526` was pushed normally to `origin/v0.6.2`; report-only commit `039a6a7e6d5e994a629252f95793bb2ccca7fc41` followed. Direct `git ls-remote`, fetched `origin/v0.6.2`, local HEAD and local branch `v0.6.2` matched at `039a6a7e6d5e994a629252f95793bb2ccca7fc41` (0 ahead/behind) before this final ledger refresh. Application version remains 0.6.2.
 
 ## Evidence and audit
 
@@ -32,4 +32,4 @@ Native Tauri WebKitGTK smoke passed all four isolated phases: fresh 15/15, playb
 
 The final archive is `.local/stage00b/Kinora-v0.6.2-Stage-00B-Complete-UI-Baseline.zip` with an adjacent `.sha256` file. It is excluded from Git because of size. The previous Stage 00 archive under `.local/stage00/` is superseded. `.local/evidence/Kinora_COMPLETE_UI_Evidence.zip` was not included or altered because its README identifies real-user data. Historical gallery images are in the archive's separate `historical-comparison/` directory.
 
-After consolidation commit `51e2fcc`, the post-commit production build index, JavaScript and CSS hashes matched the latest capture manifest. The archive SHA-256 is recorded in its adjacent sidecar. Remote equality was checked after the fast-forward and before this report-only follow-up; Stage 00 remains unaccepted by an independent reviewer.
+After consolidation commit `51e2fcc`, the post-commit production build index, JavaScript and CSS hashes matched the latest capture manifest. The archive SHA-256 is recorded in its adjacent sidecar. Remote equality was confirmed directly at `039a6a7` after the report-only push. Stage 00 remains unaccepted by an independent reviewer.
