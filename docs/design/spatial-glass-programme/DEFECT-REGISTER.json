@@ -415,7 +415,17 @@
       "requiredVerification": "Inspect actual mounted component families, compare nested radii at desktop, mobile and TV sizes.",
       "remainingBlocker": "10,311 source declarations are not a runtime mount graph; contextual exceptions remain.",
       "closureCriteria": "Shared role mapping covers mounted surfaces, with documented exceptions and representative route evidence.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Multiple unrelated corner-radius systems",
+      "currentObservation": "10,311 source declarations are not a runtime mount graph; contextual exceptions remain.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Shared component CSS and geometry tokens",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "implementation evidence only",
+      "recommendedCorrection": "Inspect actual mounted component families, compare nested radii at desktop, mobile and TV sizes.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-002",
@@ -428,7 +438,17 @@
       "requiredVerification": "Review primary, secondary, icon, compact, disabled, focused and TV button variants.",
       "remainingBlocker": "No complete production button variant capture in this run.",
       "closureCriteria": "One role-based geometry system serves actual button variants and is legible at intended sizes.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Shared button geometry and overly small default radius",
+      "currentObservation": "No complete production button variant capture in this run.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "src/components/design-system/Button.tsx and Button.css",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "shared token exists; broad visual review not captured",
+      "recommendedCorrection": "Review primary, secondary, icon, compact, disabled, focused and TV button variants.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-003",
@@ -441,7 +461,17 @@
       "requiredVerification": "Capture hub at desktop, TV and narrow viewports with focus, expanded and disabled states.",
       "remainingBlocker": "No current rendered hub review or hardware target evidence.",
       "closureCriteria": "Icons and labels meet the approved minimum sizes and are navigable by keyboard and remote.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Player Control Hub compact icon buttons and very small labels",
+      "currentObservation": "No current rendered hub review or hardware target evidence.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Player Control Hub",
+      "screenshots": [],
+      "implementationStatus": "open",
+      "verificationStatus": "not captured in this run",
+      "recommendedCorrection": "Capture hub at desktop, TV and narrow viewports with focus, expanded and disabled states.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-005",
@@ -454,7 +484,17 @@
       "requiredVerification": "Capture expanded, collapsed, nested, selected, hovered, focus and mobile drawer states.",
       "remainingBlocker": "This run did not capture collapsed and mobile sidebar states.",
       "closureCriteria": "Shell, brand, nav items and nested items use coordinated geometry with documented spacing.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Inconsistent sidebar corner geometry and spacing",
+      "currentObservation": "This run did not capture collapsed and mobile sidebar states.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "src/components/Sidebar.tsx and Sidebar.css",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "Stage 03B Settings shell capture; Home/sidebar states incomplete",
+      "recommendedCorrection": "Capture expanded, collapsed, nested, selected, hovered, focus and mobile drawer states.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-006",
@@ -467,7 +507,17 @@
       "requiredVerification": "Inspect actual focus, hover, selection, reduced-transparency and forced-colors compositions.",
       "remainingBlocker": "No full mounted-consumer cascade or composited contrast audit.",
       "closureCriteria": "Component states remain visible under material and accessibility fallbacks.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Material composition important-declaration conflicts",
+      "currentObservation": "No full mounted-consumer cascade or composited contrast audit.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "src/styles/global.css and material-surface consumers",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "Stage 02B implementation and resolver tests",
+      "recommendedCorrection": "Inspect actual focus, hover, selection, reduced-transparency and forced-colors compositions.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-008",
@@ -480,7 +530,17 @@
       "requiredVerification": "Audit actual open, close, hover, focus, loading and route transitions with reduced motion.",
       "remainingBlocker": "No exhaustive transition inventory or assistive technology run.",
       "closureCriteria": "Shared motion tokens cover intended transitions and reduced motion suppresses nonessential motion.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Inconsistent independently declared motion durations and easing",
+      "currentObservation": "No exhaustive transition inventory or assistive technology run.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Shared CSS motion consumers",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "Motion resolver tests; full consumer review not captured",
+      "recommendedCorrection": "Audit actual open, close, hover, focus, loading and route transitions with reduced motion.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-009",
@@ -493,7 +553,17 @@
       "requiredVerification": "Test large text and typography controls across routes and narrow viewports.",
       "remainingBlocker": "Current Settings offers scale, weight and spacing but not family selection; route coverage is incomplete.",
       "closureCriteria": "Personalization controls remain accessible and do not clip or obscure production content.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Typography personalization is inadequate",
+      "currentObservation": "Current Settings offers scale, weight and spacing but not family selection; route coverage is incomplete.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Typography controls and screen text roles",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "Settings preview and resolver tests",
+      "recommendedCorrection": "Test large text and typography controls across routes and narrow viewports.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-010",
@@ -506,7 +576,17 @@
       "requiredVerification": "Measure foreground contrast over actual bright, dark and detailed backdrops in each theme.",
       "remainingBlocker": "No complete composited contrast matrix; no WCAG claim is made.",
       "closureCriteria": "Every intended text and control state meets the project contrast targets, or uses an opaque fallback.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Actual composited contrast of translucent material foregrounds",
+      "currentObservation": "No complete composited contrast matrix; no WCAG claim is made.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "All translucent material consumers",
+      "screenshots": [],
+      "implementationStatus": "open",
+      "verificationStatus": "not verified across real backdrops",
+      "recommendedCorrection": "Measure foreground contrast over actual bright, dark and detailed backdrops in each theme.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-013",
@@ -519,7 +599,17 @@
       "requiredVerification": "Measure real touch targets on mobile and TV layouts.",
       "remainingBlocker": "No exhaustive target audit or physical device validation.",
       "closureCriteria": "All applicable controls meet project touch and remote size guidance.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Compact controls can fall below touch target guidance (misassigned KUI-GEO-005)",
+      "currentObservation": "No exhaustive target audit or physical device validation.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Compact shared controls",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "CSS minimums exist; every actual target not measured",
+      "recommendedCorrection": "Measure real touch targets on mobile and TV layouts.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-014",
@@ -532,7 +622,17 @@
       "requiredVerification": "Capture long labels, large text, TV and keyboard focus.",
       "remainingBlocker": "No current rendered Hub capture.",
       "closureCriteria": "Labels remain legible without truncating essential control meaning.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Player and Broadcast Hub category labels use compact fixed sizes (misassigned KUI-GEO-007)",
+      "currentObservation": "No current rendered Hub capture.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Player and Broadcast Hub metadata",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "Typography role connection exists; hub not recaptured",
+      "recommendedCorrection": "Capture long labels, large text, TV and keyboard focus.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-016",
@@ -545,7 +645,17 @@
       "requiredVerification": "Review all mounted roles in interaction and accessibility states.",
       "remainingBlocker": "Per-role runtime and contrast verification remains incomplete.",
       "closureCriteria": "Hover, active, focus and fallback states are distinct and remain readable.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Material state fills and opt-out border/shadow variables (misassigned KUI-GEO-009)",
+      "currentObservation": "Per-role runtime and contrast verification remains incomplete.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Shared material composition and component states",
+      "screenshots": [],
+      "implementationStatus": "partial",
+      "verificationStatus": "Stage 02B implementation and focused runtime checks",
+      "recommendedCorrection": "Review all mounted roles in interaction and accessibility states.",
+      "dependencies": []
     },
     {
       "id": "KUI-GEO-017",
@@ -558,7 +668,17 @@
       "requiredVerification": "Use actual route captures to decide which declarations need correction.",
       "remainingBlocker": "Source declarations do not prove mounts or visual defects.",
       "closureCriteria": "Inventory is maintained as a census only; closure requires component-level evidence.",
-      "evidence": []
+      "evidence": [],
+      "category": "existing programme finding",
+      "originalObservation": "Geometry declaration inventory coverage (misassigned KUI-GEO-010)",
+      "currentObservation": "Source declarations do not prove mounts or visual defects.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "GEOMETRY-USAGE-INVENTORY.json",
+      "screenshots": [],
+      "implementationStatus": "source-census-only",
+      "verificationStatus": "Generated source inventory; not rendered evidence",
+      "recommendedCorrection": "Use actual route captures to decide which declarations need correction.",
+      "dependencies": []
     },
     {
       "id": "KUI-COL-005",
@@ -574,7 +694,20 @@
       "assignedStage": "23",
       "requiredVerification": "Review declarations in their mounted production context, record legitimate exceptions and migrate inappropriate fixed colors.",
       "remainingBlocker": "Only 408 declarations are individually reviewed or explicitly excepted; the remaining consumer set has not been visually evaluated.",
-      "closureCriteria": "Every declaration has a contextual disposition and changed consumers pass theme, contrast, reduced-transparency and forced-colors checks."
+      "closureCriteria": "Every declaration has a contextual disposition and changed consumers pass theme, contrast, reduced-transparency and forced-colors checks.",
+      "category": "existing programme finding",
+      "originalObservation": "Colour review guard and explicitly unverified consumer baseline",
+      "currentObservation": "Only 408 declarations are individually reviewed or explicitly excepted; the remaining consumer set has not been visually evaluated.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "src/styles/global.css and all inventoried colour declarations",
+      "screenshots": [
+        "COLOUR-USAGE-INVENTORY.json",
+        "COLOUR-REVIEWED-BASELINE.json"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "Current inventory has 7,471 records; 7,063 remain explicitly unverified. No mass classification was used.",
+      "recommendedCorrection": "Review declarations in their mounted production context, record legitimate exceptions and migrate inappropriate fixed colors.",
+      "dependencies": []
     },
     {
       "id": "STAGE03B-ROUTE-COVERAGE",
@@ -590,7 +723,20 @@
       "assignedStage": "04-24",
       "requiredVerification": "Capture each route and required states across relevant desktop, narrow, TV, focus, hover, disabled, loading, empty, error and recovery contexts.",
       "remainingBlocker": "This Stage 03B run is intentionally focused on the appearance benchmark and menu-placement regressions.",
-      "closureCriteria": "The route-by-route register has direct current-build evidence or a named blocker for every screen and requested state."
+      "closureCriteria": "The route-by-route register has direct current-build evidence or a named blocker for every screen and requested state.",
+      "category": "existing programme finding",
+      "originalObservation": "All 35 screen files, routes, conditional surfaces and interactive states need current visual evidence.",
+      "currentObservation": "This Stage 03B run is intentionally focused on the appearance benchmark and menu-placement regressions.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "All routes, conditional screens, shared overlays and native-facing surfaces",
+      "screenshots": [
+        "STAGE-03B-COVERAGE.md",
+        "stage03b-20261204/"
+      ],
+      "implementationStatus": "incomplete",
+      "verificationStatus": "Three screen files and two overlays were captured in this run; the remaining screen files and states are listed as not captured.",
+      "recommendedCorrection": "Capture each route and required states across relevant desktop, narrow, TV, focus, hover, disabled, loading, empty, error and recovery contexts.",
+      "dependencies": []
     },
     {
       "id": "STAGE03B-ACTIVE-PLAYBACK-CONTINUITY",
@@ -605,7 +751,19 @@
       "assignedStage": "11, 13",
       "requiredVerification": "Change Spatial/Classic appearance during deterministic video and audio playback, recording playback position, queue identity, session and player state before and after.",
       "remainingBlocker": "Isolated native smoke fixtures were offline; no active stream fixture session was available in this run.",
-      "closureCriteria": "Appearance changes preserve video position, identity, audio queue and stream session without restart, eviction or state loss."
+      "closureCriteria": "Appearance changes preserve video position, identity, audio queue and stream session without restart, eviction or state loss.",
+      "category": "existing programme finding",
+      "originalObservation": "Appearance mutation must not disrupt active deterministic local video or audio playback.",
+      "currentObservation": "Isolated native smoke fixtures were offline; no active stream fixture session was available in this run.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "src/state/store.tsx, src/lib/playback.ts, Player.tsx, AudioPlayerBar.tsx",
+      "screenshots": [
+        "STAGE-03B-COVERAGE.md"
+      ],
+      "implementationStatus": "not-verified",
+      "verificationStatus": "No active local video/audio fixtures or native smoke session ran during Stage 03B.",
+      "recommendedCorrection": "Change Spatial/Classic appearance during deterministic video and audio playback, recording playback position, queue identity, session and player state before and after.",
+      "dependencies": []
     },
     {
       "id": "STAGE03B-NATIVE-AND-HARDWARE-EVIDENCE",
@@ -621,7 +779,257 @@
       "assignedStage": "22-24",
       "requiredVerification": "Capture native and Android builds; test physical inputs, reduced motion/transparency, forced colours, large text, contrast and target-hardware performance.",
       "remainingBlocker": "No active native fixture environment, physical TV/remote/gamepad or assistive technology session.",
-      "closureCriteria": "Evidence covers named devices and input modes; measurements state hardware, build, workload and observed values."
+      "closureCriteria": "Evidence covers named devices and input modes; measurements state hardware, build, workload and observed values.",
+      "category": "existing programme finding",
+      "originalObservation": "Native appearance, physical remote/gamepad behavior and accessibility/performance behavior need target-environment evidence.",
+      "currentObservation": "No active native fixture environment, physical TV/remote/gamepad or assistive technology session.",
+      "userImpact": "Affected experiences may remain inconsistent or unverified.",
+      "sourceLocation": "Tauri WebView, Android, TV/remote, gamepad, assistive technology and rendering performance",
+      "screenshots": [
+        "STAGE-03B-COVERAGE.md",
+        "STAGE-03B-TEST-RESULTS.md"
+      ],
+      "implementationStatus": "not-verified",
+      "verificationStatus": "Browser preview only; isolated native smoke skipped because its fixture server/debug binary was offline.",
+      "recommendedCorrection": "Capture native and Android builds; test physical inputs, reduced motion/transparency, forced colours, large text, contrast and target-hardware performance.",
+      "dependencies": []
+    },
+    {
+      "id": "KUI-GLS-001",
+      "category": "material architecture",
+      "originalObservation": "Glass presentation partly coupled to Slate.",
+      "currentObservation": "Shared material roles exist, but only Slate/teal received production runtime verification; palette independence is unproven.",
+      "severity": "medium",
+      "userImpact": "Theme changes may disrupt material hierarchy.",
+      "sourceLocation": "src/styles/global.css; src/state/store.tsx",
+      "screenshots": [
+        "evidence/current/routes/home.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "source reviewed, one palette rendered",
+      "recommendedCorrection": "Compare computed roles and contrast across presets and custom palette.",
+      "assignedStage": "03C / 06",
+      "dependencies": [],
+      "closureCriteria": "Equivalent role behavior and contrast are shown under supported palettes."
+    },
+    {
+      "id": "KUI-GLS-002",
+      "category": "material rendering",
+      "originalObservation": "Material primitive mainly uses fill, backdrop filter, border and inset shadow.",
+      "currentObservation": "Directional specular CSS gradients were added to five functional selectors; this remains layered CSS styling, not optical refraction or native Liquid Glass.",
+      "severity": "medium",
+      "userImpact": "Optical depth may remain short of the desired craft.",
+      "sourceLocation": "src/styles/global.css",
+      "screenshots": [
+        "evidence/current/benchmarks/home-after-1440x900.png",
+        "evidence/current/benchmarks/context-menu-after.png",
+        "evidence/current/benchmarks/player-transport-after.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "runtime on shell, menu and no-stream player",
+      "recommendedCorrection": "Validate varied backdrops, supported WebViews, performance and fallback; do not claim refraction.",
+      "assignedStage": "03C / 23",
+      "dependencies": [],
+      "closureCriteria": "Bounded behavior and fallbacks verified across supported environments."
+    },
+    {
+      "id": "KUI-GLS-003",
+      "category": "material opacity",
+      "originalObservation": "Settings and content request 94% opacity.",
+      "currentObservation": "Values remain; broad opacity changes are not justified without per-role readability checks.",
+      "severity": "low",
+      "userImpact": "Material depth may be muted; lowering opacity may impair dense text.",
+      "sourceLocation": "src/state/store.tsx; src/styles/global.css",
+      "screenshots": [
+        "evidence/current/routes/settings-appearance.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "source value verified",
+      "recommendedCorrection": "Review effective contrast per mounted role before changing values.",
+      "assignedStage": "03C / 17 / 23",
+      "dependencies": [],
+      "closureCriteria": "Every role has a readability rationale or verified adjustment."
+    },
+    {
+      "id": "KUI-GLS-004",
+      "category": "appearance preview",
+      "originalObservation": "Appearance previews use static miniatures.",
+      "currentObservation": "Settings Appearance still shows illustrative shapes instead of resolved live material previews.",
+      "severity": "low",
+      "userImpact": "Users cannot predict their applied material.",
+      "sourceLocation": "Settings Appearance UI",
+      "screenshots": [
+        "evidence/current/benchmarks/settings-appearance-after.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "visually verified",
+      "recommendedCorrection": "Use resolved theme/material tokens or label previews as illustrative.",
+      "assignedStage": "17",
+      "dependencies": [],
+      "closureCriteria": "Preview responds to configuration and matches material fallback behavior."
+    },
+    {
+      "id": "KUI-GLS-005",
+      "category": "shell material inheritance",
+      "originalObservation": "Header glass reported as Slate-specific.",
+      "currentObservation": "Shared semantic source styling exists; runtime cross-palette parity was not fully compared.",
+      "severity": "low",
+      "userImpact": "Header treatment may vary unexpectedly between palettes.",
+      "sourceLocation": "src/styles/global.css; src/components/PageHeader.tsx",
+      "screenshots": [
+        "evidence/current/benchmarks/home-after-1440x900.png",
+        "evidence/current/benchmarks/home-classic-1440x900.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "Slate and Classic renders, no systematic comparison",
+      "recommendedCorrection": "Compare resolved header material and contrast across presets.",
+      "assignedStage": "06",
+      "dependencies": [],
+      "closureCriteria": "Equivalent behavior is documented across supported palettes."
+    },
+    {
+      "id": "KUI-GLS-006",
+      "category": "overlay interaction",
+      "originalObservation": "Context menu keyboard, focus ownership and restoration are unestablished.",
+      "currentObservation": "Menu opens at the card, but focus remains on trigger; arrow traversal and restoration were not verified.",
+      "severity": "high",
+      "userImpact": "Keyboard and remote users may lose action context.",
+      "sourceLocation": "src/components/MediaContextMenu.tsx; src/components/design-system/ContextMenu.tsx",
+      "screenshots": [
+        "evidence/current/benchmarks/context-menu-after.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "runtime focus observed on trigger",
+      "recommendedCorrection": "Add menu focus entry, traversal, Escape restoration and TV input behavior.",
+      "assignedStage": "05",
+      "dependencies": [],
+      "closureCriteria": "Keyboard and remote tests cover entry, traversal, selection, dismissal and restoration."
+    },
+    {
+      "id": "KUI-GLS-007",
+      "category": "screen composition",
+      "originalObservation": "Screen composition was reported substantially unchanged.",
+      "currentObservation": "Home remains successive horizontal rails; redesign is outside this stage and noted as Stage 07 opportunity.",
+      "severity": "medium",
+      "userImpact": "Repeated patterns can reduce discovery and increase scrolling.",
+      "sourceLocation": "src/screens/Home.tsx",
+      "screenshots": [
+        "evidence/current/routes/home.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "one full Home capture reviewed",
+      "recommendedCorrection": "Review module order and grouping against user intent.",
+      "assignedStage": "07",
+      "dependencies": [],
+      "closureCriteria": "Home hierarchy is reviewed and varied by task."
+    },
+    {
+      "id": "KUI-AST-002",
+      "category": "classification assets",
+      "originalObservation": "TV classifications use text instead of dedicated official marks.",
+      "currentObservation": "TV ratings remain text because official graphics and permission were not established.",
+      "severity": "low",
+      "userImpact": "Classification may be less recognizable; unverified marks imply provenance.",
+      "sourceLocation": "src/components/AgeRatingBadge.tsx",
+      "screenshots": [
+        "evidence/current/benchmarks/movie-detail-after.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "source reviewed",
+      "recommendedCorrection": "Keep accurate text unless permitted official assets are confirmed.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Ratings use permitted marks or accurate accessible text."
+    },
+    {
+      "id": "KUI-AST-004",
+      "category": "asset provenance",
+      "originalObservation": "Bundled rating SVG provenance and permissions require verification.",
+      "currentObservation": "BBFC/MPA SVGs exist; source and distribution rights were not verified.",
+      "severity": "high",
+      "userImpact": "Unclear rights create distribution risk.",
+      "sourceLocation": "public/assets/ratings/",
+      "screenshots": [
+        "evidence/current/asset-gallery/"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "assets inventoried, rights unknown",
+      "recommendedCorrection": "Obtain source/licence records or use text fallback where rights are absent.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Every distributed mark has traceable provenance and permitted use."
+    },
+    {
+      "id": "KUI-AST-005",
+      "category": "classification coverage",
+      "originalObservation": "Shared rating-component production coverage is unverified.",
+      "currentObservation": "Four consumer families were identified, not an exhaustive UI usage inventory.",
+      "severity": "medium",
+      "userImpact": "Ratings may vary or be missing across views.",
+      "sourceLocation": "src/components/AgeRatingBadge.tsx and JSX consumers",
+      "screenshots": [
+        "evidence/current/benchmarks/movie-detail-after.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "partial consumer audit",
+      "recommendedCorrection": "Inventory every rating presentation and authoritative source.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Every display has an accurate source, fallback and verified formatting."
+    },
+    {
+      "id": "KUI-UX-001",
+      "category": "information hierarchy",
+      "originalObservation": "Home may overuse repeated horizontal rails.",
+      "currentObservation": "Six successive rail groups are visible; this is an opportunity, not a confirmed defect.",
+      "severity": "low",
+      "userImpact": "Repetition may reduce discovery.",
+      "sourceLocation": "src/screens/Home.tsx",
+      "screenshots": [
+        "evidence/current/routes/home.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "representative Home render",
+      "recommendedCorrection": "Evaluate grouping and prioritization in Home stage.",
+      "assignedStage": "07",
+      "dependencies": [],
+      "closureCriteria": "Reviewed hierarchy varies discovery patterns by user intent."
+    },
+    {
+      "id": "KUI-ART-001",
+      "category": "artwork presentation",
+      "originalObservation": "Artwork may include lettering repeated by adjacent UI titles.",
+      "currentObservation": "Representative cards show title-like image lettering and captions; source assets were not inspected individually.",
+      "severity": "low",
+      "userImpact": "Duplicate lettering may add noise.",
+      "sourceLocation": "public/art/ and media card consumers",
+      "screenshots": [
+        "evidence/current/routes/movies.png"
+      ],
+      "implementationStatus": "unverified",
+      "verificationStatus": "representative only",
+      "recommendedCorrection": "Inspect asset originals before any replacement.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Asset-level review confirms intentional text or corrects it using approved art."
+    },
+    {
+      "id": "KUI-TECH-001",
+      "category": "technical information",
+      "originalObservation": "Badge values must distinguish stream facts from device output.",
+      "currentObservation": "Code may use video dimensions/HLS/track properties or metadata fallback; no active stream/device-output run occurred.",
+      "severity": "medium",
+      "userImpact": "Users may infer unsupported playback capabilities.",
+      "sourceLocation": "src/lib/qualityBadges.ts; Player technical information",
+      "screenshots": [
+        "evidence/current/benchmarks/player-transport-after.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "source reviewed, no stream test",
+      "recommendedCorrection": "Trace each badge source and suppress unknowns; separate stream from output.",
+      "assignedStage": "11 / 12",
+      "dependencies": [],
+      "closureCriteria": "Each badge is verified against its data source and device capability."
     }
   ],
   "countSummary": {
@@ -631,9 +1039,11 @@
     "functionalFindingsConfirmed": 0,
     "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free.",
     "stage01bFindings": 6,
-    "independentOriginal66": "unavailable and unclassified",
+    "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,
-    "stage03bCorrectiveFindings": 4
+    "stage03bCorrectiveFindings": 4,
+    "openFindingsTotal": 29,
+    "stage03cAdditions": 13
   },
   "independentOriginal66Findings": {
     "available": false,
@@ -1024,5 +1434,254 @@
       "verification": "The production preview opened the Glasshouse card menu; its full 256x408px surface rendered within the 1440x900 viewport. A focused component test checks portal ownership and measured clamping.",
       "limits": "The menu was visually inspected in Kinora Classic at 1440x900; all card callers, tiny viewports and keyboard/remote traversal were not exhaustively exercised."
     }
-  ]
+  ],
+  "stage03cFindings": [
+    {
+      "id": "KUI-GLS-001",
+      "category": "material architecture",
+      "originalObservation": "Glass presentation partly coupled to Slate.",
+      "currentObservation": "Shared material roles exist, but only Slate/teal received production runtime verification; palette independence is unproven.",
+      "severity": "medium",
+      "userImpact": "Theme changes may disrupt material hierarchy.",
+      "sourceLocation": "src/styles/global.css; src/state/store.tsx",
+      "screenshots": [
+        "evidence/current/routes/home.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "source reviewed, one palette rendered",
+      "recommendedCorrection": "Compare computed roles and contrast across presets and custom palette.",
+      "assignedStage": "03C / 06",
+      "dependencies": [],
+      "closureCriteria": "Equivalent role behavior and contrast are shown under supported palettes."
+    },
+    {
+      "id": "KUI-GLS-002",
+      "category": "material rendering",
+      "originalObservation": "Material primitive mainly uses fill, backdrop filter, border and inset shadow.",
+      "currentObservation": "Directional specular CSS gradients were added to five functional selectors; this remains layered CSS styling, not optical refraction or native Liquid Glass.",
+      "severity": "medium",
+      "userImpact": "Optical depth may remain short of the desired craft.",
+      "sourceLocation": "src/styles/global.css",
+      "screenshots": [
+        "evidence/current/benchmarks/home-after-1440x900.png",
+        "evidence/current/benchmarks/context-menu-after.png",
+        "evidence/current/benchmarks/player-transport-after.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "runtime on shell, menu and no-stream player",
+      "recommendedCorrection": "Validate varied backdrops, supported WebViews, performance and fallback; do not claim refraction.",
+      "assignedStage": "03C / 23",
+      "dependencies": [],
+      "closureCriteria": "Bounded behavior and fallbacks verified across supported environments."
+    },
+    {
+      "id": "KUI-GLS-003",
+      "category": "material opacity",
+      "originalObservation": "Settings and content request 94% opacity.",
+      "currentObservation": "Values remain; broad opacity changes are not justified without per-role readability checks.",
+      "severity": "low",
+      "userImpact": "Material depth may be muted; lowering opacity may impair dense text.",
+      "sourceLocation": "src/state/store.tsx; src/styles/global.css",
+      "screenshots": [
+        "evidence/current/routes/settings-appearance.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "source value verified",
+      "recommendedCorrection": "Review effective contrast per mounted role before changing values.",
+      "assignedStage": "03C / 17 / 23",
+      "dependencies": [],
+      "closureCriteria": "Every role has a readability rationale or verified adjustment."
+    },
+    {
+      "id": "KUI-GLS-004",
+      "category": "appearance preview",
+      "originalObservation": "Appearance previews use static miniatures.",
+      "currentObservation": "Settings Appearance still shows illustrative shapes instead of resolved live material previews.",
+      "severity": "low",
+      "userImpact": "Users cannot predict their applied material.",
+      "sourceLocation": "Settings Appearance UI",
+      "screenshots": [
+        "evidence/current/benchmarks/settings-appearance-after.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "visually verified",
+      "recommendedCorrection": "Use resolved theme/material tokens or label previews as illustrative.",
+      "assignedStage": "17",
+      "dependencies": [],
+      "closureCriteria": "Preview responds to configuration and matches material fallback behavior."
+    },
+    {
+      "id": "KUI-GLS-005",
+      "category": "shell material inheritance",
+      "originalObservation": "Header glass reported as Slate-specific.",
+      "currentObservation": "Shared semantic source styling exists; runtime cross-palette parity was not fully compared.",
+      "severity": "low",
+      "userImpact": "Header treatment may vary unexpectedly between palettes.",
+      "sourceLocation": "src/styles/global.css; src/components/PageHeader.tsx",
+      "screenshots": [
+        "evidence/current/benchmarks/home-after-1440x900.png",
+        "evidence/current/benchmarks/home-classic-1440x900.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "Slate and Classic renders, no systematic comparison",
+      "recommendedCorrection": "Compare resolved header material and contrast across presets.",
+      "assignedStage": "06",
+      "dependencies": [],
+      "closureCriteria": "Equivalent behavior is documented across supported palettes."
+    },
+    {
+      "id": "KUI-GLS-006",
+      "category": "overlay interaction",
+      "originalObservation": "Context menu keyboard, focus ownership and restoration are unestablished.",
+      "currentObservation": "Menu opens at the card, but focus remains on trigger; arrow traversal and restoration were not verified.",
+      "severity": "high",
+      "userImpact": "Keyboard and remote users may lose action context.",
+      "sourceLocation": "src/components/MediaContextMenu.tsx; src/components/design-system/ContextMenu.tsx",
+      "screenshots": [
+        "evidence/current/benchmarks/context-menu-after.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "runtime focus observed on trigger",
+      "recommendedCorrection": "Add menu focus entry, traversal, Escape restoration and TV input behavior.",
+      "assignedStage": "05",
+      "dependencies": [],
+      "closureCriteria": "Keyboard and remote tests cover entry, traversal, selection, dismissal and restoration."
+    },
+    {
+      "id": "KUI-GLS-007",
+      "category": "screen composition",
+      "originalObservation": "Screen composition was reported substantially unchanged.",
+      "currentObservation": "Home remains successive horizontal rails; redesign is outside this stage and noted as Stage 07 opportunity.",
+      "severity": "medium",
+      "userImpact": "Repeated patterns can reduce discovery and increase scrolling.",
+      "sourceLocation": "src/screens/Home.tsx",
+      "screenshots": [
+        "evidence/current/routes/home.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "one full Home capture reviewed",
+      "recommendedCorrection": "Review module order and grouping against user intent.",
+      "assignedStage": "07",
+      "dependencies": [],
+      "closureCriteria": "Home hierarchy is reviewed and varied by task."
+    },
+    {
+      "id": "KUI-AST-002",
+      "category": "classification assets",
+      "originalObservation": "TV classifications use text instead of dedicated official marks.",
+      "currentObservation": "TV ratings remain text because official graphics and permission were not established.",
+      "severity": "low",
+      "userImpact": "Classification may be less recognizable; unverified marks imply provenance.",
+      "sourceLocation": "src/components/AgeRatingBadge.tsx",
+      "screenshots": [
+        "evidence/current/benchmarks/movie-detail-after.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "source reviewed",
+      "recommendedCorrection": "Keep accurate text unless permitted official assets are confirmed.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Ratings use permitted marks or accurate accessible text."
+    },
+    {
+      "id": "KUI-AST-004",
+      "category": "asset provenance",
+      "originalObservation": "Bundled rating SVG provenance and permissions require verification.",
+      "currentObservation": "BBFC/MPA SVGs exist; source and distribution rights were not verified.",
+      "severity": "high",
+      "userImpact": "Unclear rights create distribution risk.",
+      "sourceLocation": "public/assets/ratings/",
+      "screenshots": [
+        "evidence/current/asset-gallery/"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "assets inventoried, rights unknown",
+      "recommendedCorrection": "Obtain source/licence records or use text fallback where rights are absent.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Every distributed mark has traceable provenance and permitted use."
+    },
+    {
+      "id": "KUI-AST-005",
+      "category": "classification coverage",
+      "originalObservation": "Shared rating-component production coverage is unverified.",
+      "currentObservation": "Four consumer families were identified, not an exhaustive UI usage inventory.",
+      "severity": "medium",
+      "userImpact": "Ratings may vary or be missing across views.",
+      "sourceLocation": "src/components/AgeRatingBadge.tsx and JSX consumers",
+      "screenshots": [
+        "evidence/current/benchmarks/movie-detail-after.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "partial consumer audit",
+      "recommendedCorrection": "Inventory every rating presentation and authoritative source.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Every display has an accurate source, fallback and verified formatting."
+    },
+    {
+      "id": "KUI-UX-001",
+      "category": "information hierarchy",
+      "originalObservation": "Home may overuse repeated horizontal rails.",
+      "currentObservation": "Six successive rail groups are visible; this is an opportunity, not a confirmed defect.",
+      "severity": "low",
+      "userImpact": "Repetition may reduce discovery.",
+      "sourceLocation": "src/screens/Home.tsx",
+      "screenshots": [
+        "evidence/current/routes/home.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "representative Home render",
+      "recommendedCorrection": "Evaluate grouping and prioritization in Home stage.",
+      "assignedStage": "07",
+      "dependencies": [],
+      "closureCriteria": "Reviewed hierarchy varies discovery patterns by user intent."
+    },
+    {
+      "id": "KUI-ART-001",
+      "category": "artwork presentation",
+      "originalObservation": "Artwork may include lettering repeated by adjacent UI titles.",
+      "currentObservation": "Representative cards show title-like image lettering and captions; source assets were not inspected individually.",
+      "severity": "low",
+      "userImpact": "Duplicate lettering may add noise.",
+      "sourceLocation": "public/art/ and media card consumers",
+      "screenshots": [
+        "evidence/current/routes/movies.png"
+      ],
+      "implementationStatus": "unverified",
+      "verificationStatus": "representative only",
+      "recommendedCorrection": "Inspect asset originals before any replacement.",
+      "assignedStage": "10",
+      "dependencies": [],
+      "closureCriteria": "Asset-level review confirms intentional text or corrects it using approved art."
+    },
+    {
+      "id": "KUI-TECH-001",
+      "category": "technical information",
+      "originalObservation": "Badge values must distinguish stream facts from device output.",
+      "currentObservation": "Code may use video dimensions/HLS/track properties or metadata fallback; no active stream/device-output run occurred.",
+      "severity": "medium",
+      "userImpact": "Users may infer unsupported playback capabilities.",
+      "sourceLocation": "src/lib/qualityBadges.ts; Player technical information",
+      "screenshots": [
+        "evidence/current/benchmarks/player-transport-after.png"
+      ],
+      "implementationStatus": "partial",
+      "verificationStatus": "source reviewed, no stream test",
+      "recommendedCorrection": "Trace each badge source and suppress unknowns; separate stream from output.",
+      "assignedStage": "11 / 12",
+      "dependencies": [],
+      "closureCriteria": "Each badge is verified against its data source and device capability."
+    }
+  ],
+  "stage03cStatus": {
+    "sourceCommit": "33798cb",
+    "disposition": "audit and implementation evidence only; no independent acceptance",
+    "historical66": {
+      "available": false,
+      "reconciled": 0,
+      "blocked": 66,
+      "note": "Supplied contextual archive is not the original audit files."
+    }
+  }
 }

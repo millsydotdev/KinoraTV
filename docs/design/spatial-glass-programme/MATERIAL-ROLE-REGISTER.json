@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "2351ef08dffecc8b264cec9e2be222a4116ec732",
+  "sourceCommit": "33798cb",
   "stage03InteractionCascade": {
     "stateFill": "Component interaction state uses --material-state-fill through the central material background composition.",
     "border": "Components can set --material-border-width: 0 when a material frame is not appropriate.",
@@ -176,10 +176,13 @@
       "label": "Playback controls",
       "consumer": "src/screens/Player.tsx",
       "selector": ".player-header-capsule, .player-osd-transient-hud",
-      "consumerStatus": "integrated-but-runtime-unverified",
+      "consumerStatus": "fully-integrated-and-runtime-verified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
-      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported",
+      "stage03cEvidence": [
+        "evidence/current/benchmarks/player-transport-after.png"
+      ]
     },
     {
       "id": "broadcastHub",
@@ -296,10 +299,13 @@
       "label": "Context menu",
       "consumer": "src/components/MediaContextMenu.tsx, src/components/design-system/ContextMenu.tsx",
       "selector": ".media-context-menu, .ds-context-menu[data-material-surface=\"contextMenu\"]",
-      "consumerStatus": "integrated-but-runtime-unverified",
+      "consumerStatus": "fully-integrated-and-runtime-verified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
-      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported",
+      "stage03cEvidence": [
+        "evidence/current/benchmarks/context-menu-after.png"
+      ]
     },
     {
       "id": "popover",
@@ -445,5 +451,12 @@
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
       "customisation": "No production consumer yet; this role remains registered for future use."
     }
-  ]
+  ],
+  "stage03cRuntimeSummary": {
+    "verified": 6,
+    "runtimeUnverified": 20,
+    "partial": 4,
+    "futureOrUnmounted": 4,
+    "broadcastHub": "not runtime verified; no live source or stream used"
+  }
 }

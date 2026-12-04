@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "33798cb",
+  "report": "STAGE-03C-REPORT.md",
+  "captureManifest": "evidence/current/capture-manifest.json",
+  "routeScreenshots": 62,
+  "historicalFindings": {
+    "reconciled": 0,
+    "blocked": 66
+  }
+}

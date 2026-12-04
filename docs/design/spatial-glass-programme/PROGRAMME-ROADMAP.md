@@ -7,9 +7,10 @@ This is the agreed implementation sequence. Responsive composition, accessibilit
 | 00 | Baseline and exhaustive UI inventory | Route, surface, state, responsive, accessibility, source-risk, and evidence ledgers with direct evidence distinguished from representative coverage | Engineering baseline conditionally accepted; exhaustive visual audit remains open |
 | 01 | Semantic colour architecture | Central resolution model, migrated consumers, preference migration, contrast tests, color inventory, and production evidence | Engineering foundation conditionally accepted; broad visual review remains open |
 | 02 | Spatial Glass material engine | Configurable materials, environmental response, layered material roles, fallbacks, and compositing evidence | Engineering foundation conditionally accepted through Stage 02B; role verification remains open |
-| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Not accepted; Stage 03B recovery is required |
-| 03B | Visual design recovery | Correct the complete appearance defaults, Settings benchmark, shell material presentation, finding IDs and ledgers before later design stages | In progress; no independent acceptance claimed |
-| 04 | Shared component library | Reusable components with documented variants, states, keyboard behavior, and responsive evidence | Await Stage 03B and independent review; not started |
+| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Not accepted; Stage 03B/03C evidence is recorded, independent review pending |
+| 03B | Visual design recovery | Correct the complete appearance defaults, Settings benchmark, shell material presentation, finding IDs and ledgers before later design stages | Implementation recorded; no independent acceptance claimed |
+| 03C | Product design and frontend audit | Capture current routes, verify selected material/rating states, update findings and record evidence limits | Audit evidence recorded; no independent acceptance claimed |
+| 04 | Shared component library | Reusable components with documented variants, states, keyboard behavior, and responsive evidence | Await Stage 03C independent review; not started |
 | 05 | Menus and overlay architecture | Context menus, nested menus, dialogs, sheets, portals, focus restoration, and collision evidence | Planned |
 | 06 | Application shell and sidebar | Responsive shell, navigation organization, headers, collapsed states, and persistent chrome | Planned |
 | 07 | Home and discovery | Home, search, genres, discovery flows, loading and empty states | Planned |
