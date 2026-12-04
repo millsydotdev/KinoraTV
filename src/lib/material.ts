@@ -1,6 +1,6 @@
 
 export const MATERIAL_PRESETS = {
-  spatial: { label: 'Spatial Glass', opacity: 0.84, blur: 18, saturation: 1.08, tint: 0.18, edge: 0.38, highlight: 0.22, reflection: 0.12, shadow: 0.48, elevation: 0.55, depth: 0.5, ambient: 0.16 },
+  spatial: { label: 'Spatial Glass', opacity: 0.72, blur: 18, saturation: 1.06, tint: 0.12, edge: 0.44, highlight: 0.22, reflection: 0.12, shadow: 0.48, elevation: 0.55, depth: 0.5, ambient: 0.16 },
   liquid: { label: 'Liquid Glass', opacity: 0.70, blur: 22, saturation: 1.18, tint: 0.12, edge: 0.34, highlight: 0.34, reflection: 0.28, shadow: 0.4, elevation: 0.5, depth: 0.68, ambient: 0.24 },
   frosted: { label: 'Frosted Glass', opacity: 0.90, blur: 26, saturation: 1.04, tint: 0.24, edge: 0.32, highlight: 0.16, reflection: 0.08, shadow: 0.52, elevation: 0.55, depth: 0.42, ambient: 0.10 },
   crystal: { label: 'Crystal Glass', opacity: 0.66, blur: 12, saturation: 1.12, tint: 0.08, edge: 0.58, highlight: 0.4, reflection: 0.34, shadow: 0.5, elevation: 0.64, depth: 0.72, ambient: 0.2 },
@@ -71,6 +71,13 @@ export const defaultMaterial: MaterialConfig = {
   preset: 'spatial',
   values: { ...materialPresetValues('spatial'), tier: 'balanced' },
   surfaces: {},
+}
+export const defaultSpatialMaterial: MaterialConfig = {
+  ...defaultMaterial,
+  surfaces: {
+    sidebar: { opacity: 0.62 }, header: { opacity: 0.55 }, menu: { opacity: 0.68 }, contextMenu: { opacity: 0.68 },
+    settings: { opacity: 0.94 }, content: { opacity: 0.94 }, dialog: { opacity: 0.9 },
+  },
 }
 
 const ranges: Record<MaterialProperty, readonly [number, number]> = {

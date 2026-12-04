@@ -160,10 +160,13 @@ export function accentTokens(accent: string, theme: ThemeName) {
 export interface ThemePreset {
   id: string; name: string; description: string; theme: ThemeName; accent: AccentName | 'custom'
   accentHex: string; secondaryAccentHex: string; bgHex: string; surfaceHex: string; navHex: string; glowIntensity: number
+  profile?: 'spatial' | 'classic'
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
-  { id: 'kinora-default', name: 'Kinora Red', description: 'The signature Smart TV look: graphite navigation, charcoal surfaces and crimson accent.', theme: 'dark', accent: 'red', accentHex: '#e50d24', secondaryAccentHex: '#FF253B', bgHex: '#050507', surfaceHex: '#0e0e12', navHex: '#080c10', glowIntensity: 1 },
+  { id: 'spatial-glass', name: 'Spatial Glass', description: 'Mineral night tones, soft amber highlights and selective translucent surfaces.', theme: 'slate', accent: 'teal', accentHex: '#0b7d74', secondaryAccentHex: '#d5bd98', bgHex: '#0b0f17', surfaceHex: '#131924', navHex: '#07090f', glowIntensity: 0.62, profile: 'spatial' },
+  { id: 'kinora-classic', name: 'Kinora Classic', description: 'The familiar black, graphite and Kinora red palette with refined controls.', theme: 'dark', accent: 'red', accentHex: '#e50d24', secondaryAccentHex: '#FF253B', bgHex: '#050507', surfaceHex: '#0e0e12', navHex: '#080c10', glowIntensity: 0.55, profile: 'classic' },
+  { id: 'kinora-default', name: 'Kinora Red', description: 'Legacy Kinora red palette retained for saved appearance compatibility.', theme: 'dark', accent: 'red', accentHex: '#e50d24', secondaryAccentHex: '#FF253B', bgHex: '#050507', surfaceHex: '#0e0e12', navHex: '#080c10', glowIntensity: 1 },
   { id: 'midnight-slate', name: 'Midnight', description: 'Refined deep navy and cobalt blue palette designed for late-night viewing.', theme: 'midnight', accent: 'blue', accentHex: '#2f6fd6', secondaryAccentHex: '#60a5fa', bgHex: '#060913', surfaceHex: '#0d121f', navHex: '#03050a', glowIntensity: 0.9 },
   { id: 'dim-charcoal', name: 'Dim Graphite', description: 'Warm graphite surfaces and amber warmth for comfortable ambient viewing.', theme: 'dim', accent: 'amber', accentHex: '#e8a33a', secondaryAccentHex: '#fbbf24', bgHex: '#181c24', surfaceHex: '#202632', navHex: '#14171e', glowIntensity: 0.85 },
   { id: 'slate-cinema', name: 'Mineral Slate', description: 'Cool mineral slate and teal elegance with balanced contrast.', theme: 'slate', accent: 'teal', accentHex: '#0b7d74', secondaryAccentHex: '#34d399', bgHex: '#0b0f17', surfaceHex: '#131924', navHex: '#07090f', glowIntensity: 0.85 },

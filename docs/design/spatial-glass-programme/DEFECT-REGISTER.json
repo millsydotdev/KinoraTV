@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
-  "publishedCommit": "29ac5c2761679d001bd5381b95f9157e9ac4db8b",
+  "publishedCommit": "a8b7985a628a1c5e8f94e0172deaddc9576f3d31",
   "confirmedVisualDefectCount": 0,
   "confirmedFunctionalDefectCount": 0,
   "missingUiCount": null,
@@ -252,12 +252,13 @@
       "category": "visual/interaction",
       "evidence": [
         "screenshots/271-news-desktop-remote-hint-overlap.png",
-        "computed-styles/271-news-desktop-overlap-controls.json"
+        "computed-styles/271-news-desktop-overlap-controls.json",
+        "stage03b-20261204/after/05-news-tv-remote-hint.png"
       ],
       "observation": "At /news 1440x900, the fixed TV remote hint bar occupies y=850..886 while the Public Discovery, My Sources and Favourites buttons and filter selects occupy y=863..901.",
       "correction": "Reduced the shared MediaCategoryPage search width at desktop and TV breakpoints so the search and filter controls remain on one row above the fixed remote hint.",
-      "verification": "Production Chromium at /news 1440x900 in TV mode measured search and filters at y=806..847, remote hint at y=850..886, and zero intersecting interactive controls. The updated viewport capture is screenshots/news-tv-1440x900-after.png.",
-      "limits": "Audio-player-active collision, other routes and a physical TV device were not captured in this focused regression check."
+      "verification": "Rechecked in the current production preview at /news in TV Box Mode, 1440x900. The search row ended at y=843.61 and the fixed remote hint began at y=852, with an 8.39px gap and no overlap.",
+      "limits": "This capture checks one desktop TV-mode state. Audio-player-active collision, other routes and a physical TV device remain unverified."
     },
     {
       "findingId": "SG-00-RISK-001",
@@ -402,14 +403,237 @@
       "limits": "Thousands of declaration candidates still need contextual manual review."
     }
   ],
-  "openFindings": [],
+  "openFindings": [
+    {
+      "id": "KUI-GEO-001",
+      "originalFinding": "Multiple unrelated corner-radius systems",
+      "severity": "high",
+      "status": "partial",
+      "evidenceStatus": "implementation evidence only",
+      "affectedComponent": "Shared component CSS and geometry tokens",
+      "assignedStage": "04, 06, 10-20",
+      "requiredVerification": "Inspect actual mounted component families, compare nested radii at desktop, mobile and TV sizes.",
+      "remainingBlocker": "10,311 source declarations are not a runtime mount graph; contextual exceptions remain.",
+      "closureCriteria": "Shared role mapping covers mounted surfaces, with documented exceptions and representative route evidence.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-002",
+      "originalFinding": "Shared button geometry and overly small default radius",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "shared token exists; broad visual review not captured",
+      "affectedComponent": "src/components/design-system/Button.tsx and Button.css",
+      "assignedStage": "04",
+      "requiredVerification": "Review primary, secondary, icon, compact, disabled, focused and TV button variants.",
+      "remainingBlocker": "No complete production button variant capture in this run.",
+      "closureCriteria": "One role-based geometry system serves actual button variants and is legible at intended sizes.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-003",
+      "originalFinding": "Player Control Hub compact icon buttons and very small labels",
+      "severity": "high",
+      "status": "open",
+      "evidenceStatus": "not captured in this run",
+      "affectedComponent": "Player Control Hub",
+      "assignedStage": "12",
+      "requiredVerification": "Capture hub at desktop, TV and narrow viewports with focus, expanded and disabled states.",
+      "remainingBlocker": "No current rendered hub review or hardware target evidence.",
+      "closureCriteria": "Icons and labels meet the approved minimum sizes and are navigable by keyboard and remote.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-005",
+      "originalFinding": "Inconsistent sidebar corner geometry and spacing",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Stage 03B Settings shell capture; Home/sidebar states incomplete",
+      "affectedComponent": "src/components/Sidebar.tsx and Sidebar.css",
+      "assignedStage": "06",
+      "requiredVerification": "Capture expanded, collapsed, nested, selected, hovered, focus and mobile drawer states.",
+      "remainingBlocker": "This run did not capture collapsed and mobile sidebar states.",
+      "closureCriteria": "Shell, brand, nav items and nested items use coordinated geometry with documented spacing.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-006",
+      "originalFinding": "Material composition important-declaration conflicts",
+      "severity": "high",
+      "status": "partial",
+      "evidenceStatus": "Stage 02B implementation and resolver tests",
+      "affectedComponent": "src/styles/global.css and material-surface consumers",
+      "assignedStage": "04, 23",
+      "requiredVerification": "Inspect actual focus, hover, selection, reduced-transparency and forced-colors compositions.",
+      "remainingBlocker": "No full mounted-consumer cascade or composited contrast audit.",
+      "closureCriteria": "Component states remain visible under material and accessibility fallbacks.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-008",
+      "originalFinding": "Inconsistent independently declared motion durations and easing",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Motion resolver tests; full consumer review not captured",
+      "affectedComponent": "Shared CSS motion consumers",
+      "assignedStage": "23",
+      "requiredVerification": "Audit actual open, close, hover, focus, loading and route transitions with reduced motion.",
+      "remainingBlocker": "No exhaustive transition inventory or assistive technology run.",
+      "closureCriteria": "Shared motion tokens cover intended transitions and reduced motion suppresses nonessential motion.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-009",
+      "originalFinding": "Typography personalization is inadequate",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Settings preview and resolver tests",
+      "affectedComponent": "Typography controls and screen text roles",
+      "assignedStage": "17, 23",
+      "requiredVerification": "Test large text and typography controls across routes and narrow viewports.",
+      "remainingBlocker": "Current Settings offers scale, weight and spacing but not family selection; route coverage is incomplete.",
+      "closureCriteria": "Personalization controls remain accessible and do not clip or obscure production content.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-010",
+      "originalFinding": "Actual composited contrast of translucent material foregrounds",
+      "severity": "high",
+      "status": "open",
+      "evidenceStatus": "not verified across real backdrops",
+      "affectedComponent": "All translucent material consumers",
+      "assignedStage": "23",
+      "requiredVerification": "Measure foreground contrast over actual bright, dark and detailed backdrops in each theme.",
+      "remainingBlocker": "No complete composited contrast matrix; no WCAG claim is made.",
+      "closureCriteria": "Every intended text and control state meets the project contrast targets, or uses an opaque fallback.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-013",
+      "originalFinding": "Compact controls can fall below touch target guidance (misassigned KUI-GEO-005)",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "CSS minimums exist; every actual target not measured",
+      "affectedComponent": "Compact shared controls",
+      "assignedStage": "22, 23",
+      "requiredVerification": "Measure real touch targets on mobile and TV layouts.",
+      "remainingBlocker": "No exhaustive target audit or physical device validation.",
+      "closureCriteria": "All applicable controls meet project touch and remote size guidance.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-014",
+      "originalFinding": "Player and Broadcast Hub category labels use compact fixed sizes (misassigned KUI-GEO-007)",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Typography role connection exists; hub not recaptured",
+      "affectedComponent": "Player and Broadcast Hub metadata",
+      "assignedStage": "12",
+      "requiredVerification": "Capture long labels, large text, TV and keyboard focus.",
+      "remainingBlocker": "No current rendered Hub capture.",
+      "closureCriteria": "Labels remain legible without truncating essential control meaning.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-016",
+      "originalFinding": "Material state fills and opt-out border/shadow variables (misassigned KUI-GEO-009)",
+      "severity": "high",
+      "status": "partial",
+      "evidenceStatus": "Stage 02B implementation and focused runtime checks",
+      "affectedComponent": "Shared material composition and component states",
+      "assignedStage": "04, 23",
+      "requiredVerification": "Review all mounted roles in interaction and accessibility states.",
+      "remainingBlocker": "Per-role runtime and contrast verification remains incomplete.",
+      "closureCriteria": "Hover, active, focus and fallback states are distinct and remain readable.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-GEO-017",
+      "originalFinding": "Geometry declaration inventory coverage (misassigned KUI-GEO-010)",
+      "severity": "low",
+      "status": "source-census-only",
+      "evidenceStatus": "Generated source inventory; not rendered evidence",
+      "affectedComponent": "GEOMETRY-USAGE-INVENTORY.json",
+      "assignedStage": "04-23",
+      "requiredVerification": "Use actual route captures to decide which declarations need correction.",
+      "remainingBlocker": "Source declarations do not prove mounts or visual defects.",
+      "closureCriteria": "Inventory is maintained as a census only; closure requires component-level evidence.",
+      "evidence": []
+    },
+    {
+      "id": "KUI-COL-005",
+      "originalFinding": "Colour review guard and explicitly unverified consumer baseline",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Current inventory has 7,471 records; 7,063 remain explicitly unverified. No mass classification was used.",
+      "evidence": [
+        "COLOUR-USAGE-INVENTORY.json",
+        "COLOUR-REVIEWED-BASELINE.json"
+      ],
+      "affectedComponent": "src/styles/global.css and all inventoried colour declarations",
+      "assignedStage": "23",
+      "requiredVerification": "Review declarations in their mounted production context, record legitimate exceptions and migrate inappropriate fixed colors.",
+      "remainingBlocker": "Only 408 declarations are individually reviewed or explicitly excepted; the remaining consumer set has not been visually evaluated.",
+      "closureCriteria": "Every declaration has a contextual disposition and changed consumers pass theme, contrast, reduced-transparency and forced-colors checks."
+    },
+    {
+      "id": "STAGE03B-ROUTE-COVERAGE",
+      "originalFinding": "All 35 screen files, routes, conditional surfaces and interactive states need current visual evidence.",
+      "severity": "high",
+      "status": "incomplete",
+      "evidenceStatus": "Three screen files and two overlays were captured in this run; the remaining screen files and states are listed as not captured.",
+      "evidence": [
+        "STAGE-03B-COVERAGE.md",
+        "stage03b-20261204/"
+      ],
+      "affectedComponent": "All routes, conditional screens, shared overlays and native-facing surfaces",
+      "assignedStage": "04-24",
+      "requiredVerification": "Capture each route and required states across relevant desktop, narrow, TV, focus, hover, disabled, loading, empty, error and recovery contexts.",
+      "remainingBlocker": "This Stage 03B run is intentionally focused on the appearance benchmark and menu-placement regressions.",
+      "closureCriteria": "The route-by-route register has direct current-build evidence or a named blocker for every screen and requested state."
+    },
+    {
+      "id": "STAGE03B-ACTIVE-PLAYBACK-CONTINUITY",
+      "originalFinding": "Appearance mutation must not disrupt active deterministic local video or audio playback.",
+      "severity": "high",
+      "status": "not-verified",
+      "evidenceStatus": "No active local video/audio fixtures or native smoke session ran during Stage 03B.",
+      "evidence": [
+        "STAGE-03B-COVERAGE.md"
+      ],
+      "affectedComponent": "src/state/store.tsx, src/lib/playback.ts, Player.tsx, AudioPlayerBar.tsx",
+      "assignedStage": "11, 13",
+      "requiredVerification": "Change Spatial/Classic appearance during deterministic video and audio playback, recording playback position, queue identity, session and player state before and after.",
+      "remainingBlocker": "Isolated native smoke fixtures were offline; no active stream fixture session was available in this run.",
+      "closureCriteria": "Appearance changes preserve video position, identity, audio queue and stream session without restart, eviction or state loss."
+    },
+    {
+      "id": "STAGE03B-NATIVE-AND-HARDWARE-EVIDENCE",
+      "originalFinding": "Native appearance, physical remote/gamepad behavior and accessibility/performance behavior need target-environment evidence.",
+      "severity": "medium",
+      "status": "not-verified",
+      "evidenceStatus": "Browser preview only; isolated native smoke skipped because its fixture server/debug binary was offline.",
+      "evidence": [
+        "STAGE-03B-COVERAGE.md",
+        "STAGE-03B-TEST-RESULTS.md"
+      ],
+      "affectedComponent": "Tauri WebView, Android, TV/remote, gamepad, assistive technology and rendering performance",
+      "assignedStage": "22-24",
+      "requiredVerification": "Capture native and Android builds; test physical inputs, reduced motion/transparency, forced colours, large text, contrast and target-hardware performance.",
+      "remainingBlocker": "No active native fixture environment, physical TV/remote/gamepad or assistive technology session.",
+      "closureCriteria": "Evidence covers named devices and input modes; measurements state hardware, build, workload and observed values."
+    }
+  ],
   "countSummary": {
-    "localCorrectedFindings": 18,
+    "localCorrectedFindings": 25,
     "confirmedVisualOpen": 0,
     "unverifiedSourceRisks": 3,
     "functionalFindingsConfirmed": 0,
     "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free.",
-    "stage01bFindings": 6
+    "stage01bFindings": 6,
+    "independentOriginal66": "unavailable and unclassified",
+    "geometryFindings": 17,
+    "stage03bCorrectiveFindings": 4
   },
   "independentOriginal66Findings": {
     "available": false,
@@ -540,76 +764,265 @@
         "screenshots/appearance-final-system-dark.png"
       ],
       "limits": "Detached native portals and every Broadcast Hub, Mini Guide, Control Hub, detail hero and persistent playback state were not individually sampled."
-    },
+    }
+  ],
+  "geometryFindings": [
     {
       "id": "KUI-GEO-001",
+      "originalFinding": "Multiple unrelated corner-radius systems",
+      "severity": "high",
       "status": "partial",
-      "rootCause": "Historical radii and compatibility aliases did not describe semantic ownership.",
-      "correction": "Added a bounded geometry resolver, 29 semantic radius roles, and compatibility aliases.",
-      "limits": "Historical declarations remain in the generated source inventory for contextual migration."
+      "evidenceStatus": "implementation evidence only",
+      "affectedComponent": "Shared component CSS and geometry tokens",
+      "assignedStage": "04, 06, 10-20",
+      "requiredVerification": "Inspect actual mounted component families, compare nested radii at desktop, mobile and TV sizes.",
+      "remainingBlocker": "10,311 source declarations are not a runtime mount graph; contextual exceptions remain.",
+      "closureCriteria": "Shared role mapping covers mounted surfaces, with documented exceptions and representative route evidence."
     },
     {
       "id": "KUI-GEO-002",
+      "originalFinding": "Shared button geometry and overly small default radius",
+      "severity": "medium",
       "status": "partial",
-      "rootCause": "Nested surfaces used unrelated radii and insets.",
-      "correction": "Defined nested token relationships and applied them to shared surfaces and the settings preview.",
-      "limits": "Every mounted nested role was not individually captured."
+      "evidenceStatus": "shared token exists; broad visual review not captured",
+      "affectedComponent": "src/components/design-system/Button.tsx and Button.css",
+      "assignedStage": "04",
+      "requiredVerification": "Review primary, secondary, icon, compact, disabled, focused and TV button variants.",
+      "remainingBlocker": "No complete production button variant capture in this run.",
+      "closureCriteria": "One role-based geometry system serves actual button variants and is legible at intended sizes."
     },
     {
       "id": "KUI-GEO-003",
-      "status": "corrected in token ownership",
-      "rootCause": "Layout compact and density compact both changed internal gutters and gaps.",
-      "correction": "Layout now controls width; density owns internal spacing and guide row density.",
-      "limits": "Production viewport measurements remain part of browser verification."
+      "originalFinding": "Player Control Hub compact icon buttons and very small labels",
+      "severity": "high",
+      "status": "open",
+      "evidenceStatus": "not captured in this run",
+      "affectedComponent": "Player Control Hub",
+      "assignedStage": "12",
+      "requiredVerification": "Capture hub at desktop, TV and narrow viewports with focus, expanded and disabled states.",
+      "remainingBlocker": "No current rendered hub review or hardware target evidence.",
+      "closureCriteria": "Icons and labels meet the approved minimum sizes and are navigable by keyboard and remote."
     },
     {
       "id": "KUI-GEO-004",
-      "status": "corrected in shared CSS",
-      "rootCause": "TV focus used colored glows and scaling that could clip adjacent cards.",
-      "correction": "TV focus uses a distinct 4px outline and cards no longer scale when focused.",
-      "limits": "Physical remote and gamepad traversal remain unverified."
+      "originalFinding": "Mobile detail hero 600px minimum-height problem",
+      "severity": "medium",
+      "status": "corrected in implementation",
+      "evidenceStatus": "Stage 03 representative responsive capture",
+      "affectedComponent": "Movie and series detail hero CSS",
+      "assignedStage": "10, 22",
+      "requiredVerification": "Recheck at narrow mobile widths, large text and landscape.",
+      "remainingBlocker": "Current Stage 03B did not recapture details.",
+      "closureCriteria": "Hero content fits without unnecessary 600px minimum or horizontal overflow."
     },
     {
       "id": "KUI-GEO-005",
+      "originalFinding": "Inconsistent sidebar corner geometry and spacing",
+      "severity": "medium",
       "status": "partial",
-      "rootCause": "Shared compact controls can fall below touch target guidance.",
-      "correction": "Added 44px coarse-pointer and 52px TV minimums for compact shared controls.",
-      "limits": "The full application target set has not been measured."
+      "evidenceStatus": "Stage 03B Settings shell capture; Home/sidebar states incomplete",
+      "affectedComponent": "src/components/Sidebar.tsx and Sidebar.css",
+      "assignedStage": "06",
+      "requiredVerification": "Capture expanded, collapsed, nested, selected, hovered, focus and mobile drawer states.",
+      "remainingBlocker": "This run did not capture collapsed and mobile sidebar states.",
+      "closureCriteria": "Shell, brand, nav items and nested items use coordinated geometry with documented spacing."
     },
     {
       "id": "KUI-GEO-006",
+      "originalFinding": "Material composition important-declaration conflicts",
+      "severity": "high",
       "status": "partial",
-      "rootCause": "Sidebar child surfaces used independent radii.",
-      "correction": "Connected shell and principal sidebar grouping to navigation geometry roles.",
-      "limits": "Full shell redesign remains Stage 06; some historical radii remain."
+      "evidenceStatus": "Stage 02B implementation and resolver tests",
+      "affectedComponent": "src/styles/global.css and material-surface consumers",
+      "assignedStage": "04, 23",
+      "requiredVerification": "Inspect actual focus, hover, selection, reduced-transparency and forced-colors compositions.",
+      "remainingBlocker": "No full mounted-consumer cascade or composited contrast audit.",
+      "closureCriteria": "Component states remain visible under material and accessibility fallbacks."
     },
     {
       "id": "KUI-GEO-007",
-      "status": "partial",
-      "rootCause": "Player and Broadcast Hub category text used compact fixed sizes.",
-      "correction": "Category labels and metadata now scale with the supporting text preference and have a 12px floor.",
-      "limits": "The complete player redesign remains assigned to later stages."
+      "originalFinding": "Excessive TV focus scaling and coloured shadows",
+      "severity": "medium",
+      "status": "corrected in implementation",
+      "evidenceStatus": "Stage 03 representative browser check",
+      "affectedComponent": "TV focus and card CSS",
+      "assignedStage": "22",
+      "requiredVerification": "Verify traversal and clipping with physical remote or gamepad.",
+      "remainingBlocker": "Hardware input was unavailable.",
+      "closureCriteria": "Focus is visible without layout shift, clipping or excessive coloured glow on target hardware."
     },
     {
       "id": "KUI-GEO-008",
-      "status": "corrected in CSS",
-      "rootCause": "Mobile detail hero had a fixed 600px minimum height.",
-      "correction": "Replaced it with a viewport-aware minimum that can grow with content.",
-      "limits": "Runtime narrow viewport review is required."
+      "originalFinding": "Inconsistent independently declared motion durations and easing",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Motion resolver tests; full consumer review not captured",
+      "affectedComponent": "Shared CSS motion consumers",
+      "assignedStage": "23",
+      "requiredVerification": "Audit actual open, close, hover, focus, loading and route transitions with reduced motion.",
+      "remainingBlocker": "No exhaustive transition inventory or assistive technology run.",
+      "closureCriteria": "Shared motion tokens cover intended transitions and reduced motion suppresses nonessential motion."
     },
     {
       "id": "KUI-GEO-009",
+      "originalFinding": "Typography personalization is inadequate",
+      "severity": "medium",
       "status": "partial",
-      "rootCause": "Important material paint declarations could suppress component interaction fills and opt-out framing.",
-      "correction": "Material state fill is composed by the shared material rule; border width and shadow now have component-owned opt-outs.",
-      "limits": "Composited contrast across every surface and artwork remains open."
+      "evidenceStatus": "Settings preview and resolver tests",
+      "affectedComponent": "Typography controls and screen text roles",
+      "assignedStage": "17, 23",
+      "requiredVerification": "Test large text and typography controls across routes and narrow viewports.",
+      "remainingBlocker": "Current Settings offers scale, weight and spacing but not family selection; route coverage is incomplete.",
+      "closureCriteria": "Personalization controls remain accessible and do not clip or obscure production content."
     },
     {
       "id": "KUI-GEO-010",
+      "originalFinding": "Actual composited contrast of translucent material foregrounds",
+      "severity": "high",
+      "status": "open",
+      "evidenceStatus": "not verified across real backdrops",
+      "affectedComponent": "All translucent material consumers",
+      "assignedStage": "23",
+      "requiredVerification": "Measure foreground contrast over actual bright, dark and detailed backdrops in each theme.",
+      "remainingBlocker": "No complete composited contrast matrix; no WCAG claim is made.",
+      "closureCriteria": "Every intended text and control state meets the project contrast targets, or uses an opaque fallback."
+    },
+    {
+      "id": "KUI-GEO-011",
+      "originalFinding": "Density and layout mode had overlapping spacing ownership",
+      "severity": "medium",
+      "status": "corrected in implementation",
+      "evidenceStatus": "Stage 03 resolver and responsive checks",
+      "affectedComponent": "Layout and density tokens",
+      "assignedStage": "22",
+      "requiredVerification": "Recheck all modes with long content and TV overscan.",
+      "remainingBlocker": "Physical television measurements remain open.",
+      "closureCriteria": "Density owns internal spacing; layout owns width and overscan without duplicate effects."
+    },
+    {
+      "id": "KUI-GEO-012",
+      "originalFinding": "TV focus scaling and colored shadows (misassigned KUI-GEO-004 in Stage 03)",
+      "severity": "medium",
+      "status": "corrected in implementation",
+      "evidenceStatus": "Stage 03 browser capture",
+      "affectedComponent": "TV navigation focus styling",
+      "assignedStage": "22",
+      "requiredVerification": "Physical remote and gamepad focus traversal.",
+      "remainingBlocker": "No physical TV input was available.",
+      "closureCriteria": "Focus stays visible and adjacent cards retain bounds during traversal."
+    },
+    {
+      "id": "KUI-GEO-013",
+      "originalFinding": "Compact controls can fall below touch target guidance (misassigned KUI-GEO-005)",
+      "severity": "medium",
       "status": "partial",
-      "rootCause": "The prior UI inventory did not enumerate production geometry declarations.",
-      "correction": "Added a generated CSS and inline geometry declaration inventory with source locations and review classifications.",
-      "limits": "A source census is not a runtime mount graph or a complete visual audit."
+      "evidenceStatus": "CSS minimums exist; every actual target not measured",
+      "affectedComponent": "Compact shared controls",
+      "assignedStage": "22, 23",
+      "requiredVerification": "Measure real touch targets on mobile and TV layouts.",
+      "remainingBlocker": "No exhaustive target audit or physical device validation.",
+      "closureCriteria": "All applicable controls meet project touch and remote size guidance."
+    },
+    {
+      "id": "KUI-GEO-014",
+      "originalFinding": "Player and Broadcast Hub category labels use compact fixed sizes (misassigned KUI-GEO-007)",
+      "severity": "medium",
+      "status": "partial",
+      "evidenceStatus": "Typography role connection exists; hub not recaptured",
+      "affectedComponent": "Player and Broadcast Hub metadata",
+      "assignedStage": "12",
+      "requiredVerification": "Capture long labels, large text, TV and keyboard focus.",
+      "remainingBlocker": "No current rendered Hub capture.",
+      "closureCriteria": "Labels remain legible without truncating essential control meaning."
+    },
+    {
+      "id": "KUI-GEO-015",
+      "originalFinding": "Mobile detail hero overflow (misassigned KUI-GEO-008)",
+      "severity": "medium",
+      "status": "corrected in implementation",
+      "evidenceStatus": "Stage 03 responsive capture",
+      "affectedComponent": "Detail hero layout",
+      "assignedStage": "10, 22",
+      "requiredVerification": "Recheck at 320px, 375px and landscape with large text.",
+      "remainingBlocker": "Stage 03B did not recapture detail screens.",
+      "closureCriteria": "Content height grows naturally without forcing a viewport-sized empty region."
+    },
+    {
+      "id": "KUI-GEO-016",
+      "originalFinding": "Material state fills and opt-out border/shadow variables (misassigned KUI-GEO-009)",
+      "severity": "high",
+      "status": "partial",
+      "evidenceStatus": "Stage 02B implementation and focused runtime checks",
+      "affectedComponent": "Shared material composition and component states",
+      "assignedStage": "04, 23",
+      "requiredVerification": "Review all mounted roles in interaction and accessibility states.",
+      "remainingBlocker": "Per-role runtime and contrast verification remains incomplete.",
+      "closureCriteria": "Hover, active, focus and fallback states are distinct and remain readable."
+    },
+    {
+      "id": "KUI-GEO-017",
+      "originalFinding": "Geometry declaration inventory coverage (misassigned KUI-GEO-010)",
+      "severity": "low",
+      "status": "source-census-only",
+      "evidenceStatus": "Generated source inventory; not rendered evidence",
+      "affectedComponent": "GEOMETRY-USAGE-INVENTORY.json",
+      "assignedStage": "04-23",
+      "requiredVerification": "Use actual route captures to decide which declarations need correction.",
+      "remainingBlocker": "Source declarations do not prove mounts or visual defects.",
+      "closureCriteria": "Inventory is maintained as a census only; closure requires component-level evidence."
+    }
+  ],
+  "stage03bFindings": [
+    {
+      "id": "LOCAL-APPEARANCE-PRESET-ONLY-PALETTE",
+      "status": "corrected for product presets",
+      "severity": "high",
+      "evidence": [
+        "visual/before/route-sweep/28-settings.png",
+        "visual/after/route-sweep/28-settings.png",
+        "visual/focused/classic/02-settings-classic-final.png"
+      ],
+      "observation": "The first-run defaults and visible preset choices did not provide the requested complete Spatial Glass and Kinora Classic appearances.",
+      "correction": "New profiles default to a slate, teal and muted-amber Spatial Glass profile. Appearance settings now offer coordinated Spatial Glass and Kinora Classic actions for color, material, geometry, type and motion.",
+      "verification": "Fresh isolated production preview showed Spatial Glass as the current look; applying Kinora Classic restored dark/red theme and classic material configuration.",
+      "limits": "This run did not test the interaction during active video/audio playback or every saved profile migration."
+    },
+    {
+      "id": "LOCAL-APPEARANCE-SETTINGS-HIERARCHY",
+      "status": "improved in benchmark scope",
+      "severity": "medium",
+      "evidence": [
+        "visual/before/route-sweep/28-settings.png",
+        "visual/after/route-sweep/28-settings.png"
+      ],
+      "observation": "Appearance controls began with geometry internals and presented a dense configuration stack without a clear everyday/advanced distinction.",
+      "correction": "The complete appearance choices now lead the page; material controls are behind a native disclosure and geometry subroles remain progressive disclosures.",
+      "verification": "Reviewed current production screenshot at 1440x900.",
+      "limits": "Only Appearance was benchmarked in this run. Settings categories and screens across Kinora remain unaudited."
+    },
+    {
+      "id": "LOCAL-HOME-MOBILE-HERO-ACTIONS",
+      "status": "corrected in Stage 03B",
+      "severity": "medium",
+      "evidence": [
+        "visual/focused/after/04-home-mobile-spatial.png"
+      ],
+      "observation": "At a 375px viewport, the Home hero action group wrapped the add-to-library control onto a second row and left a large empty material surface.",
+      "correction": "Kept the compact action group on one row at narrow widths and reduced control gaps and horizontal padding.",
+      "verification": "Captured and inspected the current production preview at 375x812; all three actions fit on one row and the material backing follows the controls.",
+      "limits": "Only Home at 375px was inspected; narrow widths on other routes and touch hardware remain unverified."
+    },
+    {
+      "id": "LOCAL-CONTEXT-MENU-TRANSFORM-OFFSCREEN",
+      "status": "corrected in Stage 03B",
+      "severity": "high",
+      "evidence": [
+        "visual/focused/classic/04-card-context-menu-classic.png"
+      ],
+      "observation": "The media-card context menu used fixed positioning inside transformed rail ancestors. Its rendered coordinates were offset and could place the menu below the viewport.",
+      "correction": "Portaled the shared menu to document.body, clamped its measured bounds to the viewport with an 8px inset, and constrained small viewports.",
+      "verification": "The production preview opened the Glasshouse card menu; its full 256x408px surface rendered within the 1440x900 viewport. A focused component test checks portal ownership and measured clamping.",
+      "limits": "The menu was visually inspected in Kinora Classic at 1440x900; all card callers, tiny viewports and keyboard/remote traversal were not exhaustively exercised."
     }
   ]
 }

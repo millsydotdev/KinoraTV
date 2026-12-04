@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon, type IconName } from '../Icon'
 import './ContextMenu.css'
 
@@ -28,6 +29,17 @@ export function ContextMenu({
   header?: ReactNode
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const [position, setPosition] = useState({ x, y })
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    if (!open || !menu) return
+    const { width, height } = menu.getBoundingClientRect()
+    setPosition({
+      x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - width - 8)),
+      y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - height - 8)),
+    })
+  }, [open, x, y])
 
   useEffect(() => {
     if (!open) return
@@ -47,17 +59,12 @@ export function ContextMenu({
 
   if (!open) return null
 
-  // Ensure menu stays within viewport
-  const viewportW = window.innerWidth
-  const viewportH = window.innerHeight
-  const adjustedX = Math.min(x, viewportW - 220)
-  const adjustedY = Math.min(y, viewportH - 300)
-
-  return (
+  return createPortal((
     <div
       ref={menuRef}
-      className="ds-context-menu"
-      style={{ left: `${adjustedX}px`, top: `${adjustedY}px` }}
+      className="ds-context-menu material-surface"
+      data-material-surface="contextMenu"
+      style={{ left: `${position.x}px`, top: `${position.y}px` }}
       role="menu"
       aria-label="Context Menu"
     >
@@ -87,5 +94,5 @@ export function ContextMenu({
         })}
       </div>
     </div>
-  )
+  ), document.body)
 }

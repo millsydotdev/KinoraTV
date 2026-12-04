@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { defaultPrefs, dropSourceRefs, emptyLibrary, sanitizePrefs } from './store'
+import { defaultAppearance } from '../lib/theme'
+import { defaultMaterial } from '../lib/material'
 
 describe('saved preferences', () => {
+  it('defaults new profiles to Spatial Glass and preserves an existing Classic profile', () => {
+    expect(defaultPrefs).toMatchObject({ theme: 'slate', themeMode: 'slate', accent: 'teal', material: { preset: 'spatial' } })
+    const savedClassic = sanitizePrefs({ ...defaultPrefs, theme: 'dark', themeMode: 'dark', accent: 'red', customAccent: '#e50d24', material: defaultMaterial } as any)
+    expect(savedClassic).toMatchObject({ theme: 'dark', themeMode: 'dark', accent: 'red', customAccent: '#e50d24' })
+  })
+
   it('defaults legacy transparency settings to false and sanitizes invalid values', () => {
     expect((defaultPrefs as any).reduceTransparency).toBe(false)
     expect(sanitizePrefs({ ...defaultPrefs, reduceTransparency: true } as any).reduceTransparency).toBe(true)
@@ -19,7 +27,7 @@ describe('saved preferences', () => {
     const migrated = sanitizePrefs({ ...defaultPrefs, theme: 'light', themeMode: undefined, appearance: undefined, appearanceVersion: undefined } as any)
     expect(migrated.themeMode).toBe('light')
     expect(migrated.appearanceVersion).toBe(3)
-    expect(migrated.appearance).toEqual(defaultPrefs.appearance)
+    expect(migrated.appearance).toEqual(defaultAppearance)
     const recovered = sanitizePrefs({ ...defaultPrefs, theme: 'slate', themeMode: 'system', appearance: { accentDistribution: 'wild', accentIntensity: 8, secondaryAccent: 'red', environmentTint: '#12ab9F', roleOverrides: { navigationSelection: 4, focus: 0.5, fake: 1 } } } as any)
     expect(recovered.themeMode).toBe('system')
     expect(recovered.appearance).toEqual({ accentDistribution: 'balanced', accentIntensity: 1, secondaryAccentMode: 'automatic', secondaryAccent: null, environmentTint: '#12ab9f', roleOverrides: { navigationSelection: 1, focus: 0.5 } })
@@ -51,7 +59,7 @@ describe('saved preferences', () => {
     expect(explicit.theme).toBe('light')
     expect(explicit.themeMode).toBe('dark')
 
-    const legacy = sanitizePrefs({ ...defaultPrefs, theme: 'dark', themeMode: 'dark', appearanceVersion: 1,
+    const legacy = sanitizePrefs({ ...defaultPrefs, theme: 'dark', themeMode: 'dark', accent: 'red', customAccent: '#f20d24', appearanceVersion: 1,
       appearance: { accentDistribution: 'balanced', accentIntensity: 1, secondaryAccent: '#ff253b', environmentTint: null } } as any)
     expect(legacy.appearanceVersion).toBe(3)
     expect(legacy.appearance.secondaryAccentMode).toBe('inherited')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, resolveMaterial, sanitizeMaterial, type MaterialSurface } from './material'
+import { MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, defaultSpatialMaterial, resolveMaterial, sanitizeMaterial, type MaterialSurface } from './material'
 
 describe('material configuration', () => {
   it('provides distinct presets with bounded optical behaviour', () => {
@@ -54,7 +54,7 @@ describe('material configuration', () => {
     expect(result.tokens['--material-sidebar-depth-value']).toBe('0.7')
     expect(result.tokens['--material-sidebar-ambient-value']).toBe('0.5')
     expect(result.tokens['--material-sidebar-saturation-value']).toBe('1.2')
-    expect(result.tokens['--material-header-tint']).toBe('18%')
+    expect(result.tokens['--material-header-tint']).toBe('12%')
   })
 
   it('uses distinct role defaults and respects performance tiers', () => {
@@ -63,6 +63,14 @@ describe('material configuration', () => {
     expect(balanced.tokens['--material-sidebar-blur']).not.toBe(balanced.tokens['--material-content-blur'])
     expect(Object.keys(MATERIAL_SURFACES).length).toBeGreaterThan(20)
     expect(lightweight.effective.blur).toBe(0)
+  })
+
+  it('keeps Spatial Glass transparent on structural and floating surfaces while dense settings stay legible', () => {
+    const resolved = resolveMaterial(defaultSpatialMaterial)
+    expect(resolved.surfaces.sidebar.effective.opacity).toBe(0.62)
+    expect(resolved.surfaces.header.effective.opacity).toBe(0.55)
+    expect(resolved.surfaces.menu.effective.opacity).toBe(0.68)
+    expect(resolved.surfaces.settings.effective.opacity).toBe(0.94)
   })
 
   it('keeps requested global values separate from safe effective values', () => {

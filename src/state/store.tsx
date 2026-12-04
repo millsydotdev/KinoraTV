@@ -17,7 +17,7 @@ import {
 } from '../lib/native'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
-import { defaultMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
+import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
@@ -151,13 +151,13 @@ type RemovedPrefs = {
 const DAY = 86_400_000
 
 export const defaultPrefs: Prefs = {
-  theme: 'dark', accent: 'red', customAccent: '#f20d24', density: 'comfortable', textSize: 'standard', reduceMotion: false, reduceTransparency: false, movieLayout: 'poster', hideWatched: false, keepHistory: true,
+  theme: 'slate', accent: 'teal', customAccent: '#0b7d74', density: 'comfortable', textSize: 'standard', reduceMotion: false, reduceTransparency: false, movieLayout: 'poster', hideWatched: false, keepHistory: true,
   autoplayNext: true, resume: 'resume', quality: 'auto',
   audioLanguage: 'English',
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
-  layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'dark',
-  appearanceVersion: 3, appearance: defaultAppearance, material: defaultMaterial,
+  layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'slate',
+  appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'immersive', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: '#d5bd98', environmentTint: '#718091' }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
   reminderAlerts: true, recordingAlerts: true, refreshAlerts: false,

@@ -153,7 +153,7 @@ describe('D9.1 Interaction Closure Regression & Validation Suite', () => {
 
       expect(isValid).toBe(false)
       // When invalid, preferences must remain untouched at default
-      expect(defaultPrefs.theme).toBe('dark')
+      expect(defaultPrefs.theme).toBe('slate')
     })
   })
 

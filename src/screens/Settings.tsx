@@ -22,10 +22,12 @@ import {
 import { useOptionalUpdater } from '../state/updater'
 import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, THEME_PRESETS, defaultAccentRoleValue, matchesThemePreset, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
-import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
-import { GEOMETRY_ROLE_MAX, resolveGeometry } from '../lib/geometry'
+import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
+import { defaultTypography } from '../lib/typography'
+import { defaultMotion } from '../lib/motion'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
 import { Input } from '../components/design-system/Input'
@@ -103,6 +105,7 @@ function Row({ title, hint, pending, badge, children, htmlFor, id }: { title: st
 }
 
 type MaterialSetter = <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
+const classicMaterial: MaterialConfig = { preset: 'matte', values: { ...materialPresetValues('matte'), tint: 0, ambient: 0, tier: 'solid' }, surfaces: {} }
 
 function updateMaterialValue(prefs: MaterialConfig, setPref: MaterialSetter, property: MaterialProperty, value: number) {
   setPref('material', { ...prefs, values: { ...prefs.values, [property]: value } })
@@ -504,39 +507,6 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
         </div>
       </Dialog>
 
-      {/* Theme Presets */}
-      <div className="settings-aside-card">
-        <h4 className="settings-aside-card-title">Theme Presets</h4>
-        <div className="settings-presets-grid" role="group" aria-label="Theme Presets">
-          {THEME_PRESETS.map((p) => {
-            const isPresetActive = matchesThemePreset(p, prefs)
-            return (
-              <button
-                key={p.id}
-                type="button"
-                className={`settings-preset-tile ${isPresetActive ? 'is-active' : ''}`}
-                style={{
-                  background: `linear-gradient(135deg, ${p.accentHex} 0%, #0a0e14 100%)`,
-                }}
-                onClick={() => {
-                  setPref('themeMode', p.theme)
-                  setPref('theme', p.theme)
-                  setPref('accent', p.accent)
-                  if (p.accent === 'custom') setPref('customAccent', p.accentHex)
-                  setPref('appearance', { ...prefs.appearance, accentDistribution: 'balanced', accentIntensity: p.glowIntensity, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {} })
-                  toast(`Applied ${p.name} preset`)
-                }}
-              >
-                {isPresetActive && (
-                  <span className="settings-preset-check"><Icon name="check" size={13} /></span>
-                )}
-                <span className="settings-preset-name">{p.name}</span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
       {/* Typography Card */}
       <button
         type="button"
@@ -598,9 +568,56 @@ function AppearanceSection({
   const selectedMaterial = resolvedMaterial.surfaces[materialSurface]
   const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
+  const applyAppearance = (profile: 'spatial' | 'classic') => {
+    const preset = THEME_PRESETS.find((item) => item.profile === profile)!
+    setPref('theme', preset.theme)
+    setPref('themeMode', preset.theme)
+    setPref('accent', preset.accent)
+    setPref('customAccent', preset.accentHex)
+    setPref('appearance', profile === 'spatial' ? defaultPrefs.appearance : {
+      accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {},
+    })
+    setPref('material', profile === 'spatial' ? defaultSpatialMaterial : classicMaterial)
+    setPref('geometry', defaultGeometry)
+    setPref('typography', defaultTypography)
+    setPref('motion', defaultMotion)
+  }
+  const productPresetActive = (profile: 'spatial' | 'classic') => {
+    const preset = THEME_PRESETS.find((item) => item.profile === profile)!
+    const appearanceMatches = profile === 'spatial'
+      ? JSON.stringify(prefs.appearance) === JSON.stringify(defaultPrefs.appearance)
+      : prefs.appearance.accentDistribution === 'balanced' && prefs.appearance.accentIntensity === 0.55 && prefs.appearance.secondaryAccentMode === 'inherited' && prefs.appearance.environmentTint === null && Object.keys(prefs.appearance.roleOverrides).length === 0
+    return prefs.theme === preset.theme && prefs.themeMode === preset.theme && prefs.accent === preset.accent && prefs.customAccent.toLowerCase() === preset.accentHex.toLowerCase() && appearanceMatches &&
+      JSON.stringify(prefs.material) === JSON.stringify(profile === 'spatial' ? defaultSpatialMaterial : classicMaterial) && JSON.stringify(prefs.geometry) === JSON.stringify(defaultGeometry) && JSON.stringify(prefs.typography) === JSON.stringify(defaultTypography) && JSON.stringify(prefs.motion) === JSON.stringify(defaultMotion)
+  }
 
   return (
     <>
+      <section className="settings-section-card material-surface appearance-presets" data-material-surface="settings" aria-labelledby="appearance-presets-title">
+        <div className="appearance-foundations-heading">
+          <div>
+            <h3 className="settings-card-title" id="appearance-presets-title">Choose your Kinora look</h3>
+            <p>Each look applies a coordinated palette, surfaces, geometry, type and motion. Accessibility settings stay as you set them.</p>
+          </div>
+        </div>
+        <div className="appearance-product-presets">
+          {THEME_PRESETS.filter((item) => item.profile).map((item) => {
+            const active = productPresetActive(item.profile!)
+            const spatial = item.profile === 'spatial'
+            return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
+              <span className="appearance-preview" aria-hidden="true" style={{ background: `radial-gradient(ellipse at 78% 8%, ${item.secondaryAccentHex}50, transparent 44%), linear-gradient(145deg, ${item.surfaceHex}, ${item.bgHex})` }}>
+                <span className="appearance-preview-nav" style={{ background: item.navHex, borderColor: `${item.secondaryAccentHex}55` }}><i style={{ background: item.accentHex }} /></span>
+                <span className="appearance-preview-content"><i /><i /><b style={{ background: item.accentHex }} /></span>
+              </span>
+              <span className="appearance-product-copy"><strong>{item.name}</strong><span>{item.description}</span></span>
+              <span className="appearance-product-action">{active ? 'Current look' : 'Apply look'}</span>
+            </button>
+          })}
+        </div>
+      </section>
+      <details className="appearance-customize">
+        <summary>Fine-tune colours, surfaces, type, motion and layout</summary>
+        <div className="appearance-customize-content">
       <section className="settings-section-card material-surface appearance-foundations" data-material-surface="settings" aria-labelledby="appearance-foundations-title">
         <div className="appearance-foundations-heading">
           <div>
@@ -952,8 +969,8 @@ function AppearanceSection({
         </div>}
       </div>
 
-      <div className="settings-section-card material-surface" id="set-material-glass" data-material-surface="settings">
-        <h3 className="settings-card-title">Material and Glass</h3>
+      <details className="settings-section-card material-surface appearance-material-disclosure" id="set-material-glass" data-material-surface="settings">
+        <summary className="settings-card-title">Material and Glass <span>Advanced surface controls</span></summary>
         <p className="settings-toggle-desc">Materials control tint, translucency, filtering and optical depth. Each surface applies its own legibility limit while keeping your requested values.</p>
         <div className="settings-toggle-row">
           <label className="settings-toggle-info" htmlFor="material-preset"><span className="settings-toggle-title">Material preset</span><span className="settings-toggle-desc">Presets reset global values and retain surface overrides. Theme and accent stay unchanged.</span></label>
@@ -1003,7 +1020,7 @@ function AppearanceSection({
           <div className="settings-material-actions">
             <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...prefs.material, surfaces: { ...prefs.material.surfaces, [materialSurface]: {} } })}>Inherit role defaults</button>
             <button type="button" className="btn btn-secondary" onClick={() => { const surfaces = { ...prefs.material.surfaces }; delete surfaces[materialSurface]; setPref('material', { ...prefs.material, surfaces }) }}>Reset surface</button>
-            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...defaultMaterial, preset: 'spatial' })}>Reset all materials</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', defaultSpatialMaterial)}>Reset all materials</button>
             <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...prefs.material, surfaces: {} })}>Clear all overrides</button>
           </div>
           <div className="settings-material-previews" aria-label="Material previews on contrasting backdrops">
@@ -1017,7 +1034,7 @@ function AppearanceSection({
             </div>)}
           </div>
         </div>
-      </div>
+      </details>
 
       {/* Layout */}
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-layout-mode">
@@ -1190,6 +1207,8 @@ function AppearanceSection({
       <div className="settings-appearance-addons">
         <SettingsAsidePanel activeSection="appearance" />
       </div>
+        </div>
+      </details>
     </>
   )
 }

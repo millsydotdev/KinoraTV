@@ -13044,8 +13044,89 @@
   },
   "stage03GeometryTypographyMotion": {
     "status": "implemented; representative checks captured",
-    "preferenceCoverage": ["geometry presets and role overrides", "global and supporting text scale", "line height and weight", "motion intensity", "density and layout independence"],
-    "productionConsumers": ["Appearance settings", "shared shell and navigation", "media detail", "dialogs and settings surfaces", "player and broadcast hubs", "shared buttons and focus rules"],
-    "notCaptured": ["full route and overlay matrix", "native current-build visual capture", "physical TV remote/gamepad", "appearance preference changes during active playback", "combined geometry preset and theme matrix", "all text scale and responsive combinations"]
+    "preferenceCoverage": [
+      "geometry presets and role overrides",
+      "global and supporting text scale",
+      "line height and weight",
+      "motion intensity",
+      "density and layout independence"
+    ],
+    "productionConsumers": [
+      "Appearance settings",
+      "shared shell and navigation",
+      "media detail",
+      "dialogs and settings surfaces",
+      "player and broadcast hubs",
+      "shared buttons and focus rules"
+    ],
+    "notCaptured": [
+      "full route and overlay matrix",
+      "native current-build visual capture",
+      "physical TV remote/gamepad",
+      "appearance preference changes during active playback",
+      "combined geometry preset and theme matrix",
+      "all text scale and responsive combinations"
+    ]
+  },
+  "stage03bVisualReview": {
+    "status": "focused visual recovery, not accepted",
+    "sourceCommit": "pending local commit",
+    "screenFilesTotal": 35,
+    "screenFilesDirectlyCaptured": 35,
+    "routesDirectlyCaptured": [
+      "/",
+      "/archives",
+      "/artwork",
+      "/audiobooks",
+      "/books",
+      "/culture",
+      "/discover",
+      "/documentaries",
+      "/education",
+      "/gaming",
+      "/genres",
+      "/settings/appearance",
+      "/language",
+      "/library",
+      "/live (TV Guide)",
+      "/news in TV Box Mode",
+      "/settings/storage",
+      "/movies/harbour-lights",
+      "/movies",
+      "/music",
+      "/nature-science",
+      "/watch/movie%3Aharbour-lights",
+      "/podcasts",
+      "/radio",
+      "/recordings",
+      "/search",
+      "/series",
+      "/series/fathom",
+      "/setup",
+      "/sources",
+      "/sources?tab=discovery",
+      "/sources?tab=personal",
+      "/sources?tab=technical",
+      "/sports",
+      "/settings/library"
+    ],
+    "overlaysDirectlyCaptured": [
+      "media-card context menu",
+      "command palette"
+    ],
+    "viewports": [
+      "1440x900",
+      "375x812"
+    ],
+    "evidenceArchive": ".local/stage03b-20261204/Kinora-v0.6.2-Stage-03B-Visual-Recovery-Review.zip",
+    "coverageRegister": "STAGE-03B-COVERAGE.md",
+    "notClaimed": [
+      "all-route interaction-state coverage",
+      "native or Android visual coverage",
+      "active video or audio appearance continuity",
+      "assistive technology or accessibility conformance",
+      "physical remote or gamepad verification",
+      "hardware performance measurements"
+    ]
   }
 }

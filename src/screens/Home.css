@@ -1512,19 +1512,22 @@
     font-size: clamp(1.65rem, 6.5vw, 2.25rem);
   }
   .home-hero-btns {
-    flex-wrap: wrap;
-    gap: 8px;
+    flex-wrap: nowrap;
+    gap: 4px;
+    width: max-content;
+    max-width: 100%;
   }
   .home-btn-watch {
     height: 40px;
-    padding: 0 16px;
-    font-size: 0.875rem;
+    padding: 0 10px;
+    font-size: 0.8125rem;
   }
   .home-btn-info {
     height: 40px;
-    padding: 0 14px;
-    font-size: 0.875rem;
+    padding: 0 8px;
+    font-size: 0.8125rem;
   }
+  .home-btn-bookmark { flex: 0 0 40px; width: 40px; height: 40px; }
   .home-hero-nav-arrow {
     top: 14px;
     transform: none;
@@ -2159,3 +2162,5 @@
     border-radius: 9999px;
   }
 }
+
+.home-hero-btns.material-surface { width: fit-content; max-width: 100%; padding: 4px; border-radius: 999px; box-sizing: border-box; }

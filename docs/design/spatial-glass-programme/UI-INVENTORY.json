@@ -48,7 +48,7 @@
     "olderNativeSupplementalPngs": 4,
     "computedStyleRecords": 74
   },
-  "coverageNote": "This is a source census plus a 203-record capture manifest and a 779-item requested-surface checklist, not a complete runtime inventory. The source entries retain route/source mappings; conditional mounts, all state branches, permissions, responsive breakpoints, native rendering and physical input remain unverified. Component source files are not counted as production mounted without evidence.",
+  "coverageNote": "This is a source census plus a 203-record capture manifest and a 779-item requested-surface checklist, not a complete runtime inventory. The source entries retain route/source mappings; conditional mounts, all state branches, permissions, responsive breakpoints, native rendering and physical input remain unverified. Component source files are not counted as production mounted without evidence. Stage 03B adds a focused current-build register in STAGE-03B-COVERAGE.md; it directly captures three screen files and two overlays and does not replace this historical 41-route baseline.",
   "interfaces": [
     {
       "uiId": "route:home",
@@ -7428,10 +7428,139 @@
   "stage03FoundationReview": {
     "status": "implemented; representative production browser checks recorded",
     "browser": "Chromium via isolated Playwright context against Vite production preview",
-    "directRoutes": ["/settings/appearance", "/movies/harbour-lights", "/"],
-    "viewports": [[375, 812], [1024, 768], [1440, 900], [1440, 1200], [1920, 1080]],
-    "directStates": ["geometry preset persistence", "150% text in settings and mobile movie detail", "TV focus outline with unchanged card bounds", "system reduced-motion precedence", "light and dark themes", "forced-colors focus", "material hover fill"],
+    "directRoutes": [
+      "/settings/appearance",
+      "/movies/harbour-lights",
+      "/"
+    ],
+    "viewports": [
+      [
+        375,
+        812
+      ],
+      [
+        1024,
+        768
+      ],
+      [
+        1440,
+        900
+      ],
+      [
+        1440,
+        1200
+      ],
+      [
+        1920,
+        1080
+      ]
+    ],
+    "directStates": [
+      "geometry preset persistence",
+      "150% text in settings and mobile movie detail",
+      "TV focus outline with unchanged card bounds",
+      "system reduced-motion precedence",
+      "light and dark themes",
+      "forced-colors focus",
+      "material hover fill"
+    ],
     "evidenceRoot": ".local/stage03-20261204/after/",
     "limitations": "Representative route/state checks only. Full route matrix, native visual capture, appearance changes during active playback, physical remote/gamepad and screen-reader operation remain open."
+  },
+  "stage03bReview": {
+    "status": "focused current production preview review; not an exhaustive application audit",
+    "date": "2026-12-04",
+    "version": "0.6.2",
+    "branch": "v0.6.2",
+    "startingCommit": "a8b7985a628a1c5e8f94e0172deaddc9576f3d31",
+    "browser": "Playwright Chromium against the local Vite production preview",
+    "isolatedContext": true,
+    "fictionalSampleData": true,
+    "screenFileCount": 35,
+    "directScreenFiles": [
+      "ArchivesScreen.tsx",
+      "ArtworkLibraryScreen.tsx",
+      "AudiobooksScreen.tsx",
+      "BooksScreen.tsx",
+      "CultureScreen.tsx",
+      "DiscoverScreen.tsx",
+      "DocumentariesScreen.tsx",
+      "EducationScreen.tsx",
+      "GamingScreen.tsx",
+      "GenreBrowseScreen.tsx",
+      "Home.tsx",
+      "LanguageScreen.tsx",
+      "Library.tsx",
+      "LiveTV.tsx",
+      "LocalMediaTab.tsx",
+      "MovieDetail.tsx",
+      "Movies.tsx",
+      "MusicScreen.tsx",
+      "NatureScienceScreen.tsx",
+      "NewsScreen.tsx",
+      "Player.tsx",
+      "PodcastsScreen.tsx",
+      "RadioScreen.tsx",
+      "Recordings.tsx",
+      "Search.tsx",
+      "SeriesBrowse.tsx",
+      "SeriesDetail.tsx",
+      "Settings.tsx",
+      "Setup.tsx",
+      "Sources.tsx",
+      "SourcesMasterDiscovery.tsx",
+      "SourcesPersonalTab.tsx",
+      "SourcesTechnicalTab.tsx",
+      "SportsScreen.tsx",
+      "ViewingHabitsTab.tsx"
+    ],
+    "directRoutes": [
+      "/archives",
+      "/artwork",
+      "/audiobooks",
+      "/books",
+      "/culture",
+      "/discover",
+      "/documentaries",
+      "/education",
+      "/gaming",
+      "/genres",
+      "/",
+      "/language",
+      "/library",
+      "/live",
+      "/settings/storage",
+      "/movies/harbour-lights",
+      "/movies",
+      "/music",
+      "/nature-science",
+      "/news",
+      "/watch/movie%3Aharbour-lights",
+      "/podcasts",
+      "/radio",
+      "/recordings",
+      "/search",
+      "/series",
+      "/series/fathom",
+      "/settings/appearance",
+      "/setup",
+      "/sources",
+      "/sources?tab=discovery",
+      "/sources?tab=personal",
+      "/sources?tab=technical",
+      "/sports",
+      "/settings/library"
+    ],
+    "directOverlays": [
+      "media-card context menu",
+      "command palette"
+    ],
+    "viewports": [
+      "1440x900",
+      "375x812"
+    ],
+    "evidenceArchive": ".local/stage03b-20261204/Kinora-v0.6.2-Stage-03B-Visual-Recovery-Review.zip",
+    "coverageRegister": "STAGE-03B-COVERAGE.md",
+    "limits": "27 other screen files, conditional states, native and Android surfaces, playback, accessibility and physical TV input were not captured. See STAGE-03B-COVERAGE.md."
   }
 }

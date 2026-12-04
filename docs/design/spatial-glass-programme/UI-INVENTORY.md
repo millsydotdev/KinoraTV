@@ -15,3 +15,7 @@ The capture was made before the source commit. The post-commit Vite build hash w
 The canonical checklist keeps the Movie and Series detail records as directly captured because their item-specific evidence proves those static screens. It downgrades Reduced motion to not captured because the retained closed-drawer image does not verify motion behavior; the image remains listed as related context. The source archive was not rewritten.
 
 Stage 03 adds a source-level geometry census at `GEOMETRY-USAGE-INVENTORY.json`. It records declaration locations and likely visual, functional, or accessibility geometry. It is not a runtime mount inventory and does not mark those declarations as reviewed.
+
+## Stage 03B focused capture
+
+`STAGE-03B-COVERAGE.md` records the current production-preview states captured for visual recovery. This run captured matched before-and-after 1440x900 route screenshots for each of the 35 screen-file families using the same fictional demo library; both contact sheets were reviewed. Eight high-priority families also have focused normal-size review. Shared captures cover the expanded and collapsed sidebar, card context menus, and command palette; the focused set includes a 375x812 Home capture. These are route captures, not an exhaustive interaction-state audit. Stage 00 screenshots and previous-stage evidence are not counted as Stage 03B coverage. Native playback, Android, assistive technology, physical TV input and hardware performance remain unverified.

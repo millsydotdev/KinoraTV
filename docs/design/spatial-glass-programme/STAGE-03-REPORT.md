@@ -13,18 +13,22 @@ Stage 03 establishes geometry, typography, spacing, icon role guidance, motion, 
 
 ## Finding dispositions
 
-| Finding | Disposition | Evidence / remaining work |
+Stage 03 accidentally reused KUI-GEO identifiers for different findings. The identifiers below are restored to their original meanings. The former Stage 03 descriptions have new IDs in `DEFECT-REGISTER.json`; this correction does not change their implementation evidence.
+
+| Finding | Current status | Owner and closure evidence |
 |---|---|---|
-| KUI-GEO-001 | Corrected in shared tokens | Legacy radius aliases resolve from geometry preferences; remaining historical declarations are inventoried. |
-| KUI-GEO-002 | Partial | Semantic roles and nested relationships are implemented. Every mounted nested surface was not manually reviewed. |
-| KUI-GEO-003 | Corrected in token ownership | Density controls internal spacing; layout mode controls width and overscan. Responsive browser checks passed. |
-| KUI-GEO-004 | Corrected in CSS | TV focus no longer scales cards. Browser capture confirms a 4px focus outline and unchanged card bounds. Physical remote/gamepad coverage remains open. |
-| KUI-GEO-005 | Partial | Coarse-pointer and TV minimums apply to selected compact controls. Every target across every screen is not verified. |
-| KUI-GEO-006 | Partial | Sidebar radii use semantic navigation roles; the full shell redesign remains Stage 06. |
-| KUI-GEO-007 | Partial | Hub category labels and metadata scale with a 12px floor; the complete player redesign remains later stages. |
-| KUI-GEO-008 | Corrected in CSS | The mobile hero uses a viewport-aware minimum and grows with content. At 375px and 150% text there was no horizontal document overflow. |
-| KUI-GEO-009 | Partial | Material state fills and opt-out border/shadow variables are added. Contrast compositing by every surface remains open. |
-| KUI-GEO-010 | Partial | The source census contains 10,261 geometry declarations. It is not an exhaustive runtime audit. |
+| KUI-GEO-001: Multiple unrelated radius systems | Partial | Shared geometry roles exist. Stage 04 and 06 must reconcile actual consumers and document justified artwork exceptions. |
+| KUI-GEO-002: Shared button geometry and small default radius | Partial | The geometry token is connected to controls. Stage 04 must inspect mounted button variants and confirm a suitable default at normal size. |
+| KUI-GEO-003: Player Control Hub compact icon buttons and small labels | Open | Stage 12 must verify the real hub at desktop, TV and touch sizes, including focus and long labels. |
+| KUI-GEO-004: Mobile detail hero has a 600px minimum height | Corrected in implementation | The Stage 03 mobile detail capture and responsive measurement are referenced by the Stage 03 evidence. Retest during Stage 10 at narrow widths and large text. |
+| KUI-GEO-005: Sidebar corner geometry and spacing | Partial | Shared navigation geometry is connected. Stage 06 owns expanded, collapsed, nested and mobile shell verification. |
+| KUI-GEO-006: Material declarations conflict through `!important` | Partial | Stage 02B centralizes material composition. Stage 04 and 23 must inspect real interaction states and accessibility fallbacks. |
+| KUI-GEO-007: Excessive TV focus scaling and colored shadows | Corrected in implementation | Stage 03 records a 4px focus outline without card scaling. Stage 22 still needs physical remote/gamepad verification. |
+| KUI-GEO-008: Independently declared motion durations and easing | Partial | Motion tokens and reduced-motion precedence exist. Stage 23 must review remaining production consumers and interactions. |
+| KUI-GEO-009: Inadequate typography personalization | Partial | Profile-scoped text, heading, support, line-height and weight settings exist. Stage 17 must verify legibility, scope and responsive reflow. |
+| KUI-GEO-010: Composited contrast on translucent materials | Open | No complete foreground/background compositing matrix exists. Stage 23 owns measured contrast across roles, themes and artwork. |
+
+The corrected findings register and seven reclassified Stage 03 observations are in the current `DEFECT-REGISTER.json`. A source geometry census is not visual evidence and does not close any item by itself.
 
 ## Verification record
 

@@ -58,7 +58,7 @@ describe('profile store isolation', () => {
     expect(store?.prefs.themeMode).toBe('midnight')
     expect(store?.prefs.reduceTransparency).toBe(false)
     expect(store?.prefs.appearance.accentDistribution).toBe('minimal')
-    expect(store?.prefs.appearance.environmentTint).toBeNull()
+    expect(store?.prefs.appearance.environmentTint).toBe(defaultPrefs.appearance.environmentTint)
     expect(JSON.parse(localStorage.getItem(`kinora.library.v2.${profileId}`)!).recentSearches).toEqual(['kids'])
     expect(JSON.parse(localStorage.getItem(`kinora.prefs.v2.${profileId}`)!).themeMode).toBe('midnight')
     expect(JSON.parse(localStorage.getItem(`kinora.prefs.v2.${profileId}`)!).appearance.accentDistribution).toBe('minimal')

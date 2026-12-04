@@ -1271,6 +1271,13 @@ body {
   -webkit-font-smoothing: antialiased; overflow-x: clip;
   transition: background-color 200ms var(--ease);
 }
+:root[data-theme='slate'] body {
+  background-image:
+    radial-gradient(ellipse 46% 35% at 82% -4%, color-mix(in srgb, var(--secondary) 18%, transparent), transparent 72%),
+    radial-gradient(ellipse 38% 42% at 3% 30%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 75%),
+    linear-gradient(155deg, color-mix(in srgb, var(--surface-2) 36%, var(--bg)), var(--bg) 54%);
+  background-attachment: fixed;
+}
 body[data-modal-open='true'] {
   overflow: hidden !important;
 }
@@ -1328,6 +1335,18 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   padding-right: var(--safe-right, 0px);
   padding-bottom: var(--safe-bottom, 0px);
   padding-left: var(--safe-left, 0px);
+}
+:root[data-theme='slate'] .page-header:not(.is-overlay) {
+  margin: 10px 16px 12px 0;
+  border-radius: var(--geometry-radius-floating, 16px);
+}
+:root[data-theme='slate'] .sidebar {
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: 0 18px 48px rgb(0 0 0 / .3), inset 0 1px rgb(255 255 255 / .08);
+}
+:root[data-theme='slate'] .sidebar-top {
+  background: color-mix(in srgb, var(--surface-2) 58%, transparent);
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
 }
 .shell.has-audio-bar .main { padding-bottom: 72px; }
 .shell.has-remote-hint .page { padding-bottom: calc(96px + var(--audio-bar-height, 0px)); }

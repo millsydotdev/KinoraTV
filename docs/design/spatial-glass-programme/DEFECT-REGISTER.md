@@ -1,8 +1,8 @@
 # Defect Register
 
-One confirmed open visual finding is recorded: `LOCAL-TV-REMOTE-HINT-OVERLAP`, a TV-mode remote hint overlapping controls on `/news` at 1440x900. The evidence package includes the screenshot and computed bounds.
+The register contains corrected, partial, source-risk and open findings. `LOCAL-TV-REMOTE-HINT-OVERLAP` is corrected: the current `/news` TV-mode capture at 1440x900 shows the search row ending at y=843.61 and the remote hint starting at y=852. Stage 03B removes this item from `openFindings` and keeps its original defect history and limits. The register has 16 explicit open findings, including partial geometry and colour findings plus unverified Stage 03B audits.
 
-The local remediation log contains 18 findings: 17 marked corrected and one open. Three additional material concerns are source-level risks only, not confirmed visual defects: Broadcast Hub opacity, Media Context Menu opacity, and Audio Player Bar mixed opacity/blur. These require rendered compositing evidence before deciding on changes.
+The local remediation log contains 25 corrected findings, three unverified source risks and four partial material findings. Stage 03B adds the Home mobile action wrap and offscreen card context menu corrections. Three material concerns remain source-level risks rather than confirmed visual defects: Broadcast Hub opacity, Media Context Menu opacity, and Audio Player Bar mixed opacity/blur. These require rendered compositing evidence before deciding on changes.
 
 Confirmed functional findings: 0 in this limited visual/evidence pass. No exhaustive functional audit was completed, so this does not establish defect-free behavior. The original independent review's 66 finding files were unavailable; they remain unclassified, not reconciled.
 
@@ -12,8 +12,12 @@ KUI-MAT-001 through KUI-MAT-009 have implementation corrections recorded in `STA
 
 ## Stage 01B independent findings
 
-KUI-COL-001, 002, 003, 004 and 006 are corrected within the audited resolver, settings consumers and cinema aliases. KUI-COL-005 is partial: the explicit baseline and guard cover 6,930 inventory IDs, with 597 declarations manually reviewed, 8 fixed exceptions and 6,325 consumers still explicitly unverified. See `STAGE-01B-REPORT.md` for each root cause, change, test, visual evidence and limitation. These dispositions are implementation records only; independent acceptance remains pending.
+KUI-COL-001, 002, 003, 004 and 006 are corrected within the audited resolver, settings consumers and cinema aliases. KUI-COL-005 remains partial. The current guarded inventory has 7,471 declarations: 400 manually reviewed, 8 fixed exceptions and 7,063 explicitly unverified consumers. Stage 01B historical counts remain in its own report. These dispositions are implementation records only; independent acceptance remains pending.
 
 ## Stage 03 geometry findings
 
-KUI-GEO-001 through KUI-GEO-010 are registered in `DEFECT-REGISTER.json` and summarized with their dispositions in `STAGE-03-REPORT.md`. The shared geometry, type and motion preferences, semantic spacing and focus rules are implemented. Findings for complete nested-surface review, target measurements, hub detail, material compositing and exhaustive runtime census remain partial. Desktop, tablet and mobile production captures do not establish native or physical-device behavior.
+KUI-GEO-001 through KUI-GEO-010 now use the original meanings supplied by the independent reviewer. Stage 03's displaced observations have new IDs KUI-GEO-011 through KUI-GEO-017. See `STAGE-03-REPORT.md` and the consolidated `geometryFindings` array in `DEFECT-REGISTER.json`. The shared geometry, type and motion preferences exist, but implementation does not close remaining runtime, focus, nested-surface, compositing or hardware evidence.
+
+## Stage 03B correction
+
+Stage 03 was not accepted. The Stage 03B report and coverage register record the current product appearance, screenshots, defects and limits. The original independent 66 finding files remain unavailable and unclassified. Source inventories are not counted as rendered defects or as proof of runtime integration.
