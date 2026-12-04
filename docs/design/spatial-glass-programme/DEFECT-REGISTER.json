@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
-  "publishedCommit": "pending",
+  "publishedCommit": "29ac5c2761679d001bd5381b95f9157e9ac4db8b",
   "confirmedVisualDefectCount": 0,
   "confirmedFunctionalDefectCount": 0,
   "missingUiCount": null,

@@ -3,6 +3,7 @@
 **Branch:** `v0.6.2`
 **Starting commit:** `46c28aa265e03bae224582e05454a7573239c187`
 **Application version:** `0.6.2`
+**Implementation commit:** `29ac5c2761679d001bd5381b95f9157e9ac4db8b`
 **Review status:** implementation complete for KUI-COL-001 through 004 and 006; KUI-COL-005 is partially complete. Stage 01 remains pending independent review.
 
 ## Outcome

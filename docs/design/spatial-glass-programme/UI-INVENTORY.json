@@ -7331,7 +7331,7 @@
   "canonicalChecklistFile": "UI-STATE-CHECKLIST.json",
   "stage01bReview": {
     "captureId": "kinora-stage-01b-2026-12-04",
-    "sourceCommit": "46c28aa265e03bae224582e05454a7573239c187 plus reviewed working-tree changes; final commit pending",
+    "sourceCommit": "29ac5c2761679d001bd5381b95f9157e9ac4db8b",
     "evidenceRoot": ".local/stage01b",
     "routeScreenshots": 31,
     "routeFamilies": "Current production preview, fictional sample catalogue, desktop route captures; representative mobile and TV News captures; appearance states and computed root/force-dark context.",
