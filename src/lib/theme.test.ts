@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { ACCENTS, THEME_BG, THEME_PRESETS, accentTokens, contrast, safeHex } from './theme'
+import { ACCENTS, THEME_BG, THEME_PRESETS, accentTokens, contrast, resolveAppearance, safeHex } from './theme'
 
 const globalCss = readFileSync(new URL('../styles/global.css', import.meta.url), 'utf8')
 const technicalBadgesCss = readFileSync(new URL('../components/TechnicalBadges.css', import.meta.url), 'utf8')
@@ -79,5 +79,55 @@ describe('accent tokens', () => {
 
     // Force-dark player background with primary text
     expect(contrast('#f5f5f5', '#090b10')).toBeGreaterThanOrEqual(15)
+  })
+
+  it('resolves all semantic roles for every theme and curated accent', () => {
+    const required = ['--bg', '--surface', '--surface-2', '--surface-3', '--text', '--text-2', '--text-3', '--accent', '--accent-secondary', '--accent-ink', '--accent-hover', '--accent-pressed', '--accent-soft', '--accent-gradient', '--accent-glow', '--focus', '--progress-fill', '--selection-bg', '--border-standard', '--material-tint', '--cinema-bg', '--live', '--ok', '--warn', '--bad', '--info']
+    for (const theme of Object.keys(THEME_BG) as (keyof typeof THEME_BG)[]) {
+      for (const accent of [...Object.keys(ACCENTS), 'custom'] as (keyof typeof ACCENTS | 'custom')[]) {
+        const resolved = resolveAppearance({ theme, accent, customAccent: accent === 'custom' ? '#fefefe' : '#e50d24' })
+        for (const role of required) expect(resolved.tokens[role], `${theme}/${accent} missing ${role}`).toBeTruthy()
+        expect(contrast(resolved.tokens['--accent-ink']!, resolved.tokens['--accent']!)).toBeGreaterThanOrEqual(4.5)
+        expect(resolved.tokens['--bg-rgb']).toMatch(/^\d+ \d+ \d+$/)
+      }
+    }
+  })
+
+  it('keeps System as requested state while resolving OS changes without mutating preferences', () => {
+    const input = { theme: 'midnight' as const, themeMode: 'system' as const, accent: 'blue' as const, customAccent: '#2f6fd6' }
+    expect(resolveAppearance({ ...input, systemTheme: 'light' }).theme).toBe('light')
+    expect(resolveAppearance({ ...input, systemTheme: 'dark' }).theme).toBe('dark')
+    expect(input.themeMode).toBe('system')
+    expect(THEME_PRESETS.every((preset) => preset.theme && preset.accentHex)).toBe(true)
+  })
+
+  it('keeps minimal, balanced and immersive accent surfaces distinct and honors overrides', () => {
+    const base = { theme: 'dark' as const, accent: 'cyan' as const, customAccent: '#06b6d4' }
+    const minimal = resolveAppearance({ ...base, appearance: { accentDistribution: 'minimal', accentIntensity: 1 } })
+    const immersive = resolveAppearance({ ...base, appearance: { accentDistribution: 'immersive', accentIntensity: 1, environmentTint: '#d2691e', secondaryAccent: '#ec4899' } })
+    expect(minimal.tokens['--surface-selected']).not.toBe(minimal.tokens['--surface-2'])
+    expect(minimal.tokens['--surface-selected']).not.toBe(immersive.tokens['--surface-selected'])
+    expect(immersive.tokens['--surface-selected']).not.toBe(immersive.tokens['--surface-2'])
+    expect(immersive.secondary).toBe('#ec4899')
+    expect(immersive.tokens['--material-tint']).toBe('#d2691e')
+    expect(immersive.tokens['--live']).toBe('#dc2626')
+  })
+
+  it('keeps extreme custom accents in gamut and derives readable labels on every environment', () => {
+    for (const theme of Object.keys(THEME_BG) as (keyof typeof THEME_BG)[]) {
+      for (const customAccent of ['#000000', '#ffffff', '#ff00ff', '#00ffff', '#ffff00']) {
+        const resolved = resolveAppearance({ theme, accent: 'custom', customAccent })
+        expect(safeHex(resolved.tokens['--accent']!)).toBe(resolved.tokens['--accent'])
+        expect(contrast(resolved.tokens['--accent-text']!, resolved.tokens['--surface-2']!)).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(resolved.tokens['--accent-ink']!, resolved.tokens['--accent']!)).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it('provides cinema tokens to the player and its detached overlays', () => {
+    expect(globalCss).toContain('.force-dark {')
+    expect(globalCss).toContain('--bg: var(--cinema-bg);')
+    expect(globalCss).toContain('.cinema-portal-context { display: contents; }')
+    expect(globalCss).toContain('--focus: var(--cinema-focus);')
   })
 })

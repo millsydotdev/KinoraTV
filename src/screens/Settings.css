@@ -349,6 +349,32 @@
   border-bottom: 1px solid var(--line);
 }
 
+#set-colour-environment .settings-toggle-row > select.ds-select {
+  min-width: 200px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 0 12px;
+}
+
+#set-colour-environment input[type='range'] {
+  width: min(240px, 40vw);
+  min-height: 44px;
+  accent-color: var(--accent);
+}
+
+#set-colour-environment input[type='color'] {
+  width: 48px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--surface-2);
+}
+
+#set-colour-environment .btn { min-height: 44px; }
+
 .settings-toggle-row:last-child {
   border-bottom: none;
   padding-bottom: 0;

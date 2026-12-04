@@ -139,7 +139,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       icon: 'palette',
       category: 'Actions',
       run: () => {
-        store.setPref('theme', store.prefs.theme === 'dark' ? 'light' : 'dark')
+        const theme = store.prefs.theme === 'dark' ? 'light' : 'dark'
+        store.setPref('theme', theme)
+        store.setPref('themeMode', theme)
       },
     },
     { id: 'act-sources-add', title: 'Add New Source', sub: 'Import playlist or XMLTV guide address or file', icon: 'plus', category: 'Actions', run: () => navigate('/sources/add') },

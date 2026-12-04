@@ -30,14 +30,6 @@
   --hero-bg: #050507;
   --overlay-bg: rgba(5, 5, 7, 0.85);
 
-  /* Red Accent Tokens */
-  --accent-red-primary: #E50914;
-  --accent-red-hover: #F40612;
-  --accent-red-active: #B90018;
-  --accent-red-accent: #E50914;
-  --accent-red-deep: #B90018;
-  --red-illumination-sharp: 0 0 10px rgba(229, 9, 20, 0.5);
-  --red-illumination-soft: 0 0 18px rgba(229, 9, 20, 0.25);
   --graphite-border: var(--line);
   --strong-divider: var(--line-strong);
   --steel-border: var(--line);
@@ -267,17 +259,56 @@
 }
 /* The player and live preview always sit on artwork, so they keep the dark tokens in every theme. */
 .force-dark {
-  --bg-rgb: 9 11 16;
-  --bg: rgb(9 11 16);
-  --text-1: var(--text);
-  --fg: var(--text);
-  --fg-muted: var(--text-2);
-  --fg-dim: var(--text-3);
-  --muted: var(--text-3);
-  --text-faint: var(--text-3);
-  --accent-deep: color-mix(in oklab, var(--accent) 40%, #151922);
+  --bg-rgb: var(--cinema-bg-rgb, 9 11 16);
+  --bg: var(--cinema-bg);
+  --nav: var(--cinema-nav);
+  --surface: var(--cinema-surface);
+  --surface-1: var(--cinema-surface);
+  --surface-2: var(--cinema-surface-2);
+  --surface-3: var(--cinema-surface-3);
+  --raised: var(--cinema-surface-3);
+  --shadow: var(--cinema-shadow);
+  --card-shadow: var(--cinema-card-shadow);
+  --shadow-card: var(--cinema-card-shadow);
+  --specular-top: var(--cinema-specular-top);
+  --text: var(--cinema-text);
+  --text-2: var(--cinema-text-2);
+  --text-3: var(--cinema-text-3);
+  --text-1: var(--cinema-text);
+  --fg: var(--cinema-text);
+  --fg-muted: var(--cinema-text-2);
+  --fg-dim: var(--cinema-text-3);
+  --muted: var(--cinema-text-3);
+  --text-faint: var(--cinema-text-3);
+  --accent-deep: color-mix(in oklab, var(--accent) 40%, var(--cinema-surface));
   --accent-soft: color-mix(in oklab, var(--accent) 20%, transparent);
-  --focus: #ffffff;
+  --focus: var(--cinema-focus);
+  --focus-ring-color: var(--cinema-focus);
+  --line: var(--cinema-line);
+  --line-strong: var(--cinema-line);
+  --surface-elevated: var(--cinema-surface-3);
+  --surface-card: var(--cinema-surface);
+  --surface-input: var(--cinema-surface-2);
+  --surface-drawer: var(--cinema-surface-2);
+  --surface-modal: var(--cinema-surface-2);
+  --surface-popover: var(--cinema-surface-2);
+  --text-primary: var(--cinema-text);
+  --text-secondary: var(--cinema-text-2);
+  --text-muted: var(--cinema-text-3);
+  --text-heading: var(--cinema-text);
+  --text-link: var(--cinema-focus);
+  --accent-text: var(--cinema-focus);
+  --icon-fg: var(--cinema-text-2);
+  --icon-active: var(--cinema-focus);
+  --border-accent: var(--accent);
+  --border-subtle: var(--cinema-line);
+  --border-standard: var(--cinema-line);
+  --border-hover: var(--cinema-line);
+  --state-selected: color-mix(in oklab, var(--accent) 15%, var(--cinema-surface-2));
+  --state-hover: color-mix(in oklab, white 8%, transparent);
+  --state-active: color-mix(in oklab, white 14%, transparent);
+  --state-disabled: color-mix(in oklab, white 4%, transparent);
+  --live: #dc2626;
   --glass-surface: color-mix(in srgb, rgb(var(--bg-rgb)) 82%, white 6%);
   --glass-raised: color-mix(in srgb, rgb(var(--bg-rgb)) 90%, white 10%);
   --glass-edge: rgb(255 255 255 / 0.16);
@@ -292,6 +323,7 @@
   --broadcast-delay-border: rgba(246, 196, 83, 0.52);
   color: var(--text);
 }
+.cinema-portal-context { display: contents; }
 
 :root {
   --bg: rgb(var(--bg-rgb));
@@ -302,13 +334,13 @@
   --accent-hover: color-mix(in oklab, var(--accent) 86%, var(--mix-to));
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-deep: color-mix(in oklab, var(--accent) 40%, var(--surface));
-  --accent-primary: #e50d24;
-  --accent-secondary: #ff253b;
-  --accent-gradient: linear-gradient(90deg, #e50d24 0%, #b90018 100%);
-  --accent-glow: 0 0 0 1px rgba(229, 9, 20, 0.45);
-  --accent-active: #e50d24;
+  --accent-primary: var(--accent);
+  --accent-secondary: color-mix(in oklab, var(--accent) 78%, white);
+  --accent-gradient: linear-gradient(90deg, var(--accent) 0%, var(--accent-active) 100%);
+  --accent-glow: 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent);
+  --accent-active: var(--accent);
   --nav-selected-bg: var(--accent-gradient);
-  --progress-fill: #e50d24;
+  --progress-fill: var(--accent);
   /* Legacy and component token aliases (resolve dynamically per active theme) */
   --fg: var(--text);
   --fg-muted: var(--text-2);
@@ -347,7 +379,7 @@
   --font-display: var(--font);
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   --focus: var(--accent-text);
-  --live: var(--accent-text);
+  --live: #dc2626;
   --scrim: 8 9 11;
   --ok-bg: color-mix(in oklab, var(--ok) 14%, transparent);
   --warn-bg: color-mix(in oklab, var(--warn) 14%, transparent);

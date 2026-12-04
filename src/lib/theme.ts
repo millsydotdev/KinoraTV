@@ -1,196 +1,238 @@
-// Accent maths for the theme system: CSS can mix colours but cannot check contrast, so the
-// readable variants are computed here and handed to CSS as custom properties.
+// Theme resolution is the single owner of runtime color tokens. Static theme CSS remains a fallback
+// for pre-hydration; this resolver replaces its environmental, accent and compatibility roles.
 
 export const ACCENTS = {
-  red: '#e50d24',
-  orange: '#f97316',
-  amber: '#e8a33a',
-  green: '#22c55e',
-  teal: '#0b7d74',
-  cyan: '#06b6d4',
-  blue: '#2f6fd6',
-  violet: '#7c4ddb',
-  pink: '#db2777',
+  red: '#e50d24', orange: '#f97316', amber: '#e8a33a', green: '#22c55e', teal: '#0b7d74',
+  cyan: '#06b6d4', blue: '#2f6fd6', violet: '#7c4ddb', pink: '#db2777',
 } as const
 export type AccentName = keyof typeof ACCENTS
 
-/**
- * Worst-case surface that accent text sits on per theme (--surface-2 in global.css): lighter than the
- * page in the dark themes, darker than white cards in light. Keep in sync with the CSS tokens.
- */
 export const THEME_BG = {
-  dark: '#14141a',
-  midnight: '#141c2e',
-  dim: '#28303e',
-  slate: '#1b2332',
-  oled: '#121212',
-  light: '#eef0f4',
+  dark: '#14141a', midnight: '#141c2e', dim: '#28303e', slate: '#1b2332', oled: '#121212', light: '#eef0f4',
 } as const
 export type ThemeName = keyof typeof THEME_BG
+export type ThemeMode = ThemeName | 'system'
+export type AccentDistribution = 'minimal' | 'balanced' | 'immersive' | 'custom'
+
+export interface AppearanceConfig {
+  accentDistribution: AccentDistribution
+  accentIntensity: number
+  secondaryAccent: string | null
+  environmentTint: string | null
+}
+
+export const defaultAppearance: AppearanceConfig = {
+  accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccent: null, environmentTint: null,
+}
 
 export function safeHex(value: string): string | null {
   return /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null
 }
 
-const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-const toHex = (c: number[]) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`
+type Oklch = { l: number; c: number; h: number }
+const clamp = (v: number, min = 0, max = 1) => Math.min(max, Math.max(min, v))
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+const toHex = (channels: number[]) => `#${channels.map((v) => Math.round(clamp(v) * 255).toString(16).padStart(2, '0')).join('')}`
+const linear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+const srgb = (v: number) => v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055
 
-function luminance(hex: string) {
-  const [r = 0, g = 0, b = 0] = rgb(hex).map((v) => {
-    const s = v / 255
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+function toOklch(hex: string): Oklch {
+  const [r, g, b] = rgb(hex).map(linear) as [number, number, number]
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+  return { l: L, c: Math.hypot(a, bb), h: (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360 }
 }
 
+function fromOklch({ l, c, h }: Oklch): string {
+  const radians = h * Math.PI / 180
+  const a = c * Math.cos(radians), b = c * Math.sin(radians)
+  const ll = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const mm = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const ss = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const channels = [
+    4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss,
+    -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss,
+    -0.0041960863 * ll - 0.7034186147 * mm + 1.707614701 * ss,
+  ]
+  // Reduce chroma until the requested perceptual hue and lightness fit the sRGB gamut.
+  let low = 0, high = c, result = channels
+  for (let i = 0; i < 18; i++) {
+    if (result.every((v) => v >= -1e-7 && v <= 1.0000001)) break
+    const mid = (low + high) / 2
+    const x = mid * Math.cos(radians), y = mid * Math.sin(radians)
+    const xL = (l + 0.3963377774 * x + 0.2158037573 * y) ** 3
+    const xM = (l - 0.1055613458 * x - 0.0638541728 * y) ** 3
+    const xS = (l - 0.0894841775 * x - 1.291485548 * y) ** 3
+    const next = [4.0767416621 * xL - 3.3077115913 * xM + 0.2309699292 * xS,
+      -1.2684380046 * xL + 2.6097574011 * xM - 0.3413193965 * xS,
+      -0.0041960863 * xL - 0.7034186147 * xM + 1.707614701 * xS]
+    if (next.every((v) => v >= -1e-7 && v <= 1.0000001)) { low = mid; result = next } else high = mid
+  }
+  return toHex(result.map((v) => srgb(clamp(v))))
+}
+
+function luminance(hex: string) {
+  const [r = 0, g = 0, b = 0] = rgb(hex).map(linear)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
 export function contrast(a: string, b: string) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
   return (hi + 0.05) / (lo + 0.05)
 }
 
-const mix = (a: string, b: string, t: number) => toHex(rgb(a).map((v, i) => v + ((rgb(b)[i] ?? 0) - v) * t))
+function readableAccent(accent: string, surface: string) {
+  const source = toOklch(accent)
+  const candidates = [fromOklch({ ...source, l: 0 }), fromOklch({ ...source, l: 1 })]
+  const target = candidates.sort((a, b) => contrast(b, surface) - contrast(a, surface))[0]!
+  if (contrast(accent, surface) >= 4.5) return accent
+  let low = Math.min(source.l, toOklch(target).l), high = Math.max(source.l, toOklch(target).l)
+  const towardLight = toOklch(target).l > source.l
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2
+    const candidate = fromOklch({ ...source, l: mid })
+    if (contrast(candidate, surface) >= 4.5) {
+      if (towardLight) high = mid; else low = mid
+    } else if (towardLight) low = mid; else high = mid
+  }
+  return fromOklch({ ...source, l: towardLight ? high : low })
+}
 
-/**
- * accent: the chosen colour, used for fills.
- * ink: label colour on accent fills (white or near-black, whichever reads better).
- * text: accent shifted toward white (dark themes) or black (light) until it reaches 4.5:1 on the page.
- */
 export function accentTokens(accent: string, theme: ThemeName) {
   const bg = THEME_BG[theme]
   const ink = contrast('#ffffff', accent) >= contrast('#111318', accent) ? '#ffffff' : '#111318'
-  const toward = theme === 'light' ? '#000000' : '#ffffff'
-  let text = accent
-  for (let t = 0.05; contrast(text, bg) < 4.5 && t <= 1; t += 0.05) text = mix(accent, toward, t)
+  const text = readableAccent(accent, bg)
   return { accent, ink, text }
 }
 
 export interface ThemePreset {
-  id: string
-  name: string
-  description: string
-  theme: ThemeName
-  accent: AccentName | 'custom'
-  accentHex: string
-  secondaryAccentHex: string
-  bgHex: string
-  surfaceHex: string
-  navHex: string
-  glowIntensity: number
+  id: string; name: string; description: string; theme: ThemeName; accent: AccentName | 'custom'
+  accentHex: string; secondaryAccentHex: string; bgHex: string; surfaceHex: string; navHex: string; glowIntensity: number
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
-  {
-    id: 'kinora-default',
-    name: 'Kinora Red',
-    description: 'The signature Smart TV look: graphite navigation, charcoal surfaces and crimson accent.',
-    theme: 'dark',
-    accent: 'red',
-    accentHex: '#e50d24',
-    secondaryAccentHex: '#FF253B',
-    bgHex: '#050507',
-    surfaceHex: '#0e0e12',
-    navHex: '#080c10',
-    glowIntensity: 1.0,
-  },
-  {
-    id: 'midnight-slate',
-    name: 'Midnight',
-    description: 'Refined deep navy and cobalt blue palette designed for late-night viewing.',
-    theme: 'midnight',
-    accent: 'blue',
-    accentHex: '#2f6fd6',
-    secondaryAccentHex: '#60a5fa',
-    bgHex: '#060913',
-    surfaceHex: '#0d121f',
-    navHex: '#03050a',
-    glowIntensity: 0.9,
-  },
-  {
-    id: 'dim-charcoal',
-    name: 'Dim Graphite',
-    description: 'Warm graphite surfaces and amber warmth for comfortable ambient viewing.',
-    theme: 'dim',
-    accent: 'amber',
-    accentHex: '#e8a33a',
-    secondaryAccentHex: '#fbbf24',
-    bgHex: '#181c24',
-    surfaceHex: '#202632',
-    navHex: '#14171e',
-    glowIntensity: 0.85,
-  },
-  {
-    id: 'slate-cinema',
-    name: 'Mineral Slate',
-    description: 'Cool mineral slate and teal elegance with balanced contrast.',
-    theme: 'slate',
-    accent: 'teal',
-    accentHex: '#0b7d74',
-    secondaryAccentHex: '#34d399',
-    bgHex: '#0b0f17',
-    surfaceHex: '#131924',
-    navHex: '#07090f',
-    glowIntensity: 0.85,
-  },
-  {
-    id: 'pure-oled',
-    name: 'OLED Pure Black',
-    description: 'True absolute black for OLED and Mini-LED panels with zero light bleed.',
-    theme: 'oled',
-    accent: 'red',
-    accentHex: '#e50d24',
-    secondaryAccentHex: '#ff253b',
-    bgHex: '#000000',
-    surfaceHex: '#0a0a0a',
-    navHex: '#000000',
-    glowIntensity: 1.0,
-  },
-  {
-    id: 'violet-night',
-    name: 'Purple Haze',
-    description: 'Atmospheric violet and deep amethyst over dark slate.',
-    theme: 'dark',
-    accent: 'violet',
-    accentHex: '#7c4ddb',
-    secondaryAccentHex: '#a78bfa',
-    bgHex: '#0a0812',
-    surfaceHex: '#151222',
-    navHex: '#000000',
-    glowIntensity: 0.95,
-  },
-  {
-    id: 'ocean-cyan',
-    name: 'Ocean',
-    description: 'Cool cyan and deep marine blue surfaces.',
-    theme: 'midnight',
-    accent: 'cyan',
-    accentHex: '#06b6d4',
-    secondaryAccentHex: '#38bdf8',
-    bgHex: '#070b0f',
-    surfaceHex: '#0f1720',
-    navHex: '#000000',
-    glowIntensity: 0.9,
-  },
+  { id: 'kinora-default', name: 'Kinora Red', description: 'The signature Smart TV look: graphite navigation, charcoal surfaces and crimson accent.', theme: 'dark', accent: 'red', accentHex: '#e50d24', secondaryAccentHex: '#FF253B', bgHex: '#050507', surfaceHex: '#0e0e12', navHex: '#080c10', glowIntensity: 1 },
+  { id: 'midnight-slate', name: 'Midnight', description: 'Refined deep navy and cobalt blue palette designed for late-night viewing.', theme: 'midnight', accent: 'blue', accentHex: '#2f6fd6', secondaryAccentHex: '#60a5fa', bgHex: '#060913', surfaceHex: '#0d121f', navHex: '#03050a', glowIntensity: 0.9 },
+  { id: 'dim-charcoal', name: 'Dim Graphite', description: 'Warm graphite surfaces and amber warmth for comfortable ambient viewing.', theme: 'dim', accent: 'amber', accentHex: '#e8a33a', secondaryAccentHex: '#fbbf24', bgHex: '#181c24', surfaceHex: '#202632', navHex: '#14171e', glowIntensity: 0.85 },
+  { id: 'slate-cinema', name: 'Mineral Slate', description: 'Cool mineral slate and teal elegance with balanced contrast.', theme: 'slate', accent: 'teal', accentHex: '#0b7d74', secondaryAccentHex: '#34d399', bgHex: '#0b0f17', surfaceHex: '#131924', navHex: '#07090f', glowIntensity: 0.85 },
+  { id: 'pure-oled', name: 'OLED Pure Black', description: 'True absolute black for OLED and Mini-LED panels with zero light bleed.', theme: 'oled', accent: 'red', accentHex: '#e50d24', secondaryAccentHex: '#ff253b', bgHex: '#000000', surfaceHex: '#0a0a0a', navHex: '#000000', glowIntensity: 1 },
+  { id: 'violet-night', name: 'Purple Haze', description: 'Atmospheric violet and deep amethyst over dark slate.', theme: 'dark', accent: 'violet', accentHex: '#7c4ddb', secondaryAccentHex: '#a78bfa', bgHex: '#0a0812', surfaceHex: '#151222', navHex: '#000000', glowIntensity: 0.95 },
+  { id: 'ocean-cyan', name: 'Ocean', description: 'Cool cyan and deep marine blue surfaces.', theme: 'midnight', accent: 'cyan', accentHex: '#06b6d4', secondaryAccentHex: '#38bdf8', bgHex: '#070b0f', surfaceHex: '#0f1720', navHex: '#000000', glowIntensity: 0.9 },
 ]
 
-export function applyThemeTokensToElement(
-  el: HTMLElement,
-  theme: ThemeName,
-  accent: AccentName | 'custom',
-  customAccent: string,
-) {
-  const hex = accent === 'custom' ? customAccent : (ACCENTS[accent] ?? ACCENTS.red)
-  const t = accentTokens(hex, theme)
-  el.style.setProperty('--accent', t.accent)
-  el.style.setProperty('--accent-rgb', rgb(t.accent).join(' '))
-  el.style.setProperty('--accent-ink', t.ink)
-  el.style.setProperty('--accent-text', t.text)
-  el.style.setProperty('--accent-primary', t.accent)
-  el.style.setProperty('--accent-hover', `color-mix(in oklab, ${t.accent} 86%, ${theme === 'light' ? '#000' : '#fff'})`)
-  el.style.setProperty('--accent-soft', `color-mix(in oklab, ${t.accent} 16%, transparent)`)
-  el.style.setProperty('--accent-deep', `color-mix(in oklab, ${t.accent} 40%, ${THEME_BG[theme]})`)
-  el.style.setProperty('--accent-glow', `0 0 16px color-mix(in oklab, ${t.accent} 65%, transparent)`)
-  el.style.setProperty('--focus', t.text)
-  el.style.setProperty('--live', t.text)
-  el.style.setProperty('--progress-fill', t.accent)
-  el.style.setProperty('--nav-selected-bg', `linear-gradient(90deg, ${t.accent} 0%, color-mix(in oklab, ${t.accent} 80%, black) 100%)`)
+type Environment = { bg: string; nav: string; surface: string; surface2: string; surface3: string; text: string; text2: string; text3: string; line: string; lineStrong: string; shadow: string }
+const ENVIRONMENTS: Record<ThemeName, Environment> = {
+  dark: { bg: '#050507', nav: '#080c10', surface: '#0e0e12', surface2: '#14141a', surface3: '#1a1a22', text: '#f5f5f5', text2: '#b4b7bd', text3: '#858a93', line: 'rgba(255,255,255,.07)', lineStrong: 'rgba(255,255,255,.12)', shadow: '0 18px 44px rgba(0,0,0,.65)' },
+  midnight: { bg: '#060913', nav: '#03050a', surface: '#0d121f', surface2: '#141c2e', surface3: '#1c263d', text: '#f1f5fc', text2: '#b0c0d8', text3: '#7b8fae', line: 'rgba(140,170,230,.08)', lineStrong: 'rgba(140,170,230,.14)', shadow: '0 18px 44px rgba(0,0,0,.65)' },
+  dim: { bg: '#181c24', nav: '#14171e', surface: '#202632', surface2: '#28303e', surface3: '#323c4d', text: '#f1f3f6', text2: '#c0c7d1', text3: '#a6aeba', line: 'rgba(210,220,240,.09)', lineStrong: 'rgba(210,220,240,.16)', shadow: '0 18px 44px rgba(0,0,0,.5)' },
+  slate: { bg: '#0b0f17', nav: '#07090f', surface: '#131924', surface2: '#1b2332', surface3: '#242e40', text: '#f2f5f9', text2: '#b8c4d4', text3: '#8fa0b7', line: 'rgba(180,200,225,.08)', lineStrong: 'rgba(180,200,225,.14)', shadow: '0 18px 44px rgba(0,0,0,.6)' },
+  oled: { bg: '#000000', nav: '#000000', surface: '#0a0a0a', surface2: '#121212', surface3: '#1a1a1a', text: '#ffffff', text2: '#b8b8b8', text3: '#888888', line: 'rgba(255,255,255,.08)', lineStrong: 'rgba(255,255,255,.14)', shadow: '0 18px 44px rgba(0,0,0,.9)' },
+  light: { bg: '#f4f5f8', nav: '#ffffff', surface: '#ffffff', surface2: '#eef0f4', surface3: '#e3e6ec', text: '#141821', text2: '#475062', text3: '#525b6b', line: 'rgba(20,30,50,.1)', lineStrong: 'rgba(20,30,50,.2)', shadow: '0 18px 44px rgba(20,30,50,.16)' },
+}
+
+export interface AppearanceInput {
+  theme: ThemeName; themeMode?: ThemeMode; accent: AccentName | 'custom'; customAccent: string
+  appearance?: Partial<AppearanceConfig>; systemTheme?: 'dark' | 'light'
+}
+
+const rgbTriplet = (hex: string) => rgb(hex).map((v) => Math.round(v * 255)).join(' ')
+const mixOklch = (a: string, b: string, amount: number) => {
+  const x = toOklch(a), y = toOklch(b)
+  const h0 = x.c < 0.02 ? y.h : x.h
+  const h1 = y.c < 0.02 ? x.h : y.h
+  const hueDelta = ((h1 - h0 + 540) % 360) - 180
+  return fromOklch({ l: x.l + (y.l - x.l) * amount, c: x.c + (y.c - x.c) * amount, h: (h0 + hueDelta * amount + 360) % 360 })
+}
+
+export function resolveAppearance(input: AppearanceInput) {
+  const mode = input.themeMode ?? input.theme
+  const theme: ThemeName = mode === 'system' ? input.systemTheme ?? input.theme : mode
+  const config = { ...defaultAppearance, ...input.appearance }
+  const accent = input.accent === 'custom' ? safeHex(input.customAccent) ?? ACCENTS.red : ACCENTS[input.accent]
+  const env = { ...ENVIRONMENTS[theme] }
+  const tint = safeHex(config.environmentTint ?? '')
+  const intensity = clamp(Number.isFinite(config.accentIntensity) ? config.accentIntensity : defaultAppearance.accentIntensity)
+  const distribution = ['minimal', 'balanced', 'immersive', 'custom'].includes(config.accentDistribution) ? config.accentDistribution : 'balanced'
+  const surfaceAmount = distribution === 'minimal' ? 0.025 * intensity : distribution === 'immersive' ? 0.14 * intensity : distribution === 'custom' ? 0.09 * intensity : 0.06 * intensity
+  const tintAmount = tint ? 0.08 * intensity : distribution === 'immersive' ? 0.045 * intensity : 0
+  const tone = (hex: string) => tintAmount && tint ? mixOklch(hex, tint, tintAmount) : hex
+  const background = tone(env.bg)
+  const surface = tone(env.surface)
+  const surface2 = tone(env.surface2)
+  const surface3 = tone(env.surface3)
+  const accentOnSurface = readableAccent(accent, surface2)
+  const secondary = safeHex(config.secondaryAccent ?? '') ?? fromOklch({ ...toOklch(accent), h: (toOklch(accent).h + 38) % 360, c: toOklch(accent).c * 0.8 })
+  const accentSurface = surfaceAmount ? mixOklch(surface2, accent, surfaceAmount) : surface2
+  const press = mixOklch(accent, theme === 'light' ? '#000000' : '#ffffff', theme === 'light' ? 0.14 : -0.14)
+  const hover = mixOklch(accent, theme === 'light' ? '#000000' : '#ffffff', theme === 'light' ? 0.08 : 0.08)
+  const ink = contrast('#ffffff', accent) >= contrast('#111318', accent) ? '#ffffff' : '#111318'
+  const darkEnv = ENVIRONMENTS.dark
+  const tokens: Record<string, string> = {
+    '--bg': background, '--bg-rgb': rgbTriplet(background), '--bg-app': background, '--main-bg': background,
+    '--nav': tone(env.nav), '--sidebar-bg': tone(env.nav), '--surface': surface, '--surface-1': surface,
+    '--surface-2': surface2, '--surface-3': surface3, '--raised': surface3, '--text': env.text,
+    '--text-2': env.text2, '--text-3': env.text3, '--line': env.line, '--line-strong': env.lineStrong,
+    '--shadow': env.shadow, '--mix-to': theme === 'light' ? '#000000' : '#ffffff',
+    '--card-shadow': `0 10px 28px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} ${theme === 'light' ? '14%' : '55%'}, transparent)`,
+    '--shadow-modal': `0 24px 64px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} ${theme === 'light' ? '20%' : '65%'}, transparent)`,
+    '--shadow-card': 'var(--card-shadow)',
+    '--elevation-1': `0 2px 8px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} 30%, transparent)`,
+    '--elevation-2': `0 8px 24px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} 45%, transparent)`,
+    '--elevation-3': `0 20px 48px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} 60%, transparent)`,
+    '--elevation-float': `0 14px 36px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} 52%, transparent)`,
+    '--elevation-modal': `0 24px 64px color-mix(in srgb, ${theme === 'light' ? '#141e32' : '#000000'} 68%, transparent)`,
+    '--specular-top': theme === 'light' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.08)',
+    '--header-bg': `color-mix(in srgb, ${surface} 88%, transparent)`,
+    '--hero-bg': background, '--overlay-bg': `color-mix(in srgb, ${background} 85%, #000000)`,
+    '--accent': accent, '--accent-rgb': rgbTriplet(accent), '--accent-primary': accent,
+    '--accent-secondary': secondary, '--accent-ink': ink, '--accent-contrast': ink,
+    '--accent-text': accentOnSurface, '--accent-light': accentOnSurface, '--accent-hover': hover,
+    '--accent-active': press, '--accent-pressed': press, '--accent-selected': accent,
+    '--accent-soft': `color-mix(in oklab, ${accent} ${distribution === 'minimal' ? 7 : 15 + intensity * 10}%, transparent)`,
+    '--accent-deep': mixOklch(accent, surface, 0.42), '--accent-gradient': `linear-gradient(90deg, ${accent} 0%, ${press} 100%)`,
+    '--accent-glow': `0 0 ${Math.round(10 + intensity * 16)}px color-mix(in oklab, ${accent} ${Math.round(20 + intensity * 35)}%, transparent)`,
+    '--focus': accentOnSurface, '--focus-ring-color': accentOnSurface, '--progress-fill': accent,
+    '--nav-selected-bg': `linear-gradient(90deg, ${accent} 0%, ${mixOklch(accent, surface, .25)} 100%)`,
+    '--surface-selected': accentSurface, '--surface-elevated': surface3, '--surface-card': surface,
+    '--surface-input': surface2, '--surface-drawer': surface2, '--surface-modal': surface2, '--surface-popover': surface2,
+    '--text-primary': env.text, '--text-secondary': env.text2, '--text-muted': env.text3,
+    '--text-disabled': env.text3, '--text-heading': env.text, '--text-link': accentOnSurface,
+    '--border-subtle': env.line, '--border-standard': env.lineStrong, '--border-accent': accent,
+    '--graphite-border': env.line, '--strong-divider': env.lineStrong, '--steel-border': env.line,
+    '--steel-border-hover': env.lineStrong, '--border-strong': `color-mix(in oklab, ${env.lineStrong} 80%, ${env.text})`,
+    '--cool-highlight': theme === 'light' ? 'rgba(20,30,50,.04)' : 'rgba(255,255,255,.05)',
+    '--focus-ring': `0 0 0 2px ${accentOnSurface}`,
+    '--state-hover': `color-mix(in oklab, ${env.text} ${theme === 'light' ? 5 : 8}%, transparent)`,
+    '--state-active': `color-mix(in oklab, ${env.text} ${theme === 'light' ? 10 : 14}%, transparent)`,
+    '--state-disabled': `color-mix(in oklab, ${env.text} 4%, transparent)`,
+    '--state-error': theme === 'light' ? '#b42318' : '#ff7070', '--state-warning': theme === 'light' ? '#8a5a00' : '#f2b84b',
+    '--state-success': theme === 'light' ? '#12754a' : '#3ecf8e',
+    '--selection-bg': `color-mix(in oklab, ${accent} 25%, transparent)`, '--selection-fg': env.text,
+    '--slider-track': env.lineStrong, '--slider-thumb': accent, '--icon-fg': env.text2, '--icon-active': accentOnSurface,
+    '--material-tint': tint ?? (distribution === 'immersive' ? accent : 'transparent'),
+    '--edge-highlight': theme === 'light' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.08)',
+    '--ambient-illumination': distribution === 'minimal' ? 'transparent' : `color-mix(in oklab, ${tint ?? accent} ${Math.round(6 + intensity * 12)}%, transparent)`,
+    '--shadow-tint': theme === 'light' ? 'rgba(20,30,50,.16)' : 'rgba(0,0,0,.65)',
+    '--cinema-bg': darkEnv.bg, '--cinema-bg-rgb': rgbTriplet(darkEnv.bg), '--cinema-nav': darkEnv.nav, '--cinema-surface': darkEnv.surface,
+    '--cinema-surface-2': darkEnv.surface2, '--cinema-surface-3': darkEnv.surface3,
+    '--cinema-text': darkEnv.text, '--cinema-text-2': darkEnv.text2, '--cinema-text-3': darkEnv.text3,
+    '--cinema-shadow': darkEnv.shadow, '--cinema-card-shadow': '0 10px 28px rgba(0,0,0,.55)', '--cinema-specular-top': 'rgba(255,255,255,.08)',
+    '--cinema-focus': readableAccent(accent, darkEnv.surface2), '--cinema-line': darkEnv.lineStrong,
+    '--live': '#dc2626', '--broadcast-live-bg': '#dc2626', '--broadcast-live-ink': '#ffffff',
+    '--ok': theme === 'light' ? '#12754a' : '#3ecf8e', '--warn': theme === 'light' ? '#8a5a00' : '#f2b84b',
+    '--bad': theme === 'light' ? '#b42318' : '#ff7070', '--info': theme === 'light' ? '#1d5fb8' : '#7db8ff',
+  }
+  // Keep legacy aliases derived from the semantic roles so existing consumers follow the same palette.
+  for (const [alias, role] of Object.entries({ '--fg': '--text-primary', '--fg-muted': '--text-secondary', '--fg-dim': '--text-muted', '--muted': '--text-muted', '--text-faint': '--text-muted', '--text-tertiary': '--text-muted', '--border': '--border-standard', '--border-color': '--border-standard', '--border-hover': '--border-standard', '--border-focus': '--focus', '--border-medium': '--border-standard', '--line-subtle': '--border-subtle', '--surface-hover': '--surface-2', '--surface-low': '--surface-1', '--surface-lowest': '--bg', '--surface-pop': '--surface-popover', '--surface-4': '--surface-3', '--panel': '--surface', '--card': '--surface-card', '--bg-card': '--surface-card', '--card-bg': '--surface-card', '--primary': '--accent', '--positive': '--ok', '--negative': '--bad', '--danger': '--bad', '--accent-contrast': '--accent-ink' })) tokens[alias] = `var(${role})`
+  return { mode, theme, accent, secondary, distribution, intensity, tokens }
+}
+
+export function applyThemeTokensToElement(el: HTMLElement, theme: ThemeName, accent: AccentName | 'custom', customAccent: string, appearance?: Partial<AppearanceConfig>, themeMode?: ThemeMode, systemTheme?: 'dark' | 'light') {
+  const resolved = resolveAppearance({ theme, themeMode, accent, customAccent, appearance, systemTheme })
+  el.dataset.theme = resolved.theme
+  for (const [name, value] of Object.entries(resolved.tokens)) el.style.setProperty(name, value)
+  return resolved
 }

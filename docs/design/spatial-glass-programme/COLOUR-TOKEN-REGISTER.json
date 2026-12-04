@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "owner": "src/lib/theme.ts",
+  "runtimeTarget": "document.documentElement.style",
+  "preHydrationFallback": "src/styles/global.css",
+  "resolutionEntryPoint": "resolveAppearance",
+  "roles": {
+    "environment": ["--bg", "--bg-rgb", "--bg-app", "--main-bg", "--nav", "--sidebar-bg", "--surface", "--surface-1", "--surface-2", "--surface-3", "--raised", "--text", "--text-2", "--text-3", "--line", "--line-strong", "--shadow", "--mix-to"],
+    "interactiveAccent": ["--accent", "--accent-rgb", "--accent-primary", "--accent-secondary", "--accent-ink", "--accent-contrast", "--accent-text", "--accent-light", "--accent-hover", "--accent-active", "--accent-pressed", "--accent-selected", "--accent-soft", "--accent-deep", "--accent-gradient", "--accent-glow", "--focus", "--focus-ring-color", "--progress-fill", "--nav-selected-bg"],
+    "surfaceAndText": ["--surface-selected", "--surface-elevated", "--surface-card", "--surface-input", "--surface-drawer", "--surface-modal", "--surface-popover", "--text-primary", "--text-secondary", "--text-muted", "--text-disabled", "--text-heading", "--text-link", "--border-subtle", "--border-standard", "--border-accent", "--selection-bg", "--selection-fg", "--slider-track", "--slider-thumb", "--icon-fg", "--icon-active"],
+    "material": ["--material-tint", "--edge-highlight", "--ambient-illumination", "--shadow-tint"],
+    "cinematicContext": ["--cinema-bg", "--cinema-bg-rgb", "--cinema-nav", "--cinema-surface", "--cinema-surface-2", "--cinema-surface-3", "--cinema-text", "--cinema-text-2", "--cinema-text-3", "--cinema-focus", "--cinema-line", "--cinema-shadow", "--cinema-card-shadow", "--cinema-specular-top"],
+    "semanticStatus": ["--ok", "--warn", "--bad", "--info", "--live", "--broadcast-live-bg", "--broadcast-live-ink", "--broadcast-rec-bg", "--broadcast-rec-fg", "--broadcast-rec-border", "--broadcast-delay-bg", "--broadcast-delay-fg", "--broadcast-delay-border"]
+  },
+  "fixedSemanticStatus": {
+    "--live": "Broadcast live state, never the selected accent.",
+    "--broadcast-live-*": "Broadcast live pill status.",
+    "--broadcast-rec-*": "Recording status.",
+    "--broadcast-delay-*": "Delayed broadcast status."
+  },
+  "compatibilityAliases": {
+    "--fg": "--text-primary",
+    "--fg-muted": "--text-secondary",
+    "--fg-dim": "--text-muted",
+    "--muted": "--text-muted",
+    "--text-faint": "--text-muted",
+    "--text-tertiary": "--text-muted",
+    "--border": "--border-standard",
+    "--border-color": "--border-standard",
+    "--border-focus": "--focus",
+    "--surface-hover": "--surface-2",
+    "--surface-low": "--surface-1",
+    "--surface-lowest": "--bg",
+    "--surface-pop": "--surface-popover",
+    "--surface-4": "--surface-3",
+    "--panel": "--surface",
+    "--card": "--surface-card",
+    "--primary": "--accent",
+    "--positive": "--ok",
+    "--negative": "--bad",
+    "--danger": "--bad"
+  },
+  "resolutionModes": ["dark", "midnight", "dim", "slate", "oled", "light", "system"],
+  "accentNames": ["red", "orange", "amber", "green", "teal", "cyan", "blue", "violet", "pink", "custom"],
+  "accentDistributions": ["minimal", "balanced", "immersive", "custom"]
+}

@@ -903,7 +903,7 @@ export function Movies() {
               <StreamingRail
                 title="From Your Local Media Library"
                 iconName="folder"
-                iconColor="var(--accent-red-primary)"
+                iconColor="var(--accent-primary)"
                 onSeeAll={() => navigate('/library?tab=local')}
               >
                 {localCatalogue.movies.map((movie) => {

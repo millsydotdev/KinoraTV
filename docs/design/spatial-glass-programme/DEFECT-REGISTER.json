@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
   "publishedCommit": "pending-at-report-generation",
-  "confirmedVisualDefectCount": 1,
+  "confirmedVisualDefectCount": 0,
   "confirmedFunctionalDefectCount": 0,
   "missingUiCount": null,
   "localFindings": [
@@ -248,16 +248,16 @@
     },
     {
       "findingId": "LOCAL-TV-REMOTE-HINT-OVERLAP",
-      "status": "open",
+      "status": "corrected",
       "category": "visual/interaction",
       "evidence": [
         "screenshots/271-news-desktop-remote-hint-overlap.png",
         "computed-styles/271-news-desktop-overlap-controls.json"
       ],
       "observation": "At /news 1440x900, the fixed TV remote hint bar occupies y=850..886 while the Public Discovery, My Sources and Favourites buttons and filter selects occupy y=863..901.",
-      "correction": null,
-      "verification": "Production Chromium measured the 490x36px hint container and intersecting controls. The overlay is pointer-transparent but visibly obscures the row.",
-      "limits": "Placement correction and post-fix verification remain open."
+      "correction": "Reduced the shared MediaCategoryPage search width at desktop and TV breakpoints so the search and filter controls remain on one row above the fixed remote hint.",
+      "verification": "Production Chromium at /news 1440x900 in TV mode measured search and filters at y=806..847, remote hint at y=850..886, and zero intersecting interactive controls. The updated viewport capture is screenshots/news-tv-1440x900-after.png.",
+      "limits": "Audio-player-active collision, other routes and a physical TV device were not captured in this focused regression check."
     },
     {
       "findingId": "SG-00-RISK-001",
@@ -287,22 +287,10 @@
       "nextEvidence": "Capture current material over bright and dark backdrops, record computed styles and contrast, and verify reduced-transparency fallback."
     }
   ],
-  "openFindings": [
-    {
-      "findingId": "LOCAL-TV-REMOTE-HINT-OVERLAP",
-      "status": "open_confirmed_visual",
-      "category": "layout overlap",
-      "evidence": [
-        "screenshots/271-news-desktop-remote-hint-overlap.png",
-        "computed-styles/271-news-desktop-overlap-controls.json"
-      ],
-      "observation": "In TV mode at 1440x900 on /news, remote hint bounds y=850..886 overlap controls y=863..901. The hint is pointer-transparent but visually occludes controls.",
-      "nextEvidence": "Fix layout and recapture News in TV mode."
-    }
-  ],
+  "openFindings": [],
   "countSummary": {
-    "localCorrectedFindings": 17,
-    "confirmedVisualOpen": 1,
+    "localCorrectedFindings": 18,
+    "confirmedVisualOpen": 0,
     "unverifiedSourceRisks": 3,
     "functionalFindingsConfirmed": 0,
     "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free."

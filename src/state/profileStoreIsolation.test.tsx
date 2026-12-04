@@ -39,7 +39,7 @@ describe('profile store isolation', () => {
 
   it('switches library and preferences together without copying the previous profile', async () => {
     localStorage.setItem('kinora.library.v2', JSON.stringify({ recentSearches: ['adult'], watched: [], watchlist: [] }))
-    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, themeMode: 'light', reduceTransparency: true }))
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, themeMode: 'light', reduceTransparency: true, appearance: { ...defaultPrefs.appearance, environmentTint: '#ff00aa' } }))
     let profileId = ''
 
     await act(async () => {
@@ -49,7 +49,7 @@ describe('profile store isolation', () => {
       profileId = profiles!.addProfile('Kids', true).id
     })
     localStorage.setItem(`kinora.library.v2.${profileId}`, JSON.stringify({ recentSearches: ['kids'], watched: [], watchlist: [] }))
-    localStorage.setItem(`kinora.prefs.v2.${profileId}`, JSON.stringify({ ...defaultPrefs, themeMode: 'midnight' }))
+    localStorage.setItem(`kinora.prefs.v2.${profileId}`, JSON.stringify({ ...defaultPrefs, themeMode: 'midnight', appearance: { ...defaultPrefs.appearance, accentDistribution: 'minimal' } }))
     await act(async () => {
       profiles!.switchProfile(profileId)
     })
@@ -57,8 +57,11 @@ describe('profile store isolation', () => {
     expect(store?.library.recentSearches).toEqual(['kids'])
     expect(store?.prefs.themeMode).toBe('midnight')
     expect(store?.prefs.reduceTransparency).toBe(false)
+    expect(store?.prefs.appearance.accentDistribution).toBe('minimal')
+    expect(store?.prefs.appearance.environmentTint).toBeNull()
     expect(JSON.parse(localStorage.getItem(`kinora.library.v2.${profileId}`)!).recentSearches).toEqual(['kids'])
     expect(JSON.parse(localStorage.getItem(`kinora.prefs.v2.${profileId}`)!).themeMode).toBe('midnight')
+    expect(JSON.parse(localStorage.getItem(`kinora.prefs.v2.${profileId}`)!).appearance.accentDistribution).toBe('minimal')
   })
 
   it('applies repeated favourite and watchlist add/remove commands idempotently', async () => {

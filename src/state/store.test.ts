@@ -14,6 +14,14 @@ describe('saved preferences', () => {
     for (const key of ['autoRefresh', 'refreshInterval', 'validateOnAdd', 'dropAfterFailures', 'parallelChecks']) expect(key in clean).toBe(false)
     expect(clean).toEqual(defaultPrefs)
   })
+
+  it('migrates old preference records and recovers invalid appearance values', () => {
+    const migrated = sanitizePrefs({ ...defaultPrefs, appearance: undefined, appearanceVersion: undefined } as any)
+    expect(migrated.appearanceVersion).toBe(1)
+    expect(migrated.appearance).toEqual(defaultPrefs.appearance)
+    const recovered = sanitizePrefs({ ...defaultPrefs, appearance: { accentDistribution: 'wild', accentIntensity: 8, secondaryAccent: 'red', environmentTint: '#12ab9F' } } as any)
+    expect(recovered.appearance).toEqual({ accentDistribution: 'balanced', accentIntensity: 1, secondaryAccent: null, environmentTint: '#12ab9f' })
+  })
 })
 
 describe('removing a playlist source from the library', () => {

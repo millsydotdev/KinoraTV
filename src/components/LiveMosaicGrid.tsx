@@ -446,7 +446,7 @@ export function LiveMosaicGrid({
   })
 
   const content = (
-    <div ref={mosaicRef} className="mosaic-backdrop" role="dialog" aria-modal="true" aria-label="Live TV Multi-Screen Mosaic">
+    <div ref={mosaicRef} className="mosaic-backdrop force-dark" role="dialog" aria-modal="true" aria-label="Live TV Multi-Screen Mosaic">
       <div className="mosaic-header">
         <div className="mosaic-header-left">
           <Icon name="grid" size={20} className="mosaic-title-icon" />

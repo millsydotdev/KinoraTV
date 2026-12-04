@@ -125,9 +125,9 @@
 
 .media-search-wrap {
   position: relative;
-  min-width: 260px;
+  min-width: 220px;
   flex: 1;
-  max-width: 400px;
+  max-width: min(400px, 16vw);
 }
 
 .media-search-icon {

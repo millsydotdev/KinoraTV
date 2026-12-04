@@ -331,19 +331,30 @@ function Shell() {
     el.dataset.motion = prefs.reduceMotion || !prefs.animatedTransitions ? 'reduce' : 'full'
     el.dataset.artworkBg = prefs.showArtworkBackgrounds ? 'show' : 'hide'
     el.dataset.ratings = prefs.showMediaRatings ? 'show' : 'hide'
-    applyThemeTokensToElement(el, prefs.theme, prefs.accent, prefs.customAccent)
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+    const syncTheme = () => applyThemeTokensToElement(
+      el, prefs.theme, prefs.accent, prefs.customAccent, prefs.appearance, prefs.themeMode,
+      scheme?.matches ? 'dark' : 'light',
+    )
+    syncTheme()
+    scheme?.addEventListener?.('change', syncTheme)
     const transparency = window.matchMedia?.('(prefers-reduced-transparency: reduce)')
     const syncTransparency = () => {
       el.dataset.transparency = prefs.reduceTransparency || transparency?.matches ? 'reduced' : 'full'
     }
     syncTransparency()
     transparency?.addEventListener?.('change', syncTransparency)
-    return () => transparency?.removeEventListener?.('change', syncTransparency)
+    return () => {
+      transparency?.removeEventListener?.('change', syncTransparency)
+      scheme?.removeEventListener?.('change', syncTheme)
+    }
   }, [
     prefs.theme,
     prefs.density,
     prefs.accent,
     prefs.customAccent,
+    prefs.appearance,
+    prefs.themeMode,
     prefs.textSize,
     prefs.layoutMode,
     prefs.viewMode,
@@ -353,18 +364,6 @@ function Shell() {
     prefs.showArtworkBackgrounds,
     prefs.showMediaRatings,
   ])
-
-  useEffect(() => {
-    if (prefs.themeMode !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
-    const mql = window.matchMedia('(prefers-color-scheme: dark)')
-    const sync = () => {
-      const next = mql.matches ? 'dark' : 'light'
-      if (prefs.theme !== next) store.setPref('theme', next)
-    }
-    sync()
-    mql.addEventListener?.('change', sync)
-    return () => mql.removeEventListener?.('change', sync)
-  }, [prefs.themeMode, prefs.theme, store])
 
   useEffect(() => {
     const unregRemote = initGlobalRemoteNav()

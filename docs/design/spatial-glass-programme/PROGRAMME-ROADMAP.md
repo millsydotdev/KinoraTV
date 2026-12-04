@@ -1,33 +1,40 @@
-# Programme Roadmap
+# Kinora Frontend Programme Roadmap
 
-Stage 00 remains open until independent review accepts its baseline. The roadmap does not authorize redesign work during Stage 00B.
+This is the agreed implementation sequence. Responsive composition, accessibility, visual verification, and performance apply to every stage. Stage completion means implementation evidence is ready for independent review; only the independent reviewer may accept a stage.
 
 | Stage | Scope | Exit evidence | Status |
 |---|---|---|---|
-| 00 | Production UI census, evidence, defects and design standard | Independent review of baseline and explicit limits | Open; evidence prepared, not exhaustive |
-| 01 | Product direction and shell/navigation | Approved direction and acceptance criteria | Awaiting Stage 00 review |
-| 02 | Appearance tokens, themes, accents and material controls | Token matrix and resolved runtime values | Planned |
-| 03 | Shell, sidebar, header and global surfaces | Responsive and interaction evidence | Planned |
-| 04 | Home, discovery, search and genres | Screen/state coverage | Planned |
-| 05 | Live TV guide, channels and EPG | Guide density, focus and viewport evidence | Planned |
-| 06 | Movie, series and episode browsing/details | Provider and theme evidence | Planned |
-| 07 | Player shell, dock and recovery | Playback state and overlay evidence | Planned |
-| 08 | Broadcast Hub and Control Hub | Levels/categories and focus evidence | Planned |
-| 09 | Audio, music, radio, podcasts and audiobooks | Persistent and expanded player evidence | Planned |
-| 10 | Books, reader, PDF and OPDS | Reading and responsive evidence | Planned |
-| 11 | Specialist destinations | Individually reviewed destinations | Planned |
-| 12 | Library, collections, history and artwork | Data-state and management evidence | Planned |
-| 13 | Sources, imports, discovery and media servers | Sanitized flows, errors and permissions | Planned |
-| 14 | Settings and feature flags | Settings groups and effective values | Planned |
-| 15 | Reusable components and microinteractions | Component/state catalogue and accessibility checks | Planned |
-| 16 | Voice, assistant and agent interfaces | Capability boundaries and explicit consent | Planned |
-| 17 | Notifications, tasks, diagnostics and system centre | Global surfaces and recovery states | Planned |
-| 18 | Native desktop interfaces | Native runtime captures and measurements | Planned |
-| 19 | Android app and Kinora Remote | Emulator/device and pairing evidence | Planned |
-| 20 | Responsive and accessibility remediation | Supported viewport and assistive input | Planned |
-| 21 | Material craftsmanship and fallbacks | Backdrop, opacity, contrast and fallback evidence | Planned |
-| 22 | Defect remediation | Finding-to-fix traceability and tests | Planned |
-| 23 | Integrated verification | Quality gates and independent review | Planned |
-| 24 | Release readiness | Owner-approved release packet | Planned |
+| 00 | Baseline and exhaustive UI inventory | Route, surface, state, responsive, accessibility, source-risk, and evidence ledgers with direct evidence distinguished from representative coverage | Engineering baseline conditionally accepted; exhaustive visual audit remains open |
+| 01 | Semantic colour architecture | Central resolution model, migrated consumers, preference migration, contrast tests, color inventory, and production evidence | Implemented; local verification complete; independent review pending |
+| 02 | Spatial Glass material engine | Configurable materials, environmental response, layered material roles, fallbacks, and compositing evidence | Planned |
+| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Planned |
+| 04 | Shared component library | Reusable components with documented variants, states, keyboard behavior, and responsive evidence | Planned |
+| 05 | Menus and overlay architecture | Context menus, nested menus, dialogs, sheets, portals, focus restoration, and collision evidence | Planned |
+| 06 | Application shell and sidebar | Responsive shell, navigation organization, headers, collapsed states, and persistent chrome | Planned |
+| 07 | Home and discovery | Home, search, genres, discovery flows, loading and empty states | Planned |
+| 08 | TV Guide and channels | Guide density, channel browsing, schedule states, remote and gamepad focus | Planned |
+| 09 | Catch-up and DVR | Catch-up, recording, reminders, schedule and failure states | Planned |
+| 10 | Movies and series | Catalogue, details, episodes, artwork and collection flows | Planned |
+| 11 | Video player | Playback states, controls, recovery, subtitles, audio tracks, docks and overlays | Planned |
+| 12 | Broadcast Hub and Control Centre | Broadcast navigation, categories, levels, technical controls and focus behavior | Planned |
+| 13 | Audio experiences | Music, radio, podcasts, audiobooks, queue, persistent player and expanded player | Planned |
+| 14 | Reading experiences | Books, reader, PDF, OPDS, typography, navigation and responsive states | Planned |
+| 15 | Specialist content hubs | News, sports, documentaries, education, culture, gaming, language, archives and other specialist destinations | Planned |
+| 16 | Library, sources and artwork | Personal library, collections, history, source management, discovery and artwork workflows | Planned |
+| 17 | Settings and Appearance Studio | Settings organization and a full appearance editor, built on Stage 01 color foundations | Planned |
+| 18 | Microphone and voice | Voice permissions, activation, feedback, cancellation and unavailable-device states | Planned |
+| 19 | Assistant and agent UI | Assistant surfaces, actions, confirmations, capabilities and explicit consent | Planned |
+| 20 | Devices and system UI | Casting, connections, notifications, tasks, diagnostics, native dialogs and device states | Planned |
+| 21 | Android companion | Companion app composition, navigation, pairing, responsive behavior and device evidence | Planned |
+| 22 | Responsive and input refinement | Desktop, tablet, mobile, television, keyboard, touch, remote and gamepad refinements | Planned |
+| 23 | Accessibility and performance | Integrated accessibility, assistive input, contrast, motion, transparency and performance remediation | Planned |
+| 24 | Final independent acceptance | Evidence-backed review of resolved findings, limitations, release readiness and acceptance decision | Planned |
 
-Only the independent reviewer can mark a stage accepted.
+## Carry-forward requirements
+
+- Preserve Stage 00 findings, historical limitations, screenshot provenance, and the unresolved independent reviewer's original 66 findings until their source evidence is available. Do not invent their contents.
+- Record actual routes, conditional surfaces, overlays, portals, native-facing interfaces and relevant application states. A source census is not a runtime mount graph.
+- Keep direct captures, representative evidence, and unverified cases distinct. Do not claim a complete audit from representative samples.
+- Keep the established Kinora design direction and approved mockup as the visual source of truth. Later stages may improve composition only within their scope.
+- Preserve profile isolation, Rust/native boundaries, playback continuity, application versioning, and repository release controls.
+- Do not treat this roadmap as authorization to redesign a future stage early. Shared fixes may prepare foundations, but each stage's product work remains scoped to its row.

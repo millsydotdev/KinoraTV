@@ -2247,7 +2247,7 @@ export function Player() {
       {/* Inactivity Prompt Overlay: Are you still watching? */}
       {inactivityPromptOpen && (typeof document !== 'undefined'
         ? createPortal(
-          <InactivityPromptOverlay
+          <div className="force-dark cinema-portal-context"><InactivityPromptOverlay
             open={inactivityPromptOpen}
             countdownSecs={inactivityCountdown}
             onConfirmStillWatching={() => {
@@ -2260,7 +2260,7 @@ export function Player() {
                 playback.togglePlay()
               }
             }}
-          />,
+          /></div>,
           document.body,
         )
         : (
@@ -3940,14 +3940,14 @@ export function Player() {
       {/* OpenSubtitles Search and Downloader Modal (portaled to body) */}
       {subtitleSearchOpen && (() => {
         const modal = (
-          <SubtitleSearchModal
+          <div className="force-dark cinema-portal-context"><SubtitleSearchModal
             open={subtitleSearchOpen}
             onClose={() => setSubtitleSearchOpen(false)}
             mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
             season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
             episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}
             onApplySubtitle={handleApplyExternalSubtitle}
-          />
+          /></div>
         )
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
       })()}
@@ -3955,7 +3955,7 @@ export function Player() {
       {/* SyncPlay Co-Watching Group Modal (portaled to body) */}
       {isSyncPlayEnabled && syncPlayOpen && (() => {
         const modal = (
-          <SyncPlayModal
+          <div className="force-dark cinema-portal-context"><SyncPlayModal
             open={syncPlayOpen}
             onClose={() => setSyncPlayOpen(false)}
             mediaRef={item?.ref || activeStream?.ref || ''}
@@ -3963,14 +3963,14 @@ export function Player() {
             currentPositionSec={pos}
             isPlaying={playback.state.status === 'playing'}
             onSeek={(targetSec) => seek(targetSec)}
-          />
+          /></div>
         )
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
       })()}
 
       {/* Device Casting Modal (portaled to body) */}
       {isDlnaCastingEnabled && castOpen && typeof document !== 'undefined' && createPortal(
-        <CastModal
+        <div className="force-dark cinema-portal-context"><CastModal
           open={castOpen}
           onClose={() => setCastOpen(false)}
           media={{
@@ -3982,7 +3982,7 @@ export function Player() {
             position: pos > 0 ? pos : undefined,
             live: item?.kind === 'channel',
           }}
-        />,
+        /></div>,
         document.body,
       )}
     </div>

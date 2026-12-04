@@ -9481,11 +9481,10 @@
       "id": "req-18-accessibility-and-input-492",
       "section": "Accessibility and input",
       "item": "Reduced motion.",
-      "status": "representative_evidence_only",
-      "evidence": [
-        "screenshots/235-movies-sidepanel-reduced-motion-after-fix.png"
-      ],
-      "reason": "The closed Movies Quick Look drawer is verified under reduced motion. Other screens and drawer states are not represented by this capture."
+      "status": "not_captured",
+      "evidence": [],
+      "relatedEvidence": ["screenshots/235-movies-sidepanel-reduced-motion-after-fix.png"],
+      "reason": "The screenshot shows a closed drawer but does not verify reduced-motion behavior, so it is retained as related context rather than direct evidence."
     },
     {
       "id": "req-18-accessibility-and-input-493",
@@ -12869,14 +12868,28 @@
     }
   ],
   "requestedSurfaceStatusCounts": {
-    "representative_evidence_only": 570,
+    "representative_evidence_only": 569,
     "captured": 50,
-    "not_captured": 159
+    "not_captured": 160
   },
   "captureManifestStatusCounts": {
+    "representative_evidence_only": 569,
+    "captured": 50,
+    "not_captured": 160
+  },
+  "historicalCaptureManifestStatusCounts": {
     "representative_evidence_only": 571,
     "captured": 48,
     "not_captured": 160
+  },
+  "reconciliation": {
+    "canonicalSource": "requestedSurfaceItems in this file; stable IDs and item-specific evidence are authoritative.",
+    "historicalManifestPreserved": "The archived capture-manifest.json is unchanged; its prior summary is retained above as historical metadata.",
+    "decisions": [
+      {"id": "req-10-10-movies-171", "status": "captured", "reason": "The supplied checklist includes current production movie detail captures and limits the claim to the static screen; the generic manifest row incorrectly downgraded this direct evidence."},
+      {"id": "req-11-11-series-and-episodes-193", "status": "captured", "reason": "The supplied checklist includes desktop and mobile production captures of the requested series detail screen; the generic manifest row referenced older related screens."},
+      {"id": "req-18-accessibility-and-input-492", "status": "not_captured", "reason": "A static screenshot of a closed drawer does not prove reduced-motion behavior; the image is retained only as related context."}
+    ]
   },
   "unverifiedInventory": [
     {

@@ -475,6 +475,7 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
         <div className="settings-presets-grid" role="group" aria-label="Theme Presets">
           {THEME_PRESETS.map((p) => {
             const isPresetActive =
+              prefs.themeMode === p.theme &&
               prefs.theme === p.theme &&
               prefs.accent === p.accent &&
               (p.accent !== 'custom' || (prefs.customAccent ?? '').toLowerCase() === p.accentHex.toLowerCase())
@@ -487,9 +488,11 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
                   background: `linear-gradient(135deg, ${p.accentHex} 0%, #0a0e14 100%)`,
                 }}
                 onClick={() => {
+                  setPref('themeMode', p.theme)
                   setPref('theme', p.theme)
                   setPref('accent', p.accent)
                   if (p.accent === 'custom') setPref('customAccent', p.accentHex)
+                  setPref('appearance', { accentDistribution: 'balanced', accentIntensity: p.glowIntensity, secondaryAccent: p.secondaryAccentHex.toLowerCase(), environmentTint: null })
                   toast(`Applied ${p.name} preset`)
                 }}
               >
@@ -676,8 +679,6 @@ function AppearanceSection({
             className={`settings-theme-option-card ${currentThemeMode === 'system' ? 'is-active' : ''}`}
             onClick={() => {
               setPref('themeMode', 'system')
-              const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-              setPref('theme', prefersDark ? 'dark' : 'light')
             }}
             aria-checked={currentThemeMode === 'system'}
             role="radio"
@@ -729,6 +730,63 @@ function AppearanceSection({
               aria-label="Custom accent colour"
             />
           </label>
+        </div>
+      </div>
+
+      <div className="settings-section-card" id="set-colour-environment">
+        <h3 className="settings-card-title">Colour environment</h3>
+        <div className="settings-toggle-row">
+          <span className="settings-toggle-info">
+            <span className="settings-toggle-title">Accent distribution</span>
+            <span className="settings-toggle-desc">Choose how widely the accent appears.</span>
+          </span>
+          <select
+            className="ds-select"
+            aria-label="Accent distribution"
+            value={prefs.appearance.accentDistribution}
+            onChange={(event) => setPref('appearance', { ...prefs.appearance, accentDistribution: event.target.value as Prefs['appearance']['accentDistribution'] })}
+          >
+            <option value="minimal">Minimal</option>
+            <option value="balanced">Balanced</option>
+            <option value="immersive">Immersive</option>
+            <option value="custom">Custom</option>
+          </select>
+        </div>
+        <div className="settings-toggle-row">
+          <span className="settings-toggle-info">
+            <span className="settings-toggle-title">Accent intensity</span>
+            <span className="settings-toggle-desc">Adjust accent highlights and illumination.</span>
+          </span>
+          <input
+            type="range" min="0" max="1" step="0.05"
+            aria-label="Accent intensity"
+            value={prefs.appearance.accentIntensity}
+            onChange={(event) => setPref('appearance', { ...prefs.appearance, accentIntensity: Number(event.target.value) })}
+          />
+        </div>
+        <div className="settings-toggle-row">
+          <span className="settings-toggle-info">
+            <span className="settings-toggle-title">Secondary accent</span>
+            <span className="settings-toggle-desc">Optional companion colour for supporting highlights.</span>
+          </span>
+          <input
+            type="color" aria-label="Secondary accent colour"
+            value={prefs.appearance.secondaryAccent ?? prefs.customAccent}
+            onChange={(event) => setPref('appearance', { ...prefs.appearance, secondaryAccent: safeHex(event.target.value) })}
+          />
+          {prefs.appearance.secondaryAccent && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, secondaryAccent: null })}>Automatic</button>}
+        </div>
+        <div className="settings-toggle-row">
+          <span className="settings-toggle-info">
+            <span className="settings-toggle-title">Environmental tint</span>
+            <span className="settings-toggle-desc">Blend a subtle tint into supporting surfaces.</span>
+          </span>
+          <input
+            type="color" aria-label="Environmental tint colour"
+            value={prefs.appearance.environmentTint ?? '#6b7280'}
+            onChange={(event) => setPref('appearance', { ...prefs.appearance, environmentTint: safeHex(event.target.value) })}
+          />
+          {prefs.appearance.environmentTint && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, environmentTint: null })}>Clear tint</button>}
         </div>
       </div>
 

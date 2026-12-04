@@ -1,6 +1,6 @@
 # Stage 00B report
 
-**Status: consolidation and evidence prepared; Stage 00 remains open for independent review.** No redesign work or Stage 01 implementation was started.
+**Status: engineering baseline conditionally accepted; exhaustive visual audit remains open.** The independent reviewer verified the published branch, commit, file count and CI run. No independent visual acceptance has been claimed.
 
 ## Repository and publication
 
@@ -32,4 +32,4 @@ Native Tauri WebKitGTK smoke passed all four isolated phases: fresh 15/15, playb
 
 The final archive is `.local/stage00b/Kinora-v0.6.2-Stage-00B-Complete-UI-Baseline.zip` with an adjacent `.sha256` file. It is excluded from Git because of size. The previous Stage 00 archive under `.local/stage00/` is superseded. `.local/evidence/Kinora_COMPLETE_UI_Evidence.zip` was not included or altered because its README identifies real-user data. Historical gallery images are in the archive's separate `historical-comparison/` directory.
 
-After consolidation commit `51e2fcc`, the post-commit production build index, JavaScript and CSS hashes matched the latest capture manifest. The archive SHA-256 is recorded in its adjacent sidecar. Remote equality was confirmed directly at `039a6a7` after the report-only push. Stage 00 remains unaccepted by an independent reviewer.
+After consolidation commit `51e2fcc`, the post-commit production build index, JavaScript and CSS hashes matched the latest capture manifest. The archive SHA-256 is recorded in its adjacent sidecar. Remote equality was confirmed directly at `039a6a7` after the report-only push. The engineering baseline is conditionally accepted; the exhaustive visual audit and its remaining limitations are still open.

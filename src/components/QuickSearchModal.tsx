@@ -217,7 +217,11 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
       badgeText: 'Action',
       actionLabel: 'Toggle',
       keywords: ['theme', 'dark', 'light', 'appearance'],
-      run: () => store.setPref('theme', store.prefs.theme === 'light' ? 'dark' : 'light'),
+      run: () => {
+        const theme = store.prefs.theme === 'light' ? 'dark' : 'light'
+        store.setPref('theme', theme)
+        store.setPref('themeMode', theme)
+      },
     },
     {
       id: 'act-sources',

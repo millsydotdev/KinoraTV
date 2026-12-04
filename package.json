@@ -25,6 +25,7 @@
     "prepare": "node scripts/install-hooks.cjs",
     "hooks:install": "node scripts/install-hooks.cjs",
     "guard": "node scripts/repo-guard.mjs --all",
+    "check:colors": "node scripts/colour-inventory.mjs --check",
     "guard:staged": "node scripts/repo-guard.mjs --staged --check-untracked",
     "test:gate": "bash scripts/quality-gate.sh",
     "version:check": "node scripts/validate-version.cjs",
