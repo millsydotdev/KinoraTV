@@ -397,3 +397,7 @@ Verified on 2026-11-19 against `v0.6.0` baseline.
    - Authored comprehensive `docs/DEVELOPMENT-AND-RELEASE-WORKFLOW.md` detailing architecture, environment separation, secrets policy, CI/CD gates, and release procedures.
    - Verified full quality gate (`scripts/quality-gate.sh`): all 476 Vitest tests, 176 Cargo tests, multi-timezone invariance tests, Rust Clippy and formatting pass cleanly.
    - Documented explicit deployment, verification, and rollback procedures.
+
+## Public README acceptance before merge to `main`
+
+The final release README must be compared with the approved public presentation on `main` and reviewed independently before any release change is merged into `main`. The review must confirm that product identity, badges, feature and supported-source information, screenshots, installation guidance, architecture, and security claims remain accurate and that unfinished or unverified work is not presented as complete. The owner must approve the final README explicitly, with both independent-review evidence and owner approval recorded in the release PR. README approval is a required merge gate; branch CI or release approval does not replace it.

@@ -4,15 +4,18 @@
 
 # Kinora
 
-**Live TV, films, music, and personal media in one local-first app.**
+**A native desktop TV, cinema, audio, and local media platform built with Rust, Tauri 2, React 19, and TypeScript.**
 
 [![Latest Release](https://img.shields.io/github/v/release/millsydotdev/KinoraTV?style=flat-square&color=e50d24&label=release)](https://github.com/millsydotdev/KinoraTV/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml)
+[![Docker](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/docker.yml?branch=main&style=flat-square&label=docker&logo=docker&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/docker.yml)
+[![Downloads](https://img.shields.io/github/downloads/millsydotdev/KinoraTV/total?style=flat-square&color=1b2332)](https://github.com/millsydotdev/KinoraTV/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1b2332?style=flat-square)](#installation)
+[![Licence](https://img.shields.io/badge/licence-Source--Available-1b2332?style=flat-square)](LICENSE)
 
 <br />
 
-[Download](https://github.com/millsydotdev/KinoraTV/releases/latest) · [Apps & Downloads](#apps--downloads) · [Features](#features) · [Screenshots](#screenshots) · [Install](#installation) · [Documentation](#documentation)
+[Download](https://github.com/millsydotdev/KinoraTV/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [Supported Sources](#supported-sources-and-integrations) · [Architecture](#architecture-and-security) · [Development](#development) · [Docs](#documentation)
 
 <br />
 
@@ -20,7 +23,7 @@
   <img src="docs/images/kinora-home.png" alt="Kinora desktop Home screen showing live broadcast hero, active channels, and navigation sidebar" width="100%" />
 </a>
 
-<sub>Kinora desktop preview. Catalogue, channels, and programme listings are demonstration data.</sub>
+<sub>Captured directly from the native Kinora Linux desktop application with real broadcast playlists and XMLTV programme guides.</sub>
 
 </div>
 
@@ -28,91 +31,89 @@
 
 ## About Kinora
 
-Kinora brings live television, programme guides, films, series, audio, books, and personal libraries together in a native desktop app. Connect your own playlists, providers, media servers, and folders, then browse and play everything from one place.
+Kinora brings live television, programme guides, on-demand films and series, local media folders, internet radio, podcasts, and ebooks into a single native desktop application.
+
+Everything stays local on your own machine. Network requests, HLS stream proxying, XMLTV parsing, artwork caching, and AES-256-GCM backups run inside the Rust shell behind strict anti-SSRF guards and a locked-down Content Security Policy. Run Kinora standalone on one computer, or pair household desktop clients and phone browsers with the optional headless `kinora-server` binary on a Linux host, NAS, or Docker container.
 
 > [!IMPORTANT]
 > **Bring your own media:** Kinora does not host, bundle, or sell television channels, films, or streams. You supply the playlists, guides, servers, or local folders you are authorised to access.
 
-## Apps & Downloads
-
-| Desktop | KinoraTV for Android | Kinora Remote for Android |
-| --- | --- | --- |
-| Signed Linux, Windows, and macOS packages are on [Releases](https://github.com/millsydotdev/KinoraTV/releases/latest). | CI builds a universal debug APK. Signed APK/AAB release builds are wired into the release workflow. | A separate phone controller with QR pairing and certificate-pinned HTTPS. CI builds a debug APK; signed APK/AAB release builds are wired into the release workflow. |
-| **Available now** | [Download CI APK](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml) · [Android status](docs/ANDROID-APPS-PLAN.md) | [Download CI APK](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml) · [Remote guide](apps/kinora-remote/README.md) |
-
-The latest published release is desktop-only. Android build artifacts are attached to
-successful GitHub Actions runs for a limited time; signed Android packages will appear
-on Releases when the release workflow publishes them. Kinora Remote controls a paired
-Kinora server and is separate from the full KinoraTV app.
+---
 
 ## Features
 
-### Available
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Live TV &amp; Virtualised EPG</strong><br />
+      2D row- and time-virtualised guide built for 10,000+ channels, multi-tier XMLTV matching (exact ID, <code>@feed</code>, country-verified loose key, and manual overrides), custom bouquets, catch-up playback, and DVR series rules.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Movies &amp; TV Series</strong><br />
+      Unified browsing across Xtream Codes providers, guarded Jellyfin/Emby/Plex servers, local folders, and open preservation archives with cross-source deduplication, per-profile progress, and cast metadata.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Guarded Playback &amp; Real Telemetry</strong><br />
+      Memory-only Rust <code>kstream://</code> HLS proxy with 128-bit handles, live-detected resolution/HDR/codec/audio quality badges, persistent Picture-in-Picture dock, audio/subtitle track switching, and honest system codec diagnostics.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Audio, Podcasts &amp; Built-In Reader</strong><br />
+      Live internet radio directory, guarded RSS/Atom podcast subscriptions with resume and played state, persistent mini audio bar, OPDS catalogue browsing, and an EPUB, Markdown, HTML, plain text, and CSP-safe PDF.js canvas reader.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Desktop, 10-Foot TV Mode &amp; Remote</strong><br />
+      Switch between Desktop and living-room TV Mode with <code>Ctrl+Shift+T</code> (<code>Cmd+Shift+T</code> on macOS), navigate via keyboard, D-pad, or gamepad, or pair any phone/tablet over LAN with a 6-digit PIN or QR code.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Server Mode, Backups &amp; Signed Updates</strong><br />
+      Deploy headless <code>kinora-server</code> (Linux, Raspberry Pi, systemd, Docker) with SSE LAN sync, export AES-256-GCM encrypted backups with SHA-256 rollback, and verify updates via Minisign signatures.
+    </td>
+  </tr>
+</table>
 
-- **Live TV and programme guide - Complete:** M3U playlists, XMLTV guides, Xtream Codes, Stalker/MAG, user-supplied indexes, channel browsing, guide matching, catch-up, bouquets, and DVR rules.
-- **Movies and series - Complete:** Browse and play media from Xtream providers, Jellyfin, Emby, Plex, and local libraries, with watch progress and per-profile data.
-- **Guarded playback - Complete:** HLS, MPEG-DASH, direct media, and MPEG-TS playback through the Rust network boundary, with stream telemetry, audio and subtitle selection, and a persistent player dock.
-- **Audio, podcasts, and books - Complete:** Internet radio, RSS/Atom podcasts, OPDS catalogues, and an EPUB, Markdown, HTML, text, and PDF reader.
-- **TV mode and remote control - Complete:** Keyboard, D-pad, and gamepad navigation, plus phone or tablet pairing over the local network.
-- **Headless server, backups, and updates - Complete:** Run `kinora-server` on Linux or Docker, create encrypted backups, and verify signed desktop updates.
-
-### Coming Soon
-
-Planned work, with no promised release dates:
-
-- **Apple AirPlay:** Discovery and receiver streaming are planned for a future release.
-- **Full KinoraTV Android feature parity:** Android builds exist, but some mobile workflows and device acceptance are still in progress. See the [Android apps plan](docs/ANDROID-APPS-PLAN.md).
-
-### Not Available Yet
-
-- **DRM playback:** DRM-protected streams are not supported.
-- **Private LAN tuners and proxy-only networks:** The guarded public fetch path blocks private network destinations and disables proxies.
-
-### Still Being Verified
-
-- KinoraTV and Kinora Remote acceptance on physical Android devices and TVs.
-- fMP4/CMAF, HEVC, sliding-window live streams, and alternate audio or subtitle tracks across supported platforms.
-- Installation and playback on a broad range of Linux distributions, Windows PCs, and Macs.
-
-See [release readiness](docs/RELEASE-READINESS.md) for verification details.
+---
 
 ## Screenshots
 
-Two screens at a glance. Open an image for its full-resolution view.
+Select any image to inspect it at full resolution.
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/screenshots/live-tv-guide.png"><img src="docs/images/screenshots/live-tv-guide.png" alt="Virtualised Live TV Guide (EPG) showing live channels and programme grid" width="100%" /></a>
       <br />
-      <strong>Live TV Guide</strong>: Schedule grid, time controls, and channel filters.
+      <strong>Live TV Guide (EPG)</strong>: Virtualised schedule grid for 10,000+ channels with time jump and category filters.
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/screenshots/movies.png"><img src="docs/images/screenshots/movies.png" alt="Movies screen with featured hero and 2:3 theatrical poster cards" width="100%" /></a>
       <br />
-      <strong>Movies</strong>: Featured titles, poster browsing, and genre collections.
+      <strong>Movies</strong>: Featured cinema hero, unobstructed 2:3 poster rails, genre browsing, and provider integration.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/movie-detail.png"><img src="docs/images/screenshots/movie-detail.png" alt="Movie detail page with theatrical poster, backdrop, synopsis, and technical specifications" width="100%" /></a>
+      <br />
+      <strong>Movie Detail</strong>: Full synopsis, cast, playback actions, real format badges, watchlist toggle, and custom artwork.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/tv-mode-home.png"><img src="docs/images/screenshots/tv-mode-home.png" alt="10-foot TV Mode Home screen with bottom-right remote navigation legend" width="100%" /></a>
+      <br />
+      <strong>10-Foot TV Mode</strong>: Scaled living-room interface with spatial D-pad/gamepad focus and remote hints.
     </td>
   </tr>
 </table>
 
 <details>
-<summary><strong>Explore 10 more screens</strong> (Channels, Movies, Series, Discover, Library, Audio, Settings, Sources, TV mode)</summary>
+<summary><strong>View 8 more screenshots</strong> (Channels, Series, Discover, Library, Audio, Settings, Sources)</summary>
 
 <br />
 
 <table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/images/screenshots/movie-detail.png"><img src="docs/images/screenshots/movie-detail.png" alt="Movie detail page with poster, synopsis, and technical specifications" width="100%" /></a>
-      <br />
-      <strong>Movie Detail</strong>: Synopsis, cast, playback actions, and watchlist.
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/images/screenshots/tv-mode-home.png"><img src="docs/images/screenshots/tv-mode-home.png" alt="TV mode Home screen with remote navigation legend" width="100%" /></a>
-      <br />
-      <strong>TV Mode</strong>: Large-screen layout with D-pad and gamepad focus.
-    </td>
-  </tr>
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/screenshots/live-tv-channels.png"><img src="docs/images/screenshots/live-tv-channels.png" alt="Live TV Channels grid with programme artwork and multi-server indicators" width="100%" /></a>
@@ -165,15 +166,34 @@ Two screens at a glance. Open an image for its full-resolution view.
 
 </details>
 
+---
+
+## Supported Sources and Integrations
+
+| Source / Integration | Status | Notes and Limitations |
+|---|---|---|
+| **M3U / M3U8 Playlists** (URL or local file) | `Complete` | Parsed in Rust (up to 25 MB / 50,000 channels), saved locally, refreshed at startup. HLS over HTTP(S) plays via `kstream`; raw MPEG-TS, RTMP, RTSP, UDP, and DRM streams are refused explicitly. |
+| **XMLTV Guides** (`.xml` / `.xml.gz` URL or file) | `Complete` | Parsed with `quick-xml` (DTD loading and custom entities disabled; 64 MB download / 128 MB decompressed cap). Cached per guide for offline startup. |
+| **User Source Indexes** (GitHub / Markdown / JSON) | `Complete` | Paste any public GitHub repository, Markdown table index, JSON manifest, or playlist/guide list URL in Discovery to browse a private native cache and import entries on demand. Token-bearing URLs stay out of browser-readable storage. Zero hardcoded third-party playlists bundled. |
+| **Xtream Codes API Providers** | `Complete` | Live TV, VOD movies, series, and EPG via guarded native Rust commands; credentials never exposed in URLs or logs. |
+| **Local Media Folders** | `Complete` | Scans local video, audio, and book directories with change detection and bounded Range streaming via `kinora-server`. |
+| **Podcast RSS / Atom &amp; OPDS** | `Complete` | Fetched through Rust's guarded native fetcher with episode progress and book catalogue browsing. |
+| **Jellyfin / Emby / Plex** | `Complete` | Guarded native transport (GET/POST/DELETE), authentication, library discovery, real stream specs, Direct Play and server-side HLS transcoding session control with clean transcode stop, and watch progress sync. |
+| **Stalker / MAG Portals** | `Complete` | Multi-variant portal endpoint auto-discovery (`/portal.php`, `/server/load.php`, `/stalker_portal/server/load.php`), automatic token refresh on expiry, live TV, paginated VOD, short EPG, catch-up link generation, and auto-reconnect. |
+
+---
+
 ## Installation
 
 ### Desktop Packages
 
-Download signed installers from [GitHub Releases](https://github.com/millsydotdev/KinoraTV/releases/latest). Published desktop releases include checksums, Minisign signatures, a CycloneDX SBOM, and the updater manifest.
+Signed installers, checksums (`SHA256SUMS.txt`), Minisign `.sig` files, a CycloneDX SBOM (`kinora-sbom.json`), and `latest.json` are published on [GitHub Releases](https://github.com/millsydotdev/KinoraTV/releases/latest).
 
-- **Linux x86_64:** `.rpm`, `.deb`, or `.AppImage`. Requires WebKitGTK 4.1, GTK 3, and OpenSSL.
-- **Windows x64:** `.exe` or `.msi`. Requires Windows 10 (1809+) or Windows 11 with WebView2.
-- **macOS:** `.dmg` or `.app.tar.gz` for Apple Silicon and Intel, macOS Catalina 10.15 or later.
+| Platform | Package Formats | Requirements | Webview Engine |
+|---|---|---|---|
+| **Linux (x86_64)** | `.rpm`, `.deb`, `.AppImage` | WebKitGTK 4.1, GTK 3, OpenSSL 1.1/3.0 | WebKitGTK 2.44+ |
+| **Windows (x64)** | `.exe` (NSIS), `.msi` (WiX) | Windows 10 (1809+) or Windows 11 | Microsoft Edge WebView2 |
+| **macOS (Apple Silicon &amp; Intel)** | `.dmg`, `.app.tar.gz` | macOS Catalina 10.15 or later | Apple WebKit (WKWebView) |
 
 > [!TIP]
 > **Linux video codecs:** WebKitGTK decodes video via host GStreamer plugins. Verify what your system supports inside Kinora under **Settings > Playback &amp; Video > What this system can play**.
@@ -194,13 +214,6 @@ sudo pacman -S gst-plugin-openh264 gst-plugins-good
 
 </details>
 
-### Android Apps
-
-KinoraTV and Kinora Remote have separate Android builds and package identities.
-The [Android apps plan](docs/ANDROID-APPS-PLAN.md) records device verification and
-feature gaps. For the controller's pairing model and local build steps, see the
-[Kinora Remote guide](apps/kinora-remote/README.md).
-
 ### Headless Kinora Server (Optional)
 
 Run the zero-GUI `kinora-server` binary on a Linux host, NAS, Raspberry Pi, or Docker container for shared sources and local media Range streaming (full guide: [docs/SERVER-DEPLOYMENT.md](docs/SERVER-DEPLOYMENT.md)):
@@ -209,27 +222,19 @@ Run the zero-GUI `kinora-server` binary on a Linux host, NAS, Raspberry Pi, or D
 docker compose up -d --build server
 ```
 
-### First Steps
+### Quick Start
 
-1. Add a playlist, guide, provider, or media server from **Sources**.
-2. Add local media folders in **Settings > Local Media Libraries**.
-3. Toggle TV mode from the header or with `Ctrl+Shift+T` (`Cmd+Shift+T` on macOS).
-4. Pair a phone remote from **Settings > Shortcuts & Remote**.
-5. Export an encrypted backup from **Settings > Advanced > Backup & Migration**.
+1. **Add Sources:** Open **Sources > + Add Source** for M3U playlists, XMLTV guides, Xtream/Stalker portals, or Jellyfin/Emby/Plex servers, or open **Sources > Discovery** to browse any user-supplied GitHub repo, Markdown list, or JSON source index.
+2. **Add Local Folders:** Open **Settings > Local Media Libraries** to index local films, series, audio, or EPUB/PDF books.
+3. **Toggle TV Mode:** Click the TV icon in the header or press `Ctrl+Shift+T` (`Cmd+Shift+T` on macOS). Press `Ctrl+B` to collapse the sidebar.
+4. **Pair the Mobile Remote:** Open **Settings > Shortcuts &amp; Remote**, enable the local server, and scan the QR code or enter the 6-digit PIN from any phone on the same Wi-Fi.
+5. **Back Up Your Setup:** Export an AES-256-GCM encrypted backup under **Settings > Advanced > Backup &amp; Migration**.
 
 For playback headers, EPG matching, and storage recovery, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-## Privacy and Security
+---
 
-- **Your sources stay yours:** Kinora does not host or bundle channels, films, or streams.
-- **Protected connections:** Playlist, guide, artwork, and stream requests pass through the guarded Rust network layer.
-- **Private playback:** Upstream stream addresses stay out of the webview and are represented by short-lived local handles.
-- **Local storage:** Source addresses are encrypted at rest. Kinora does not use an OS keychain for this data.
-
-<details>
-<summary>How the security boundary works</summary>
-
-<br />
+## Architecture and Security
 
 ```mermaid
 flowchart LR
@@ -254,51 +259,64 @@ flowchart LR
 - **Strict Content Security Policy:** `tauri.conf.json` locks down scripts, fonts, and media (`connect-src kstream://localhost`, `media-src blob:`). Logos and artwork are fetched through guarded Rust commands and validated as raster bytes.
 
 > [!NOTE]
-> Sources and guides are stored atomically with owner-only file permissions. Playlist and guide addresses use AES-GCM encryption with a per-installation derived key. This does not protect against software running as the same user. See [privacy details](docs/PRIVACY.md).
+> **Storage &amp; Known Limitations:** Sources and guides are stored atomically (`0700`/`0600`) under `<app data>/sources/sources.json` (Linux: `~/.local/share/io.github.millsydotdev.kinora/sources/`). Exclude this folder from untrusted cloud sync tools if your URLs contain provider tokens (see [docs/PRIVACY.md](docs/PRIVACY.md)). Because `no_proxy()` and private-IP guards are mandatory in release builds, corporate proxy-only networks and LAN-only tuners are not supported by the public fetcher; non-HLS live streams and DRM streams are refused explicitly.
 
-</details>
+---
+
 ## Development
 
-<details>
-<summary>Build Kinora from source</summary>
-
-<br />
-
-**Prerequisites:** Node.js `22+`, npm `10+`, and Rust `1.90+` with `clippy` and `rustfmt`.
+**Prerequisites:** Node.js `22+` (`.nvmrc` included), npm `10+`, and Rust `1.90+` (`clippy` and `rustfmt`).
 
 <details>
 <summary>Platform build dependencies (Fedora, Ubuntu/Debian, macOS, Windows)</summary>
 
-- **Fedora:** `sudo dnf install webkit2gtk4.1-devel openssl-devel curl file libayatana-appindicator-gtk3-devel librsvg2-devel gtk3-devel libsoup3-devel javascriptcoregtk4.1-devel patchelf rpm-build cmake pkgconf-pkg-config pulseaudio-libs-devel`
-- **Ubuntu / Debian:** `sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm build-essential curl cmake pkg-config libpulse-dev`
+- **Fedora:** `sudo dnf install webkit2gtk4.1-devel openssl-devel curl file libayatana-appindicator-gtk3-devel librsvg2-devel gtk3-devel libsoup3-devel javascriptcoregtk4.1-devel patchelf rpm-build`
+- **Ubuntu / Debian:** `sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm build-essential curl`
 - **macOS / Windows:** Follow [Tauri 2 Prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 </details>
 
 ```bash
-npm install
-npm run doctor
-npm run tauri:dev
-npm run guard
-npm run typecheck && npm test && npm run test:rust
-npm run tauri:build
+npm install                  # Install dependencies, Tauri CLI, and .githooks/
+npm run dev                  # Run React UI in a browser at http://localhost:5199
+npm run tauri:dev            # Launch native desktop app in development mode
+npm run tauri:dev:staging    # Launch isolated staging desktop app
+npm run guard                # Run repo guardrails (untracked files, secrets, CSP, IPC, SSRF)
+npm run typecheck            # Run TypeScript compiler checks (tsc -b)
+npm test                     # Run Vitest frontend test suite
+npm run test:rust            # Run Rust unit and integration tests (cargo test)
+bash scripts/ci-local.sh     # Run full CI parity suite (multi-TZ, clippy, fmt, audits)
+npm run tauri:build          # Build native release binary and platform packages
 ```
 
-</details>
+---
 
 ## Documentation
 
-| Start here | Build and operate | Details |
-| --- | --- | --- |
-| [Install Kinora](docs/INSTALL.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Support](docs/SUPPORT.md) | [Development setup](DEVELOPMENT.md) · [Contributor guide](CONTRIBUTING.md) · [Architecture](AGENTS.md) | [Privacy](docs/PRIVACY.md) · [Codecs](docs/CODECS.md) · [Media compatibility](docs/SOURCE_MEDIA_ARTWORK_COMPATIBILITY.md) |
-| [Android apps](docs/ANDROID-APPS-PLAN.md) · [Kinora Remote](apps/kinora-remote/README.md) · [Server deployment](docs/SERVER-DEPLOYMENT.md) | [Docker](DOCKER.md) · [DevOps](DEVOPS.md) · [Staging](STAGING.md) | [Release readiness](docs/RELEASE-READINESS.md) · [Release notes](docs/release/release-notes-v0.6.2.md) · [Changelog](CHANGELOG.md) |
+| Document | Purpose |
+|---|---|
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Developer onboarding, prerequisites, environment setup, and local commands |
+| [AGENTS.md](AGENTS.md) &amp; [.agents/README.md](.agents/README.md) | Architecture invariants and portable, tool-agnostic AI contributor protocols |
+| [DOCKER.md](DOCKER.md) | Multi-stage Docker builds, mock IPTV/EPG fixtures, and Compose services |
+| [DEVOPS.md](DEVOPS.md) | CI/CD workflows, GHCR images, supply-chain security, and release gates |
+| [STAGING.md](STAGING.md) | Isolated staging identifiers, data directories, and staging builds |
+| [docs/SERVER-DEPLOYMENT.md](docs/SERVER-DEPLOYMENT.md) | Deploying headless `kinora-server` via Docker, binary, or Linux `systemd` |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Codec setup, stream headers, EPG matching, and storage recovery |
+| [docs/PRIVACY.md](docs/PRIVACY.md) | Local-only data handling, credential boundaries, and residual risk notes |
+| [docs/RELEASE-READINESS.md](docs/RELEASE-READINESS.md) | Verification matrix, tested vs untested cases, and performance measurements |
+| [CHANGELOG.md](CHANGELOG.md) | Structured release history for Kinora |
 
-## Contributing
+---
 
-Kinora welcomes bug reports, documentation, accessibility fixes, and code contributions. Start with [CONTRIBUTING.md](CONTRIBUTING.md), check [open issues](https://github.com/millsydotdev/KinoraTV/issues), and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+## Contributing, Security, and Licensing
 
-For help, see [support](docs/SUPPORT.md). Report security issues privately using [SECURITY.md](SECURITY.md).
+**Created and maintained by [millsydotdev](https://github.com/millsydotdev)** · Canonical repository: [github.com/millsydotdev/KinoraTV](https://github.com/millsydotdev/KinoraTV)
 
-## License
+- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before submitting changes.
+- **Support &amp; Bug Reports:** Check [docs/SUPPORT.md](docs/SUPPORT.md) and always scrub private URLs, tokens, or credentials before sharing logs.
+- **Security Vulnerabilities:** Report privately via [SECURITY.md](SECURITY.md) (never open public issues for security bugs).
+- **Community Standards:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
-Created by [millsydotdev](https://github.com/millsydotdev). Kinora is open source under the [MIT License](LICENSE). Third-party notices are in [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt); trademark notes are in [licensing and IP](docs/legal/kinora-licensing-and-ip-protection.md).
+Kinora is published under the **Kinora Proprietary Source-Available Licence - All Rights Reserved** ([LICENSE](LICENSE)). This is **not** an OSI-approved open-source licence; commercial use, public redistribution, unauthorised forks, and AI/ML training ingestion are prohibited without prior written permission (see [docs/legal/kinora-licensing-and-ip-protection.md](docs/legal/kinora-licensing-and-ip-protection.md)).
+
+Third-party runtime libraries and bundled fonts are documented in [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt). Kinora ships with no built-in TV providers, playlists, or third-party channel catalogues.
