@@ -28,12 +28,14 @@ The release verifier negative-fixture tests print expected failure messages whil
 
 ## Hosted verification and publication
 
-Hosted CI status: pending push of the Stage 03B commits.
+Implementation commit: `2351ef08dffecc8b264cec9e2be222a4116ec732`.
 
-Implementation commits: pending.
+CI run `47433462524` completed with 8 of 9 jobs passing. Application Quality Gate & Security Audit, Docker Environment & Security Validation, Kinora Remote Android validation, Secret & Credential Scanning, KinoraTV Android validation, Windows native release build, macOS arm64 native release build, and Linux package compilation passed. The macOS x64 job compiled the release binary, then failed while bundling its DMG because `hdiutil` could not eject a temporary disk image (`Resource busy`). This is a hosted packaging failure after compilation; it has not been retried.
 
-Final remote SHA: pending.
+Docker workflow `47433462613` passed its image builds and validation. GHCR login and publishing were skipped on `v0.6.2`; no images were published.
 
-Evidence archive and SHA-256: pending.
+Source remote SHA: `2351ef08dffecc8b264cec9e2be222a4116ec732` on `origin/v0.6.2`.
+
+Evidence archive: `.local/stage03b-20261204/Kinora-v0.6.2-Stage-03B-Visual-Recovery-Review.zip`. Its SHA-256 is in the adjacent `.zip.sha256` sidecar; the archive also contains SHA-256 entries for all 131 included files.
 
 No Stage 03B independent acceptance is claimed. Stage 04 remains not started.

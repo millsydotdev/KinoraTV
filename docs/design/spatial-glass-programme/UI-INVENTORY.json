@@ -7472,6 +7472,7 @@
     "date": "2026-12-04",
     "version": "0.6.2",
     "branch": "v0.6.2",
+    "sourceCommit": "2351ef08dffecc8b264cec9e2be222a4116ec732",
     "startingCommit": "a8b7985a628a1c5e8f94e0172deaddc9576f3d31",
     "browser": "Playwright Chromium against the local Vite production preview",
     "isolatedContext": true,
@@ -7561,6 +7562,6 @@
     ],
     "evidenceArchive": ".local/stage03b-20261204/Kinora-v0.6.2-Stage-03B-Visual-Recovery-Review.zip",
     "coverageRegister": "STAGE-03B-COVERAGE.md",
-    "limits": "27 other screen files, conditional states, native and Android surfaces, playback, accessibility and physical TV input were not captured. See STAGE-03B-COVERAGE.md."
+    "limits": "Interaction states, aliases and deep routes, native and Android surfaces, playback, accessibility and physical TV input were not captured. Every screen-file family has matched route captures; see STAGE-03B-COVERAGE.md."
   }
 }

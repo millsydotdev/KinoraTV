@@ -2,7 +2,7 @@
 
 Archive screenshot paths are relative to the ZIP root and begin with `visual/`.
 
-Capture set: local production previews built from the Stage 03B worktree and detached baseline worktree at `a8b7985a628a1c5e8f94e0172deaddc9576f3d31` on 2026-12-04. Both were captured at 1440x900 against the same isolated fictional demo library. The before build retained original dark/red defaults; the after build used the new Spatial Glass defaults. Every screen-file family has a matched direct route screenshot, and both route contact sheets were reviewed for empty, loading, broken or obviously misrouted renders. A direct route capture does not mean the component's interaction states were exhaustively audited. Previous-stage captures are not counted here.
+Capture set: local production previews built from the Stage 03B worktree at `2351ef08dffecc8b264cec9e2be222a4116ec732` and detached baseline worktree at `a8b7985a628a1c5e8f94e0172deaddc9576f3d31` on 2026-12-04. Both were captured at 1440x900 against the same isolated fictional demo library. The before build retained original dark/red defaults; the after build used the new Spatial Glass defaults. Every screen-file family has a matched direct route screenshot, and both route contact sheets were reviewed for empty, loading, broken or obviously misrouted renders. A direct route capture does not mean the component's interaction states were exhaustively audited. Previous-stage captures are not counted here.
 
 ## Screen files
 

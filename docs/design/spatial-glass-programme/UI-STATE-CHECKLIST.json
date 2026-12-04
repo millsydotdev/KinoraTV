@@ -13070,7 +13070,7 @@
   },
   "stage03bVisualReview": {
     "status": "focused visual recovery, not accepted",
-    "sourceCommit": "pending local commit",
+    "sourceCommit": "2351ef08dffecc8b264cec9e2be222a4116ec732",
     "screenFilesTotal": 35,
     "screenFilesDirectlyCaptured": 35,
     "routesDirectlyCaptured": [
