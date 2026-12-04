@@ -69,6 +69,9 @@ import { initializeRemoteControlBridge } from './lib/remoteServerSync'
 import { GamepadController } from './lib/gamepadNav'
 import { applyThemeTokensToElement } from './lib/theme'
 import { readMaterialEnvironment, resolveMaterial } from './lib/material'
+import { resolveGeometry } from './lib/geometry'
+import { resolveTypography } from './lib/typography'
+import { resolveMotion } from './lib/motion'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
 import { StoreProvider, useStore } from './state/store'
@@ -329,9 +332,29 @@ function Shell() {
     el.dataset.text = prefs.textSize
     el.dataset.layout = prefs.layoutMode || 'standard'
     el.dataset.mode = prefs.viewMode || (prefs.layoutMode === 'tv' ? 'tv' : 'desktop')
-    el.dataset.motion = prefs.reduceMotion || !prefs.animatedTransitions ? 'reduce' : 'full'
     el.dataset.artworkBg = prefs.showArtworkBackgrounds ? 'show' : 'hide'
     el.dataset.ratings = prefs.showMediaRatings ? 'show' : 'hide'
+    const geometry = resolveGeometry(prefs.geometry)
+    const typography = resolveTypography(prefs.typography, prefs.textSize)
+    const applyTokens = (tokens: Record<string, string>) => {
+      for (const [name, value] of Object.entries(tokens)) el.style.setProperty(name, value)
+    }
+    el.dataset.geometryPreset = geometry.config.preset
+    applyTokens(geometry.tokens)
+    el.dataset.typographyDensity = typography.config.density
+    applyTokens(typography.tokens)
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const syncMotion = () => {
+      const motion = resolveMotion(prefs.motion, {
+        reduceMotion: prefs.reduceMotion,
+        animatedTransitions: prefs.animatedTransitions,
+        systemReducedMotion: reducedMotion?.matches,
+      })
+      el.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
+      el.dataset.motionSource = reducedMotion?.matches ? 'system' : prefs.reduceMotion || !prefs.animatedTransitions ? 'application' : 'preference'
+      applyTokens(motion.tokens)
+    }
+    syncMotion()
     const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
     const syncTheme = () => {
       applyThemeTokensToElement(
@@ -355,10 +378,12 @@ function Shell() {
     }
     syncTransparency()
     transparency?.addEventListener?.('change', syncTransparency)
+    reducedMotion?.addEventListener?.('change', syncMotion)
     forcedColors?.addEventListener?.('change', syncTheme)
     increasedContrast?.addEventListener?.('change', syncTheme)
     return () => {
       transparency?.removeEventListener?.('change', syncTransparency)
+      reducedMotion?.removeEventListener?.('change', syncMotion)
       scheme?.removeEventListener?.('change', syncTheme)
       forcedColors?.removeEventListener?.('change', syncTheme)
       increasedContrast?.removeEventListener?.('change', syncTheme)
@@ -370,6 +395,9 @@ function Shell() {
     prefs.customAccent,
     prefs.appearance,
     prefs.material,
+    prefs.geometry,
+    prefs.typography,
+    prefs.motion,
     prefs.themeMode,
     prefs.textSize,
     prefs.layoutMode,

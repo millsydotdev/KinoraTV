@@ -12,7 +12,7 @@
   z-index: 65;
 
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
-  border-radius: 20px;
+  border-radius: var(--geometry-radius-broadcast-hub, 20px);
 
   padding: 14px 18px;
   color: #f5f5f5;
@@ -29,7 +29,7 @@
   min-width: min(360px, calc(100% - 32px));
   max-width: min(680px, calc(100% - 32px));
   padding: 10px 14px;
-  border-radius: 18px;
+  border-radius: var(--geometry-radius-broadcast-hub, 18px);
   gap: 0;
 }
 
@@ -80,7 +80,7 @@
   background: color-mix(in srgb, var(--material-local-tint) max(94%, var(--material-opacity-effective)), transparent);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #f8fafc;
-  font-size: 0.62rem;
+  font-size: max(0.75rem, calc(0.75rem * var(--type-scale-supporting, 1)));
   font-weight: 800;
   line-height: 1.2;
 }
@@ -288,7 +288,7 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 5px;
-  font-size: 0.66rem;
+  font-size: max(0.75rem, calc(0.75rem * var(--type-scale-supporting, 1)));
   font-weight: 750;
   text-transform: uppercase;
   letter-spacing: 0.04em;

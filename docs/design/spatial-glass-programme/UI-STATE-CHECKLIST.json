@@ -13041,5 +13041,11 @@
       "TV remote focus sequences",
       "comparative performance"
     ]
+  },
+  "stage03GeometryTypographyMotion": {
+    "status": "implemented; representative checks captured",
+    "preferenceCoverage": ["geometry presets and role overrides", "global and supporting text scale", "line height and weight", "motion intensity", "density and layout independence"],
+    "productionConsumers": ["Appearance settings", "shared shell and navigation", "media detail", "dialogs and settings surfaces", "player and broadcast hubs", "shared buttons and focus rules"],
+    "notCaptured": ["full route and overlay matrix", "native current-build visual capture", "physical TV remote/gamepad", "appearance preference changes during active playback", "combined geometry preset and theme matrix", "all text scale and responsive combinations"]
   }
 }

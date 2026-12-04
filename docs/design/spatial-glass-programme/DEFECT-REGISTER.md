@@ -13,3 +13,7 @@ KUI-MAT-001 through KUI-MAT-009 have implementation corrections recorded in `STA
 ## Stage 01B independent findings
 
 KUI-COL-001, 002, 003, 004 and 006 are corrected within the audited resolver, settings consumers and cinema aliases. KUI-COL-005 is partial: the explicit baseline and guard cover 6,930 inventory IDs, with 597 declarations manually reviewed, 8 fixed exceptions and 6,325 consumers still explicitly unverified. See `STAGE-01B-REPORT.md` for each root cause, change, test, visual evidence and limitation. These dispositions are implementation records only; independent acceptance remains pending.
+
+## Stage 03 geometry findings
+
+KUI-GEO-001 through KUI-GEO-010 are registered in `DEFECT-REGISTER.json` and summarized with their dispositions in `STAGE-03-REPORT.md`. The shared geometry, type and motion preferences, semantic spacing and focus rules are implemented. Findings for complete nested-surface review, target measurements, hub detail, material compositing and exhaustive runtime census remain partial. Desktop, tablet and mobile production captures do not establish native or physical-device behavior.

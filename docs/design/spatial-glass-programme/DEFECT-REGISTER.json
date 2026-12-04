@@ -540,6 +540,76 @@
         "screenshots/appearance-final-system-dark.png"
       ],
       "limits": "Detached native portals and every Broadcast Hub, Mini Guide, Control Hub, detail hero and persistent playback state were not individually sampled."
+    },
+    {
+      "id": "KUI-GEO-001",
+      "status": "partial",
+      "rootCause": "Historical radii and compatibility aliases did not describe semantic ownership.",
+      "correction": "Added a bounded geometry resolver, 29 semantic radius roles, and compatibility aliases.",
+      "limits": "Historical declarations remain in the generated source inventory for contextual migration."
+    },
+    {
+      "id": "KUI-GEO-002",
+      "status": "partial",
+      "rootCause": "Nested surfaces used unrelated radii and insets.",
+      "correction": "Defined nested token relationships and applied them to shared surfaces and the settings preview.",
+      "limits": "Every mounted nested role was not individually captured."
+    },
+    {
+      "id": "KUI-GEO-003",
+      "status": "corrected in token ownership",
+      "rootCause": "Layout compact and density compact both changed internal gutters and gaps.",
+      "correction": "Layout now controls width; density owns internal spacing and guide row density.",
+      "limits": "Production viewport measurements remain part of browser verification."
+    },
+    {
+      "id": "KUI-GEO-004",
+      "status": "corrected in shared CSS",
+      "rootCause": "TV focus used colored glows and scaling that could clip adjacent cards.",
+      "correction": "TV focus uses a distinct 4px outline and cards no longer scale when focused.",
+      "limits": "Physical remote and gamepad traversal remain unverified."
+    },
+    {
+      "id": "KUI-GEO-005",
+      "status": "partial",
+      "rootCause": "Shared compact controls can fall below touch target guidance.",
+      "correction": "Added 44px coarse-pointer and 52px TV minimums for compact shared controls.",
+      "limits": "The full application target set has not been measured."
+    },
+    {
+      "id": "KUI-GEO-006",
+      "status": "partial",
+      "rootCause": "Sidebar child surfaces used independent radii.",
+      "correction": "Connected shell and principal sidebar grouping to navigation geometry roles.",
+      "limits": "Full shell redesign remains Stage 06; some historical radii remain."
+    },
+    {
+      "id": "KUI-GEO-007",
+      "status": "partial",
+      "rootCause": "Player and Broadcast Hub category text used compact fixed sizes.",
+      "correction": "Category labels and metadata now scale with the supporting text preference and have a 12px floor.",
+      "limits": "The complete player redesign remains assigned to later stages."
+    },
+    {
+      "id": "KUI-GEO-008",
+      "status": "corrected in CSS",
+      "rootCause": "Mobile detail hero had a fixed 600px minimum height.",
+      "correction": "Replaced it with a viewport-aware minimum that can grow with content.",
+      "limits": "Runtime narrow viewport review is required."
+    },
+    {
+      "id": "KUI-GEO-009",
+      "status": "partial",
+      "rootCause": "Important material paint declarations could suppress component interaction fills and opt-out framing.",
+      "correction": "Material state fill is composed by the shared material rule; border width and shadow now have component-owned opt-outs.",
+      "limits": "Composited contrast across every surface and artwork remains open."
+    },
+    {
+      "id": "KUI-GEO-010",
+      "status": "partial",
+      "rootCause": "The prior UI inventory did not enumerate production geometry declarations.",
+      "correction": "Added a generated CSS and inline geometry declaration inventory with source locations and review classifications.",
+      "limits": "A source census is not a runtime mount graph or a complete visual audit."
     }
   ]
 }

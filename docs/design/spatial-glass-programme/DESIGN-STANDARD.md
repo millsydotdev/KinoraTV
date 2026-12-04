@@ -48,3 +48,12 @@ The programme should deliver configurable environmental color, user-selected acc
 ## Material foundation (Stage 02)
 
 Use `src/lib/material.ts` and `.material-surface` for integrated structural and floating surfaces. Theme tokens provide tint; material settings provide composition and alpha. Keep foregrounds independent from surface alpha. Reduced transparency and forced colours use opaque/system fills. The active integration list is in `MATERIAL-ROLE-REGISTER.json`; registered future roles are not evidence of migration.
+
+## Geometry, type, spacing and motion (Stage 03)
+
+- `src/lib/geometry.ts`, `src/lib/typography.ts`, and `src/lib/motion.ts` own independent versioned profile preferences. Geometry does not change the color or material schema.
+- Use the semantic roles and compatibility aliases in `GEOMETRY-TOKEN-REGISTER.json`. Preserve intentional full-pill status, slider and progress geometry. Functional EPG, media, player and scroll dimensions remain owned by their feature.
+- Density controls internal spacing and guide row height. Layout controls page width, TV overscan and view mode. Do not couple density to layout geometry.
+- Keep bundled Hanken Grotesk and Outfit. Use role tokens for display, page, section, panel, body, supporting, metadata, caption and control text. Numeric values align with tabular figures.
+- System reduced motion has highest precedence. Focus has its own outline and cannot be represented by selected state or color alone. TV focus must not scale cards.
+- Coarse pointer and TV minimum target rules are accessibility constraints above visual geometry. Check high text scale for reflow and clipping.

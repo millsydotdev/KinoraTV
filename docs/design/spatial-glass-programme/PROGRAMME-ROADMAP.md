@@ -7,7 +7,7 @@ This is the agreed implementation sequence. Responsive composition, accessibilit
 | 00 | Baseline and exhaustive UI inventory | Route, surface, state, responsive, accessibility, source-risk, and evidence ledgers with direct evidence distinguished from representative coverage | Engineering baseline conditionally accepted; exhaustive visual audit remains open |
 | 01 | Semantic colour architecture | Central resolution model, migrated consumers, preference migration, contrast tests, color inventory, and production evidence | Implemented; local verification complete; independent review pending |
 | 02 | Spatial Glass material engine | Configurable materials, environmental response, layered material roles, fallbacks, and compositing evidence | Planned |
-| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Planned |
+| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Implemented on `v0.6.2`; verification and independent review pending |
 | 04 | Shared component library | Reusable components with documented variants, states, keyboard behavior, and responsive evidence | Planned |
 | 05 | Menus and overlay architecture | Context menus, nested menus, dialogs, sheets, portals, focus restoration, and collision evidence | Planned |
 | 06 | Application shell and sidebar | Responsive shell, navigation organization, headers, collapsed states, and persistent chrome | Planned |

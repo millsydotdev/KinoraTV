@@ -18,6 +18,8 @@ Preferences retain the existing storage key and profile scoping. `sanitizeMateri
 
 The Broadcast Hub channel-number badge remains a precision sub-surface with a 94% minimum fill alpha. Cinema controls retain theme-derived cinema tokens. Native video remains a WebView media surface and is not sampled or read back by this CSS system.
 
+Interaction state remains component-owned. The shared material rule composes state color through `--material-state-fill`; components can set `--material-border-width: 0` or `--material-shadow: none` where framing is not wanted. Focus outlines stay outside that material paint layer. These CSS precedence changes need per-surface composited browser verification.
+
 ## Verification scope
 
 Resolver tests cover preset/tier constraints, per-surface values, legibility limits and effective tokens. Production Chromium computed styles are recorded in the Stage 02B evidence. Native WebKitGTK, WebView2, macOS WebKit, Android WebView and television hardware are not claimed as verified in that report.

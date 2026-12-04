@@ -18,6 +18,9 @@ import {
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
+import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
+import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
+import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
 import { activeChannels, createSource, fileLabel, removeSource, restoreSource, runImport, toSaved, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
@@ -113,6 +116,9 @@ export interface Prefs {
   appearanceVersion: 3
   appearance: AppearanceConfig
   material: MaterialConfig
+  geometry: GeometryConfig
+  typography: TypographyConfig
+  motion: MotionConfig
   /** Optional custom User-Agent override for stream playback. Empty string means default Kinora agent. */
   customUserAgent: string
   /** Optional custom HTTP Referrer override for stream playback. Empty string means none. */
@@ -152,6 +158,7 @@ export const defaultPrefs: Prefs = {
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
   layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'dark',
   appearanceVersion: 3, appearance: defaultAppearance, material: defaultMaterial,
+  geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
   reminderAlerts: true, recordingAlerts: true, refreshAlerts: false,
 }
@@ -274,6 +281,9 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
       roleOverrides,
     },
     material: sanitizeMaterial(p.material),
+    geometry: sanitizeGeometry(p.geometry),
+    typography: sanitizeTypography(p.typography),
+    motion: sanitizeMotion(p.motion),
     refreshSchedule: pick('refreshSchedule', ['4h', '8h', '12h', '24h', 'manual']),
     reminderAlerts: p.reminderAlerts !== false,
     recordingAlerts: p.recordingAlerts !== false,

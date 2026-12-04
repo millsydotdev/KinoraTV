@@ -27,6 +27,25 @@ describe('saved preferences', () => {
     expect(invalidMode.themeMode).toBe('oled')
   })
 
+  it('adds versioned geometry, typography and motion without changing appearance version 3', () => {
+    const migrated = sanitizePrefs({ ...defaultPrefs, geometry: undefined, typography: undefined, motion: undefined, appearanceVersion: 3 } as any)
+    expect(migrated.appearanceVersion).toBe(3)
+    expect(migrated.geometry).toEqual(defaultPrefs.geometry)
+    expect(migrated.typography).toEqual(defaultPrefs.typography)
+    expect(migrated.motion).toEqual(defaultPrefs.motion)
+
+    const bounded = sanitizePrefs({ ...defaultPrefs,
+      geometry: { version: 0, preset: 'custom', intensity: 300, overrides: { player: 80 } },
+      typography: { version: 0, textScale: 200, headingScale: 80, lineHeight: 4 },
+      motion: { version: 0, intensity: 'bounce' },
+    } as any)
+    expect(bounded.geometry).toMatchObject({ version: 1, preset: 'custom', intensity: 100, overrides: { player: 32 } })
+    expect(bounded.typography).toMatchObject({ version: 1, textScale: 150, headingScale: 85, lineHeight: 1.8 })
+    expect(bounded.motion).toEqual(defaultPrefs.motion)
+    expect(bounded.material).toEqual(defaultPrefs.material)
+    expect(bounded.appearance).toEqual(defaultPrefs.appearance)
+  })
+
   it('keeps a valid explicit theme mode and migrates version 1 companion values', () => {
     const explicit = sanitizePrefs({ ...defaultPrefs, theme: 'light', themeMode: 'dark' } as any)
     expect(explicit.theme).toBe('light')

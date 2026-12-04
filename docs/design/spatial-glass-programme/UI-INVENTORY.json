@@ -7424,5 +7424,14 @@
     "captureRoute": "/settings/appearance",
     "browser": "Chromium via isolated Playwright context",
     "note": "This additive record does not replace the historical route/state census or claim exhaustive runtime coverage."
+  },
+  "stage03FoundationReview": {
+    "status": "implemented; representative production browser checks recorded",
+    "browser": "Chromium via isolated Playwright context against Vite production preview",
+    "directRoutes": ["/settings/appearance", "/movies/harbour-lights", "/"],
+    "viewports": [[375, 812], [1024, 768], [1440, 900], [1440, 1200], [1920, 1080]],
+    "directStates": ["geometry preset persistence", "150% text in settings and mobile movie detail", "TV focus outline with unchanged card bounds", "system reduced-motion precedence", "light and dark themes", "forced-colors focus", "material hover fill"],
+    "evidenceRoot": ".local/stage03-20261204/after/",
+    "limitations": "Representative route/state checks only. Full route matrix, native visual capture, appearance changes during active playback, physical remote/gamepad and screen-reader operation remain open."
   }
 }

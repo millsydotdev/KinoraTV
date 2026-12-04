@@ -25,6 +25,7 @@ import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, THEME_PRESETS, defaultAccentRoleValue, matchesThemePreset, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
+import { GEOMETRY_ROLE_MAX, resolveGeometry } from '../lib/geometry'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
 import { Input } from '../components/design-system/Input'
@@ -593,12 +594,99 @@ function AppearanceSection({
   const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   const resolvedAppearance = resolveAppearance({ theme: prefs.theme, themeMode: currentThemeMode, systemTheme, accent: prefs.accent, customAccent: prefs.customAccent, appearance: prefs.appearance })
   const resolvedMaterial = resolveMaterial(prefs.material, readMaterialEnvironment(prefs.reduceTransparency))
+  const resolvedGeometry = resolveGeometry(prefs.geometry)
   const selectedMaterial = resolvedMaterial.surfaces[materialSurface]
   const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
 
   return (
     <>
+      <section className="settings-section-card material-surface appearance-foundations" data-material-surface="settings" aria-labelledby="appearance-foundations-title">
+        <div className="appearance-foundations-heading">
+          <div>
+            <h3 className="settings-card-title" id="appearance-foundations-title">Geometry, type and motion</h3>
+            <p>These settings apply across Kinora and are saved with this profile.</p>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+            setPref('geometry', defaultPrefs.geometry)
+            setPref('typography', defaultPrefs.typography)
+            setPref('motion', defaultPrefs.motion)
+          }}>Reset</button>
+        </div>
+        <div className="appearance-foundations-grid">
+          <div className="appearance-foundation-control">
+            <label htmlFor="appearance-geometry-preset">Geometry preset</label>
+            <select id="appearance-geometry-preset" value={prefs.geometry.preset} onChange={(event) => setPref('geometry', { ...prefs.geometry, preset: event.target.value as Prefs['geometry']['preset'], overrides: {} })}>
+              {(['refined', 'soft', 'rounded', 'compact', 'custom'] as const).map((preset) => <option key={preset} value={preset}>{preset.charAt(0).toUpperCase() + preset.slice(1)}</option>)}
+            </select>
+            <small>Intensity {prefs.geometry.intensity}%</small>
+            <input aria-label="Geometry intensity" type="range" min="0" max="100" step="5" value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
+          </div>
+          <details className="appearance-foundation-advanced">
+            <summary>Individual corner roles</summary>
+            <div className="appearance-foundation-subgrid">
+              {([
+                ['structural', 'Structural surfaces'], ['floating', 'Floating surfaces'], ['control', 'Controls'],
+                ['artwork', 'Artwork'], ['navigation', 'Navigation'], ['player', 'Player'],
+              ] as const).map(([role, label]) => (
+                <label className="appearance-foundation-control" key={role}>
+                  <span>{label} <small>{resolvedGeometry.values[role]} px{prefs.geometry.overrides[role] === undefined ? ' · preset' : ' · custom'}</small></span>
+                  <input aria-label={`${label} corner radius`} type="range" min="0" max={GEOMETRY_ROLE_MAX[role]} step="1" value={resolvedGeometry.values[role]} onChange={(event) => setPref('geometry', { ...prefs.geometry, preset: 'custom', overrides: { ...prefs.geometry.overrides, [role]: Number(event.target.value) } })} />
+                </label>
+              ))}
+            </div>
+          </details>
+          <label className="appearance-foundation-control">
+            <span>Text scale <small>{Math.round(prefs.typography.textScale)}%</small></span>
+            <input aria-label="Global text scale" type="range" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} />
+          </label>
+          <details className="appearance-foundation-advanced">
+            <summary>Typography details</summary>
+            <div className="appearance-foundation-subgrid">
+              <label className="appearance-foundation-control">
+                <span>Heading scale <small>{Math.round(prefs.typography.headingScale)}%</small></span>
+                <input aria-label="Heading scale" type="range" min="85" max="130" step="5" value={prefs.typography.headingScale} onChange={(event) => setPref('typography', { ...prefs.typography, headingScale: Number(event.target.value) })} />
+              </label>
+              <label className="appearance-foundation-control">
+                <span>Supporting text <small>{Math.round(prefs.typography.supportingScale)}%</small></span>
+                <input aria-label="Supporting text scale" type="range" min="85" max="150" step="5" value={prefs.typography.supportingScale} onChange={(event) => setPref('typography', { ...prefs.typography, supportingScale: Number(event.target.value) })} />
+              </label>
+              <label className="appearance-foundation-control">
+                <span>Line height <small>{prefs.typography.lineHeight.toFixed(2)}</small></span>
+                <input aria-label="Text line height" type="range" min="1.3" max="1.8" step="0.05" value={prefs.typography.lineHeight} onChange={(event) => setPref('typography', { ...prefs.typography, lineHeight: Number(event.target.value) })} />
+              </label>
+              <label className="appearance-foundation-control">
+                <span>Font weight</span>
+                <select aria-label="Font weight" value={prefs.typography.weight} onChange={(event) => setPref('typography', { ...prefs.typography, weight: event.target.value as Prefs['typography']['weight'] })}>
+                  <option value="light">Light</option><option value="standard">Standard</option><option value="strong">Strong</option>
+                </select>
+              </label>
+              <label className="appearance-foundation-control">
+                <span>Typography density</span>
+                <select aria-label="Typography density" value={prefs.typography.density} onChange={(event) => setPref('typography', { ...prefs.typography, density: event.target.value as Prefs['typography']['density'] })}>
+                  <option value="standard">Standard</option><option value="compact">Compact</option>
+                </select>
+              </label>
+            </div>
+          </details>
+          <label className="appearance-foundation-control">
+            <span>Motion</span>
+            <select aria-label="Motion intensity" value={prefs.motion.intensity} onChange={(event) => setPref('motion', { ...prefs.motion, intensity: event.target.value as Prefs['motion']['intensity'] })}>
+              <option value="full">Full</option><option value="refined">Refined</option><option value="minimal">Minimal</option><option value="reduced">Reduced</option>
+            </select>
+            <small>System reduced-motion preference always takes priority.</small>
+          </label>
+        </div>
+        <div className="appearance-foundation-preview" aria-label="Live geometry and typography preview">
+          <div className="appearance-foundation-preview-panel" style={{ borderRadius: 'var(--geometry-radius-floating-panel)' }}>
+            <strong className="type-section-title">Cinema, shaped around you</strong>
+            <p className="type-supporting">A live preview of your text settings and nested surface corners.</p>
+            <button type="button" className="btn btn-primary">Preview action</button>
+          </div>
+          <span className="appearance-preview-chip" style={{ borderRadius: 'var(--geometry-radius-control)' }}>Control</span>
+          <span className="appearance-preview-art" style={{ borderRadius: 'var(--geometry-radius-artwork)' }} aria-hidden="true" />
+        </div>
+      </section>
       {/* Theme */}
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-curated-visual-presets">
         <h3 className="settings-card-title">Theme</h3>

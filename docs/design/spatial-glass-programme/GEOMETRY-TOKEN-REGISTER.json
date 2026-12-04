@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "source": "src/lib/geometry.ts",
+  "preferenceSchemaVersion": 1,
+  "presets": ["refined", "soft", "rounded", "compact", "custom"],
+  "baseRoles": {
+    "structural": { "refinedPx": 20, "softPx": 24, "roundedPx": 28, "compactPx": 14, "maxPx": 32 },
+    "floating": { "refinedPx": 16, "softPx": 20, "roundedPx": 24, "compactPx": 12, "maxPx": 28 },
+    "control": { "refinedPx": 8, "softPx": 10, "roundedPx": 14, "compactPx": 6, "maxPx": 24 },
+    "artwork": { "refinedPx": 10, "softPx": 12, "roundedPx": 16, "compactPx": 8, "maxPx": 28 },
+    "navigation": { "refinedPx": 12, "softPx": 15, "roundedPx": 18, "compactPx": 9, "maxPx": 28 },
+    "player": { "refinedPx": 18, "softPx": 21, "roundedPx": 25, "compactPx": 14, "maxPx": 32 }
+  },
+  "semanticRoles": {
+    "shell": "structural", "navigation": "navigation", "navigationItem": "navigation minus 2px", "nestedNavigation": "navigation minus 5px",
+    "header": "floating", "floatingPanel": "floating", "menu": "floating", "menuItem": "min(control, floating minus 6px)",
+    "submenu": "floating", "popover": "floating", "tooltip": "min(control, 6px)", "dialog": "structural", "drawer": "structural", "bottomSheet": "structural",
+    "mediaCard": "artwork", "artwork": "artwork", "thumbnail": "artwork minus 2px", "input": "control", "button": "control", "iconButton": "control",
+    "segmented": "control", "selection": "max(2px, control minus 2px)", "sliderTrack": "999px", "sliderThumb": "999px", "progress": "999px",
+    "playerDock": "player", "playbackControl": "control", "broadcastHub": "player", "precisionBadge": "4px"
+  },
+  "overrides": { "minimumPx": 0, "maximumPxByRole": { "structural": 32, "floating": 28, "control": 24, "artwork": 28, "navigation": 28, "player": 32 } },
+  "consumerOwnership": {
+    "resolver": "src/lib/geometry.ts",
+    "persistence": "src/state/store.tsx",
+    "documentTokens": "src/App.tsx",
+    "sharedStyles": "src/styles/presentation.css"
+  },
+  "limitations": "Token registration does not imply every declaration or material role has been individually runtime verified."
+}

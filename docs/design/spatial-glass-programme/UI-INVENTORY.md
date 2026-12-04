@@ -13,3 +13,5 @@ Direct evidence covers seven theme modes, nine curated accents in Dark and Light
 The capture was made before the source commit. The post-commit Vite build hash was compared with the latest capture hash to verify frontend build equivalence. Native Tauri current-build recapture, real stream states, physical controllers, every menu/dialog/hover/focus path, full Broadcast Hub space, credentials/network variants and the full breakpoint matrix remain unverified.
 
 The canonical checklist keeps the Movie and Series detail records as directly captured because their item-specific evidence proves those static screens. It downgrades Reduced motion to not captured because the retained closed-drawer image does not verify motion behavior; the image remains listed as related context. The source archive was not rewritten.
+
+Stage 03 adds a source-level geometry census at `GEOMETRY-USAGE-INVENTORY.json`. It records declaration locations and likely visual, functional, or accessibility geometry. It is not a runtime mount inventory and does not mark those declarations as reviewed.

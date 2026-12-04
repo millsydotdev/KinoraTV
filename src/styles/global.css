@@ -614,13 +614,18 @@
   --material-ambient-effective: var(--material-ambient-strength, .16);
   --material-local-ambient: color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-ambient-effective) * 12%));
   --material-local-tint: color-mix(in srgb, color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) var(--material-tint-effective)), var(--material-local-ambient) 8%);
-  background-color: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent) !important;
+  --material-state-fill: var(--material-local-tint);
+  background-color: color-mix(in srgb, var(--material-state-fill) var(--material-opacity-effective), transparent) !important;
   backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
   -webkit-backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
-  border: 1px solid;
+  border: var(--material-border-width, 1px) solid;
   border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective) * 32%), var(--line-strong)) !important;
-  box-shadow: 0 calc(4px + var(--material-elevation-effective) * 12px) calc(16px + var(--material-depth-effective) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 16%), var(--material-local-ambient)), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent) !important;
+  box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 12px) calc(16px + var(--material-depth-effective) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 16%), var(--material-local-ambient)), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
 }
+:is(.material-surface):is(:hover, [aria-selected='true'], [aria-pressed='true'], [aria-expanded='true'], .is-active) {
+  --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 10%);
+}
+:is(.material-surface):focus-visible { --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 8%); }
 :root[data-material-tier='lightweight'] .material-surface,
 :root[data-material-tier='solid'] .material-surface { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 :root:not([data-transparency='reduced']):not([data-material-tier='solid']) .page-header.is-overlay.material-surface { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-color: transparent !important; box-shadow: none !important; }
@@ -1168,22 +1173,18 @@
 @media (forced-colors: active) {
   .material-surface { background: Canvas !important; border: 1px solid CanvasText !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   :root .page-header.is-overlay.material-surface { background: Canvas !important; border-color: CanvasText !important; }
+  :focus-visible { outline: 3px solid Highlight; }
 }
-[data-density='compact'] { --gutter: clamp(12px, 2vw, 28px); --gap: 10px; --section-gap: 26px; --guide-row: 52px; --head-h: 66px; }
-[data-density='spacious'] { --gutter: clamp(20px, 3.4vw, 60px); --gap: 22px; --section-gap: 56px; --guide-row: 76px; --head-h: 84px; }
-[data-text='large'] { font-size: 112.5%; }
+[data-density='compact'] { --guide-row: 52px; --head-h: 66px; }
+[data-density='spacious'] { --guide-row: 76px; --head-h: 84px; }
 
 /* Layout Modes: Standard, Compact, Wide, TV Mode (10ft Living Room) */
 [data-layout='tv'],
 [data-mode='tv'] {
-  font-size: 110%;
-  --gutter: clamp(32px, 3.5vw, 64px);
   --tv-overscan-x: 24px;
   --tv-overscan-y: 18px;
-  --gap: 20px;
-  --section-gap: 48px;
   --guide-row: 76px;
-  --focus-ring: 0 0 0 3.5px var(--accent), 0 0 20px color-mix(in oklab, var(--accent) 50%, transparent);
+  --focus-ring: 0 0 0 4px var(--accent);
 }
 [data-mode='tv'] .main {
   padding-inline: var(--tv-overscan-x);
@@ -1199,11 +1200,10 @@
 [data-mode='tv'] .sidebar-label {
   font-size: 0.9375rem;
 }
-[data-mode='tv'] :focus,
 [data-mode='tv'] :focus-visible,
-[data-tv-focused='true'] {
-  outline: none;
-  box-shadow: 0 0 0 3.5px var(--accent, #e50914), 0 0 24px var(--accent-glow, rgba(229, 9, 20, 0.6)) !important;
+[data-mode='tv'] [data-tv-focused='true'] {
+  outline: 4px solid var(--accent, #e50914);
+  outline-offset: 4px;
   border-radius: inherit;
   z-index: 20;
 }
@@ -1229,19 +1229,13 @@
 .channel-card[data-tv-focused='true'],
 .ds-card[data-tv-focused='true'],
 .res-card[data-tv-focused='true'] {
-  transform: scale(1.045);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.8), 0 0 0 3.5px var(--accent, #e50914), 0 0 28px var(--accent-glow, rgba(229, 9, 20, 0.65)) !important;
+  transform: none;
+  box-shadow: var(--card-shadow);
   border-color: var(--accent, #e50914) !important;
   transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
   z-index: 25;
 }
-[data-layout='compact'] {
-  --gutter: clamp(16px, 1.8vw, 28px);
-  --gap: 12px;
-  --section-gap: 28px;
-}
 [data-layout='wide'] {
-  --gutter: clamp(32px, 3vw, 56px);
   --page-max-w: 2560px;
 }
 
@@ -1699,8 +1693,8 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
    selection is an accent border plus a text badge, never colour alone. */
 .card { position: relative; display: block; border-radius: var(--r-m); background: var(--surface); border: 1px solid var(--line); overflow: hidden; transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease), transform 160ms var(--ease); }
 .card:hover { border-color: var(--accent); box-shadow: var(--card-shadow); transform: translateY(-2px); }
-.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-color: var(--accent); border-radius: var(--r-m); box-shadow: var(--card-shadow); transform: translateY(-2px); z-index: 4; }
-.card:hover .art img, .card:focus-visible .art img { transform: scale(1.03); }
+.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-color: var(--accent); border-radius: var(--r-m); box-shadow: var(--card-shadow); z-index: 4; }
+.card:hover .art img { transform: scale(1.03); }
 .card.is-selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* Reusable crisp focus border (static per DESIGN.md MOTION 1) */
@@ -1937,7 +1931,7 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
 }
 .card-tv-interactive:hover,
 .card-tv-interactive:focus-visible {
-  transform: scale(1.02);
+  transform: none;
   border-color: var(--accent, #e50914) !important;
   box-shadow: var(--card-shadow) !important;
   z-index: 5;
