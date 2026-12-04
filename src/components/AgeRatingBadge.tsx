@@ -26,7 +26,7 @@ function resolveRating(rating: string, system: RatingSystem): ResolvedRating | n
     if (norm === 'U') {
       return { type: 'bbfc', assetUrl: '/assets/ratings/bbfc/u.svg', alt: 'BBFC U', description: 'BBFC Universal: Suitable for all' }
     }
-    if (norm === 'PG') {
+    if (norm === 'PG' && system === 'bbfc') {
       return { type: 'bbfc', assetUrl: '/assets/ratings/bbfc/pg.svg', alt: 'BBFC PG', description: 'BBFC PG: Parental Guidance' }
     }
     if (norm === '12A') {
@@ -63,7 +63,7 @@ function resolveRating(rating: string, system: RatingSystem): ResolvedRating | n
   }
 
   // TV Parental Guidelines
-  if (norm.startsWith('TV-')) {
+  if ((system === 'tv' || system === 'auto') && ['TV-Y', 'TV-Y7', 'TV-Y7-FV', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA'].includes(norm)) {
     return { type: 'tv', alt: `TV Parental Guidelines: ${norm}`, description: `TV Parental Guidelines: ${norm}`, badgeText: norm }
   }
 

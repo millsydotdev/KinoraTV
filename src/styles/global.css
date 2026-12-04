@@ -622,6 +622,12 @@
   border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective) * 32%), var(--line-strong)) !important;
   box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 12px) calc(16px + var(--material-depth-effective) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 16%), var(--material-local-ambient)), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
 }
+/* Keep optical accents on functional layers; CSS gradients suggest reflection, not refraction. */
+.material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='contextMenu'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub']) {
+  background-image:
+    linear-gradient(132deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-strength, .22) * 10%), transparent), transparent 42%),
+    linear-gradient(318deg, color-mix(in srgb, var(--accent) calc(var(--material-reflection-strength, .12) * 12%), transparent), transparent 48%);
+}
 :is(.material-surface):is(:hover, [aria-selected='true'], [aria-pressed='true'], [aria-expanded='true'], .is-active) {
   --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 10%);
 }
@@ -1108,7 +1114,7 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   :root { --material-opacity-effective-global: 100%; --material-blur-effective-global: 0px; --glass-surface: var(--glass-fallback); --glass-raised: var(--surface-elevated); --glass-sidebar: var(--sidebar-bg); --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
-  .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; }
+  .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; background-image: none !important; }
   .force-dark { --glass-surface: rgb(var(--bg-rgb)); --glass-raised: rgb(var(--bg-rgb)); }
   .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .ds-modal-dialog, .ds-tooltip {
     backdrop-filter: none;
@@ -1136,7 +1142,7 @@
   --glass-blur-cinema: 0px;
   --glass-blur-optical: 0px;
 }
-:root[data-transparency='reduced'] .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; }
+:root[data-transparency='reduced'] .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; background-image: none !important; }
 :root[data-transparency='reduced'] .force-dark {
   --glass-surface: rgb(var(--bg-rgb));
   --glass-raised: rgb(var(--bg-rgb));
@@ -1171,7 +1177,7 @@
 }
 
 @media (forced-colors: active) {
-  .material-surface { background: Canvas !important; border: 1px solid CanvasText !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .material-surface { background: Canvas !important; background-image: none !important; border: 1px solid CanvasText !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   :root .page-header.is-overlay.material-surface { background: Canvas !important; border-color: CanvasText !important; }
   :focus-visible { outline: 3px solid Highlight; }
 }

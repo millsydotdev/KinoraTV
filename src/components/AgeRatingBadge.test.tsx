@@ -73,6 +73,20 @@ describe('AgeRatingBadge', () => {
     expect(span?.textContent).toBe('TV-14')
   })
 
+  it('omits ambiguous PG when the classification system is not supplied', async () => {
+    await act(async () => {
+      root.render(<AgeRatingBadge rating="PG" />)
+    })
+    expect(host.innerHTML).toBe('')
+  })
+
+  it('omits TV-prefixed strings that are not official TV Parental Guidelines ratings', async () => {
+    await act(async () => {
+      root.render(<AgeRatingBadge rating="TV-999" />)
+    })
+    expect(host.innerHTML).toBe('')
+  })
+
   it('omits unverified or unknown classifications instead of fabricating badges', async () => {
     await act(async () => {
       root.render(<AgeRatingBadge rating="UNRATED-CUSTOM" />)
