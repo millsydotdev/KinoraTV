@@ -94,7 +94,8 @@ export function Modal({
         aria-labelledby={title ? 'ds-modal-title' : undefined}
         aria-describedby={description ? 'ds-modal-desc' : undefined}
         tabIndex={-1}
-        className={`ds-modal-dialog ds-modal-${size} ${className}`}
+        className={`ds-modal-dialog material-surface ds-modal-${size} ${className}`}
+        data-material-surface="dialog"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >

@@ -302,7 +302,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
             <div
               key={t.id}
-              className={`toast toast-${t.level}`}
+              className={`toast toast-${t.level} material-surface`}
+              data-material-surface="notification"
               onMouseEnter={() => pauseToast(t.id)}
               onMouseLeave={() => resumeToast(t.id)}
               onFocus={() => pauseToast(t.id)}
@@ -317,7 +318,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           {toasts.filter((t) => t.toastStyle !== 'legacy').map((t) => (
             <div
               key={t.id}
-              className={`ds-toast ds-toast-${t.level}`}
+              className={`ds-toast ds-toast-${t.level} material-surface`}
+              data-material-surface="notification"
               role={t.level === 'error' ? 'alert' : undefined}
               aria-live={t.level === 'error' ? 'assertive' : undefined}
               onMouseEnter={() => pauseToast(t.id)}
@@ -451,7 +453,8 @@ function NotificationCenterDrawer({
   return (
     <div className="ds-notif-backdrop" onClick={onClose}>
       <aside
-        className="ds-notif-drawer"
+        className="ds-notif-drawer material-surface"
+        data-material-surface="drawer"
         ref={drawerRef}
         role="dialog"
         aria-label="Notification Center"

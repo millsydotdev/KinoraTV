@@ -214,7 +214,7 @@ export function AudioNowPlayingModal({
         )}
 
         {/* Track Metadata */}
-        <div className="anp-meta">
+        <div className="anp-meta material-surface" data-material-surface="audioExpanded">
           <h2 className="anp-title">{track.name}</h2>
           <div className="anp-provider">{track.provider}</div>
           {(() => {

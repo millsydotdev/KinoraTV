@@ -234,7 +234,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
           />
         )}
         {!hideCaption && (
-          <span className="card-caption" aria-hidden="true">
+          <span className="card-caption material-surface" data-material-surface="mediaCard" aria-hidden="true">
             <strong title={title}>{title}</strong>
             {line && <span title={line}>{line}</span>}
           </span>
@@ -417,7 +417,7 @@ export function XtreamPosterCard({ to, title, artworkKey, line, year, flag }: { 
         fallbackTitle={title}
         fallbackYear={year}
       />
-      <span className="card-caption"><strong title={title}>{title}</strong>{line && <span title={line}>{line}</span>}</span>
+      <span className="card-caption material-surface" data-material-surface="mediaCard"><strong title={title}>{title}</strong>{line && <span title={line}>{line}</span>}</span>
     </Link>
   )
 }
@@ -684,7 +684,7 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
           </Art>
         )}
         {captionBelow && (
-          <span className="card-caption" aria-hidden="true">
+          <span className="card-caption material-surface" data-material-surface="mediaCard" aria-hidden="true">
             <strong title={title}>{title}</strong>
             {sub && <span title={sub}>{sub}</span>}
           </span>

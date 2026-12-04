@@ -77,7 +77,7 @@ export function QuickChannelDrawer({
   }, [channels, selectedGroup, favouriteIds, filterQuery])
 
   return (
-    <aside ref={drawerRef} className="quick-channel-drawer" role="dialog" aria-modal="true" aria-label="Quick channel selector">
+    <aside ref={drawerRef} className="quick-channel-drawer material-surface" data-material-surface="channelDrawer" role="dialog" aria-modal="true" aria-label="Quick channel selector">
       <div className="quick-drawer-header">
         <div className="quick-drawer-title-row">
           <h3>

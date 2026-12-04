@@ -68,7 +68,7 @@ import {
 import { initializeRemoteControlBridge } from './lib/remoteServerSync'
 import { GamepadController } from './lib/gamepadNav'
 import { applyThemeTokensToElement } from './lib/theme'
-import { resolveMaterial } from './lib/material'
+import { readMaterialEnvironment, resolveMaterial } from './lib/material'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
 import { StoreProvider, useStore } from './state/store'
@@ -338,20 +338,30 @@ function Shell() {
         el, prefs.theme, prefs.accent, prefs.customAccent, prefs.appearance, prefs.themeMode,
         scheme?.matches ? 'dark' : 'light',
       )
-      const material = resolveMaterial(prefs.material)
+      const environment = readMaterialEnvironment(prefs.reduceTransparency)
+      const material = resolveMaterial(prefs.material, environment)
+      el.dataset.materialTier = material.effective.tier
+      el.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
+      el.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
       for (const [name, value] of Object.entries(material.tokens)) el.style.setProperty(name, value)
     }
-    syncTheme()
     scheme?.addEventListener?.('change', syncTheme)
     const transparency = window.matchMedia?.('(prefers-reduced-transparency: reduce)')
+    const forcedColors = window.matchMedia?.('(forced-colors: active)')
+    const increasedContrast = window.matchMedia?.('(prefers-contrast: more)')
     const syncTransparency = () => {
       el.dataset.transparency = prefs.reduceTransparency || transparency?.matches ? 'reduced' : 'full'
+      syncTheme()
     }
     syncTransparency()
     transparency?.addEventListener?.('change', syncTransparency)
+    forcedColors?.addEventListener?.('change', syncTheme)
+    increasedContrast?.addEventListener?.('change', syncTheme)
     return () => {
       transparency?.removeEventListener?.('change', syncTransparency)
       scheme?.removeEventListener?.('change', syncTheme)
+      forcedColors?.removeEventListener?.('change', syncTheme)
+      increasedContrast?.removeEventListener?.('change', syncTheme)
     }
   }, [
     prefs.theme,

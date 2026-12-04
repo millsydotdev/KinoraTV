@@ -4,12 +4,10 @@
   left: calc(var(--content-inset-left, var(--side-w, 240px)) + 16px);
   right: 16px;
   z-index: var(--z-audio-bar, 75);
-  background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
-  backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
-  -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
+
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
   border-radius: 16px;
-  box-shadow: 0 calc(4px + var(--material-elevation-effective, var(--material-elevation-strength, .55)) * 12px) calc(16px + var(--material-depth-effective, var(--material-depth-strength, .5)) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective, var(--material-shadow-strength, 48%)), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, var(--material-highlight-strength, .22)) * 16%), var(--material-local-ambient, transparent));
+
   padding-bottom: 0;
   animation: slideUp 180ms var(--ease);
   transition: left 220ms cubic-bezier(0.2, 0, 0, 1);

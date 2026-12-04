@@ -40,7 +40,8 @@ export function Tooltip({
         <div
           id={tooltipId}
           role="tooltip"
-          className={`ds-tooltip ds-tooltip-${position}`}
+          className={`ds-tooltip ds-tooltip-${position} material-surface`}
+          data-material-surface="popover"
         >
           {content}
         </div>

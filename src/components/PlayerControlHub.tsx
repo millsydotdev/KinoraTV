@@ -167,7 +167,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
   const calFilter = `brightness(${props.pictureSettings.brightness}) contrast(${props.pictureSettings.contrast}) saturate(${props.pictureSettings.saturation})`
 
   return (
-    <div className="pch-root" ref={rootRef} data-testid="player-control-hub">
+    <div className="pch-root material-surface" ref={rootRef} data-material-surface="playerHub" data-testid="player-control-hub">
       <div className="pch-head">
         <div className="pch-head-left">
           {activeCategory !== null && (
@@ -651,7 +651,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
         {/* M-09: Audio Routing & Video Casting */}
         {activeCategory === 'devices' && (
-          <div className="pch-section-stack" data-testid="pch-sub-devices">
+          <div className="pch-section-stack material-surface" data-material-surface="device" data-testid="pch-sub-devices">
             <div className="pch-group-label">Audio Output Routing</div>
             <div className="pch-card-box">
               <div className="pch-row-between">

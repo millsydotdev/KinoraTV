@@ -80,7 +80,7 @@ export function PlayerRecoveryStage({
       data-recovery-phase={phase}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="recovery-card">
+      <div className="recovery-card material-surface" data-material-surface="recovery">
         <div className="recovery-head">
           <div className="recovery-identity">
             {channel ? (

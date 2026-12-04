@@ -574,7 +574,7 @@ export function BroadcastHub({
                   </div>
                 )}
               </div>
-              <div className="bh-synopsis-body">
+              <div className="bh-synopsis-body material-surface" data-material-surface="guideInfo">
                 {focusedProg ? (
                   <>
                     <div className="bh-slot-head">
@@ -705,8 +705,8 @@ export function BroadcastHub({
 
           {/* Level 5: Interactive Mini Guide (Schedule Grid + Channel List Toggle) */}
           {level === 'mini-grid' && (
-            <div className="bh-mini-grid" data-testid="bh-level-mini-grid">
-              <div className="bh-mini-toolbar">
+            <div className="bh-mini-grid material-surface" data-material-surface="miniGuide" data-testid="bh-level-mini-grid">
+              <div className="bh-mini-toolbar material-surface" data-material-surface="guideToolbar">
                 <div className="bh-seg-toggle" role="group" aria-label="Mini Guide view style">
                   <button
                     type="button"

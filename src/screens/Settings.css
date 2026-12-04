@@ -129,11 +129,6 @@
 }
 
 /* Standard Settings Section Card */
-.settings-section-card.material-surface {
-  background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
-  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
-}
-
 .settings-section-card {
   display: flex;
   flex-direction: column;
@@ -739,7 +734,6 @@
 .settings-appearance-role output { min-width: 3ch; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
 .settings-appearance-role .btn { min-height: 44px; }
 .settings-material-global, .settings-material-surfaces { display: grid; gap: 8px; margin-top: 12px; }
-.settings-section-card.material-surface { background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent); backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); }
 .settings-material-range { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(120px, 1.4fr) 5ch auto; align-items: center; gap: 12px; min-height: 44px; }
 .settings-material-range label { display: grid; gap: 2px; color: var(--text-2); font-size: .85rem; }
 .settings-material-range small { color: var(--text-3); font-size: .72rem; }
@@ -755,7 +749,9 @@
 .material-preview-backdrop.complex { background: repeating-linear-gradient(135deg, #334b44 0 14px, #bf9c6e 14px 28px, #354158 28px 42px); }
 .material-preview-backdrop > span { font-size: .72rem; text-shadow: 0 1px 4px #000; }
 .material-preview-backdrop .material-surface { align-self: flex-start; padding: 10px 14px; border: 1px solid var(--glass-edge); border-radius: 12px; color: var(--text); font-size: .8rem; }
-.page-header.is-overlay.material-surface { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; border-color: transparent; }
+.material-preview-sample { display: grid; gap: 6px; min-width: min(100%, 220px); }
+.material-preview-sample > span { color: var(--text-2); font-size: .7rem; }
+.material-preview-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* Fallback / responsive rules */
 @media (max-width: 860px) {

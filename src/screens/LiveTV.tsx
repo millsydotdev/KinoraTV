@@ -868,7 +868,7 @@ export function LiveTV() {
 
   // Row 1 left: compact Date stepper + Now + consolidated Time popover (anchors, custom hour, zoom)
   const guideActions = view === 'guide' && (
-    <div className="guide-actions">
+    <div className="guide-actions material-surface" data-material-surface="guideToolbar">
       <div className="guide-date-group">
         <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.max(-6, d - 1))} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={16} /></button>
         <DropdownSelect
@@ -907,7 +907,7 @@ export function LiveTV() {
         </button>
 
         {openMenu === 'time' && (
-          <div className="live-popover live-popover-left" role="region" aria-label="Timeline controls">
+          <div className="live-popover live-popover-left material-surface" data-material-surface="popover" role="region" aria-label="Timeline controls">
             <div className="live-popover-section">
               <span className="live-popover-heading">Jump to time</span>
               <div className="live-popover-grid">
@@ -1171,7 +1171,7 @@ export function LiveTV() {
               </button>
 
               {openMenu === 'filters' && (
-                <div className="live-popover live-popover-right" role="region" aria-label="Channel and guide filters">
+                <div className="live-popover live-popover-right material-surface" data-material-surface="popover" role="region" aria-label="Channel and guide filters">
                   {availableCountries.length > 1 && (
                     <div className="live-popover-section">
                       <span className="live-popover-heading">Country</span>
@@ -1283,7 +1283,7 @@ export function LiveTV() {
               </button>
 
               {openMenu === 'tools' && (
-                <div className="live-popover live-popover-right live-popover-menu" role="menu" aria-label="Live TV tools menu">
+                <div className="live-popover live-popover-right live-popover-menu material-surface" data-material-surface="menu" role="menu" aria-label="Live TV tools menu">
                   {view === 'guide' && (
                     <button
                       type="button"

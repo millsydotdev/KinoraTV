@@ -187,7 +187,8 @@ export function DropdownSelect({
           role="listbox"
           aria-label={effectiveAriaLabel}
           aria-labelledby={ariaLabelledBy}
-          className={`ds-dropdown-menu is-align-${align}`}
+          className={`ds-dropdown-menu material-surface is-align-${align}`}
+          data-material-surface="menu"
         >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value

@@ -35,9 +35,11 @@ function category(selector, property, value) {
 function surfaceId(source, selector) {
   const value = `${source} ${selector}`.toLowerCase()
   const matches = [
-    ['BroadcastHub', 'broadcastHub'], ['MediaContextMenu', 'contextMenu'], ['AudioPlayerBar', 'audioBar'], ['Sidebar', 'sidebar'],
+    ['BroadcastHub', 'broadcastHub'], ['MediaContextMenu', 'contextMenu'], ['AudioNowPlayingModal', 'audioExpanded'], ['AudioPlayerBar', 'audioBar'], ['Sidebar', 'sidebar'],
     ['PageHeader', 'header'], ['QuickChannelDrawer', 'channelDrawer'], ['PlayerRecoveryStage', 'recovery'], ['PlayerControlHub', 'playerHub'],
-    ['PersistentPlayerDock', 'videoDock'], ['Notifications', 'notification'], ['CommandPalette', 'command'], ['Player.css', 'playbackControls'],
+    ['PersistentPlayerDock', 'videoDock'], ['Notifications', 'notification'], ['BackgroundTaskCenter', 'task'], ['VoiceSearchButton', 'microphone'],
+    ['CommandPalette', 'command'], ['DropdownSelect', 'menu'], ['Tooltip', 'popover'], ['Tiles', 'mediaCard'], ['Home', 'homeControls'],
+    ['Card.tsx', 'content'], ['Player.css', 'playbackControls'],
     ['Live', 'guideInfo'], ['Settings', 'settings'], ['search', 'search'], ['Dialog', 'dialog'],
   ].find(([needle]) => value.includes(needle.toLowerCase()))
   return matches?.[1] ?? null
@@ -108,13 +110,31 @@ const source = await readFile(path.join(root, 'src/lib/material.ts'), 'utf8')
 const manifest = source.match(/export const MATERIAL_SURFACES = \{([\s\S]*?)\} as const/)
 if (!manifest) throw new Error('Could not read the material surface registry from src/lib/material.ts')
 const surfaces = [...manifest[1].matchAll(/([A-Za-z][\w]*): \['([^']+)', '([^']+)'\]/g)].map(([, id, role, label]) => ({ id, role, label }))
-const activeSource = source.match(/export const MATERIAL_ACTIVE_SURFACES: readonly MaterialSurface\[\] = \[([\s\S]*?)\]/)
-const active = new Set(activeSource?.[1].match(/'([^']+)'/g)?.map((value) => value.slice(1, -1)) ?? [])
 const consumerMap = {
   sidebar: 'src/components/Sidebar.tsx', sidebarSelection: 'src/components/Sidebar.tsx', header: 'src/components/PageHeader.tsx', search: 'src/components/PageHeader.tsx',
-  videoDock: 'src/screens/Player.tsx', playbackControls: 'src/screens/Player.tsx', broadcastHub: 'src/components/BroadcastHub.tsx', playerHub: 'src/screens/Player.tsx',
-  playerInfo: 'src/screens/Player.tsx', recovery: 'src/screens/Player.tsx', audioBar: 'src/components/AudioPlayerBar.tsx', menu: 'src/screens/Player.tsx',
-  contextMenu: 'src/components/MediaContextMenu.tsx', dialog: 'src/components/Dialog.tsx', drawer: 'src/components/Dialog.tsx', settings: 'src/screens/Settings.tsx',
+  content: 'src/components/design-system/Card.tsx', mediaCard: 'src/components/Tiles.tsx', homeControls: 'src/screens/Home.tsx',
+  guideToolbar: 'src/screens/LiveTV.tsx, src/components/BroadcastHub.tsx', guideInfo: 'src/screens/Player.tsx', channelDrawer: 'src/components/QuickChannelDrawer.tsx',
+  videoDock: 'src/screens/Player.tsx', playbackControls: 'src/screens/Player.tsx', broadcastHub: 'src/components/BroadcastHub.tsx', miniGuide: 'src/components/BroadcastHub.tsx',
+  playerHub: 'src/components/PlayerControlHub.tsx', playerInfo: 'src/screens/Player.tsx', recovery: 'src/components/PlayerRecoveryStage.tsx, src/screens/Player.tsx',
+  audioBar: 'src/components/AudioPlayerBar.tsx', audioExpanded: 'src/components/AudioNowPlayingModal.tsx', menu: 'src/screens/Player.tsx, src/components/design-system/DropdownSelect.tsx, src/screens/LiveTV.tsx',
+  contextMenu: 'src/components/MediaContextMenu.tsx', popover: 'src/screens/LiveTV.tsx, src/components/design-system/Tooltip.tsx',
+  dialog: 'src/components/Dialog.tsx, src/components/design-system/Modal.tsx', drawer: 'src/components/Dialog.tsx, src/components/Notifications.tsx',
+  notification: 'src/components/Notifications.tsx', task: 'src/components/BackgroundTaskCenter.tsx', settings: 'src/screens/Settings.tsx',
+  microphone: 'src/components/VoiceSearchButton.tsx', device: 'src/components/PlayerControlHub.tsx', command: 'src/components/design-system/CommandPalette.tsx',
+}
+const verifiedSurfaces = new Set(['sidebar', 'header', 'search', 'settings'])
+const partialSurfaces = new Set(['mediaCard', 'guideInfo', 'playerInfo', 'audioExpanded'])
+const futureSurfaces = new Set(['assistant', 'controlCentre', 'submenu', 'bottomSheet'])
+const selectorMap = {
+  sidebar: '.sidebar', sidebarSelection: '.sidebar-root-btn.is-active', header: '.page-header', search: '.search-pill-form, .header-search-popover',
+  content: '.ds-card', mediaCard: '.card-caption', homeControls: '.home-hero-btns', guideToolbar: '.guide-actions, .bh-mini-toolbar',
+  guideInfo: '.player-drawer[data-material-surface="guideInfo"]', channelDrawer: '.quick-channel-drawer', videoDock: '.player-dock',
+  playbackControls: '.player-header-capsule, .player-osd-transient-hud', broadcastHub: '.broadcast-hub', miniGuide: '.bh-mini-grid',
+  playerHub: '.pch-root', playerInfo: '.player-status', recovery: '.recovery-card, .player-fallback-banner', audioBar: '.audio-player-bar',
+  audioExpanded: '.anp-meta', menu: '.menu-pop, .ds-dropdown-menu, .live-popover-menu', contextMenu: '.media-context-menu',
+  popover: '.live-popover, .ds-tooltip', dialog: 'dialog.dialog, .ds-modal-dialog', drawer: 'dialog.sheet, .ds-notif-drawer',
+  notification: '.ds-toast, .toast', task: '.ds-task-pop', settings: '.settings-section-card', microphone: '.voice-hud',
+  device: '[data-testid="pch-sub-devices"]', command: '.ds-command-dialog',
 }
 const roleRegister = {
   schemaVersion: 1,
@@ -126,12 +146,14 @@ const roleRegister = {
     Audio: 'Persistent listening surfaces with restrained blur.', 'Voice and assistant': 'Prepared role only; no unsupported interface is rendered.',
   },
   precisionSubsurfaceExceptions: [{ id: 'KUI-MAT-BROADCAST-CHANNEL-NUMBER', parent: 'broadcastHub', selector: '.bh-logo-num', role: 'high-contrast channel number badge', minimumOpacity: 0.94, reason: 'Small channel digits must remain legible over detailed artwork.' }],
+  contextualExceptions: [{ surface: 'header', selector: '.page-header.is-overlay', reason: 'Overlay headers remain transparent during immersive artwork/video presentation; reduced transparency and Solid tiers still enforce opaque accessibility fills.' }],
   surfaces: surfaces.map(({ id, role, label }) => ({
     id, stableId: `KUI-MAT-${id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).toUpperCase()}`,
-    role, label, consumer: consumerMap[id] ?? null, consumerStatus: active.has(id) ? 'integrated' : 'registered-for-later-stage',
+    role, label, consumer: consumerMap[id] ?? null, selector: selectorMap[id] ?? null,
+    consumerStatus: verifiedSurfaces.has(id) ? 'fully-integrated-and-runtime-verified' : partialSurfaces.has(id) ? 'partially-integrated' : consumerMap[id] ? 'integrated-but-runtime-unverified' : futureSurfaces.has(id) ? 'prepared-for-future' : 'existing-interface-awaiting-migration',
     renderingContext: role === 'Cinema' ? 'forced-dark playback subtree; video remains a native media surface' : role === 'Modal' ? 'dialog or sheet portal on document root' : 'application webview',
     fallback: 'Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.',
-    customisation: active.has(id) ? 'inherits global and role defaults; individual numeric overrides are supported' : 'registered only; no editor control or production effect yet',
+    customisation: consumerMap[id] ? 'inherits global and role defaults; individual numeric overrides are supported' : 'No production consumer yet; this role remains registered for future use.',
   })),
 }
 await writeFile(roleOutput, `${JSON.stringify(roleRegister, null, 2)}\n`)

@@ -315,7 +315,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   return (
     <div className="ds-command-backdrop" onClick={onClose}>
       <div
-        className="ds-command-dialog"
+        className="ds-command-dialog material-surface"
+        data-material-surface="command"
         role="dialog"
         aria-modal="true"
         aria-label="Command Palette"

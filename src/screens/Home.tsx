@@ -198,7 +198,7 @@ function HomeHero({
           {currentSlide?.synopsis ??
             'Stream live television, browse guides and discover curated media.'}
         </p>
-        <div className="home-hero-btns">
+        <div className="home-hero-btns material-surface" data-material-surface="homeControls">
           <Link to={currentSlide?.playUrl ?? (previewChannel ? `/live?channel=${previewChannel.id}` : '/live')} className="home-btn-watch">
             <Icon name="play" size={18} />
             <span>{currentSlide?.kind === 'live' || !currentSlide ? 'Watch Live' : 'Watch Now'}</span>

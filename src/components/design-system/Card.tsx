@@ -43,7 +43,8 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
             }
           : undefined
       }
-      className={`ds-card ds-card-${variant} ds-card-pad-${padding} ${isClickable ? 'is-clickable' : ''} ${className}`}
+      className={`ds-card ds-card-${variant} ds-card-pad-${padding} material-surface ${isClickable ? 'is-clickable' : ''} ${className}`}
+      data-material-surface="content"
       {...rest}
     >
       {header && <div className="ds-card-header">{header}</div>}

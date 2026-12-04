@@ -19,7 +19,7 @@ export type MaterialTier = 'full' | 'balanced' | 'lightweight' | 'solid'
 export const MATERIAL_SURFACES = {
   sidebar: ['Structural', 'Sidebar'], sidebarSelection: ['Interactive', 'Sidebar selection'], header: ['Structural', 'Header'], search: ['Interactive', 'Global search'],
   content: ['Dense', 'Content panel'], mediaCard: ['Dense', 'Media card'], homeControls: ['Floating', 'Home controls'], guideToolbar: ['Structural', 'TV Guide toolbar'],
-  guideInfo: ['Floating', 'TV Guide information'], channelDrawer: ['Modal', 'Channel drawer'], videoDock: ['Cinema', 'Video transport dock'], playbackControls: ['Interactive', 'Playback controls'],
+  guideInfo: ['Dense', 'TV Guide information'], channelDrawer: ['Modal', 'Channel drawer'], videoDock: ['Cinema', 'Video transport dock'], playbackControls: ['Interactive', 'Playback controls'],
   broadcastHub: ['Optical', 'Broadcast Hub'], miniGuide: ['Dense', 'Mini Guide'], playerHub: ['Floating', 'Player Control Hub'], playerInfo: ['Dense', 'Player information'],
   recovery: ['Floating', 'Recovery interface'], audioBar: ['Audio', 'Persistent audio player'], audioExpanded: ['Audio', 'Expanded audio player'], menu: ['Floating', 'Menu'],
   submenu: ['Floating', 'Submenu'], contextMenu: ['Floating', 'Context menu'], popover: ['Floating', 'Popover'], dialog: ['Modal', 'Dialog'], drawer: ['Modal', 'Drawer'],
@@ -28,12 +28,39 @@ export const MATERIAL_SURFACES = {
 } as const satisfies Record<string, readonly [string, string]>
 export type MaterialSurface = keyof typeof MATERIAL_SURFACES
 export const MATERIAL_ACTIVE_SURFACES: readonly MaterialSurface[] = [
-  'sidebar', 'sidebarSelection', 'header', 'search', 'videoDock', 'playbackControls', 'broadcastHub', 'playerHub', 'playerInfo', 'recovery', 'audioBar', 'menu', 'contextMenu', 'dialog', 'drawer', 'settings',
+  'sidebar', 'sidebarSelection', 'header', 'search', 'content', 'homeControls', 'mediaCard', 'guideToolbar', 'guideInfo', 'channelDrawer', 'videoDock', 'playbackControls', 'broadcastHub', 'miniGuide', 'playerHub', 'playerInfo', 'recovery', 'audioBar', 'audioExpanded', 'menu', 'contextMenu', 'popover', 'dialog', 'drawer', 'notification', 'task', 'settings', 'microphone', 'device', 'command',
 ]
 
 export interface MaterialValues extends Record<MaterialProperty, number> { tier: MaterialTier }
 export type MaterialSurfaceOverrides = Partial<MaterialValues>
 export interface MaterialConfig { preset: MaterialPreset; values: MaterialValues; surfaces: Partial<Record<MaterialSurface, MaterialSurfaceOverrides>> }
+
+export interface MaterialEnvironment {
+  reducedTransparency: boolean
+  forcedColors: boolean
+  increasedContrast: boolean
+  backdropFilterSupported: boolean
+}
+
+export interface ResolvedSurfaceMaterial {
+  role: string
+  requestedGlobal: MaterialValues
+  requestedRole: MaterialValues
+  requestedOverride: MaterialSurfaceOverrides
+  requested: MaterialValues
+  effective: MaterialValues
+  inheritance: Partial<Record<MaterialProperty, 'surface' | 'role' | 'global'>>
+  constraints: string[]
+  renderingCapabilities: { backdropFilter: boolean; backdropSampling: boolean }
+  unsupportedProperties: MaterialProperty[]
+}
+
+export const defaultMaterialEnvironment: MaterialEnvironment = {
+  reducedTransparency: false,
+  forcedColors: false,
+  increasedContrast: false,
+  backdropFilterSupported: true,
+}
 
 export function materialPresetValues(preset: MaterialPreset) {
   const { label: _label, ...values } = MATERIAL_PRESETS[preset]
@@ -52,6 +79,26 @@ const ranges: Record<MaterialProperty, readonly [number, number]> = {
 const properties = Object.keys(ranges) as MaterialProperty[]
 const tiers: MaterialTier[] = ['full', 'balanced', 'lightweight', 'solid']
 const presets = Object.keys(MATERIAL_PRESETS) as MaterialPreset[]
+const tierRank: Record<MaterialTier, number> = { full: 0, balanced: 1, lightweight: 2, solid: 3 }
+const opacityFloor: Record<MaterialSurface, number> = {
+  sidebar: 0.42, sidebarSelection: 0.56, header: 0.42, search: 0.48,
+  content: 0.84, mediaCard: 0.46, homeControls: 0.46, guideToolbar: 0.52,
+  guideInfo: 0.76, channelDrawer: 0.62, videoDock: 0.52, playbackControls: 0.56,
+  broadcastHub: 0.42, miniGuide: 0.84, playerHub: 0.56, playerInfo: 0.8,
+  recovery: 0.58, audioBar: 0.56, audioExpanded: 0.6, menu: 0.46,
+  submenu: 0.5, contextMenu: 0.46, popover: 0.5, dialog: 0.62,
+  drawer: 0.62, bottomSheet: 0.62, notification: 0.62, task: 0.68,
+  settings: 0.86, microphone: 0.58, command: 0.64, device: 0.62,
+  assistant: 0.6, controlCentre: 0.7,
+}
+const roleOpacityOffset: Record<string, number> = {
+  Structural: 0.02, Floating: -0.04, Interactive: 0.04, Optical: -0.06,
+  Dense: 0.12, Modal: 0.06, Cinema: 0.02, Audio: 0.02, 'Voice and assistant': 0,
+}
+const roleBlurScale: Record<string, number> = {
+  Structural: 0.75, Floating: 0.72, Interactive: 0.45, Optical: 1,
+  Dense: 0, Modal: 0.68, Cinema: 0.65, Audio: 0.62, 'Voice and assistant': 0.65,
+}
 
 export function sanitizeMaterial(value: unknown): MaterialConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultMaterial
@@ -73,7 +120,7 @@ export function sanitizeMaterial(value: unknown): MaterialConfig {
   const surfaces: MaterialConfig['surfaces'] = {}
   if (raw.surfaces && typeof raw.surfaces === 'object' && !Array.isArray(raw.surfaces)) {
     for (const [id, override] of Object.entries(raw.surfaces)) {
-      if (!(id in MATERIAL_SURFACES) || !override || typeof override !== 'object' || Array.isArray(override)) continue
+      if (!Object.hasOwn(MATERIAL_SURFACES, id) || !override || typeof override !== 'object' || Array.isArray(override)) continue
       const clean: MaterialSurfaceOverrides = {}
       for (const key of properties) {
         const n = (override as MaterialSurfaceOverrides)[key]
@@ -90,44 +137,132 @@ export function sanitizeMaterial(value: unknown): MaterialConfig {
 }
 
 const cssNumber = (n: number) => Number(n.toFixed(3))
-const roleTuning: Record<string, readonly [number, number]> = {
-  Structural: [0.04, 0.85], Floating: [-0.04, 0.85], Interactive: [0.04, 0.55], Optical: [-0.08, 1.1],
-  Dense: [0.14, 0], Modal: [0.08, 0.75], Cinema: [0.05, 0.8], Audio: [0.03, 0.7], 'Voice and assistant': [0, 0.75],
+function valueToken(property: MaterialProperty, value: number): string {
+  if (property === 'opacity') return `${cssNumber(value * 100)}%`
+  if (property === 'blur') return `${cssNumber(value)}px`
+  if (property === 'tint' || property === 'shadow' || property === 'reflection') return `${cssNumber(value * 100)}%`
+  return String(cssNumber(value))
 }
 
-/** Only material composition is returned here; semantic colors stay with theme.ts. */
-export function resolveMaterial(config: unknown): { requested: MaterialValues; effective: MaterialValues; surfaceValues: MaterialConfig['surfaces']; tokens: Record<string, string> } {
+export function readMaterialEnvironment(reduceTransparencyPreference = false): MaterialEnvironment {
+  const media = typeof window === 'undefined' ? undefined : window.matchMedia
+  const matches = (query: string) => media?.call(window, query).matches ?? false
+  const css = typeof CSS === 'undefined' ? undefined : CSS
+  const backdropFilterSupported = !!css && (css.supports('backdrop-filter', 'blur(1px)') || css.supports('-webkit-backdrop-filter', 'blur(1px)'))
+  return {
+    reducedTransparency: reduceTransparencyPreference || matches('(prefers-reduced-transparency: reduce)'),
+    forcedColors: matches('(forced-colors: active)'),
+    increasedContrast: matches('(prefers-contrast: more)'),
+    backdropFilterSupported,
+  }
+}
+
+/** Theme colors stay in theme.ts; this resolver owns requested and effective material values. */
+export function resolveMaterial(config: unknown, environment: MaterialEnvironment = defaultMaterialEnvironment): {
+  requested: MaterialValues
+  effective: MaterialValues
+  surfaceValues: MaterialConfig['surfaces']
+  surfaces: Record<MaterialSurface, ResolvedSurfaceMaterial>
+  constraints: string[]
+  customised: boolean
+  tokens: Record<string, string>
+} {
   const clean = sanitizeMaterial(config)
   const requested = clean.values
   const effective = { ...requested }
-  if (requested.tier === 'lightweight' || requested.tier === 'solid' || clean.preset === 'performance' || clean.preset === 'oled') effective.blur = 0
-  if (requested.tier === 'solid' || clean.preset === 'matte' || clean.preset === 'highContrast') effective.opacity = 1
-  else effective.opacity = Math.max(0.68, effective.opacity)
+  const globalConstraints: string[] = []
+  let minimumTier: MaterialTier = requested.tier
+  const constrainTier = (tier: MaterialTier) => {
+    if (tierRank[tier] > tierRank[minimumTier]) minimumTier = tier
+  }
+  if (clean.preset === 'matte' || clean.preset === 'highContrast') {
+    constrainTier('solid')
+    globalConstraints.push(`${MATERIAL_PRESETS[clean.preset].label} preset requires solid material.`)
+  } else if (clean.preset === 'performance' || clean.preset === 'oled') {
+    constrainTier('lightweight')
+    globalConstraints.push(`${MATERIAL_PRESETS[clean.preset].label} preset disables backdrop sampling.`)
+  }
+  if (environment.reducedTransparency) { constrainTier('solid'); globalConstraints.push('Reduced transparency requires opaque material without backdrop sampling.') }
+  if (environment.forcedColors) { constrainTier('solid'); globalConstraints.push('Forced colors require system surfaces without backdrop sampling.') }
+  if (environment.increasedContrast || clean.preset === 'highContrast') {
+    constrainTier('solid')
+    globalConstraints.push('High contrast requires opaque surfaces and no backdrop sampling.')
+  }
+  if (!environment.backdropFilterSupported) {
+    constrainTier('solid')
+    globalConstraints.push('This rendering environment does not support backdrop filters.')
+  }
+  effective.tier = minimumTier
+  if (tierRank[minimumTier] >= tierRank.lightweight) effective.blur = 0
+  else if (minimumTier === 'balanced') {
+    effective.blur = Math.min(12, requested.blur)
+    if (requested.blur > 12) globalConstraints.push('Balanced tier caps blur at 12px.')
+  }
+  if (tierRank[minimumTier] === tierRank.solid) effective.opacity = 1
+  else effective.opacity = requested.opacity
   const tokens: Record<string, string> = {
     '--material-opacity-global': `${cssNumber(requested.opacity * 100)}%`, '--material-blur-global': `${cssNumber(requested.blur)}px`,
     '--material-opacity-effective-global': `${cssNumber(effective.opacity * 100)}%`, '--material-blur-effective-global': `${cssNumber(effective.blur)}px`,
     '--material-saturation-global': String(cssNumber(requested.saturation)), '--material-tint-strength': `${cssNumber(requested.tint * 100)}%`,
+    '--material-reflection-effective-global': `${cssNumber(requested.reflection * 100)}%`,
     '--material-edge-strength': String(cssNumber(requested.edge)), '--material-highlight-strength': String(cssNumber(requested.highlight)),
     '--material-reflection-strength': String(cssNumber(requested.reflection)), '--material-shadow-strength': `${cssNumber(requested.shadow * 100)}%`,
     '--material-elevation-strength': String(cssNumber(requested.elevation)), '--material-depth-strength': String(cssNumber(requested.depth)),
     '--material-ambient-strength': String(cssNumber(requested.ambient)), '--material-tier': requested.tier,
+    '--material-tier-effective-global': effective.tier,
+    '--material-filter-effective-global': environment.backdropFilterSupported && tierRank[minimumTier] < tierRank.lightweight && effective.blur > 0
+      ? `saturate(${cssNumber(requested.saturation)}) blur(${cssNumber(effective.blur)}px)` : 'none',
   }
+  const surfaces = {} as Record<MaterialSurface, ResolvedSurfaceMaterial>
   for (const id of Object.keys(MATERIAL_SURFACES) as MaterialSurface[]) {
-    const [opacityOffset, blurScale] = roleTuning[MATERIAL_SURFACES[id][0]] ?? [0, 1]
-    const roleDefaults = { ...requested, opacity: Math.min(1, requested.opacity + opacityOffset), blur: requested.blur * blurScale }
-    const merged = { ...roleDefaults, ...clean.surfaces[id] }
-    const fullTier = merged.tier === 'full' || merged.tier === 'balanced'
-    const blur = !fullTier || merged.tier === 'lightweight' ? 0 : merged.blur
-    tokens[`--material-${id}-opacity`] = `${cssNumber(merged.opacity * 100)}%`
-    tokens[`--material-${id}-blur`] = `${cssNumber(blur)}px`
+    const [role, label] = MATERIAL_SURFACES[id]
+    const roleDefaults = {
+      ...requested,
+      opacity: Math.min(1, requested.opacity + (roleOpacityOffset[role] ?? 0)),
+      blur: requested.blur * (roleBlurScale[role] ?? 1),
+    }
+    const override = clean.surfaces[id] ?? {}
+    const requestedSurface = { ...roleDefaults, ...override }
+    const localTier = override.tier ?? requested.tier
+    const surfaceTier = tierRank[localTier] > tierRank[minimumTier] ? localTier : minimumTier
+    const surfaceConstraints = [...globalConstraints]
+    let resolvedOpacity = requestedSurface.opacity
+    let resolvedBlur = requestedSurface.blur
+    if (resolvedOpacity < opacityFloor[id]) {
+      resolvedOpacity = opacityFloor[id]
+      surfaceConstraints.push(`${label} opacity is limited to ${Math.round(opacityFloor[id] * 100)}% for foreground legibility.`)
+    }
+    if (tierRank[surfaceTier] >= tierRank.lightweight) {
+      resolvedBlur = 0
+      if (requestedSurface.blur > 0) surfaceConstraints.push(`${surfaceTier} tier disables backdrop sampling.`)
+    } else {
+      const blurLimit = surfaceTier === 'balanced' ? 12 : 32
+      resolvedBlur = Math.min(blurLimit, resolvedBlur)
+      if (requestedSurface.blur > blurLimit) surfaceConstraints.push(`${surfaceTier} tier caps blur at ${blurLimit}px.`)
+    }
+    if (tierRank[surfaceTier] === tierRank.solid) resolvedOpacity = 1
+    const surfaceEffective = { ...requestedSurface, opacity: resolvedOpacity, blur: resolvedBlur, tier: surfaceTier }
+    const inheritance: ResolvedSurfaceMaterial['inheritance'] = {}
     for (const key of properties) {
-      const value = merged[key]
+      const value = requestedSurface[key]
+      inheritance[key] = override[key] !== undefined ? 'surface' : roleDefaults[key] !== requested[key] ? 'role' : 'global'
       tokens[`--material-${id}-${key}-value`] = String(cssNumber(value))
-      if (key === 'opacity' || key === 'blur') continue
-      tokens[`--material-${id}-${key}`] = key === 'tint' || key === 'shadow'
-        ? `${cssNumber(value * 100)}%`
-        : String(cssNumber(value))
+      tokens[`--material-${id}-${key}`] = valueToken(key, value)
+      tokens[`--material-${id}-${key}-effective`] = valueToken(key, surfaceEffective[key])
+    }
+    tokens[`--material-${id}-tier-effective`] = surfaceTier
+    const backdropSampling = environment.backdropFilterSupported && tierRank[surfaceTier] < tierRank.lightweight && resolvedBlur > 0
+    tokens[`--material-${id}-filter-effective`] = backdropSampling
+      ? `saturate(${cssNumber(surfaceEffective.saturation)}) blur(${cssNumber(surfaceEffective.blur)}px)` : 'none'
+    surfaces[id] = {
+      role, requestedGlobal: requested, requestedRole: roleDefaults, requestedOverride: override,
+      requested: requestedSurface, effective: surfaceEffective, inheritance,
+      constraints: [...new Set(surfaceConstraints)],
+      renderingCapabilities: { backdropFilter: environment.backdropFilterSupported, backdropSampling },
+      unsupportedProperties: backdropSampling ? [] : ['blur', 'saturation'],
     }
   }
-  return { requested, effective, surfaceValues: clean.surfaces, tokens }
+  const baseValues = materialPresetValues(clean.preset)
+  const customised = properties.some((key) => clean.values[key] !== baseValues[key]) || clean.values.tier !== defaultMaterial.values.tier || Object.keys(clean.surfaces).length > 0
+  return { requested, effective, surfaceValues: clean.surfaces, surfaces, constraints: globalConstraints, customised, tokens }
 }

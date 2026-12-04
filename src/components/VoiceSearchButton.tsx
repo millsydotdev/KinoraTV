@@ -101,7 +101,7 @@ export function VoiceSearchButton({
       </button>
 
       {state === 'listening' && (
-        <div className="voice-hud" role="status" aria-live="polite">
+        <div className="voice-hud material-surface" data-material-surface="microphone" role="status" aria-live="polite">
           <div className="voice-hud-title">
             <span className="voice-indicator-dot" />
             <span>Listening...</span>
@@ -113,7 +113,7 @@ export function VoiceSearchButton({
       )}
 
       {notice && state !== 'listening' && (
-        <div className="voice-hud" role="alert">
+        <div className="voice-hud material-surface" data-material-surface="microphone" role="alert">
           <div className="voice-transcript">{notice}</div>
         </div>
       )}

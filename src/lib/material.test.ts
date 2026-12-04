@@ -9,6 +9,20 @@ describe('material configuration', () => {
     expect(MATERIAL_PRESETS.performance.blur).toBe(0)
   })
 
+  it('applies preset tier constraints without losing the selected theme material values', () => {
+    for (const preset of ['matte', 'highContrast'] as const) {
+      const resolved = resolveMaterial({ ...defaultMaterial, preset })
+      expect(resolved.effective.tier).toBe('solid')
+      expect(resolved.surfaces.sidebar.effective.opacity).toBe(1)
+      expect(resolved.surfaces.sidebar.effective.blur).toBe(0)
+    }
+    for (const preset of ['performance', 'oled'] as const) {
+      const resolved = resolveMaterial({ ...defaultMaterial, preset })
+      expect(resolved.effective.tier).toBe('lightweight')
+      expect(resolved.surfaces.sidebar.renderingCapabilities.backdropSampling).toBe(false)
+    }
+  })
+
   it('recovers invalid global and unknown surface values without losing recognized properties', () => {
     const clean = sanitizeMaterial({ preset: 'fake', values: { opacity: Number.NaN, blur: 900, tint: -1, tier: 'turbo' }, surfaces: { sidebar: { opacity: 2, blur: 12 }, madeUp: { opacity: 0.1 }, header: { edge: Infinity } } })
     expect(clean.preset).toBe('spatial')
@@ -55,9 +69,38 @@ describe('material configuration', () => {
     const requested = { ...defaultMaterial.values, opacity: 0.35, blur: 12 }
     const result = resolveMaterial({ ...defaultMaterial, values: requested })
     expect(result.requested.opacity).toBe(0.35)
-    expect(result.effective.opacity).toBe(0.68)
-    expect(result.tokens['--material-opacity-effective-global']).toBe('68%')
+    expect(result.effective.opacity).toBe(0.35)
+    expect(result.surfaces.sidebar.effective.opacity).toBe(0.42)
+    expect(result.tokens['--material-opacity-effective-global']).toBe('35%')
     expect(result.tokens['--material-blur-effective-global']).toBe('12px')
+  })
+
+  it('forces opaque surfaces and disables sampling for Solid and accessibility fallbacks', () => {
+    const solid = resolveMaterial({ ...defaultMaterial, values: { ...defaultMaterial.values, tier: 'solid' }, surfaces: { sidebar: { opacity: 0.35, blur: 24 } } })
+    const reduced = resolveMaterial(defaultMaterial, { reducedTransparency: true, forcedColors: false, increasedContrast: false, backdropFilterSupported: true })
+    expect(solid.surfaces.sidebar.effective.opacity).toBe(1)
+    expect(solid.surfaces.sidebar.effective.blur).toBe(0)
+    expect(solid.tokens['--material-sidebar-opacity-effective']).toBe('100%')
+    expect(reduced.surfaces.header.effective.opacity).toBe(1)
+    expect(reduced.surfaces.header.effective.blur).toBe(0)
+    expect(reduced.constraints.length).toBeGreaterThan(0)
+  })
+
+  it('lets a stricter surface tier win and bounds effective blur', () => {
+    const result = resolveMaterial({ ...defaultMaterial, values: { ...defaultMaterial.values, tier: 'full', blur: 32 }, surfaces: { sidebar: { tier: 'balanced' }, broadcastHub: { blur: 32 } } })
+    expect(result.surfaces.sidebar.effective.tier).toBe('balanced')
+    expect(result.surfaces.sidebar.effective.blur).toBeLessThanOrEqual(12)
+    expect(result.surfaces.broadcastHub.effective.blur).toBeLessThanOrEqual(32)
+    expect(result.surfaces.content.effective.blur).toBe(0)
+  })
+
+  it('writes effective tokens for every registered surface and advertised property', () => {
+    const result = resolveMaterial(defaultMaterial)
+    for (const id of Object.keys(MATERIAL_SURFACES) as MaterialSurface[]) {
+      expect(result.tokens[`--material-${id}-opacity-effective`]).toBeDefined()
+      expect(result.tokens[`--material-${id}-filter-effective`]).toBeDefined()
+      expect(result.tokens[`--material-${id}-reflection-effective`]).toMatch(/%$/)
+    }
   })
 
   it('exposes all registered surfaces to the preference editor', () => {

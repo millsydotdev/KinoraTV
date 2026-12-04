@@ -136,7 +136,7 @@ export function BackgroundTaskTrigger() {
       </button>
 
       {open && (
-        <div className="ds-task-pop" role="group" aria-label="Background Tasks">
+        <div className="ds-task-pop material-surface" data-material-surface="task" role="group" aria-label="Background Tasks">
           <div className="ds-task-pop-header">
             <strong>Background Tasks</strong>
             {tasks.some((t) => t.status !== 'running') && (
