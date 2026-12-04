@@ -20,8 +20,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 14px;
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(var(--glass-blur-floating));
   z-index: 50;
   overflow: hidden;
   padding: 6px;

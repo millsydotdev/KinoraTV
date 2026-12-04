@@ -23,7 +23,7 @@ import { CollapsibleSection } from '../components/CollapsibleSection'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
 import { deriveLiveStreamBadges, formatBitrate, resolveActiveLevel } from '../lib/qualityBadges'
-import { ZappingOverlay } from '../components/ZappingOverlay'
+import { PlayerRecoveryStage, type RecoveryPhase } from '../components/PlayerRecoveryStage'
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
 import { StreamTelemetry } from '../components/StreamTelemetry'
 import { NumericZapHUD } from '../components/NumericZapHUD'
@@ -85,7 +85,7 @@ import {
   shouldAutoHideHud,
   type PlayerDrawerKind,
 } from '../lib/playerOverlayController'
-import { BroadcastHub } from '../components/BroadcastHub'
+import { BroadcastHub, type HubStreamStatus } from '../components/BroadcastHub'
 import { PlayerControlHub } from '../components/PlayerControlHub'
 import { LiveMosaicGrid } from '../components/LiveMosaicGrid'
 import { SubtitleSearchModal } from '../components/SubtitleSearchModal'
@@ -123,7 +123,7 @@ function MenuOption({ selected, onSelect, children }: { selected: boolean; onSel
 }
 
 const INTERACTIVE_PLAYER_SELECTOR =
-  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-drawer, .quick-channel-drawer, .player-nownext-bar, .broadcast-hub, .pch-root, .player-status, .player-fallback-banner, .stream-telemetry-hud, .zapping-overlay, .player-osd-transient-hud'
+  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-dock, .player-drawer, .quick-channel-drawer, .broadcast-hub, .pch-root, .recovery-stage, .recovery-card, .player-status, .player-fallback-banner, .stream-telemetry-hud, .player-osd-transient-hud'
 
 function readStoredSubtitleStyles(): SubtitleStyleSettings {
   if (typeof window === 'undefined') return DEFAULT_SUBTITLE_STYLES
@@ -201,8 +201,8 @@ export function Player() {
     }
   }, [])
   const setNowNextBarOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    const prevOpen = overlayRef.current.hubLevel !== 'hidden'
-    const resolved = typeof next === 'function' ? next(prevOpen) : next
+    const prevExpanded = overlayRef.current.hubLevel !== 'hidden' && overlayRef.current.hubLevel !== 'compact'
+    const resolved = typeof next === 'function' ? next(prevExpanded) : next
     if (resolved) {
       dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })
     } else {
@@ -228,7 +228,6 @@ export function Player() {
   const inactivityGuardRef = useRef<InactivityGuard | null>(null)
   const profileId = store.activeProfile?.id ?? 'default'
   const [bingeSettings] = useState(() => loadBingeSettings(profileId))
-  const [zappingVisible, setZappingVisible] = useState(false)
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const [subtitleSearchOpen, setSubtitleSearchOpen] = useState(false)
   const [syncPlayOpen, setSyncPlayOpen] = useState(false)
@@ -424,9 +423,10 @@ export function Player() {
   const channelItem = item?.kind === 'channel' ? item.item : null
   const programme = (item && item.kind === 'channel') ? store.programmeAt(item.item, now) : undefined
 
+  // Show sleek L1 Compact Broadcast Hub banner when tuning a live channel (retires legacy ZappingOverlay)
   useEffect(() => {
-    if (channelItem) {
-      setZappingVisible(true)
+    if (channelItem && overlayRef.current.drawer === 'none' && overlayRef.current.mode !== 'cinema') {
+      dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
     }
   }, [channelItem?.id])
 
@@ -810,7 +810,7 @@ export function Player() {
       const prevCh = store.findChannel(prevId)
       if (prevCh) {
         toast(`Recalled: ${prevCh.cleanName || cleanChannelTitle(prevCh.name)}`)
-        setZappingVisible(true)
+        dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
         navigate(`/watch/${encodeURIComponent(channelRef(prevCh.id))}`)
       }
     } else {
@@ -1086,7 +1086,7 @@ export function Player() {
     const nextIndex = (currentChannelIndex + delta + channelList.length) % channelList.length
     const nextChan = channelList[nextIndex]
     if (nextChan) {
-      setZappingVisible(true)
+      dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
       navigate(`/watch/${encodeURIComponent(channelRef(nextChan.id))}`)
     }
   }, [currentChannelIndex, channelList, navigate])
@@ -1589,7 +1589,6 @@ export function Player() {
     )
   }
 
-  const nextProg = item.kind === 'channel' ? store.nextProgramme(item.item, now) : undefined
   const audioTracks: string[] = demoMovie ? demoMovie.audio : ['English stereo', 'English Audio Description']
   const subtitleTracks: string[] = demoMovie ? demoMovie.subtitles : ['English', 'English (SDH)']
   const nextUp: NextUpEpisode | undefined = (() => {
@@ -1869,9 +1868,44 @@ export function Player() {
     </div>
   )
 
+  const hubStreamStatus: HubStreamStatus = !hasRealStream
+    ? 'demo'
+    : unavailable
+      ? 'failed'
+      : retryTimerRemaining !== null
+        ? 'reconnecting'
+        : playback.state.status === 'idle' || playback.state.status === 'loading'
+          ? 'connecting'
+          : playback.state.status === 'buffering'
+            ? 'buffering'
+            : playback.state.status === 'error' || playback.state.status === 'unsupported'
+              ? 'failed'
+              : 'playing'
+
+  const showCentralRecovery = Boolean(
+    hasRealStream &&
+    (unavailable ||
+      playback.state.status === 'idle' ||
+      playback.state.status === 'loading' ||
+      playback.state.status === 'error' ||
+      playback.state.status === 'unsupported'),
+  )
+
+  const recoveryPhase: RecoveryPhase = unavailable
+    ? 'unavailable'
+    : retryTimerRemaining !== null
+      ? 'reconnecting'
+      : playback.state.status === 'unsupported'
+        ? 'unsupported'
+        : playback.state.status === 'idle' || playback.state.status === 'loading'
+          ? 'connecting'
+          : 'failed'
+
+  const isHubExpanded = overlay.hubLevel !== 'hidden' && overlay.hubLevel !== 'compact'
+
   return (
     <div
-      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${cinemaMode ? ' is-cinema-mode' : ''}${(!controlsVisible && activeDrawer === 'none') || cinemaMode ? ' controls-hidden' : ''}`}
+      className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${cinemaMode ? ' is-cinema-mode' : ''}${showCentralRecovery ? ' is-recovering' : ''}${(!controlsVisible && activeDrawer === 'none' && !showCentralRecovery && !overlay.hubPinned) || cinemaMode ? ' controls-hidden' : ''}`}
       ref={shell}
       style={{ background: hasRealStream ? 'transparent' : '#000' }}
       onMouseMove={showControls}
@@ -1913,7 +1947,7 @@ export function Player() {
         <NumericZapHUD
           channels={store.channels}
           onTune={(ch) => {
-            setZappingVisible(true)
+            dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
             navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
           }}
         />
@@ -1928,23 +1962,58 @@ export function Player() {
         </div>
       )}
 
-      {/* Top Header Bar */}
-      <div className="player-top" ref={playerTopRef}>
+      {/* Central Intelligent Playback Recovery Stage (when video canvas is unavailable) */}
+      {showCentralRecovery && (
+        <PlayerRecoveryStage
+          phase={recoveryPhase}
+          title={heading}
+          subtitle={sub || undefined}
+          channel={channelItem}
+          diagnosis={unavailable ?? playbackText(playback.state)}
+          retryAttempt={retryAttempt}
+          maxRetryAttempts={5}
+          retryTimerRemaining={retryTimerRemaining}
+          canRetry={Boolean(playback.state.canRetry)}
+          alternativeSourceCount={streamOptions.length}
+          onRetryNow={() => {
+            if (channelItem) {
+              store.clearStreamFailure(channelItem.id)
+            }
+            playback.retry()
+          }}
+          onCancelRetry={retryTimerRemaining !== null ? cancelRetry : undefined}
+          onOpenSources={streamOptions.length > 0 ? () => setActiveDrawer('servers') : () => navigate('/sources')}
+          onOpenChannels={channelItem ? () => dispatchOverlay({ type: 'OPEN_HUB', level: 'browse' }) : undefined}
+          onOpenDiagnostics={() => setActiveDrawer('diagnostics')}
+          onBack={leave}
+        />
+      )}
+
+      {/* Redesigned Adaptive Top Player Header */}
+      <div className={`player-top${isHubExpanded ? ' is-compact-header' : ''}`} ref={playerTopRef}>
         <div className="player-heading">
-          <div className="player-heading-title">
+          <div className="player-header-capsule" data-testid="player-header-capsule">
             <button
               type="button"
-              className="icon-btn player-back-btn"
+              className="player-head-btn player-back-btn"
               onClick={leave}
               aria-label="Back"
               data-tip="Back (Esc)"
             >
-              <Icon name="left" />
+              <Icon name="left" size={18} />
             </button>
-            {item.kind === 'channel' && <ChannelMark channel={item.item} size={36} />}
+            <span className="player-head-sep" aria-hidden="true" />
+            {item.kind === 'channel' && (
+              <div className="player-head-logo">
+                <ChannelMark channel={item.item} size={34} />
+                {item.item.number > 0 && (
+                  <span className="player-head-chno tnum">{String(item.item.number).padStart(3, '0')}</span>
+                )}
+              </div>
+            )}
             <div className="player-heading-identity">
               <div className="player-heading-line">
-                <h1>{channelItem ? `${channelItem.number} ${channelItem.cleanName || cleanChannelTitle(channelItem.name)}` : heading}</h1>
+                <h1>{channelItem ? (channelItem.cleanName || cleanChannelTitle(channelItem.name)) : heading}</h1>
                 {item.kind === 'movie' && 'year' in item.item && item.item.year ? (
                   <span className="player-heading-year tnum">{item.item.year}</span>
                 ) : null}
@@ -1953,6 +2022,7 @@ export function Player() {
                 ) : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series && item.series.certificate ? (
                   <AgeRatingBadge rating={item.series.certificate} />
                 ) : null}
+                {activeChannelRecording && <span className="badge-rec">REC</span>}
               </div>
               {(() => {
                 const liveQualityBadges = deriveLiveStreamBadges({
@@ -1964,7 +2034,7 @@ export function Player() {
                   isLive: item.kind === 'channel',
                   hasRealStream,
                 })
-                const showSubLine = item.kind !== 'movie' && Boolean(sub)
+                const showSubLine = item.kind !== 'movie' && Boolean(sub) && !isHubExpanded
                 if (!showSubLine && item.kind !== 'channel' && liveQualityBadges.length === 0) return null
                 return (
                   <p className="muted player-heading-sub">
@@ -1976,26 +2046,31 @@ export function Player() {
                           </span>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-small"
-                            style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                            className="player-head-jump-btn"
                             onClick={jumpToLiveEdge}
                             data-testid="jump-to-live-btn"
                           >
                             Jump to Live
                           </button>
                         </>
+                      ) : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? (
+                        <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
+                          {hubStreamStatus === 'playing' ? 'Live' : 'Sample Live'}
+                        </span>
+                      ) : hubStreamStatus === 'connecting' || hubStreamStatus === 'buffering' ? (
+                        <span className="player-live-badge is-connecting">
+                          {hubStreamStatus === 'buffering' ? 'Buffering' : 'Connecting'}
+                        </span>
+                      ) : hubStreamStatus === 'reconnecting' ? (
+                        <span className="player-live-badge is-delayed">Reconnecting</span>
                       ) : (
-                        (!hasRealStream || playback.state.status === 'playing') && (
-                          <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
-                            Live
-                          </span>
-                        )
+                        <span className="player-live-badge is-offline">Offline</span>
                       )
                     )}
-                    {showSubLine && <span>{sub}</span>}
-                    {liveQualityBadges.length > 0 && (
+                    {showSubLine && <span className="player-heading-subtext">{sub}</span>}
+                    {liveQualityBadges.length > 0 && !isHubExpanded && (
                       <TechnicalBadgeGroup>
-                        {liveQualityBadges.slice(0, 5).map((b) => (
+                        {liveQualityBadges.slice(0, 4).map((b) => (
                           <TechnicalBadge key={b} format={b} compact />
                         ))}
                       </TechnicalBadgeGroup>
@@ -2005,53 +2080,23 @@ export function Player() {
               })()}
             </div>
           </div>
-          {hasRealStream ? (
-            playback.state.status !== 'playing' && (
-              <p className="player-status" role="status">
-                <Icon name="sources" size={14} />
-                {unavailable ?? playbackText(playback.state)}
-                {retryTimerRemaining !== null && (
-                  <span className="player-reconnect-ticker">
-                    {' '}(Reconnecting in {retryTimerRemaining}s, attempt {retryAttempt + 1} of 5)
-                  </span>
-                )}
-                {playback.state.canRetry && (
-                  <>
-                    {' '}
-                    <button
-                      type="button"
-                      className="text-link"
-                      onClick={() => {
-                        if (channelItem) {
-                          store.clearStreamFailure(channelItem.id)
-                        }
-                        playback.retry()
-                      }}
-                    >
-                      Retry
-                    </button>
-                    {retryTimerRemaining !== null && (
-                      <button
-                        type="button"
-                        className="text-link"
-                        style={{ marginLeft: 6 }}
-                        onClick={cancelRetry}
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </>
-                )}
-              </p>
-            )
-          ) : (
+
+          {/* Non-obstructive status pill ONLY for sample streams or active-video buffering/paused */}
+          {!showCentralRecovery && hasRealStream && (playback.state.status === 'buffering' || playback.state.status === 'paused') && (
+            <p className="player-status" role="status">
+              <Icon name={playback.state.status === 'paused' ? 'pause' : 'activity'} size={14} />
+              <span>{playbackText(playback.state)}</span>
+            </p>
+          )}
+          {!hasRealStream && (
             <p className="player-status" role="status">
               <Icon name="sources" size={14} />
-              {`No stream connected: sample ${item.kind === 'channel' ? 'channel' : 'title'}.`}
-              {' '}<Link to="/sources" className="text-link">Manage sources</Link>
+              <span>{`No stream connected: sample ${item.kind === 'channel' ? 'channel' : 'title'}.`}</span>
+              <Link to="/sources" className="text-link">Manage sources</Link>
             </p>
           )}
         </div>
+
         <div className="player-top-actions">
           {sleepTimerRemaining !== null && sleepTimerRemaining > 0 && (
             <button
@@ -2071,41 +2116,54 @@ export function Player() {
               <span className="tnum">{Math.ceil(sleepTimerRemaining / 60)}m</span>
             </button>
           )}
-          {channelItem && (
+
+          <div className="player-top-capsule" role="toolbar" aria-label="Player window and info controls">
+            {channelItem && (
+              <button
+                type="button"
+                className={`player-head-pill ${isHubExpanded ? 'is-active' : ''}`}
+                onClick={() => setNowNextBarOpen(!isHubExpanded)}
+                aria-label="Toggle Now and Next guide bar"
+                data-tip="Broadcast Hub (I)"
+              >
+                <Icon name="info" size={15} />
+                <span>Info</span>
+              </button>
+            )}
+            {isDlnaCastingEnabled && (
+              <button
+                type="button"
+                className={`player-head-btn ${castOpen ? 'is-active' : ''}`}
+                onClick={() => setCastOpen(true)}
+                aria-label="Cast to device"
+                data-tip="Cast to device"
+              >
+                <Icon name="cast" size={16} />
+              </button>
+            )}
+            {hasRealStream && (
+              <button
+                type="button"
+                className={`player-head-btn ${pip ? 'is-active' : ''}`}
+                onClick={() => void togglePip()}
+                aria-pressed={pip}
+                aria-label={pip ? 'Exit picture-in-picture' : 'Picture-in-picture'}
+                data-tip="Picture-in-picture"
+              >
+                <Icon name="pip" size={16} />
+              </button>
+            )}
+            <span className="player-head-sep" aria-hidden="true" />
             <button
               type="button"
-              className={`icon-btn ${nowNextBarOpen ? 'is-active' : ''}`}
-              onClick={() => setNowNextBarOpen(!nowNextBarOpen)}
-              aria-label="Toggle Now and Next guide bar"
-              data-tip="Now & Next (I)"
+              className="player-head-btn"
+              onClick={leave}
+              aria-label="Close player"
+              data-tip="Close (Esc)"
             >
-              <Icon name="info" />
+              <Icon name="close" size={16} />
             </button>
-          )}
-          {isDlnaCastingEnabled && (
-            <button
-              type="button"
-              className={`icon-btn ${castOpen ? 'is-active' : ''}`}
-              onClick={() => setCastOpen(true)}
-              aria-label="Cast to device"
-              data-tip="Cast to device"
-            >
-              <Icon name="cast" />
-            </button>
-          )}
-          {hasRealStream && (
-            <button
-              type="button"
-              className={`icon-btn ${pip ? 'is-active' : ''}`}
-              onClick={() => void togglePip()}
-              aria-pressed={pip}
-              aria-label={pip ? 'Exit picture-in-picture' : 'Picture-in-picture'}
-              data-tip="Picture-in-picture"
-            >
-              <Icon name="pip" />
-            </button>
-          )}
-          <button type="button" className="icon-btn" onClick={leave} aria-label="Close player" data-tip="Close (Esc)"><Icon name="close" /></button>
+          </div>
         </div>
       </div>
 
@@ -2230,281 +2288,351 @@ export function Player() {
         </div>
       )}
 
-      {/* Bottom Controls Bar */}
+      {/* Unified Adaptive Floating Playback Control Console */}
       <div className="player-bottom" ref={playerBottomRef}>
-        {/* Live TV Dual-Track Broadcast Progress & Timeshift Timeline */}
-        {channelItem && programme && (
-          <div className="live-dual-timeline" data-testid="live-dual-timeline" aria-label="Live broadcast and timeshift timeline">
-            <span className="live-dual-clock tnum">{clock(programme.start, prefs.timeFormat)}</span>
-            <div className="live-dual-rail">
-              <div
-                className="live-dual-broadcast-fill"
-                style={{ width: `${liveProgPct}%` }}
-                title={`Broadcast live edge (${Math.round(liveProgPct)}%)`}
-              />
-              <div
-                className={`live-dual-viewer-fill${isTimeshiftDelayed ? ' is-delayed' : ''}`}
-                style={{ width: `${liveViewerPct}%` }}
-              />
-              <span
-                className="live-dual-edge-pin"
-                style={{ left: `${liveProgPct}%` }}
-                aria-hidden="true"
-              />
-              {isTimeshiftDelayed && (
+        <div className="player-dock" data-testid="player-control-dock">
+          {/* Contextual Timeline Zone: Live Dual-Track (with EPG) / Live Status Strip (without EPG) / VOD Dual-Layer */}
+          {channelItem && programme && (
+            <div className="live-dual-timeline" data-testid="live-dual-timeline" aria-label="Live broadcast and timeshift timeline">
+              <span className="live-dual-clock tnum">{clock(programme.start, prefs.timeFormat)}</span>
+              <div className="live-dual-rail">
+                <div
+                  className="live-dual-broadcast-fill"
+                  style={{ width: `${liveProgPct}%` }}
+                  title={`Broadcast live edge (${Math.round(liveProgPct)}%)`}
+                />
+                <div
+                  className={`live-dual-viewer-fill${isTimeshiftDelayed ? ' is-delayed' : ''}`}
+                  style={{ width: `${liveViewerPct}%` }}
+                />
                 <span
-                  className="live-dual-viewer-pin"
-                  style={{ left: `${liveViewerPct}%` }}
+                  className="live-dual-edge-pin"
+                  style={{ left: `${liveProgPct}%` }}
                   aria-hidden="true"
                 />
-              )}
-            </div>
-            <span className="live-dual-clock tnum">{clock(programme.stop, prefs.timeFormat)}</span>
-            {isTimeshiftDelayed ? (
-              <button
-                type="button"
-                className="live-dual-pill is-delayed"
-                onClick={jumpToLiveEdge}
-                title="Jump back to live broadcast edge (Shift+L)"
-              >
-                -{timecode(timeshiftOffsetSecs)} · Live
-              </button>
-            ) : (
-              <span className="live-dual-pill is-live">LIVE</span>
-            )}
-          </div>
-        )}
-
-        {/* VOD / Recording Dual-Layer Timeline (Buffered + A-B Repeat Loop + Chapters + Preview) */}
-        {durationSec > 0 && (
-          <div
-            className="scrub"
-            data-testid="vod-dual-timeline"
-            onMouseMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect()
-              const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-              setScrubHover({ time: Math.round(pct * durationSec), percent: pct * 100 })
-            }}
-            onMouseLeave={() => setScrubHover(null)}
-          >
-            {scrubHover && (
-              <div className="scrub-hover-preview" style={{ left: `${scrubHover.percent}%` }}>
-                {hoverStoryboardCue ? (
-                  <div className="scrub-hover-thumb scrub-hover-sprite" style={getSpriteStyle(hoverStoryboardCue)} />
-                ) : previewArt ? (
-                  <div className="scrub-hover-thumb">
-                    <img src={previewArt} alt="" />
-                  </div>
-                ) : null}
-                <span className="scrub-hover-tip tnum">
-                  {hoverChapter?.title ? `${hoverChapter.title} · ` : ''}{timecode(scrubHover.time)}
-                </span>
-              </div>
-            )}
-            <div className="scrub-track-wrapper" style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}>
-              {bufferedPct > 0 && (
-                <div
-                  className="scrub-buffered-bar"
-                  style={{ width: `${bufferedPct}%` }}
-                  aria-hidden="true"
-                />
-              )}
-              {abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a && (
-                <div
-                  className="scrub-ab-bracket"
-                  data-testid="scrub-ab-bracket"
-                  style={{
-                    left: `${Math.max(0, Math.min(100, (abLoop.a / durationSec) * 100))}%`,
-                    width: `${Math.max(1, Math.min(100, ((abLoop.b - abLoop.a) / durationSec) * 100))}%`,
-                  }}
-                  title={`A-B Repeat: ${timecode(abLoop.a)} to ${timecode(abLoop.b)}`}
-                />
-              )}
-              <input
-                type="range"
-                className="range"
-                min={0}
-                max={durationSec}
-                step={10}
-                value={pos}
-                onChange={(e) => seek(Number(e.target.value))}
-                aria-label="Resume point"
-                aria-valuetext={`${timecode(pos)} of ${timecode(durationSec)}`}
-                style={{ ['--fill' as string]: `${(pos / durationSec) * 100}%` }}
-              />
-              <ChapterTicks markers={computedChapterMarkers} activePercent={(pos / durationSec) * 100} />
-            </div>
-            <span className="tnum">{timecode(pos)} / {timecode(durationSec)}</span>
-          </div>
-        )}
-        <div className="player-controls">
-          <div className="control-group">
-            {hasRealStream ? (
-              <button
-                type="button"
-                className="icon-btn play-btn"
-                disabled={!playback.ready}
-                onClick={playback.togglePlay}
-                aria-label={!playback.ready ? 'Play, unavailable until the stream loads' : playback.state.status === 'paused' ? 'Play' : 'Pause'}
-                data-tip={!playback.ready ? 'Loading' : playback.state.status === 'paused' ? 'Play' : 'Pause'}
-              >
-                <Icon name={playback.ready && playback.state.status !== 'paused' ? 'pause' : 'play'} />
-              </button>
-            ) : (
-              <button type="button" className="icon-btn play-btn" disabled aria-label="Play, unavailable: no stream connected" data-tip="No stream connected"><Icon name="play" /></button>
-            )}
-
-            {channelItem && (
-              <>
-                <button type="button" className="icon-btn" onClick={() => stepChannel(-1)} aria-label="Previous channel" data-tip="Previous Channel ([)">
-                  <Icon name="up" />
-                </button>
-                <button type="button" className="icon-btn" onClick={() => stepChannel(1)} aria-label="Next channel" data-tip="Next Channel (])">
-                  <Icon name="down" />
-                </button>
-                {isTimeshiftEnabled && (
-                  <>
-                    <button
-                      type="button"
-                      className="icon-btn player-seek-btn"
-                      onClick={() => seekTimeshift(-15)}
-                      aria-label="Rewind live TV 15 seconds"
-                      data-tip="Rewind 15s"
-                      data-testid="timeshift-rewind-btn"
-                    >
-                      <Icon name="left" size={16} />
-                      <span className="player-seek-label tnum">15s</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn player-seek-btn"
-                      disabled={!isTimeshiftDelayed}
-                      onClick={() => seekTimeshift(15)}
-                      aria-label="Fast-forward live TV 15 seconds"
-                      data-tip="Forward 15s"
-                      data-testid="timeshift-forward-btn"
-                    >
-                      <span className="player-seek-label tnum">15s</span>
-                      <Icon name="right" size={16} />
-                    </button>
-                  </>
+                {isTimeshiftDelayed && (
+                  <span
+                    className="live-dual-viewer-pin"
+                    style={{ left: `${liveViewerPct}%` }}
+                    aria-hidden="true"
+                  />
                 )}
+              </div>
+              <span className="live-dual-clock tnum">{clock(programme.stop, prefs.timeFormat)}</span>
+              {isTimeshiftDelayed ? (
                 <button
                   type="button"
-                  className={`icon-btn ${activeChannelRecording ? 'is-active' : ''}`}
-                  style={activeChannelRecording ? { color: '#ef4444' } : undefined}
-                  onClick={async () => {
-                    if (activeChannelRecording) {
-                      await store.stopRecording(activeChannelRecording.id)
-                      toast(`Stopped recording "${activeChannelRecording.title}"`)
-                    } else {
-                      const title = programme?.title ?? `${channelItem.name} Live Broadcast`
-                      await store.startRecording(channelItem.id, channelItem.name, title, {
-                        channelLogo: channelItem.logoUrl,
-                        programmeId: programme?.id,
-                        description: programme?.desc,
-                      })
-                      toast(`Started recording "${title}"`)
-                    }
-                  }}
-                  aria-label={activeChannelRecording ? 'Stop recording' : 'Record live TV'}
-                  data-tip={activeChannelRecording ? 'Stop Recording' : 'Record Live TV'}
-                  data-testid="player-record-btn"
+                  className="live-dual-pill is-delayed"
+                  onClick={jumpToLiveEdge}
+                  title="Jump back to live broadcast edge (Shift+L)"
                 >
-                  <Icon name="record" />
+                  -{timecode(timeshiftOffsetSecs)} · Live
                 </button>
+              ) : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? (
+                <span className="live-dual-pill is-live">LIVE</span>
+              ) : (
+                <span className="live-dual-pill is-status">
+                  {hubStreamStatus === 'reconnecting' ? 'RECONNECTING' : hubStreamStatus === 'failed' ? 'OFFLINE' : 'CONNECTING'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {channelItem && !programme && (
+            <div className="live-status-strip" data-testid="live-no-epg-timeline" aria-label="Live stream status">
+              <span className={`live-dual-pill ${isTimeshiftDelayed ? 'is-delayed' : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? 'is-live' : 'is-status'}`}>
+                {isTimeshiftDelayed
+                  ? `DELAYED -${timecode(timeshiftOffsetSecs)}`
+                  : hubStreamStatus === 'playing'
+                    ? 'LIVE'
+                    : hubStreamStatus === 'demo'
+                      ? 'SAMPLE'
+                      : hubStreamStatus === 'reconnecting'
+                        ? 'RECONNECTING'
+                        : hubStreamStatus === 'failed'
+                          ? 'OFFLINE'
+                          : 'CONNECTING'}
+              </span>
+              <span className="live-status-copy">
+                {isTimeshiftDelayed
+                  ? 'Timeshift active · Press Jump to Live to rejoin broadcast edge'
+                  : 'Continuous live feed · Programme schedule unavailable'}
+              </span>
+              {isTimeshiftDelayed && (
+                <button type="button" className="live-status-action" onClick={jumpToLiveEdge}>
+                  Jump to Live
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* VOD / Recording Dual-Layer Timeline (Buffered + A-B Repeat Loop + Chapters + Preview) */}
+          {durationSec > 0 && (
+            <div
+              className="scrub"
+              data-testid="vod-dual-timeline"
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect()
+                const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+                setScrubHover({ time: Math.round(pct * durationSec), percent: pct * 100 })
+              }}
+              onMouseLeave={() => setScrubHover(null)}
+            >
+              {scrubHover && (
+                <div className="scrub-hover-preview" style={{ left: `${scrubHover.percent}%` }}>
+                  {hoverStoryboardCue ? (
+                    <div className="scrub-hover-thumb scrub-hover-sprite" style={getSpriteStyle(hoverStoryboardCue)} />
+                  ) : previewArt ? (
+                    <div className="scrub-hover-thumb">
+                      <img src={previewArt} alt="" />
+                    </div>
+                  ) : null}
+                  <span className="scrub-hover-tip tnum">
+                    {hoverChapter?.title ? `${hoverChapter.title} · ` : ''}{timecode(scrubHover.time)}
+                  </span>
+                </div>
+              )}
+              <div className="scrub-track-wrapper" style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}>
+                {bufferedPct > 0 && (
+                  <div
+                    className="scrub-buffered-bar"
+                    style={{ width: `${bufferedPct}%` }}
+                    aria-hidden="true"
+                  />
+                )}
+                {abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a && (
+                  <div
+                    className="scrub-ab-bracket"
+                    data-testid="scrub-ab-bracket"
+                    style={{
+                      left: `${Math.max(0, Math.min(100, (abLoop.a / durationSec) * 100))}%`,
+                      width: `${Math.max(1, Math.min(100, ((abLoop.b - abLoop.a) / durationSec) * 100))}%`,
+                    }}
+                    title={`A-B Repeat: ${timecode(abLoop.a)} to ${timecode(abLoop.b)}`}
+                  />
+                )}
+                <input
+                  type="range"
+                  className="range"
+                  min={0}
+                  max={durationSec}
+                  step={10}
+                  value={pos}
+                  onChange={(e) => seek(Number(e.target.value))}
+                  aria-label="Resume point"
+                  aria-valuetext={`${timecode(pos)} of ${timecode(durationSec)}`}
+                  style={{ ['--fill' as string]: `${(pos / durationSec) * 100}%` }}
+                />
+                <ChapterTicks markers={computedChapterMarkers} activePercent={(pos / durationSec) * 100} />
+              </div>
+              <span className="scrub-timecodes tnum">{timecode(pos)} / {timecode(durationSec)}</span>
+            </div>
+          )}
+
+          {/* 4 Purposeful Visual Control Families */}
+          <div className="player-controls">
+            {/* Family 1: Primary Playback Transport */}
+            <div className="control-family control-family-primary" role="group" aria-label="Primary playback">
+              {hasRealStream ? (
+                <button
+                  type="button"
+                  className="dock-hero-play play-btn"
+                  disabled={!playback.ready}
+                  onClick={playback.togglePlay}
+                  aria-label={!playback.ready ? 'Play, unavailable until the stream loads' : playback.state.status === 'paused' ? 'Play' : 'Pause'}
+                  data-tip={!playback.ready ? 'Loading' : playback.state.status === 'paused' ? 'Play (Space)' : 'Pause (Space)'}
+                >
+                  <Icon name={playback.ready && playback.state.status !== 'paused' ? 'pause' : 'play'} size={20} />
+                </button>
+              ) : (
+                <button type="button" className="dock-hero-play play-btn" disabled aria-label="Play, unavailable: no stream connected" data-tip="No stream connected">
+                  <Icon name="play" size={20} />
+                </button>
+              )}
+
+              {channelItem && (
+                <>
+                  <div className="dock-seg-group" role="group" aria-label="Channel stepping">
+                    <button type="button" className="dock-seg-btn" onClick={() => stepChannel(-1)} aria-label="Previous channel" data-tip="Previous Channel ([)">
+                      <Icon name="left" size={15} />
+                    </button>
+                    <button type="button" className="dock-seg-btn" onClick={() => stepChannel(1)} aria-label="Next channel" data-tip="Next Channel (])">
+                      <Icon name="right" size={15} />
+                    </button>
+                  </div>
+                  {isTimeshiftEnabled && (
+                    <div className="dock-seg-group dock-timeshift-group" role="group" aria-label="Timeshift seek">
+                      <button
+                        type="button"
+                        className="dock-seg-btn dock-seek-pill"
+                        onClick={() => seekTimeshift(-15)}
+                        aria-label="Rewind live TV 15 seconds"
+                        data-tip="Rewind 15s"
+                        data-testid="timeshift-rewind-btn"
+                      >
+                        <Icon name="left" size={14} />
+                        <span className="tnum">15s</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dock-seg-btn dock-seek-pill"
+                        disabled={!isTimeshiftDelayed}
+                        onClick={() => seekTimeshift(15)}
+                        aria-label="Fast-forward live TV 15 seconds"
+                        data-tip="Forward 15s"
+                        data-testid="timeshift-forward-btn"
+                      >
+                        <span className="tnum">15s</span>
+                        <Icon name="right" size={14} />
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className={`dock-pill-btn ${activeChannelRecording ? 'is-rec' : ''}`}
+                    onClick={async () => {
+                      if (activeChannelRecording) {
+                        await store.stopRecording(activeChannelRecording.id)
+                        toast(`Stopped recording "${activeChannelRecording.title}"`)
+                      } else {
+                        const title = programme?.title ?? `${channelItem.name} Live Broadcast`
+                        await store.startRecording(channelItem.id, channelItem.name, title, {
+                          channelLogo: channelItem.logoUrl,
+                          programmeId: programme?.id,
+                          description: programme?.desc,
+                        })
+                        toast(`Started recording "${title}"`)
+                      }
+                    }}
+                    aria-label={activeChannelRecording ? 'Stop recording' : 'Record live TV'}
+                    data-tip={activeChannelRecording ? 'Stop Recording' : 'Record Live TV'}
+                    data-testid="player-record-btn"
+                  >
+                    <Icon name="record" size={15} />
+                    <span className="dock-pill-text">{activeChannelRecording ? 'REC' : 'Rec'}</span>
+                  </button>
+                </>
+              )}
+
+              {durationSec > 0 && (
+                <div className="dock-seg-group" role="group" aria-label="Seek 10 seconds">
+                  <button type="button" className="dock-seg-btn dock-seek-pill" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s">
+                    <Icon name="left" size={14} />
+                    <span className="tnum">10s</span>
+                  </button>
+                  <button type="button" className="dock-seg-btn dock-seek-pill" onClick={() => seek(pos + 10)} aria-label="Forward 10 seconds" data-tip="Forward 10 s">
+                    <span className="tnum">10s</span>
+                    <Icon name="right" size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {(!hasRealStream || playback.ready) && (
+              <>
+                <span className="control-divider" aria-hidden="true" />
+
+                {/* Family 2: Audio & Accessibility */}
+                <div className="control-family control-family-audio" role="group" aria-label="Audio and volume">
+                  {hasRealStream && playback.ready && (
+                    <div className="dock-volume-capsule">
+                      <button type="button" className="dock-icon-btn" onClick={playback.toggleMute} aria-pressed={playback.muted} aria-label={playback.muted ? 'Unmute' : 'Mute'} data-tip={playback.muted ? 'Unmute (M)' : 'Mute (M)'}>
+                        <Icon name={playback.muted ? 'mute' : 'volume'} size={17} />
+                      </button>
+                      <input type="range" className="range volume" min={0} max={100} value={playback.muted ? 0 : Math.round(playback.volume * 100)} onChange={(e) => playback.setVolume(Number(e.target.value) / 100)} onInput={(e) => playback.setVolume(Number((e.target as HTMLInputElement).value) / 100)} aria-label="Volume" style={{ ['--fill' as string]: `${playback.muted ? 0 : Math.round(playback.volume * 100)}%` }} />
+                    </div>
+                  )}
+                  {!hasRealStream && (
+                    <div className="dock-volume-capsule">
+                      <button type="button" className="dock-icon-btn" onClick={() => setMuted(!muted)} aria-pressed={muted} aria-label={muted ? 'Unmute' : 'Mute'} data-tip={muted ? 'Unmute (M)' : 'Mute (M)'}><Icon name={muted ? 'mute' : 'volume'} size={17} /></button>
+                      <input type="range" className="range volume" min={0} max={100} value={muted ? 0 : volume} onChange={(e) => { setVolume(Number(e.target.value)); setMuted(Number(e.target.value) === 0) }} onInput={(e) => { const v = Number((e.target as HTMLInputElement).value); setVolume(v); setMuted(v === 0) }} aria-label="Volume" style={{ ['--fill' as string]: `${muted ? 0 : volume}%` }} />
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
-            {durationSec > 0 && (
-              <>
-                <button type="button" className="icon-btn player-seek-btn" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s">
-                  <Icon name="left" size={16} />
-                  <span className="player-seek-label tnum">10s</span>
+            {/* Family 3: Media & Contextual Navigation (Obvious Labelled Pills) */}
+            <div className="control-family control-family-context" role="group" aria-label="Media and guide navigation">
+              {channelItem && (
+                <button
+                  type="button"
+                  className={`dock-pill-btn ${isHubExpanded ? 'is-active' : ''}`}
+                  onClick={() => dispatchOverlay(isHubExpanded ? { type: 'CLOSE_HUB' } : { type: 'OPEN_HUB', level: 'now-next' })}
+                  aria-label="Broadcast Hub"
+                  data-tip="Broadcast Hub (I)"
+                  data-testid="dock-hub-btn"
+                >
+                  <Icon name="info" size={15} />
+                  <span className="dock-pill-text">Hub</span>
                 </button>
-                <button type="button" className="icon-btn player-seek-btn" onClick={() => seek(pos + 10)} aria-label="Forward 10 seconds" data-tip="Forward 10 s">
-                  <span className="player-seek-label tnum">10s</span>
-                  <Icon name="right" size={16} />
+              )}
+
+              {channelItem && (
+                <button
+                  type="button"
+                  className={`dock-pill-btn ${overlay.hubLevel === 'mini-grid' || activeDrawer === 'epg' ? 'is-active' : ''}`}
+                  onClick={() => setActiveDrawer((d) => (d === 'epg' ? 'none' : 'epg'))}
+                  aria-label="Quick TV Guide"
+                  data-tip="Channel Guide (G)"
+                >
+                  <Icon name="guide" size={15} />
+                  <span className="dock-pill-text">Guide</span>
                 </button>
-              </>
-            )}
+              )}
+
+              {channelItem && (
+                <button
+                  type="button"
+                  className={`dock-pill-btn ${activeDrawer === 'channels' ? 'is-active' : ''}`}
+                  onClick={() => setActiveDrawer((d) => (d === 'channels' ? 'none' : 'channels'))}
+                  aria-label="Quick Channels (Z)"
+                  data-tip="Channels (Z)"
+                >
+                  <Icon name="tv" size={15} />
+                  <span className="dock-pill-text">Channels</span>
+                </button>
+              )}
+
+              {fromPlaylist && streamOptions.length > 0 && (
+                <button
+                  type="button"
+                  className={`dock-pill-btn ${activeDrawer === 'servers' ? 'is-active' : ''}`}
+                  onClick={() => setActiveDrawer((d) => (d === 'servers' ? 'none' : 'servers'))}
+                  aria-label={`Server selector: ${streamOptions.length} available`}
+                  data-tip={`Servers (${streamOptions.length}) (S)`}
+                >
+                  <Icon name="sources" size={15} />
+                  <span className="dock-pill-text">Sources</span>
+                </button>
+              )}
+
+              {item.kind !== 'channel' && (
+                <button
+                  type="button"
+                  className={`dock-pill-btn ${watched ? 'is-active' : ''}`}
+                  aria-pressed={watched}
+                  aria-label={watched ? 'Mark as not watched' : 'Mark as watched'}
+                  data-tip={watched ? 'Watched' : 'Mark watched'}
+                  onClick={() => { store.setWatched([item.ref], !watched); toast(watched ? 'Marked as not watched' : 'Marked as watched') }}
+                >
+                  <Icon name="check" size={15} />
+                  <span className="dock-pill-text">{watched ? 'Watched' : 'Mark'}</span>
+                </button>
+              )}
+
+              {nextUp && item.kind === 'episode' && (
+                <Link to={`/watch/${encodeURIComponent(nextUp.ref)}`} replace className="dock-pill-btn" aria-label={`Next episode, ${nextUp.code}`} data-tip={`Next: ${nextUp.code}`}>
+                  <Icon name="skip" size={15} />
+                  <span className="dock-pill-text">Next {nextUp.code}</span>
+                </Link>
+              )}
+            </div>
 
             <span className="control-divider" aria-hidden="true" />
 
-            {hasRealStream && playback.ready && (
-              <>
-                <button type="button" className="icon-btn" onClick={playback.toggleMute} aria-pressed={playback.muted} aria-label={playback.muted ? 'Unmute' : 'Mute'} data-tip={playback.muted ? 'Unmute' : 'Mute'}>
-                  <Icon name={playback.muted ? 'mute' : 'volume'} />
-                </button>
-                <input type="range" className="range volume" min={0} max={100} value={playback.muted ? 0 : Math.round(playback.volume * 100)} onChange={(e) => playback.setVolume(Number(e.target.value) / 100)} onInput={(e) => playback.setVolume(Number((e.target as HTMLInputElement).value) / 100)} aria-label="Volume" style={{ ['--fill' as string]: `${playback.muted ? 0 : Math.round(playback.volume * 100)}%` }} />
-              </>
-            )}
-            {!hasRealStream && (
-              <>
-                <button type="button" className="icon-btn" onClick={() => setMuted(!muted)} aria-pressed={muted} aria-label={muted ? 'Unmute' : 'Mute'} data-tip={muted ? 'Unmute' : 'Mute'}><Icon name={muted ? 'mute' : 'volume'} /></button>
-                <input type="range" className="range volume" min={0} max={100} value={muted ? 0 : volume} onChange={(e) => { setVolume(Number(e.target.value)); setMuted(Number(e.target.value) === 0) }} onInput={(e) => { const v = Number((e.target as HTMLInputElement).value); setVolume(v); setMuted(v === 0) }} aria-label="Volume" style={{ ['--fill' as string]: `${muted ? 0 : volume}%` }} />
-              </>
-            )}
-          </div>
-
-          <div className="control-group">
-            {/* Server Selector Trigger */}
-            {fromPlaylist && streamOptions.length > 0 && (
-              <button
-                type="button"
-                className={`icon-btn ${activeDrawer === 'servers' ? 'is-active' : ''}`}
-                onClick={() => setActiveDrawer((d) => (d === 'servers' ? 'none' : 'servers'))}
-                aria-label={`Server selector: ${streamOptions.length} available`}
-                data-tip={`Servers (${streamOptions.length}) (S)`}
-              >
-                <Icon name="sources" />
-              </button>
-            )}
-
-            {/* Quick Channels Trigger */}
-            {channelItem && (
-              <button
-                type="button"
-                className={`icon-btn ${activeDrawer === 'channels' ? 'is-active' : ''}`}
-                onClick={() => setActiveDrawer((d) => (d === 'channels' ? 'none' : 'channels'))}
-                aria-label="Quick Channels (Z)"
-                data-tip="Channels (Z)"
-              >
-                <Icon name="tv" />
-              </button>
-            )}
-
-            {/* Quick EPG Trigger */}
-            {channelItem && (
-              <button
-                type="button"
-                className={`icon-btn ${activeDrawer === 'epg' ? 'is-active' : ''}`}
-                onClick={() => setActiveDrawer((d) => (d === 'epg' ? 'none' : 'epg'))}
-                aria-label="Quick TV Guide"
-                data-tip="Channel Guide (G)"
-              >
-                <Icon name="guide" />
-              </button>
-            )}
-
-            {item.kind !== 'channel' && (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-pressed={watched}
-                aria-label={watched ? 'Mark as not watched' : 'Mark as watched'}
-                data-tip={watched ? 'Watched' : 'Mark watched'}
-                onClick={() => { store.setWatched([item.ref], !watched); toast(watched ? 'Marked as not watched' : 'Marked as watched') }}
-              >
-                <Icon name="check" />
-              </button>
-            )}
-
-            {nextUp && item.kind === 'episode' && (
-              <Link to={`/watch/${encodeURIComponent(nextUp.ref)}`} replace className="icon-btn" aria-label={`Next episode, ${nextUp.code}`} data-tip={`Next: ${nextUp.code}`}>
-                <Icon name="skip" />
-              </Link>
-            )}
+            {/* Family 4: Tracks & Advanced Presentation */}
+            <div className="control-family control-family-advanced" role="group" aria-label="Tracks and presentation">
 
           {hasRealStream && (playback.tracks.subtitles.length > 0 || localSubtitles.length > 0 || externalSubTitle !== null || (!channelItem && (playback.state.status === 'playing' || playback.state.status === 'paused'))) && (
               <Menu icon="subtitles" label="Subtitles">
@@ -2610,7 +2738,7 @@ export function Player() {
             )}
 
             {hasRealStream && playback.tracks.levels.length > 1 && (
-              <Menu icon="cog" label="Quality">
+              <Menu icon="layers" label="Quality">
                 {(close) => {
                   const currentLevel = playback.tracks.levels.find((l) => l.id === playback.tracks.levelId)
                   return (
@@ -3016,18 +3144,31 @@ export function Player() {
 
             <button
               type="button"
-              className={`icon-btn ${activeDrawer === 'controls' ? 'is-active' : ''}`}
+              className={`dock-pill-btn dock-controls-pill ${activeDrawer === 'controls' ? 'is-active' : ''}`}
               onClick={() => setActiveDrawer((d) => (d === 'controls' ? 'none' : 'controls'))}
               aria-label="Playback Control Hub"
-              data-tip="Control Hub (O)"
+              data-tip="Control Centre (O)"
               data-testid="player-control-hub-btn"
             >
-              <Icon name="adjustments" />
+              <Icon name="adjustments" size={16} />
+              <span className="dock-pill-text">Controls</span>
             </button>
 
-            <button type="button" className="icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip="Full screen (F)">
-              <Icon name="fullscreen" />
+            <button
+              type="button"
+              className={`dock-icon-btn ${cinemaMode ? 'is-active' : ''}`}
+              onClick={() => dispatchOverlay({ type: 'TOGGLE_CINEMA' })}
+              aria-pressed={cinemaMode}
+              aria-label="Toggle Cinema Mode"
+              data-tip="Cinema Mode (Shift+H)"
+            >
+              <Icon name="eye" size={16} />
             </button>
+
+            <button type="button" className="dock-icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip="Full screen (F)">
+              <Icon name="fullscreen" size={17} />
+            </button>
+          </div>
           </div>
         </div>
       </div>
@@ -3403,11 +3544,11 @@ export function Player() {
                   >
                     <dl className="diag-grid">
                       <dt>Status</dt>
-                      <dd>{hasRealStream ? playback.state.status : 'Simulated / Demo'}</dd>
+                      <dd>{hasRealStream ? `${playback.state.status} (Measured)` : 'Simulated / Demo'}</dd>
                       <dt>Resolution</dt>
                       <dd>
                         {videoRef.current?.videoWidth
-                          ? `${videoRef.current.videoWidth} x ${videoRef.current.videoHeight} (Detected)`
+                          ? `${videoRef.current.videoWidth} x ${videoRef.current.videoHeight} (Measured)`
                           : activeLevel?.width && activeLevel?.height
                             ? `${activeLevel.width} x ${activeLevel.height} (Manifest)`
                             : 'Not reported yet'}
@@ -3415,31 +3556,31 @@ export function Player() {
                       {bitrateText && (
                         <>
                           <dt>Bitrate</dt>
-                          <dd>{bitrateText}</dd>
+                          <dd>{bitrateText} (Manifest)</dd>
                         </>
                       )}
                       {fpsText && (
                         <>
                           <dt>Frame Rate</dt>
-                          <dd>{fpsText}</dd>
+                          <dd>{fpsText} (Manifest)</dd>
                         </>
                       )}
                       {codecText && (
                         <>
                           <dt>Codecs</dt>
-                          <dd>{codecText}</dd>
+                          <dd>{codecText} (Manifest)</dd>
                         </>
                       )}
                       <dt>Buffer Health</dt>
-                      <dd>{getBufferAhead(videoRef.current)}</dd>
+                      <dd>{getBufferAhead(videoRef.current)} (Measured)</dd>
                       <dt>Protocol</dt>
                       <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
                       <dt>Audio Tracks</dt>
-                      <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available` : 'Default stream audio'}</dd>
+                      <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available (Manifest)` : 'Default stream audio'}</dd>
                       <dt>Subtitles</dt>
-                      <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available` : 'None detected'}</dd>
+                      <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available (Manifest)` : 'None detected'}</dd>
                       <dt>Volume</dt>
-                      <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}%` : `${volume}%`}</dd>
+                      <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}% (Configured)` : `${volume}% (Configured)`}</dd>
                       <dt>Sleep Timer</dt>
                       <dd>{sleepTimerRemaining !== null && sleepTimerRemaining > 0 ? `${Math.ceil(sleepTimerRemaining / 60)} min remaining` : 'Disabled'}</dd>
                     </dl>
@@ -3662,7 +3803,7 @@ export function Player() {
           })}
           onTune={(c) => {
             setActiveDrawer('none')
-            setZappingVisible(true)
+            dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
             navigate(`/watch/${encodeURIComponent(channelRef(c.id))}`)
           }}
           onToggleFavourite={(id) => store.toggleFavourite(channelRef(id))}
@@ -3678,21 +3819,10 @@ export function Player() {
         />
       )}
 
-      {/* Floating Zapping HUD Overlay */}
-      {channelItem && (
-        <ZappingOverlay
-          channel={channelItem}
-          nowProgramme={programme}
-          nextProgramme={nextProg}
-          visible={zappingVisible}
-          onClose={() => setZappingVisible(false)}
-          onNextChannel={() => stepChannel(1)}
-          onPrevChannel={() => stepChannel(-1)}
-        />
-      )}
+      {/* Legacy ZappingOverlay retired: replaced directly by the 6-Level Transforming BroadcastHub below */}
 
       {/* Edge & Drag Gesture OSD HUD */}
-      {gestureOsd && (
+      {allowsTransientFeedback(overlay) && gestureOsd && (
         <div className="player-gesture-hud" role="status" aria-live="polite">
           <div className="player-gesture-icon-wrap">
             <Icon
@@ -3722,8 +3852,8 @@ export function Player() {
         </div>
       )}
 
-      {/* Progressive 30-State Intelligent Broadcast Hub (Layer 3) */}
-      {overlay.hubLevel !== 'hidden' && channelItem && (
+      {/* 6-Level Transforming Intelligent Broadcast Hub (Layer 3: replaces legacy ZappingOverlay) */}
+      {overlay.hubLevel !== 'hidden' && channelItem && (!showCentralRecovery || isHubExpanded) && (
         <div ref={broadcastHubHostRef}>
           <BroadcastHub
             level={overlay.hubLevel}
@@ -3731,10 +3861,12 @@ export function Player() {
             channels={channelList}
             recentChannelIds={recallHistoryRef.current}
             favouriteIds={store.library.favourites}
+            streamStatus={hubStreamStatus}
             isConnecting={hasRealStream && playback.state.status === 'loading'}
             isRecording={Boolean(activeChannelRecording)}
             isDelayed={isTimeshiftDelayed}
             timeshiftOffsetLabel={isTimeshiftDelayed ? `-${timecode(timeshiftOffsetSecs)}` : undefined}
+            pinned={overlay.hubPinned}
             now={now}
             timeFormat={prefs.timeFormat}
             programmeAt={(ch, at) => store.programmeAt(ch, at)}
@@ -3767,9 +3899,9 @@ export function Player() {
                 toast(`Started recording "${title}"`)
               }
             }}
+            onTogglePin={() => dispatchOverlay({ type: 'TOGGLE_HUB_PIN' })}
             onTuneChannel={(targetChan) => {
-              dispatchOverlay({ type: 'CLOSE_HUB' })
-              setZappingVisible(true)
+              dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
               navigate(`/watch/${encodeURIComponent(channelRef(targetChan.id))}`)
             }}
             onOpenFullGuide={() => {
@@ -3777,6 +3909,12 @@ export function Player() {
             }}
             onOpenSources={() => {
               dispatchOverlay({ type: 'OPEN_DRAWER', drawer: 'servers' })
+            }}
+            onOpenDiagnostics={() => {
+              dispatchOverlay({ type: 'OPEN_DRAWER', drawer: 'diagnostics' })
+            }}
+            onConfigureGuide={() => {
+              navigate('/sources?tab=technical')
             }}
             onSetLevel={(nextLevel) => dispatchOverlay({ type: 'OPEN_HUB', level: nextLevel })}
             onClose={() => dispatchOverlay({ type: 'CLOSE_HUB' })}
@@ -3793,7 +3931,7 @@ export function Player() {
           initialChannel={channelItem}
           onTuneFullChannel={(targetChan) => {
             setMosaicOpen(false)
-            setZappingVisible(true)
+            dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
             navigate(`/watch/${encodeURIComponent(channelRef(targetChan.id))}`)
           }}
         />

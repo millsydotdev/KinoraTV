@@ -493,11 +493,16 @@ describe('nothing waits forever', () => {
     expect(live()).toBe(true) // playing has no time limit
     await media('waiting')
     await later(20_000)
-    await media('playing')
+    Object.defineProperty(video(), 'currentTime', { configurable: true, value: 1 })
+    await media('timeupdate')
     await later(60_000)
     expect(live()).toBe(true)
     await media('waiting')
-    await later(31_000)
+    await later(20_000)
+    await media('waiting') // repeated missing-segment events must not restart the stall deadline
+    await media('playing') // a playing event with no media-time progress must not clear it
+    await media('pause') // a pipeline pause is not a user pause and must not clear it either
+    await later(11_000)
     expect(text()).toContain('stopped sending video')
     expect(latest().destroyed).toBe(true)
   })
@@ -555,17 +560,28 @@ describe('language and quality choices', () => {
 })
 
 describe('direct media playback', () => {
-  it('attaches direct stream url directly to video element without loading hls.js', async () => {
+  it('plays guarded direct media through a blob URL and revokes it when the channel changes', async () => {
     native.openStream.mockResolvedValueOnce({
       url: 'kstream://localhost/0123456789abcdef0123456789abcdef',
       session: 42,
       format: 'direct',
-    })
+    }).mockResolvedValueOnce(opened(43))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Uint8Array([0, 1, 2]), {
+      headers: { 'Content-Type': 'video/mp4' },
+    }))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:kinora-direct-test')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+
     await mount(watch(one.id))
     await settle()
     const v = video()
     expect(v).not.toBeNull()
-    expect(v?.src).toBe('kstream://localhost/0123456789abcdef0123456789abcdef')
+    expect(fetch).toHaveBeenCalledWith('kstream://localhost/0123456789abcdef0123456789abcdef')
+    expect(v?.src).toBe('blob:kinora-direct-test')
     expect(FakeHls.instances).toHaveLength(0)
+
+    await act(async () => { go(watch(two.id)) })
+    await settle()
+    expect(revoke).toHaveBeenCalledWith('blob:kinora-direct-test')
   })
 })

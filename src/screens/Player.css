@@ -80,7 +80,7 @@
   border-radius: 10px;
   background: rgba(14, 17, 25, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(var(--glass-blur-cinema-soft));
   font-size: 0.78rem;
   color: var(--text-2);
 }
@@ -138,7 +138,7 @@
   bottom: calc(100% + 8px);
   transform: translateX(-50%);
   background: rgba(18, 22, 28, 0.95);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(var(--glass-blur-cinema-soft));
   border: 1px solid var(--line-strong);
   border-radius: var(--r-m, 6px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
@@ -206,8 +206,7 @@
   border-radius: 12px;
   background: rgba(14, 17, 25, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(var(--glass-blur-cinema-soft));
 }
 .live-dual-clock {
   font-size: 0.72rem;
@@ -324,8 +323,7 @@
   border-radius: 999px;
   background: rgba(14, 17, 25, 0.66);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(var(--glass-blur-interactive));
   transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
 }
 .player .icon-btn:hover:not(:disabled) {
@@ -431,8 +429,7 @@
   right: var(--gutter);
   width: 320px;
   background: rgba(18, 20, 26, 0.92);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(var(--glass-blur-cinema));
   border: 1px solid var(--line-strong);
   border-radius: var(--r-m);
   padding: 16px;
@@ -557,8 +554,7 @@
   width: 392px;
   max-width: calc(100vw - 32px);
   background: rgba(14, 17, 25, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(var(--glass-blur-cinema));
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 18px;
   box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255, 255, 255, 0.1);
@@ -572,6 +568,22 @@
 @keyframes drawerSlide {
   from { transform: translateX(100%); }
   to { transform: translateX(0); }
+}
+
+:root[data-motion='reduce'] .player-drawer,
+:root[data-motion='reduce'] .player-top,
+:root[data-motion='reduce'] .player-bottom {
+  animation: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-drawer,
+  .player-top,
+  .player-bottom {
+    animation: none;
+    transition: none;
+  }
 }
 
 .player-drawer-header {
@@ -612,6 +624,12 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
+  .player-drawer-tab {
+    min-height: 44px;
+  }
 }
 
 .player-drawer-tab:hover {
@@ -867,8 +885,7 @@
   top: 75px;
   right: var(--gutter);
   background: rgba(10, 12, 16, 0.9);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(var(--glass-blur-cinema-soft));
   border: 1px solid var(--line-strong);
   border-radius: var(--r-s);
   padding: 12px 14px;
@@ -1037,7 +1054,7 @@
   padding: 9px 18px;
   border-radius: 12px;
   background: rgba(14, 17, 25, 0.94);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(var(--glass-blur-cinema));
   border: 1px solid color-mix(in oklab, var(--accent) 55%, rgba(255, 255, 255, 0.18));
   color: #fff;
   font-size: 0.9rem;
@@ -1064,8 +1081,7 @@
   background: rgba(14, 18, 24, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: var(--r-l, 12px);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(var(--glass-blur-cinema));
   color: #fff;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
   pointer-events: none;
@@ -1111,5 +1127,630 @@
   color: #fff;
 }
 
+/* ============================================================================
+   NEXT-GEN REDESIGNED ADAPTIVE PLAYER HEADER & UNIFIED CONTROL CONSOLE
+   ============================================================================ */
 
+/* Sculpted Floating Top Identity Capsule */
+.player-header-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  max-width: min(760px, calc(100vw - 240px));
+  padding: 7px 14px 7px 8px;
+  border-radius: 16px;
+  background: rgba(13, 16, 24, 0.86);
+  backdrop-filter: blur(var(--glass-blur-optical));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--elevation-float), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  transition: padding 180ms var(--ease), opacity 180ms var(--ease);
+}
 
+.player-top.is-compact-header .player-header-capsule {
+  padding: 5px 12px 5px 7px;
+  opacity: 0.9;
+}
+
+.player-head-logo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.player-head-chno {
+  position: absolute;
+  bottom: -4px;
+  right: -5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(10, 12, 18, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  font-size: 0.6rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.player-head-sep {
+  width: 1px;
+  height: 22px;
+  background: rgba(255, 255, 255, 0.14);
+  flex: none;
+}
+
+.player-top-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 15px;
+  background: rgba(13, 16, 24, 0.86);
+  backdrop-filter: blur(var(--glass-blur-optical));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--elevation-float), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+.player-head-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #e2e8f0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.player-head-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.player-head-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #ffffff);
+}
+
+.player-head-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.player-head-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.player-head-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #ffffff);
+}
+
+.player-heading h1 {
+  font-size: 1.1rem;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-heading-subtext {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+.player-head-jump-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(246, 196, 83, 0.18);
+  border: 1px solid rgba(246, 196, 83, 0.44);
+  color: #f6c453;
+  font-size: 0.7rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.player-live-badge.is-connecting {
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #93c5fd;
+}
+
+.player-live-badge.is-offline {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.player-status {
+  margin-left: 4px;
+  margin-top: 8px;
+}
+
+/* Unified Floating Bottom Playback Control Console */
+.player-bottom {
+  padding: 0 20px calc(18px + var(--safe-bottom, 0px));
+}
+
+.player-dock {
+  width: min(1160px, 100%);
+  margin: 0 auto;
+  padding: 11px 16px 12px;
+  border-radius: 22px;
+  background: rgba(13, 16, 24, 0.9);
+  backdrop-filter: blur(var(--glass-blur-optical));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Integrated Contextual Timeline inside Dock */
+.player-dock .live-dual-timeline {
+  padding: 0 2px 6px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  backdrop-filter: none;
+}
+
+.live-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.76rem;
+  color: #9ca3af;
+}
+
+.live-status-copy {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-status-action {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(246, 196, 83, 0.18);
+  border: 1px solid rgba(246, 196, 83, 0.45);
+  color: #f6c453;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.live-dual-pill.is-status {
+  background: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+
+.player-dock .scrub {
+  padding: 0 2px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.scrub-timecodes {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: #cbd5e1;
+}
+
+/* 4 Purposeful Visual Control Families */
+.player-dock .player-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.control-family {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.control-family-context {
+  margin-left: auto;
+}
+
+/* Hero Primary Play/Pause Weight */
+.dock-hero-play {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--accent-ink, #ffffff);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  box-shadow: 0 4px 16px color-mix(in oklab, var(--accent) 44%, transparent);
+  transition: transform 130ms var(--ease), background-color 130ms var(--ease), opacity 130ms var(--ease);
+}
+
+.dock-hero-play:hover:not(:disabled) {
+  background: var(--accent-hover);
+  transform: scale(1.04);
+}
+
+.dock-hero-play:disabled {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* Segmented Secondary Transport Group */
+.dock-seg-group {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 2px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  gap: 2px;
+}
+
+.dock-seg-btn {
+  position: relative;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: transparent;
+  border: 0;
+  color: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 130ms var(--ease), color 130ms var(--ease);
+}
+
+.dock-seg-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.dock-seg-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+/* Volume Capsule */
+.dock-volume-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px 0 4px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.dock-volume-capsule .volume {
+  width: 82px;
+}
+
+/* Compact Integrated Icon Button inside Dock */
+.dock-icon-btn,
+.player-dock .menu > .icon-btn {
+  position: relative;
+  min-width: 34px;
+  width: 34px;
+  min-height: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #e2e8f0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: none;
+  transition: background-color 130ms var(--ease), border-color 130ms var(--ease), color 130ms var(--ease);
+}
+
+.dock-volume-capsule .dock-icon-btn {
+  background: transparent;
+  border-color: transparent;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+}
+
+.dock-icon-btn:hover:not(:disabled),
+.player-dock .menu > .icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.dock-icon-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #ffffff);
+}
+
+/* Labelled Contextual Action Pills (Hub, Guide, Channels, Sources, Controls, Rec) */
+.dock-pill-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #e2e8f0;
+  font-size: 0.77rem;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 130ms var(--ease), border-color 130ms var(--ease), color 130ms var(--ease);
+}
+
+.dock-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.dock-pill-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #ffffff);
+}
+
+.dock-pill-btn.is-rec {
+  background: rgba(220, 38, 38, 0.24);
+  border-color: rgba(220, 38, 38, 0.65);
+  color: #fecaca;
+}
+
+.dock-controls-pill {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+/* Unified Tooltips & Accessible Focus Rings across Header & Dock */
+.player-head-btn[data-tip]:hover::after,
+.player-head-btn[data-tip]:focus-visible::after,
+.player-head-pill[data-tip]:hover::after,
+.player-head-pill[data-tip]:focus-visible::after,
+.dock-hero-play[data-tip]:hover::after,
+.dock-hero-play[data-tip]:focus-visible::after,
+.dock-seg-btn[data-tip]:hover::after,
+.dock-seg-btn[data-tip]:focus-visible::after,
+.dock-icon-btn[data-tip]:hover::after,
+.dock-icon-btn[data-tip]:focus-visible::after,
+.dock-pill-btn[data-tip]:hover::after,
+.dock-pill-btn[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #f5f6f8;
+  color: #0b0d12;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 90;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+.player-top .player-head-btn[data-tip]:hover::after,
+.player-top .player-head-btn[data-tip]:focus-visible::after,
+.player-top .player-head-pill[data-tip]:hover::after,
+.player-top .player-head-pill[data-tip]:focus-visible::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+
+.player-head-btn:focus-visible,
+.player-head-pill:focus-visible,
+.dock-hero-play:focus-visible,
+.dock-seg-btn:focus-visible,
+.dock-icon-btn:focus-visible,
+.dock-pill-btn:focus-visible {
+  outline: 2px solid var(--focus, var(--accent-text));
+  outline-offset: 2px;
+}
+
+/* Dedicated Compact Desktop & Tablet Presentation (<= 1040px) */
+@media (max-width: 1040px) {
+  .dock-pill-text {
+    display: none;
+  }
+  .dock-pill-btn {
+    padding: 0 9px;
+  }
+  .dock-volume-capsule .volume {
+    width: 64px;
+  }
+}
+
+/* Dedicated Mobile Portrait Presentation (<= 640px) */
+@media (max-width: 640px) {
+  .player-top {
+    padding: calc(12px + var(--safe-top, 0px)) 12px 8px;
+  }
+  .player-header-capsule {
+    max-width: calc(100vw - 110px);
+    padding: 6px 10px 6px 6px;
+    gap: 8px;
+  }
+  .player-head-pill span {
+    display: none;
+  }
+  .player-bottom {
+    padding: 0 10px calc(12px + var(--safe-bottom, 0px));
+  }
+  .player-dock {
+    padding: 10px 12px;
+    border-radius: 18px;
+    gap: 8px;
+  }
+  .player-dock .player-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .player-dock .control-divider,
+  .dock-volume-capsule .volume,
+  .dock-timeshift-group {
+    display: none;
+  }
+  .control-family-context {
+    margin-left: 0;
+  }
+  .dock-hero-play {
+    width: 48px;
+    height: 48px;
+  }
+  .dock-pill-btn,
+  .dock-icon-btn,
+  .dock-seg-group {
+    min-height: 40px;
+    height: 40px;
+  }
+}
+
+/* Dedicated Mobile Landscape Presentation (short viewports) */
+@media (max-height: 500px) and (max-width: 960px) {
+  .player-top {
+    padding: 8px 14px 4px;
+  }
+  .player-bottom {
+    padding: 0 10px 8px;
+  }
+  .player-dock {
+    padding: 6px 10px;
+    border-radius: 16px;
+    gap: 5px;
+  }
+  .player-dock .player-controls {
+    gap: 5px;
+  }
+  .control-family {
+    gap: 4px;
+  }
+  .dock-volume-capsule .volume {
+    display: none;
+  }
+  .dock-volume-capsule {
+    padding: 0 2px;
+  }
+  .dock-hero-play {
+    width: 36px;
+    height: 36px;
+  }
+  .dock-seg-group,
+  .dock-pill-btn,
+  .dock-icon-btn,
+  .player-dock .menu > .icon-btn {
+    height: 32px;
+    min-height: 32px;
+  }
+}
+
+/* Dedicated 10ft Television / Leanback Presentation */
+:root[data-tv='true'] .player-dock {
+  padding: 14px 20px;
+  border-radius: 24px;
+}
+
+:root[data-tv='true'] .dock-hero-play {
+  width: 52px;
+  height: 52px;
+}
+
+:root[data-tv='true'] .dock-pill-btn,
+:root[data-tv='true'] .dock-icon-btn {
+  min-height: 42px;
+  height: 42px;
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
+  .player .player-head-btn,
+  .player-dock .dock-icon-btn,
+  .player-dock .menu > .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .player-dock .dock-pill-btn {
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .player-dock .dock-seg-group {
+    height: 50px;
+    min-height: 50px;
+  }
+
+  .player-dock .dock-seg-btn {
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .player .range {
+    height: 44px;
+  }
+}
+
+:root[data-tv='true'] .player-dock .dock-seg-btn {
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}

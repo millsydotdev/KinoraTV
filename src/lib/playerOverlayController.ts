@@ -25,6 +25,7 @@ export type BroadcastHubLevel =
   | 'synopsis'
   | 'browse'
   | 'mini-grid'
+  | 'context'
 
 export type PlayerDrawerKind =
   | 'none'
@@ -53,6 +54,7 @@ export interface PlayerOverlayState {
   mode: PlayerOverlayMode
   controlsVisible: boolean
   hubLevel: BroadcastHubLevel
+  hubPinned: boolean
   drawer: PlayerDrawerKind
   controlCategory: ControlHubCategoryId | null
   blockingModal: BlockingModalKind
@@ -64,6 +66,7 @@ export type PlayerOverlayAction =
   | { type: 'SET_MODE'; mode: PlayerOverlayMode }
   | { type: 'TOGGLE_CINEMA' }
   | { type: 'OPEN_HUB'; level: Exclude<BroadcastHubLevel, 'hidden'> }
+  | { type: 'TOGGLE_HUB_PIN' }
   | { type: 'CLOSE_HUB' }
   | { type: 'OPEN_DRAWER'; drawer: Exclude<PlayerDrawerKind, 'none'>; category?: ControlHubCategoryId | null }
   | { type: 'OPEN_CONTROL_CATEGORY'; category: ControlHubCategoryId | null }
@@ -75,17 +78,19 @@ export const INITIAL_PLAYER_OVERLAY_STATE: PlayerOverlayState = {
   mode: 'standard',
   controlsVisible: true,
   hubLevel: 'hidden',
+  hubPinned: false,
   drawer: 'none',
   controlCategory: null,
   blockingModal: 'none',
 }
 
-/** Returns true only when no interactive overlay, drawer, hub, or modal is holding focus. */
+/** Returns true only when no interactive overlay, drawer, pinned hub, or blocking modal is holding focus. */
 export function shouldAutoHideHud(state: PlayerOverlayState): boolean {
   if (state.blockingModal !== 'none') return false
   if (state.drawer !== 'none') return false
+  if (state.hubPinned) return false
   if (state.hubLevel !== 'hidden' && state.hubLevel !== 'compact') return false
-  if (state.mode === 'cinema' || state.mode === 'multiview') return false
+  if (state.mode === 'cinema' || state.mode === 'multiview' || state.mode === 'recovery') return false
   return true
 }
 
@@ -134,11 +139,18 @@ export function reducePlayerOverlay(
         controlCategory: null,
       }
 
+    case 'TOGGLE_HUB_PIN':
+      return {
+        ...state,
+        hubPinned: !state.hubPinned,
+      }
+
     case 'CLOSE_HUB':
       return {
         ...state,
         mode: state.drawer === 'none' ? 'standard' : state.mode,
         hubLevel: 'hidden',
+        hubPinned: false,
       }
 
     case 'OPEN_DRAWER': {
@@ -229,12 +241,12 @@ export function reducePlayerOverlay(
       if (state.drawer !== 'none') {
         return { ...state, drawer: 'none', controlCategory: null, mode: 'standard' }
       }
-      // 3. Step back Layer 3 Broadcast Hub (mini-grid/browse -> now-next -> hidden)
-      if (state.hubLevel === 'mini-grid' || state.hubLevel === 'browse') {
+      // 3. Step back Layer 3 Broadcast Hub (context/mini-grid/browse -> now-next -> hidden)
+      if (state.hubLevel === 'context' || state.hubLevel === 'mini-grid' || state.hubLevel === 'browse') {
         return { ...state, hubLevel: 'now-next', mode: 'info' }
       }
       if (state.hubLevel !== 'hidden') {
-        return { ...state, hubLevel: 'hidden', mode: 'standard' }
+        return { ...state, hubLevel: 'hidden', hubPinned: false, mode: 'standard' }
       }
       // 4. Exit Cinema Mode
       if (state.mode === 'cinema') {
@@ -245,11 +257,13 @@ export function reducePlayerOverlay(
   }
 }
 
-/** Returns true if Escape/Back has an active overlay layer left to unwind before exiting Player. */
+/** Returns true if Escape/Back has an active interactive overlay layer left to unwind before exiting Player. */
 export function hasOverlayToUnwind(state: PlayerOverlayState): boolean {
+  const hasInteractiveHub =
+    state.hubLevel !== 'hidden' && (state.hubLevel !== 'compact' || state.hubPinned)
   return (
     state.drawer !== 'none' ||
-    state.hubLevel !== 'hidden' ||
+    hasInteractiveHub ||
     state.mode === 'cinema'
   )
 }

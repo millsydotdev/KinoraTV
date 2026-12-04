@@ -96,10 +96,34 @@ describe('CommandPalette component', () => {
     })
 
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      const input = container.querySelector<HTMLInputElement>('.ds-command-input')
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
 
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Tab focus in the dialog and gives its search input a name', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <StoreProvider initialPlaylists={[]}>
+            <CommandPalette open={true} onClose={() => {}} />
+          </StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+
+    const input = container.querySelector<HTMLInputElement>('.ds-command-input')
+    expect(input?.getAttribute('aria-label')).toBe('Search commands')
+
+    await act(async () => {
+      input?.focus()
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+      input?.dispatchEvent(tab)
+      expect(tab.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(input)
+    })
   })
 
   it('executes selected command and saves it to recent history on Enter', async () => {

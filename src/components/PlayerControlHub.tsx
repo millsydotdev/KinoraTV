@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import type { AspectRatioMode, PictureCalibrationSettings, AbLoopPoints } from '../lib/videoGeometry'
 import type { EqPreset } from '../lib/audioEnhancer'
@@ -109,6 +110,7 @@ interface CategoryDef {
   id: ControlHubCategoryId
   icon: IconName
   label: string
+  shortLabel: string
   meta: string
 }
 
@@ -124,28 +126,48 @@ const SUB_COLORS = ['#ffffff', '#fde047', '#67e8f9', '#86efac']
 
 export function PlayerControlHub(props: PlayerControlHubProps) {
   const { activeCategory, onSelectCategory, onClose } = props
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const prevCategoryRef = useRef<ControlHubCategoryId | null>(null)
+
+  // Deterministic keyboard/remote focus restoration across nested submenu drill-down and unwind
+  useEffect(() => {
+    const prev = prevCategoryRef.current
+    prevCategoryRef.current = activeCategory
+    const root = rootRef.current
+    if (!root) return
+    if (activeCategory !== null && prev === null) {
+      const backBtn = root.querySelector<HTMLButtonElement>('[data-testid="pch-back-btn"]')
+      backBtn?.focus()
+    } else if (activeCategory === null && prev !== null) {
+      const catBtn = root.querySelector<HTMLButtonElement>(`[data-testid="pch-cat-${prev}"]`)
+      catBtn?.focus()
+    }
+  }, [activeCategory])
 
   const categories: CategoryDef[] = [
-    { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', meta: `${props.qualityLabel} · ${props.aspectRatio}` },
-    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', meta: props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
-    { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', meta: `${props.subStyles.fontSizePercent}%` },
-    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', meta: `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` },
-    { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', meta: props.isLive ? (props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge') : 'VOD' },
-    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', meta: props.isRecording ? 'REC Active' : 'Ready' },
-    { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
-    { id: 'display', icon: 'fullscreen', label: 'Display, PiP & Overlay Prefs', meta: props.cinemaMode ? 'Cinema' : 'Standard' },
-    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', meta: props.isDlnaCastingEnabled ? 'Cast Ready' : 'System Audio' },
-    { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', meta: props.statsHudOpen ? 'HUD On' : 'Tools' },
-    { id: 'a11y', icon: 'keyboard', label: 'Accessibility & Conflict-Free Keys', meta: 'WCAG AA' },
+    { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: `${props.qualityLabel} · ${props.aspectRatio}` },
+    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
+    { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', shortLabel: 'Subtitles', meta: `${props.subStyles.fontSizePercent}%` },
+    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` },
+    { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: props.isLive ? (props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge') : 'VOD' },
+    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'REC Active' : 'Ready' },
+    { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', shortLabel: 'Sources', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
+    { id: 'display', icon: 'fullscreen', label: 'Display, PiP & Overlay Prefs', shortLabel: 'Display', meta: props.cinemaMode ? 'Cinema' : 'Standard' },
+    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', shortLabel: 'Devices', meta: props.isDlnaCastingEnabled ? 'Cast Ready' : 'System Audio' },
+    { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', shortLabel: 'Tools', meta: props.statsHudOpen ? 'HUD On' : 'Ready' },
+    { id: 'a11y', icon: 'keyboard', label: 'Accessibility & Conflict-Free Keys', shortLabel: 'Accessibility', meta: 'Shortcuts' },
   ]
 
   const currentMeta = categories.find((c) => c.id === activeCategory)
 
   const eqValues = EQ_BAND_META.map((b) => props.eqBands[b.key])
-  const eqSvgPoints = eqValues.map((v, i) => `${24 + i * 74},${36 - v * 2.2}`).join(' ')
+  const eqCoords = eqValues.map((v, i) => ({ x: 34 + i * 72, y: 38 - v * 2.2 }))
+  const eqSvgPoints = eqCoords.map((p) => `${p.x},${p.y}`).join(' ')
+  const eqAreaPoints = `34,74 ${eqSvgPoints} 322,74`
+  const calFilter = `brightness(${props.pictureSettings.brightness}) contrast(${props.pictureSettings.contrast}) saturate(${props.pictureSettings.saturation})`
 
   return (
-    <div className="pch-root" data-testid="player-control-hub">
+    <div className="pch-root" ref={rootRef} data-testid="player-control-hub">
       <div className="pch-head">
         <div className="pch-head-left">
           {activeCategory !== null && (
@@ -169,24 +191,25 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
       <div className="pch-body">
         {/* Root 11-Category Menu */}
         {activeCategory === null && (
-          <div className="pch-cat-list" role="menu" aria-label="Player control categories">
+          <div className="pch-category-grid" role="group" aria-label="Player control categories">
             {categories.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
-                role="menuitem"
-                className="pch-cat-btn"
+                className="pch-category-tile"
+                aria-label={`${cat.label}, ${cat.meta}`}
+                title={cat.label}
                 data-testid={`pch-cat-${cat.id}`}
                 onClick={() => onSelectCategory(cat.id)}
               >
-                <span className="pch-cat-left">
-                  <Icon name={cat.icon} size={16} />
-                  <span>{cat.label}</span>
+                <span className="pch-category-icon" aria-hidden="true">
+                  <Icon name={cat.icon} size={18} />
                 </span>
-                <span className="pch-cat-meta">
-                  <span>{cat.meta}</span>
-                  <Icon name="right" size={14} />
+                <span className="pch-category-copy">
+                  <span className="pch-category-title">{cat.shortLabel}</span>
+                  <span className="pch-category-meta">{cat.meta}</span>
                 </span>
+                <Icon name="right" size={14} aria-hidden="true" />
               </button>
             ))}
           </div>
@@ -232,6 +255,18 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
             <div className="pch-group-label">Live Picture Calibration</div>
             <div className="pch-card-box">
+              <div className="pch-cal-preview" data-testid="pch-cal-preview" aria-label="Live picture calibration tone preview">
+                <div className="pch-cal-swatch" style={{ filter: calFilter }}>
+                  <span className="pch-cal-label">Live Reference</span>
+                  <div className="pch-cal-steps" aria-hidden="true">
+                    <i style={{ background: '#141821' }} />
+                    <i style={{ background: '#3b4d6b' }} />
+                    <i style={{ background: '#b86e3c' }} />
+                    <i style={{ background: '#e8c488' }} />
+                    <i style={{ background: '#f5f6f8' }} />
+                  </div>
+                </div>
+              </div>
               <label className="pch-slider-row">
                 <span>Brightness</span>
                 <input
@@ -302,12 +337,24 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             {props.isAudioEnhancerEnabled ? (
               <>
                 <div className="pch-group-label">5-Band Graphic Equaliser (Live Response Curve)</div>
-                <div className="pch-card-box">
-                  <svg className="pch-eq-svg" data-testid="pch-eq-curve" viewBox="0 0 344 72" aria-hidden="true">
-                    <line x1="0" y1="36" x2="344" y2="36" stroke="rgba(255,255,255,0.16)" strokeDasharray="3 3" />
+                <div className="pch-card-box pch-eq-console">
+                  <svg className="pch-eq-svg" data-testid="pch-eq-curve" viewBox="0 0 344 76" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="pchEqFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.34" />
+                        <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
+                      </linearGradient>
+                    </defs>
+                    <line x1="26" y1="12" x2="334" y2="12" stroke="rgba(255,255,255,0.08)" />
+                    <line x1="26" y1="38" x2="334" y2="38" stroke="rgba(255,255,255,0.2)" strokeDasharray="3 3" />
+                    <line x1="26" y1="64" x2="334" y2="64" stroke="rgba(255,255,255,0.08)" />
+                    <text x="4" y="15" fill="rgba(255,255,255,0.45)" fontSize="8" fontFamily="monospace">+12</text>
+                    <text x="8" y="41" fill="rgba(255,255,255,0.55)" fontSize="8" fontFamily="monospace">0</text>
+                    <text x="4" y="67" fill="rgba(255,255,255,0.45)" fontSize="8" fontFamily="monospace">-12</text>
+                    <polygon fill="url(#pchEqFill)" points={eqAreaPoints} />
                     <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" points={eqSvgPoints} />
-                    {eqValues.map((v, i) => (
-                      <circle key={EQ_BAND_META[i]!.hz} cx={24 + i * 74} cy={36 - v * 2.2} r="4" fill="var(--accent)" stroke="#fff" strokeWidth="1.5" />
+                    {eqCoords.map((pt, i) => (
+                      <circle key={EQ_BAND_META[i]!.hz} cx={pt.x} cy={pt.y} r="4" fill="var(--accent)" stroke="#ffffff" strokeWidth="1.5" />
                     ))}
                   </svg>
                   <div className="pch-eq-faders">

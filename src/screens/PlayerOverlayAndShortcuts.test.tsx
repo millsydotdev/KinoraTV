@@ -136,7 +136,7 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
 
     // Root lists all 11 bespoke categories
     expect(host.querySelector('[data-testid="player-control-hub"]')).not.toBeNull()
-    expect(host.querySelectorAll('.pch-cat-btn').length).toBe(11)
+    expect(host.querySelectorAll('.pch-category-tile').length).toBe(11)
 
     // Drill into Audio, 5-Band EQ & Lip-Sync submenu
     const audioCat = host.querySelector<HTMLButtonElement>('[data-testid="pch-cat-audio"]')
@@ -151,7 +151,7 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(host.querySelector('[data-testid="player-control-hub"]')).not.toBeNull()
-    expect(host.querySelectorAll('.pch-cat-btn').length).toBe(11)
+    expect(host.querySelectorAll('.pch-category-tile').length).toBe(11)
 
     // Second Escape closes the drawer completely
     await act(async () => {
@@ -200,5 +200,54 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(host.querySelector('[data-testid="broadcast-hub"]')).toBeNull()
+  })
+
+  it('retires legacy ZappingOverlay and transforms the BroadcastHub cleanly across all 6 levels via mouse controls', async () => {
+    await mountPlayer('/watch/channel%3Anorthlight-one')
+
+    // Legacy ZappingOverlay is retired; L1 compact channel banner renders automatically on live channel tune
+    expect(host.querySelector('.zapping-overlay')).toBeNull()
+    expect(host.querySelector('[data-testid="bh-compact-banner"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="player-control-dock"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="player-header-capsule"]')).not.toBeNull()
+
+    // Click Expand pill -> transforms L1 compact -> L2 now-next
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-expand-btn"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-level-now-next"]')).not.toBeNull()
+
+    // Transform to L3 Info -> L4 Browse -> L5 Mini Guide (Grid & List) -> L6 Channel Context
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-synopsis"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-level-synopsis"]')).not.toBeNull()
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-browse"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-level-browse"]')).not.toBeNull()
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-mini-grid"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-level-mini-grid"]')).not.toBeNull()
+
+    // Switch Mini Guide to Channel List view
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-guide-mode-list"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-guide-list-view"]')).not.toBeNull()
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-context"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-level-context"]')).not.toBeNull()
+
+    // Collapse back to L1 compact banner cleanly
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bh-collapse-btn"]')?.click()
+    })
+    expect(host.querySelector('[data-testid="bh-compact-banner"]')).not.toBeNull()
   })
 })

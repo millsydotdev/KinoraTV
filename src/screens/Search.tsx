@@ -16,6 +16,7 @@ import {
 } from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
+import { DropdownSelect } from '../components/design-system'
 import { LocalMediaArt, XtreamArt } from '../components/Tiles'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
@@ -1014,18 +1015,19 @@ export function Search() {
         >
           Unwatched
         </button>
-        <select
-          className="select select-inline"
+        <DropdownSelect
+          variant="compact"
           value={String(minYearFilter)}
-          onChange={(e) => setMinYearFilter(Number(e.target.value) || 0)}
-          aria-label="Filter by release year"
-        >
-          <option value="0">Any Year</option>
-          <option value="2020">2020+</option>
-          <option value="2010">2010+</option>
-          <option value="2000">2000+</option>
-          <option value="1990">1990+</option>
-        </select>
+          onChange={(val) => setMinYearFilter(Number(val) || 0)}
+          ariaLabel="Filter by release year"
+          options={[
+            { value: '0', label: 'Any Year' },
+            { value: '2020', label: '2020+' },
+            { value: '2010', label: '2010+' },
+            { value: '2000', label: '2000+' },
+            { value: '1990', label: '1990+' },
+          ]}
+        />
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           {isSmartCollectionsEnabled && (
             <button
@@ -1039,17 +1041,19 @@ export function Search() {
             </button>
           )}
           <label htmlFor="search-sort" className="faint" style={{ fontSize: '0.8125rem' }}>Sort:</label>
-          <select
+          <DropdownSelect
             id="search-sort"
-            className="select select-inline"
+            variant="compact"
+            align="right"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'relevance' | 'newest' | 'title')}
-            aria-label="Sort results"
-          >
-            <option value="relevance">Best Match</option>
-            <option value="newest">Newest</option>
-            <option value="title">Title A to Z</option>
-          </select>
+            onChange={(val) => setSortBy(val as 'relevance' | 'newest' | 'title')}
+            ariaLabel="Sort results"
+            options={[
+              { value: 'relevance', label: 'Best Match' },
+              { value: 'newest', label: 'Newest' },
+              { value: 'title', label: 'Title A to Z' },
+            ]}
+          />
         </div>
       </div>
 

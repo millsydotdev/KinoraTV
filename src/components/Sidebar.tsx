@@ -188,6 +188,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     return window.matchMedia('(max-width: 760px)').matches
   })
   const asideRef = useRef<HTMLElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const wasMobileOpen = useRef(false)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
   const collapsed = desktopCollapsed && !open
 
@@ -220,6 +222,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       el.removeAttribute('aria-hidden')
     }
   }, [isMobileViewport, open])
+
+  useEffect(() => {
+    const mobileOpen = open && isMobileViewport
+    if (mobileOpen && !wasMobileOpen.current) {
+      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      asideRef.current?.querySelector<HTMLElement>('.sidebar-mobile-close')?.focus()
+    } else if (!mobileOpen && wasMobileOpen.current) {
+      const target = returnFocusRef.current
+      if (target?.isConnected) target.focus()
+      else document.getElementById('main')?.focus()
+      returnFocusRef.current = null
+    }
+    wasMobileOpen.current = mobileOpen
+  }, [open, isMobileViewport])
 
   useEffect(() => {
     if (!open) return
@@ -333,9 +349,40 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const totalSources = playlists.length + xtreamSources.length + guides.length + mediaServerCount + stalkerCount
   const isAnyRecording = recordings.some((r) => r.status === 'recording')
 
+  const containMobileTab = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!open || !isMobileViewport || e.key !== 'Tab') return
+    const sidebar = asideRef.current
+    if (!sidebar) return
+    const focusable = Array.from(sidebar.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((el) => {
+      const style = getComputedStyle(el)
+      return style.display !== 'none' && style.visibility !== 'hidden'
+    })
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (!first || !last) {
+      e.preventDefault()
+      sidebar.focus()
+    } else if (e.shiftKey && (document.activeElement === first || !sidebar.contains(document.activeElement))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
   return (
     <>
-      <aside ref={asideRef} className={`sidebar${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`} aria-label="Main navigation">
+      <aside
+        ref={asideRef}
+        className={`sidebar${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`}
+        role={isMobileViewport ? 'dialog' : undefined}
+        aria-modal={isMobileViewport && open ? true : undefined}
+        aria-label={isMobileViewport ? 'Navigation menu' : 'Main navigation'}
+        onKeyDown={containMobileTab}
+      >
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
           <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home">

@@ -109,7 +109,7 @@ export function Sources() {
 
   const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length + mediaServers.length
   const tabs = (
-    <div className="tabs" role="tablist" aria-label="Sources">
+    <div className="tabs sources-tabs" role="tablist" aria-label="Sources">
       <button type="button" role="tab" className="tab" aria-selected={tab === 'active'} onClick={() => setParams({}, { replace: true })}>
         Active Sources {totalActive > 0 ? `(${totalActive})` : ''}
       </button>
@@ -130,14 +130,22 @@ export function Sources() {
         tabs={tabs}
         search={false}
         actions={
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Link to="/sources/add" className="btn btn-primary btn-small sources-add-header" aria-label="Add a source">
+            <Icon name="plus" size={16} />
+            <span>Add Source</span>
+          </Link>
+        }
+      />
+      <div className="page sources">
+        {(isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
+          <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
             {isDeadStreamTrackerEnabled && store.channels.length > 0 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
                 onClick={() => setStreamCheckerOpen(true)}
               >
-                <Icon name="activity" size={16} />
+                <Icon name="activity" size={15} />
                 Check Stream Health
               </button>
             )}
@@ -147,7 +155,7 @@ export function Sources() {
                 className="btn btn-secondary btn-small"
                 onClick={() => setMediaServerModalOpen(true)}
               >
-                <Icon name="sources" size={16} />
+                <Icon name="sources" size={15} />
                 Media Servers {mediaServers.length > 0 ? `(${mediaServers.length})` : ''}
               </button>
             )}
@@ -157,18 +165,12 @@ export function Sources() {
                 className="btn btn-secondary btn-small"
                 onClick={() => setStalkerModalOpen(true)}
               >
-                <Icon name="sources" size={16} />
+                <Icon name="sources" size={15} />
                 Stalker / MAG
               </button>
             )}
-            <Link to="/sources/add" className="btn btn-primary btn-small">
-              <Icon name="plus" size={16} />
-              Add Source
-            </Link>
           </div>
-        }
-      />
-      <div className="page sources">
+        )}
 
         {store.storageNotice && (
           <div className="sources-foot" role="status"><DemoNote>{STORAGE_NOTICES[store.storageNotice]}</DemoNote></div>

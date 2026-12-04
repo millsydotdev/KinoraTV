@@ -21,6 +21,12 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
   const canSelfInstall = state.canSelfInstall !== false
   const externalLink = state.downloadUrl ?? state.releaseUrl
   const sizeLabel = formatDownloadSize(state.assetSizeBytes ?? state.totalBytes)
+  const downloadedLabel = formatDownloadSize(state.downloadedBytes)
+  const totalLabel = formatDownloadSize(state.totalBytes || state.assetSizeBytes)
+  const transferLabel =
+    state.stage === 'downloading' && downloadedLabel && totalLabel
+      ? `${downloadedLabel} / ${totalLabel}`
+      : null
   const releaseDateShort = state.releaseDate ? state.releaseDate.slice(0, 10) : null
   const summaryLine =
     state.stage === 'available' && !canSelfInstall && state.installHint
@@ -68,6 +74,7 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
           {state.stage !== 'available' && (
             <p className="update-banner-summary">
               {describeUpdaterStage(state.stage)}: {state.message}
+              {transferLabel ? <span className="tnum"> ({transferLabel})</span> : null}
             </p>
           )}
           {state.stage === 'downloading' && state.percent !== null && (

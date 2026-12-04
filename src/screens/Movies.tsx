@@ -497,6 +497,7 @@ export function Movies() {
     <aside
       className={`movies-side-panel ${activeMovie ? 'is-open' : ''}`}
       aria-label="Movie Details"
+      aria-hidden={!activeMovie}
     >
       {activeMovie ? (
         <>

@@ -206,6 +206,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
       }
 
       if (res.status === 'available' && res.latestVersion) {
+        notificationsRef.current.dismissByKey('update-check-status')
         const key = updateDismissalKey(res.latestVersion, res.buildCommit, res.sameVersionRefresh) ?? res.latestVersion
         const shouldToast = !opts?.silent || (dismissedBefore !== key && !announcedKeysRef.current.has(key))
         if (shouldToast) {
@@ -229,6 +230,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         }
       } else if (!opts?.silent) {
         if (res.status === 'upToDate') {
+          notificationsRef.current.dismissByKey('update-check-status')
           notificationsRef.current.push(
             'Software updates',
             `Kinora is up to date (v${res.currentVersion}).`,
@@ -352,6 +354,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
       const key = updateDismissalKey(prev.targetVersion, prev.buildCommit, prev.sameVersionRefresh)
       if (key) {
         saveDismissedUpdateVersion(key)
+        notificationsRef.current.dismissByKey(`update-available:${key}`)
         return { ...prev, dismissedVersion: key }
       }
       return prev
@@ -395,6 +398,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     }
 
     installInFlightRef.current = true
+    notificationsRef.current.dismissByKey('update-install-error')
     setState((prev) => ({
       ...prev,
       stage: 'downloading',

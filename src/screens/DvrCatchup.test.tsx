@@ -175,7 +175,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     })
 
     // Initially at live edge
-    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Live')
+    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Sample Live')
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
 
     const rewindBtn = host.querySelector('[data-testid="timeshift-rewind-btn"]') as HTMLButtonElement | null
@@ -199,7 +199,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     })
 
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
-    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Live')
+    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Sample Live')
 
     unmount()
   })

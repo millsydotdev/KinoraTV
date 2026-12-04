@@ -11,7 +11,7 @@ import { EpisodeCard, PosterCard, Section, XtreamArt } from '../components/Tiles
 import { EpisodeDetailModal } from '../components/EpisodeDetailModal'
 import { TitleActions } from '../components/TitleActions'
 import { useToast } from '../components/Toast'
-import { Art, ProgressBar, StateBlock } from '../components/ui'
+import { Art, DemoNote, ProgressBar, StateBlock } from '../components/ui'
 import { seriesNextUp } from '../lib/library'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
@@ -151,15 +151,17 @@ export function SeriesDetail() {
     )
   }
 
-  return <CatalogSeriesDetailView key={s.id} seriesItem={s} initialEpisodeId={epId || params.get('episode') || null} />
+  return <CatalogSeriesDetailView key={s.id} seriesItem={s} initialEpisodeId={epId || params.get('episode') || null} isSampleProvider={isSampleProvider} />
 }
 
 function CatalogSeriesDetailView({
   seriesItem: s,
   initialEpisodeId,
+  isSampleProvider,
 }: {
   seriesItem: NonNullable<ReturnType<typeof seriesById>>
   initialEpisodeId: string | null
+  isSampleProvider: boolean
 }) {
   const [params, setParams] = useSearchParams()
   const store = useStore()
@@ -267,7 +269,7 @@ function CatalogSeriesDetailView({
   const effectiveSeasonPoster = activeMetaSeason?.posterUrl || resolvedSeasonPoster.src
 
   return (
-    <article className="detail">
+    <article className="detail detail-series">
       <header className="detail-hero">
         <Art
           src={seasonBackdrop}
@@ -329,6 +331,9 @@ function CatalogSeriesDetailView({
                 </div>
               )}
               <TitleActions title={s} />
+              {(store.demoTitles || isSampleProvider) && (
+                <DemoNote>Demo mode: this title and episode details are illustrative.</DemoNote>
+              )}
             </div>
           </div>
         </div>

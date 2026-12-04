@@ -193,7 +193,7 @@ impl Policy {
         }
     }
 
-    /// Official application update manifest policy: bounded to 512 KB, HTTPS only, 10s timeout.
+    /// Official application update manifest policy: bounded to 512 KB, HTTPS + official GitHub hosts only, 10s timeout.
     pub fn updater() -> Self {
         Self {
             max_bytes: 512 * 1024,
@@ -201,6 +201,12 @@ impl Policy {
             connect_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(10),
             noun: "updater",
+            only_hosts: &[
+                "github.com",
+                "api.github.com",
+                "release-assets.githubusercontent.com",
+                "objects.githubusercontent.com",
+            ],
             https_only: true,
             ..Self::default()
         }

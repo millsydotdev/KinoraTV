@@ -312,6 +312,66 @@ Remaining items from the audit:
 - PR #130 targets `main`; branch-local Docker success does not repair or merge its failing `main`
   base check.
 
+## v0.6.2 local follow-up (2026-12-03)
+
+The production frontend build passed after moving the command palette, shortcuts, remote control,
+Trakt settings, and downloads overlays behind lazy imports. The entry JavaScript chunk fell from
+1,649,824 bytes to 1,609,210 bytes (about 40 KB less); the current entry is 426.84 KB gzip. These
+overlays now download when opened. HLS, DASH, and PDF remain separate lazy chunks.
+
+The four overlay component suites passed (24 tests), and `npm run guard` passed across 968 files.
+Earlier isolated Linux native smoke runs passed: fresh launch (15 checks), format playback (18), and
+stream recovery (6). Those native runs predate this overlay split. The local Android debug APK build
+for `aarch64` passed and was installed on a separate API 36 x86_64 AVD using the host GPU renderer.
+Kinora opened setup, entered sample Home, and opened its navigation drawer without a fatal Android or
+WebView error. The native status and navigation bar icons now follow Kinora's active light or dark
+theme; both appearances were observed on-device. An initial software-renderer capture was corrupted,
+so it is not used as UI evidence. The owner's existing AVD userdata image remained unchanged.
+Playback, lifecycle recovery, TalkBack, and physical-device acceptance are still outstanding. The
+release signing secret remains unconfirmed.
+
+The mobile shell's theme tokens were checked in a production Chromium build at 393 x 852. The
+translucent sidebar border had been mixing an opaque text color into a low-opacity border, making it
+too bright. It now uses each theme's border token, the sidebar surface uses its own theme color, and
+selected surfaces and metadata follow the active theme. Dark and light drawer appearances were
+visually checked after the fix. The full frontend suite passed (189 files, 1,442 tests), as did the
+5 performance-budget tests, `npm run build`, `npm run guard`, and Markdown lint.
+
+The token review exposed another mismatch: semantic input, card, dialog, and text tokens were still
+pinned to the default dark palette in the other themes. They now resolve from the active theme's
+base surfaces and text values. Production Chromium computed-style checks confirmed that input,
+modal, card, primary-text, and muted-text tokens follow all six themes. The focused theme and
+sidebar suites passed (67 tests), the production build passed, and Markdown lint and
+`git diff --check` passed.
+
+The mobile navigation drawer now exposes dialog semantics, moves focus inside when opened, contains
+Tab and Shift+Tab, and returns focus to the menu trigger on close. At 393 x 852, the production
+Chromium accessibility tree showed the named dialog and keyboard checks confirmed both focus wraps
+and Escape restoration. Its close control has a 44 x 44 CSS-pixel target for coarse pointers. The
+sidebar regression suite covers focus entry, wrapping, and return.
+
+The Rust suite passed (296 library tests and 3 updater-signature tests, 1 ignored), and clippy passed
+with warnings denied. `npm audit --audit-level=high` found no vulnerabilities; `cargo deny` passed
+advisories, licenses, bans, and sources. `cargo audit` reports one informational unmaintained-crate
+warning for `chrono` in the lockfile. `chrono` is not in the active all-features, all-targets Cargo
+dependency graph.
+
+The updater cache now serializes concurrent checks and rechecks its five-minute cache after acquiring
+the async gate. A local HTTP fixture reproduced eight simultaneous requests before the change; the
+regression test now confirms those same eight callers produce one fetch. The full Rust suite passed
+(297 library tests, 3 signature tests, 1 ignored), as did formatting and clippy with warnings denied.
+`npm audit` found no vulnerabilities; `cargo deny` passed. The stricter guard with
+`--check-untracked` reports 76 untracked worktree files, including existing design evidence and the
+PlayerRecoveryStage files; these were preserved and not staged.
+
+The shared technical media badges now use the active theme's semantic surface, text, and status
+tokens. Poster and hero badge groups keep the dark token palette over artwork. The Light-theme
+catch-up badge's translucent fill measured 4.32:1 against its label, so it now uses the theme surface;
+its green label and border remain. Chromium rendering confirmed badge text contrast at or above
+4.68:1 across all six themes. Light mobile at 375 px and dark compact desktop at 1024 px showed no
+horizontal overflow; browser console reported no errors. The theme suite passed (60 tests), as did
+typecheck and `git diff --check`.
+
 ---
 
 ## Release Readiness Overhaul (v0.6.0)

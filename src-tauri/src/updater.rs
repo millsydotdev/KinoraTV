@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tokio::sync::Mutex as AsyncMutex;
 
 /// Cache TTL for automatic background update checks (5 minutes) so Kinora never hammers GitHub.
 const UPDATE_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -29,10 +30,11 @@ struct CachedUpdateEntry {
     result: UpdateCheckResult,
 }
 
-/// Thread-safe TTL + ETag cache for update checks so periodic checks avoid redundant downloads.
+/// Thread-safe TTL + ETag cache that coalesces concurrent update checks.
 #[derive(Default)]
 pub struct UpdaterCache {
     entries: Mutex<HashMap<String, CachedUpdateEntry>>,
+    check_lock: AsyncMutex<()>,
 }
 
 impl UpdaterCache {
@@ -869,6 +871,7 @@ pub async fn check_for_updates_with_policy(
         allow_prereleases
     );
 
+    let _check_guard = cache.check_lock.lock().await;
     if !force {
         if let Some(fresh) = cache.get_fresh(&cache_key, UPDATE_CACHE_TTL) {
             return Ok(fresh);
@@ -1525,6 +1528,8 @@ mod tests {
         let platform = current_platform_key().to_string();
         let manifest_hits = Arc::new(AtomicUsize::new(0));
         let hits_clone = Arc::clone(&manifest_hits);
+        let coalesced_hits = Arc::new(AtomicUsize::new(0));
+        let coalesced_hits_clone = Arc::clone(&coalesced_hits);
 
         tokio::spawn(async move {
             loop {
@@ -1533,6 +1538,7 @@ mod tests {
                 };
                 let platform = platform.clone();
                 let hits = Arc::clone(&hits_clone);
+                let coalesced = Arc::clone(&coalesced_hits_clone);
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = socket.read(&mut buf).await.unwrap_or(0);
@@ -1582,6 +1588,16 @@ mod tests {
                                 body.len()
                             )
                         }
+                    } else if first.starts_with("GET /slow/latest.json ") {
+                        coalesced.fetch_add(1, Ordering::Relaxed);
+                        let body = format!(
+                            r#"{{"version":"0.7.0","notes":"Concurrent fixture release","pub_date":"2026-12-10T10:00:00Z","platforms":{{"{platform}":{{"url":"http://{addr}/slow/Kinora_0.7.0.AppImage","signature":"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWdu"}}}}}}"#
+                        );
+                        tokio::time::sleep(Duration::from_millis(75)).await;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
                     } else if first.starts_with("GET /rate-limit/latest.json ") {
                         "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 45\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
                     } else if first.starts_with("GET /malformed/latest.json ") {
@@ -1601,6 +1617,7 @@ mod tests {
 
         let mut test_policy = Policy::updater();
         test_policy.https_only = false;
+        test_policy.only_hosts = &[];
         test_policy.allow_loopback = true;
 
         let cache = UpdaterCache::default();
@@ -1626,6 +1643,104 @@ mod tests {
         assert!(first.has_signature);
         assert_eq!(first.cached, Some(false));
         assert_eq!(manifest_hits.load(Ordering::Relaxed), 1);
+
+        // Concurrent checks for the same key share one in-flight request and then use its cache.
+        let concurrent_cache = UpdaterCache::default();
+        let slow_url = format!("http://{addr}/slow/latest.json");
+        let (a, b, c, d, e, f, g, h) = tokio::join!(
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url.clone()),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+            check_for_updates_with_policy(
+                &concurrent_cache,
+                Some(slow_url),
+                &releases_url,
+                &stable_url,
+                "0.6.0",
+                false,
+                false,
+                &test_policy,
+                true
+            ),
+        );
+        for result in [&a, &b, &c, &d, &e, &f, &g, &h] {
+            assert_eq!(result.as_ref().unwrap().status, "available");
+        }
+        assert_eq!(coalesced_hits.load(Ordering::Relaxed), 1);
 
         // 2. Second non-forced check returns TTL-cached response without touching network
         let ttl_hit = check_for_updates_with_policy(

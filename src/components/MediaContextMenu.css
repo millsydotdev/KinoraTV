@@ -4,8 +4,7 @@
   min-width: 200px;
   max-width: 260px;
   background: rgba(18, 20, 26, 0.96);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(var(--glass-blur-floating));
   border: 1px solid var(--line-strong);
   border-radius: var(--r-m);
   padding: 6px;

@@ -301,6 +301,9 @@ export function Settings() {
         return SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle)))
       })
     : sections
+  const mobileSections = activeSectionMeta
+    ? [activeSectionMeta, ...filteredSections.filter((section) => section.id !== activeSectionId)]
+    : filteredSections
 
   return (
     <>
@@ -317,6 +320,25 @@ export function Settings() {
         </div>
 
         <div className="settings-columns-grid">
+          <div className="settings-mobile-nav">
+            <input
+              type="search"
+              className="input"
+              value={settingsSearch}
+              onChange={(e) => setSettingsSearch(e.target.value)}
+              placeholder="Filter settings..."
+              aria-label="Filter settings sections"
+            />
+            <select
+              className="input settings-mobile-section-select"
+              value={activeSectionId}
+              onChange={(e) => navigate(`/settings/${e.target.value}`)}
+              aria-label="Settings category"
+            >
+              {mobileSections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+            </select>
+            {filteredSections.length === 0 && <p className="faint">No matching settings.</p>}
+          </div>
           {/* COLUMN 1: Category Sub-Navigation */}
           <nav className="settings-nav-col" aria-label="Settings sub navigation">
             <div style={{ padding: '0 0 10px' }}>
@@ -537,16 +559,6 @@ function AppearanceSection({
 
   return (
     <>
-      <div className="settings-stage-hero-card">
-        <div className="settings-stage-hero-icon">
-          <Icon name="desktop" size={24} />
-        </div>
-        <div>
-          <h2 className="settings-stage-hero-title">Appearance</h2>
-          <p className="settings-stage-hero-desc">Personalise the look and feel of Kinora across all devices.</p>
-        </div>
-      </div>
-
       {/* Theme */}
       <div className="settings-section-card" id="set-curated-visual-presets">
         <h3 className="settings-card-title">Theme</h3>
@@ -801,6 +813,7 @@ function AppearanceSection({
             <label className="settings-switch-control">
               <input
                 type="checkbox"
+                aria-label="Show artwork backgrounds on pages"
                 checked={prefs.showArtworkBackgrounds}
                 onChange={(e) => setPref('showArtworkBackgrounds', e.target.checked)}
               />
@@ -819,6 +832,7 @@ function AppearanceSection({
             <label className="settings-switch-control">
               <input
                 type="checkbox"
+                aria-label="Animated transitions"
                 checked={prefs.animatedTransitions}
                 onChange={(e) => setPref('animatedTransitions', e.target.checked)}
               />
@@ -837,8 +851,28 @@ function AppearanceSection({
             <label className="settings-switch-control">
               <input
                 type="checkbox"
+                aria-label="Reduce motion"
                 checked={prefs.reduceMotion}
                 onChange={(e) => setPref('reduceMotion', e.target.checked)}
+              />
+              <span className="settings-switch-slider" />
+            </label>
+          </div>
+
+          <div className="settings-toggle-row">
+            <div className="settings-toggle-info">
+              <Icon name="layers" size={20} className="settings-toggle-icon" />
+              <div>
+                <p className="settings-toggle-title">Reduce transparency</p>
+                <p className="settings-toggle-desc">Use solid surfaces and less background blur</p>
+              </div>
+            </div>
+            <label className="settings-switch-control">
+              <input
+                type="checkbox"
+                aria-label="Reduce transparency"
+                checked={prefs.reduceTransparency}
+                onChange={(e) => setPref('reduceTransparency', e.target.checked)}
               />
               <span className="settings-switch-slider" />
             </label>
@@ -855,6 +889,7 @@ function AppearanceSection({
             <label className="settings-switch-control">
               <input
                 type="checkbox"
+                aria-label="Show media ratings"
                 checked={prefs.showMediaRatings}
                 onChange={(e) => setPref('showMediaRatings', e.target.checked)}
               />

@@ -10,7 +10,7 @@ import { TitleActions } from '../components/TitleActions'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, Section, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
-import { Art, ProgressBar, StateBlock } from '../components/ui'
+import { Art, DemoNote, ProgressBar, StateBlock } from '../components/ui'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
@@ -184,6 +184,7 @@ function MovieDetailView({
   setActiveDetailTab: (t: 'overview' | 'cast' | 'trailers' | 'related') => void
 }) {
   const store = useStore()
+  const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const toast = useToast()
   const [richMeta, setRichMeta] = useState<MovieMetadataDetails | null>(() => {
     const cached = artworkEngine.getMetadataDetails(ref)
@@ -311,6 +312,9 @@ function MovieDetailView({
                 </div>
               )}
               <TitleActions title={movie} />
+              {(store.demoTitles || isSampleProvider) && (
+                <DemoNote>Demo mode: some titles and media specifications are illustrative.</DemoNote>
+              )}
             </div>
           </div>
         </div>

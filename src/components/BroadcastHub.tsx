@@ -11,16 +11,20 @@ import { AgeRatingBadge } from './AgeRatingBadge'
 import { TechnicalBadge } from './TechnicalBadges'
 import './BroadcastHub.css'
 
+export type HubStreamStatus = 'playing' | 'connecting' | 'buffering' | 'reconnecting' | 'failed' | 'demo'
+
 export interface BroadcastHubProps {
   level: Exclude<BroadcastHubLevel, 'hidden'>
   activeChannel: Channel
   channels: Channel[]
   recentChannelIds: string[]
   favouriteIds: string[]
+  streamStatus?: HubStreamStatus
   isConnecting?: boolean
   isRecording?: boolean
   isDelayed?: boolean
   timeshiftOffsetLabel?: string
+  pinned?: boolean
   now: number
   timeFormat: '24h' | '12h'
   programmeAt: (ch: Channel, at: number) => Programme | undefined
@@ -30,9 +34,12 @@ export interface BroadcastHubProps {
   onToggleReminder?: (ch: Channel, prog: Programme) => void
   onToggleFavourite?: (ch: Channel) => void
   onToggleRecord?: (ch: Channel, prog?: Programme) => void
+  onTogglePin?: () => void
   onTuneChannel: (ch: Channel) => void
   onOpenFullGuide: () => void
   onOpenSources: () => void
+  onOpenDiagnostics?: () => void
+  onConfigureGuide?: () => void
   onSetLevel: (level: Exclude<BroadcastHubLevel, 'hidden'>) => void
   onClose: () => void
 }
@@ -45,10 +52,12 @@ export function BroadcastHub({
   channels,
   recentChannelIds,
   favouriteIds,
+  streamStatus,
   isConnecting = false,
   isRecording = false,
   isDelayed = false,
   timeshiftOffsetLabel,
+  pinned = false,
   now,
   timeFormat,
   programmeAt,
@@ -58,9 +67,12 @@ export function BroadcastHub({
   onToggleReminder,
   onToggleFavourite,
   onToggleRecord,
+  onTogglePin,
   onTuneChannel,
   onOpenFullGuide,
   onOpenSources,
+  onOpenDiagnostics,
+  onConfigureGuide,
   onSetLevel,
   onClose,
 }: BroadcastHubProps) {
@@ -68,6 +80,10 @@ export function BroadcastHub({
   const [selectedProgIndex, setSelectedProgIndex] = useState<number>(0)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<BrowseFilter>('all')
+  const [miniGuideMode, setMiniGuideMode] = useState<'grid' | 'list'>('grid')
+  const [gridOffsetHours, setGridOffsetHours] = useState<number>(0)
+
+  const resolvedStatus: HubStreamStatus = streamStatus ?? (isConnecting ? 'connecting' : 'playing')
 
   // Keep preview synced when the active channel changes externally
   useEffect(() => {
@@ -92,7 +108,7 @@ export function BroadcastHub({
     [scheduleFor, previewChannel, now],
   )
   const upcomingList = useMemo(
-    () => daySchedule.filter((p) => p.stop > now).slice(0, 5),
+    () => daySchedule.filter((p) => p.stop > now).slice(0, 6),
     [daySchedule, now],
   )
   const focusedProg = upcomingList[selectedProgIndex] ?? currentProg
@@ -118,7 +134,7 @@ export function BroadcastHub({
       .filter((ch) => {
         if (filter === 'favourites' && !favouriteIds.includes(`channel:${ch.id}`)) return false
         if (filter === 'recent' && !recentChannelIds.includes(ch.id)) return false
-        if (filter === 'catchup' && ch.tvArchive !== 1) return false
+        if (filter === 'catchup' && !(ch.tvArchive || ch.catchupType || ch.catchupSource)) return false
         if (!['all', 'favourites', 'recent', 'catchup'].includes(filter) && ch.group !== filter) return false
         if (!q) return true
         const name = cleanChannelTitle(ch.name).toLowerCase()
@@ -126,7 +142,7 @@ export function BroadcastHub({
         const pTitle = (programmeAt(ch, now)?.title ?? '').toLowerCase()
         return name.includes(q) || num.includes(q) || pTitle.includes(q)
       })
-      .slice(0, 12)
+      .slice(0, 16)
   }, [channels, filter, favouriteIds, recentChannelIds, query, programmeAt, now])
 
   const stepPreview = (delta: number) => {
@@ -163,414 +179,766 @@ export function BroadcastHub({
   const isFav = favouriteIds.includes(`channel:${previewChannel.id}`)
   const techBadges = deriveChannelBadges(previewChannel).slice(0, 3)
   const serverCount = previewChannel.streamOptions?.length ?? 0
-  const isExpanded = level === 'synopsis' || level === 'browse' || level === 'mini-grid'
+  const isCompact = level === 'compact'
+  const isExpanded = level === 'synopsis' || level === 'browse' || level === 'mini-grid' || level === 'context'
 
-  // Mini grid window: 120m window anchored at floor(now / 30m)
-  const gridStart = Math.floor(now / (30 * 60000)) * (30 * 60000)
+  // Mini grid window: 120m window anchored at floor(now / 30m) + user step offset
+  const baseGridStart = Math.floor(now / (30 * 60000)) * (30 * 60000)
+  const gridStart = baseGridStart + gridOffsetHours * 3600000
   const gridSpanMs = 120 * 60000
-  const nowLinePct = Math.max(0, Math.min(100, ((now - gridStart) / gridSpanMs) * 100))
+  const nowLinePct = ((now - gridStart) / gridSpanMs) * 100
+  const showNowLine = nowLinePct >= 0 && nowLinePct <= 100
   const gridChannels = useMemo(() => {
-    const slice = channels.slice(Math.max(0, previewIndex - 1), Math.max(0, previewIndex - 1) + 4)
+    const slice = channels.slice(Math.max(0, previewIndex - 1), Math.max(0, previewIndex - 1) + 5)
     return slice.length > 0 ? slice : [previewChannel]
   }, [channels, previewIndex, previewChannel])
 
+  const renderStatusBadge = () => {
+    if (isPreviewingOther) {
+      return (
+        <span className="bh-pill bh-pill-preview" data-testid="bh-preview-badge">
+          Previewing · Not Tuned
+        </span>
+      )
+    }
+    if (resolvedStatus === 'connecting') {
+      return <span className="bh-pill bh-pill-info" data-testid="bh-status-connecting">Connecting</span>
+    }
+    if (resolvedStatus === 'buffering') {
+      return <span className="bh-pill bh-pill-info" data-testid="bh-status-buffering">Buffering</span>
+    }
+    if (resolvedStatus === 'reconnecting') {
+      return <span className="bh-pill bh-pill-warn" data-testid="bh-status-reconnecting">Reconnecting</span>
+    }
+    if (resolvedStatus === 'failed') {
+      return <span className="bh-pill bh-pill-bad" data-testid="bh-status-failed">Offline</span>
+    }
+    if (isDelayed) {
+      return (
+        <span className="bh-pill bh-pill-warn" data-testid="bh-status-delayed">
+          Delayed {timeshiftOffsetLabel ?? ''}
+        </span>
+      )
+    }
+    return (
+      <>
+        <span className="bh-pill bh-pill-watching" data-testid="bh-watching-badge">
+          Watching
+        </span>
+        {resolvedStatus === 'playing' && (
+          <span className="badge-live" data-testid="bh-live-badge">Live</span>
+        )}
+        {resolvedStatus === 'demo' && (
+          <span className="bh-pill bh-pill-neutral">Sample</span>
+        )}
+      </>
+    )
+  }
+
   return (
     <section
-      className={`broadcast-hub is-level-${level}${isExpanded ? ' is-expanded' : ''}`}
+      className={`broadcast-hub is-level-${level}${isCompact ? ' is-compact' : ''}${isExpanded ? ' is-expanded' : ''}${!currentProg ? ' is-no-epg' : ''}`}
       role="region"
       aria-label="Now and Next Programme Mini Guide"
       data-testid="broadcast-hub"
+      data-hub-level={level}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Top Identity & Mode Switcher Row */}
-      <div className="bh-header">
-        <div className="bh-identity">
-          <button
-            type="button"
-            className="bh-step-btn"
-            onClick={() => stepPreview(-1)}
-            aria-label="Preview previous channel"
-            title="Preview previous channel (Left Arrow)"
-          >
-            <Icon name="left" size={15} />
-          </button>
-          <ChannelMark channel={previewChannel} size={40} />
-          <div className="bh-id-text">
-            <div className="bh-id-top">
-              {previewChannel.number != null && (
-                <span className="bh-ch-num tnum">{String(previewChannel.number).padStart(3, '0')}</span>
-              )}
-              <strong className="bh-ch-name">{displayName}</strong>
-              {isConnecting ? (
-                <span className="bh-pill bh-pill-warn">Connecting...</span>
-              ) : isPreviewingOther ? (
-                <span className="bh-pill bh-pill-preview" data-testid="bh-preview-badge">
-                  Previewing · Not Tuned
-                </span>
-              ) : (
-                <span className="bh-pill bh-pill-watching" data-testid="bh-watching-badge">
-                  Watching
-                </span>
-              )}
-              {!isPreviewingOther && isDelayed && timeshiftOffsetLabel ? (
-                <span className="badge-delay tnum">{timeshiftOffsetLabel}</span>
-              ) : (
-                <span className="badge-live">Live</span>
-              )}
-              {isRecording && !isPreviewingOther && (
-                <span className="badge-rec">REC</span>
+      {/* Level 1: Content-Aware Compact Channel Capsule */}
+      {isCompact ? (
+        <div className="bh-compact-bar" data-testid="bh-compact-banner">
+          <div className="bh-compact-identity">
+            <div className="bh-logo-badge">
+              <ChannelMark channel={previewChannel} size={36} />
+              {previewChannel.number > 0 && (
+                <span className="bh-logo-num tnum">{String(previewChannel.number).padStart(3, '0')}</span>
               )}
             </div>
-            <div className="bh-id-sub">
-              {isPreviewingOther ? (
-                <span>
-                  Playing: <strong>{activeChannel.cleanName || cleanChannelTitle(activeChannel.name)}</strong> (undisturbed)
-                </span>
-              ) : (
-                <>
-                  <span>{previewChannel.group || 'Live Television'}</span>
-                  {serverCount > 1 && <span>· {serverCount} servers</span>}
-                  {previewChannel.tvArchive === 1 && <span className="bh-pill bh-pill-ok">Catch-Up</span>}
-                </>
-              )}
-              {techBadges.map((b) => (
-                <TechnicalBadge key={b} format={b} compact />
-              ))}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="bh-step-btn"
-            onClick={() => stepPreview(1)}
-            aria-label="Preview next channel"
-            title="Preview next channel (Right Arrow)"
-          >
-            <Icon name="right" size={15} />
-          </button>
-        </div>
-
-        <div className="bh-header-actions">
-          {isPreviewingOther && (
-            <button
-              type="button"
-              className="bh-tune-btn"
-              onClick={() => onTuneChannel(previewChannel)}
-              data-testid="bh-tune-btn"
-            >
-              <Icon name="play" size={13} />
-              <span>Tune {displayName}</span>
-            </button>
-          )}
-          <div className="bh-mode-tabs" role="tablist" aria-label="Broadcast Hub views">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={level === 'now-next' || level === 'compact'}
-              className={`bh-tab ${level === 'now-next' || level === 'compact' ? 'is-active' : ''}`}
-              data-testid="bh-mode-now-next"
-              onClick={() => onSetLevel('now-next')}
-            >
-              Now &amp; Next
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={level === 'synopsis'}
-              className={`bh-tab ${level === 'synopsis' ? 'is-active' : ''}`}
-              data-testid="bh-mode-synopsis"
-              onClick={() => onSetLevel('synopsis')}
-            >
-              Info
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={level === 'browse'}
-              className={`bh-tab ${level === 'browse' ? 'is-active' : ''}`}
-              data-testid="bh-mode-browse"
-              onClick={() => onSetLevel('browse')}
-            >
-              Browse
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={level === 'mini-grid'}
-              className={`bh-tab ${level === 'mini-grid' ? 'is-active' : ''}`}
-              data-testid="bh-mode-mini-grid"
-              onClick={() => onSetLevel('mini-grid')}
-            >
-              Mini Grid
-            </button>
-          </div>
-          <button type="button" className="bh-close-btn" onClick={onClose} aria-label="Close Broadcast Hub">
-            <Icon name="close" size={15} />
-          </button>
-        </div>
-      </div>
-
-      {/* L2: Now & Next View */}
-      {(level === 'compact' || level === 'now-next') && (
-        <div className="bh-now-next-grid">
-          <div className="bh-slot bh-slot-now">
-            {currentProg ? (
-              <>
-                <div className="bh-slot-head">
-                  <span className="badge-live">Now</span>
-                  <strong className="bh-slot-title">{currentProg.title}</strong>
-                  {currentProg.rating && <AgeRatingBadge rating={currentProg.rating} />}
-                  <span className="bh-slot-time tnum">
-                    {clock(currentProg.start, timeFormat)} - {clock(currentProg.stop, timeFormat)}
-                    {minsRemaining ? ` · ${minsRemaining}m left` : ''}
-                  </span>
-                </div>
-                <div className="bh-progress-track">
-                  <div className="bh-progress-fill" style={{ width: `${progPct}%` }} />
-                </div>
-              </>
-            ) : (
-              <div className="bh-empty-epg">
-                <span>No programme listings attached for this channel. Live stream continues normally.</span>
+            <div className="bh-compact-copy">
+              <div className="bh-compact-top">
+                <strong className="bh-ch-name">{displayName}</strong>
+                {renderStatusBadge()}
+                {isRecording && !isPreviewingOther && <span className="badge-rec">REC</span>}
               </div>
-            )}
+              {currentProg ? (
+                <div className="bh-compact-prog">
+                  <span className="bh-compact-prog-title">{currentProg.title}</span>
+                  <div className="bh-compact-micro-bar" aria-hidden="true">
+                    <i style={{ width: `${progPct}%` }} />
+                  </div>
+                  {minsRemaining && <span className="bh-compact-rem tnum">{minsRemaining}m left</span>}
+                </div>
+              ) : (
+                <div className="bh-compact-prog is-empty">
+                  <span>{previewChannel.group ? `${previewChannel.group} · ` : ''}No programme guide attached</span>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="bh-slot bh-slot-next">
-            {upcomingProg ? (
-              <div className="bh-slot-head">
-                <span className="bh-pill bh-pill-neutral">Next</span>
-                <span className="bh-slot-title">{upcomingProg.title}</span>
-                <span className="bh-slot-time tnum">
-                  {clock(upcomingProg.start, timeFormat)} - {clock(upcomingProg.stop, timeFormat)}
-                </span>
-                {onToggleReminder && (
-                  <button
-                    type="button"
-                    className={`bh-mini-action ${hasReminder?.(upcomingProg.id) ? 'is-active' : ''}`}
-                    onClick={() => onToggleReminder(previewChannel, upcomingProg)}
-                  >
-                    <Icon name="bell" size={12} />
-                    <span>{hasReminder?.(upcomingProg.id) ? 'Reminded' : 'Remind'}</span>
-                  </button>
+          <div className="bh-compact-controls">
+            {isPreviewingOther && (
+              <button
+                type="button"
+                className="bh-tune-btn"
+                data-testid="bh-tune-btn"
+                onClick={() => onTuneChannel(previewChannel)}
+              >
+                <Icon name="play" size={13} />
+                <span>Tune</span>
+              </button>
+            )}
+            <div className="bh-seg-stepper" role="group" aria-label="Preview channels">
+              <button
+                type="button"
+                className="bh-seg-btn"
+                onClick={() => stepPreview(-1)}
+                aria-label="Preview previous channel"
+                title="Preview previous channel (Left Arrow)"
+              >
+                <Icon name="left" size={14} />
+              </button>
+              <button
+                type="button"
+                className="bh-seg-btn"
+                onClick={() => stepPreview(1)}
+                aria-label="Preview next channel"
+                title="Preview next channel (Right Arrow)"
+              >
+                <Icon name="right" size={14} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="bh-expand-pill"
+              data-testid="bh-expand-btn"
+              onClick={() => onSetLevel('now-next')}
+              title="Expand Broadcast Hub (I)"
+            >
+              <span>Expand</span>
+              <Icon name="up" size={13} />
+            </button>
+            <button
+              type="button"
+              className="bh-close-btn"
+              onClick={onClose}
+              aria-label="Dismiss channel banner"
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Levels 2-6: Unified Transforming Header */}
+          <div className="bh-header">
+            <div className="bh-identity">
+              <div className="bh-seg-stepper" role="group" aria-label="Browse adjacent channels">
+                <button
+                  type="button"
+                  className="bh-seg-btn"
+                  onClick={() => stepPreview(-1)}
+                  aria-label="Preview previous channel"
+                  title="Preview previous channel (Left Arrow)"
+                >
+                  <Icon name="left" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="bh-seg-btn"
+                  onClick={() => stepPreview(1)}
+                  aria-label="Preview next channel"
+                  title="Preview next channel (Right Arrow)"
+                >
+                  <Icon name="right" size={14} />
+                </button>
+              </div>
+              <div className="bh-logo-badge">
+                <ChannelMark channel={previewChannel} size={38} />
+                {previewChannel.number > 0 && (
+                  <span className="bh-logo-num tnum">{String(previewChannel.number).padStart(3, '0')}</span>
                 )}
               </div>
-            ) : (
-              <span className="bh-empty-epg">No upcoming schedule data available.</span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* L3a: Programme Synopsis, Artwork & Upcoming Schedule */}
-      {level === 'synopsis' && (
-        <div className="bh-synopsis-layout">
-          <div className="bh-synopsis-art">
-            {focusedProg && (focusedProg.art || focusedProg.icon) ? (
-              <ProgrammeArt programme={focusedProg} channel={previewChannel} alt={focusedProg.title} backdropOnly />
-            ) : (
-              <div className="bh-art-fallback">
-                <ChannelMark channel={previewChannel} size={48} />
-                <span>{displayName}</span>
-              </div>
-            )}
-          </div>
-          <div className="bh-synopsis-body">
-            {focusedProg ? (
-              <>
-                <div className="bh-slot-head">
-                  <span className={focusedProg.id === currentProg?.id ? 'badge-live' : 'bh-pill bh-pill-neutral'}>
-                    {focusedProg.id === currentProg?.id ? 'On Now' : 'Upcoming'}
-                  </span>
-                  <strong className="bh-synopsis-title">{focusedProg.title}</strong>
-                  {focusedProg.rating && <AgeRatingBadge rating={focusedProg.rating} />}
-                  <span className="bh-slot-time tnum">
-                    {clock(focusedProg.start, timeFormat)} - {clock(focusedProg.stop, timeFormat)}
-                  </span>
+              <div className="bh-id-text">
+                <div className="bh-id-top">
+                  <strong className="bh-ch-name">{displayName}</strong>
+                  {renderStatusBadge()}
+                  {isRecording && !isPreviewingOther && <span className="badge-rec">REC</span>}
                 </div>
-                <p className="bh-synopsis-copy">
-                  {focusedProg.desc || 'No extended synopsis provided by the attached XMLTV guide.'}
-                </p>
-                {upcomingList.length > 1 && (
-                  <div className="bh-upcoming-strip" role="list" aria-label="Upcoming programmes">
-                    {upcomingList.map((p, idx) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`bh-up-chip ${idx === selectedProgIndex ? 'is-selected' : ''}`}
-                        onClick={() => setSelectedProgIndex(idx)}
-                      >
-                        <span className="tnum">{clock(p.start, timeFormat)}</span>
-                        <span>{p.title}</span>
+                <div className="bh-id-sub">
+                  {previewChannel.group && <span>{previewChannel.group}</span>}
+                  {techBadges.map((b) => (
+                    <TechnicalBadge key={b} format={b} compact />
+                  ))}
+                  {isPreviewingOther && (
+                    <span className="bh-undisturbed-note">
+                      Currently watching: {activeChannel.cleanName || cleanChannelTitle(activeChannel.name)} (undisturbed)
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="bh-header-actions">
+              {isPreviewingOther && (
+                <button
+                  type="button"
+                  className="bh-tune-btn"
+                  data-testid="bh-tune-btn"
+                  onClick={() => onTuneChannel(previewChannel)}
+                >
+                  <Icon name="play" size={13} />
+                  <span>Tune {displayName}</span>
+                </button>
+              )}
+              <div className="bh-mode-tabs" role="tablist" aria-label="Broadcast Hub levels">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={level === 'now-next'}
+                  className={`bh-tab ${level === 'now-next' ? 'is-active' : ''}`}
+                  data-testid="bh-mode-now-next"
+                  onClick={() => onSetLevel('now-next')}
+                >
+                  Now &amp; Next
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={level === 'synopsis'}
+                  className={`bh-tab ${level === 'synopsis' ? 'is-active' : ''}`}
+                  data-testid="bh-mode-synopsis"
+                  onClick={() => onSetLevel('synopsis')}
+                >
+                  Info
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={level === 'browse'}
+                  className={`bh-tab ${level === 'browse' ? 'is-active' : ''}`}
+                  data-testid="bh-mode-browse"
+                  onClick={() => onSetLevel('browse')}
+                >
+                  Browse
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={level === 'mini-grid'}
+                  className={`bh-tab ${level === 'mini-grid' ? 'is-active' : ''}`}
+                  data-testid="bh-mode-mini-grid"
+                  onClick={() => onSetLevel('mini-grid')}
+                >
+                  Mini Guide
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={level === 'context'}
+                  className={`bh-tab ${level === 'context' ? 'is-active' : ''}`}
+                  data-testid="bh-mode-context"
+                  onClick={() => onSetLevel('context')}
+                >
+                  Channel
+                </button>
+              </div>
+              {onTogglePin && (
+                <button
+                  type="button"
+                  className={`bh-icon-pill${pinned ? ' is-pinned' : ''}`}
+                  onClick={onTogglePin}
+                  aria-pressed={pinned}
+                  aria-label={pinned ? 'Unpin Broadcast Hub' : 'Pin Broadcast Hub'}
+                  title={pinned ? 'Unpin from screen' : 'Pin Broadcast Hub open'}
+                  data-testid="bh-pin-btn"
+                >
+                  <Icon name="bookmark" size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="bh-icon-pill"
+                onClick={() => onSetLevel('compact')}
+                aria-label="Collapse to compact banner"
+                title="Collapse to compact banner"
+                data-testid="bh-collapse-btn"
+              >
+                <Icon name="down" size={14} />
+              </button>
+              <button type="button" className="bh-close-btn" onClick={onClose} aria-label="Close Broadcast Hub">
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Level 2: Now & Next with Programme Artwork */}
+          {level === 'now-next' && (
+            <div className="bh-now-next-grid" data-testid="bh-level-now-next">
+              <div className="bh-slot bh-slot-now">
+                {currentProg ? (
+                  <div className="bh-slot-media-row">
+                    {(currentProg.art || currentProg.icon) && (
+                      <div className="bh-slot-thumb">
+                        <ProgrammeArt programme={currentProg} channel={previewChannel} alt={currentProg.title} backdropOnly />
+                      </div>
+                    )}
+                    <div className="bh-slot-details">
+                      <div className="bh-slot-head">
+                        <span className="badge-live">Now</span>
+                        <strong className="bh-slot-title">{currentProg.title}</strong>
+                        {currentProg.rating && <AgeRatingBadge rating={currentProg.rating} />}
+                        <span className="bh-slot-time tnum">
+                          {clock(currentProg.start, timeFormat)} - {clock(currentProg.stop, timeFormat)}
+                          {minsRemaining ? ` · ${minsRemaining}m left` : ''}
+                        </span>
+                      </div>
+                      <div className="bh-progress-track">
+                        <div className="bh-progress-fill" style={{ width: `${progPct}%` }} />
+                      </div>
+                      {currentProg.desc && (
+                        <p className="bh-slot-snippet">{currentProg.desc}</p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bh-empty-epg-card" data-testid="bh-missing-epg">
+                    <div className="bh-empty-epg-copy">
+                      <strong>Programme information unavailable</strong>
+                      <span>No XMLTV schedule is attached to {displayName}. Channel browsing, favourites, and sources remain available.</span>
+                    </div>
+                    {onConfigureGuide && (
+                      <button type="button" className="bh-mini-action" onClick={onConfigureGuide}>
+                        <Icon name="guide" size={12} />
+                        <span>Attach Guide</span>
                       </button>
-                    ))}
+                    )}
                   </div>
                 )}
-              </>
-            ) : (
-              <div className="bh-empty-epg">
-                <strong>No Programme Guide Attached</strong>
-                <p>Connect an XMLTV feed in Sources to inspect synopses, episode details, and set reminders.</p>
               </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* L3b: Channel & Programme Search + Groups + Favourites + History */}
-      {level === 'browse' && (
-        <div className="bh-browse-pane">
-          <div className="bh-browse-controls">
-            <div className="bh-search-box">
-              <Icon name="search" size={14} />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search channels or programmes..."
-                aria-label="Search channels or programmes"
-              />
-            </div>
-            <div className="bh-filter-pills">
-              <button type="button" className={`bh-chip ${filter === 'all' ? 'is-active' : ''}`} onClick={() => setFilter('all')}>All ({channels.length})</button>
-              <button type="button" className={`bh-chip ${filter === 'favourites' ? 'is-active' : ''}`} onClick={() => setFilter('favourites')}>Favourites</button>
-              <button type="button" className={`bh-chip ${filter === 'recent' ? 'is-active' : ''}`} onClick={() => setFilter('recent')}>Recent</button>
-              <button type="button" className={`bh-chip ${filter === 'catchup' ? 'is-active' : ''}`} onClick={() => setFilter('catchup')}>Catch-Up</button>
-              {groups.map((g) => (
-                <button key={g} type="button" className={`bh-chip ${filter === g ? 'is-active' : ''}`} onClick={() => setFilter(g)}>{g}</button>
-              ))}
-            </div>
-          </div>
-
-          <div className="bh-channel-grid" role="list">
-            {filteredChannels.length === 0 ? (
-              <div className="bh-empty-epg">No channels match your current filter.</div>
-            ) : (
-              filteredChannels.map((ch) => {
-                const chProg = programmeAt(ch, now)
-                const isWatching = ch.id === activeChannel.id
-                const isSelected = ch.id === previewChannel.id
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    className={`bh-ch-card${isWatching ? ' is-watching' : ''}${isSelected ? ' is-previewed' : ''}`}
-                    onClick={() => setPreviewChannelId(ch.id)}
-                    onDoubleClick={() => onTuneChannel(ch)}
-                  >
-                    <ChannelMark channel={ch} size={30} />
-                    <div className="bh-ch-card-meta">
-                      <div className="bh-ch-card-top">
-                        <strong>{ch.cleanName || cleanChannelTitle(ch.name)}</strong>
-                        {isWatching && <span className="bh-pill bh-pill-watching">Watching</span>}
-                      </div>
-                      <span className="bh-ch-card-prog">{chProg?.title ?? 'Live Broadcast'}</span>
+              <div className="bh-slot bh-slot-next">
+                {upcomingProg ? (
+                  <div className="bh-slot-details">
+                    <div className="bh-slot-head">
+                      <span className="bh-pill bh-pill-neutral">Up Next</span>
+                      <span className="bh-slot-time tnum">
+                        {clock(upcomingProg.start, timeFormat)} - {clock(upcomingProg.stop, timeFormat)}
+                      </span>
                     </div>
-                  </button>
-                )
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* L4: Mini Proportional Schedule Grid */}
-      {level === 'mini-grid' && (
-        <div className="bh-mini-grid">
-          <div className="bh-grid-head">
-            <span>Channel</span>
-            <div className="bh-grid-times tnum">
-              <span>{clock(gridStart, timeFormat)}</span>
-              <span>{clock(gridStart + 30 * 60000, timeFormat)}</span>
-              <span>{clock(gridStart + 60 * 60000, timeFormat)}</span>
-              <span>{clock(gridStart + 90 * 60000, timeFormat)}</span>
-            </div>
-          </div>
-          <div className="bh-grid-rows">
-            <div className="bh-grid-now-line" style={{ left: `calc(150px + (100% - 150px) * ${nowLinePct / 100})` }} />
-            {gridChannels.map((ch) => {
-              const slots = scheduleFor(ch, startOfDay(now)).filter(
-                (p) => p.stop > gridStart && p.start < gridStart + gridSpanMs,
-              )
-              return (
-                <div key={ch.id} className={`bh-grid-row${ch.id === activeChannel.id ? ' is-watching' : ''}`}>
-                  <button
-                    type="button"
-                    className="bh-grid-ch-btn"
-                    onClick={() => setPreviewChannelId(ch.id)}
-                    onDoubleClick={() => onTuneChannel(ch)}
-                  >
-                    <ChannelMark channel={ch} size={22} />
-                    <span>{ch.cleanName || cleanChannelTitle(ch.name)}</span>
-                  </button>
-                  <div className="bh-grid-lane">
-                    {slots.length === 0 ? (
-                      <div className="bh-grid-slot" style={{ left: '0%', width: '100%' }}>
-                        <span>No listings</span>
+                    <strong className="bh-slot-title">{upcomingProg.title}</strong>
+                    {onToggleReminder && (
+                      <div className="bh-next-actions">
+                        <button
+                          type="button"
+                          className={`bh-mini-action ${hasReminder?.(upcomingProg.id) ? 'is-active' : ''}`}
+                          onClick={() => onToggleReminder(previewChannel, upcomingProg)}
+                        >
+                          <Icon name="bell" size={12} />
+                          <span>{hasReminder?.(upcomingProg.id) ? 'Reminder Set' : 'Set Reminder'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="bh-mini-action"
+                          onClick={() => {
+                            setSelectedProgIndex(1)
+                            onSetLevel('synopsis')
+                          }}
+                        >
+                          <span>Details</span>
+                        </button>
                       </div>
-                    ) : (
-                      slots.map((p) => {
-                        const s = Math.max(p.start, gridStart)
-                        const e = Math.min(p.stop, gridStart + gridSpanMs)
-                        const leftPct = ((s - gridStart) / gridSpanMs) * 100
-                        const widthPct = Math.max(4, ((e - s) / gridSpanMs) * 100)
-                        const onAir = p.start <= now && p.stop > now
-                        return (
+                    )}
+                  </div>
+                ) : (
+                  <div className="bh-empty-epg-copy">
+                    <strong>No upcoming listings</strong>
+                    <span>Check Browse or Channel Info to switch streams or connect a guide.</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Level 3: Programme Information, Artwork & Upcoming Schedule */}
+          {level === 'synopsis' && (
+            <div className="bh-synopsis-layout" data-testid="bh-level-synopsis">
+              <div className="bh-synopsis-art">
+                {focusedProg && (focusedProg.art || focusedProg.icon) ? (
+                  <ProgrammeArt programme={focusedProg} channel={previewChannel} alt={focusedProg.title} backdropOnly />
+                ) : (
+                  <div className="bh-art-fallback">
+                    <ChannelMark channel={previewChannel} size={46} />
+                    <span>{displayName}</span>
+                  </div>
+                )}
+              </div>
+              <div className="bh-synopsis-body">
+                {focusedProg ? (
+                  <>
+                    <div className="bh-slot-head">
+                      <span className={focusedProg.id === currentProg?.id ? 'badge-live' : 'bh-pill bh-pill-neutral'}>
+                        {focusedProg.id === currentProg?.id ? 'On Now' : 'Upcoming'}
+                      </span>
+                      <strong className="bh-synopsis-title">{focusedProg.title}</strong>
+                      {focusedProg.rating && <AgeRatingBadge rating={focusedProg.rating} />}
+                      <span className="bh-slot-time tnum">
+                        {clock(focusedProg.start, timeFormat)} - {clock(focusedProg.stop, timeFormat)}
+                      </span>
+                    </div>
+                    <div className="bh-synopsis-meta-row">
+                      {focusedProg.category && <span className="bh-pill bh-pill-neutral">{focusedProg.category}</span>}
+                      {focusedProg.episode && <span className="bh-pill bh-pill-neutral">{focusedProg.episode}</span>}
+                      {focusedProg.isNew && <span className="bh-pill bh-pill-ok">New</span>}
+                      {focusedProg.isRepeat && <span className="bh-pill bh-pill-neutral">Repeat</span>}
+                    </div>
+                    <p className="bh-synopsis-copy">
+                      {focusedProg.desc || 'No extended synopsis provided by the attached XMLTV guide.'}
+                    </p>
+                    {upcomingList.length > 1 && (
+                      <div className="bh-upcoming-strip" role="list" aria-label="Upcoming programmes">
+                        {upcomingList.map((p, idx) => (
                           <button
                             key={p.id}
                             type="button"
-                            className={`bh-grid-slot${onAir ? ' is-on-air' : ''}`}
-                            style={{ left: `${leftPct}%`, width: `calc(${widthPct}% - 3px)` }}
-                            onClick={() => {
-                              setPreviewChannelId(ch.id)
-                              onSetLevel('synopsis')
-                            }}
+                            className={`bh-up-chip ${idx === selectedProgIndex ? 'is-selected' : ''}`}
+                            onClick={() => setSelectedProgIndex(idx)}
                           >
-                            <span>{p.start < gridStart ? `< ${p.title}` : p.title}</span>
+                            <span className="tnum">{clock(p.start, timeFormat)}</span>
+                            <span>{p.title}</span>
                           </button>
-                        )
-                      })
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="bh-empty-epg-card">
+                    <div className="bh-empty-epg-copy">
+                      <strong>No Programme Guide Attached</strong>
+                      <span>Connect an XMLTV feed in Sources to inspect synopses, classifications, episode details, and reminders.</span>
+                    </div>
+                    {onConfigureGuide && (
+                      <button type="button" className="bh-mini-action" onClick={onConfigureGuide}>
+                        <Icon name="guide" size={13} />
+                        <span>Open Guide Settings</span>
+                      </button>
                     )}
                   </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
+                )}
+              </div>
+            </div>
+          )}
 
-      {/* Contextual Action Footer */}
-      <div className="bh-footer">
-        <div className="bh-footer-left">
-          {onToggleFavourite && (
-            <button
-              type="button"
-              className={`bh-mini-action ${isFav ? 'is-active' : ''}`}
-              onClick={() => onToggleFavourite(previewChannel)}
-            >
-              <Icon name="heart" size={13} />
-              <span>{isFav ? 'Favourited' : 'Favourite'}</span>
-            </button>
+          {/* Level 4: Undisturbed Channel Browsing & Search */}
+          {level === 'browse' && (
+            <div className="bh-browse-pane" data-testid="bh-level-browse">
+              <div className="bh-browse-controls">
+                <div className="bh-search-box">
+                  <Icon name="search" size={14} />
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search channels, numbers, or programmes..."
+                    aria-label="Search channels or programmes"
+                  />
+                </div>
+                <div className="bh-filter-pills">
+                  <button type="button" className={`bh-chip ${filter === 'all' ? 'is-active' : ''}`} onClick={() => setFilter('all')}>All ({channels.length})</button>
+                  <button type="button" className={`bh-chip ${filter === 'favourites' ? 'is-active' : ''}`} onClick={() => setFilter('favourites')}>Favourites</button>
+                  <button type="button" className={`bh-chip ${filter === 'recent' ? 'is-active' : ''}`} onClick={() => setFilter('recent')}>Recent</button>
+                  <button type="button" className={`bh-chip ${filter === 'catchup' ? 'is-active' : ''}`} onClick={() => setFilter('catchup')}>Catch-Up</button>
+                  {groups.map((g) => (
+                    <button key={g} type="button" className={`bh-chip ${filter === g ? 'is-active' : ''}`} onClick={() => setFilter(g)}>{g}</button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bh-channel-grid" role="list">
+                {filteredChannels.length === 0 ? (
+                  <div className="bh-empty-epg-copy">No channels match your current filter.</div>
+                ) : (
+                  filteredChannels.map((ch) => {
+                    const chProg = programmeAt(ch, now)
+                    const isWatching = ch.id === activeChannel.id
+                    const isSelected = ch.id === previewChannel.id
+                    return (
+                      <div
+                        key={ch.id}
+                        className={`bh-ch-card${isWatching ? ' is-watching' : ''}${isSelected ? ' is-previewed' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="bh-ch-card-select"
+                          onClick={() => setPreviewChannelId(ch.id)}
+                          onDoubleClick={() => onTuneChannel(ch)}
+                        >
+                          <ChannelMark channel={ch} size={30} />
+                          <div className="bh-ch-card-meta">
+                            <div className="bh-ch-card-top">
+                              {ch.number > 0 && <span className="bh-ch-card-num tnum">{String(ch.number).padStart(3, '0')}</span>}
+                              <strong>{ch.cleanName || cleanChannelTitle(ch.name)}</strong>
+                              {isWatching && <span className="bh-pill bh-pill-watching">Watching</span>}
+                            </div>
+                            <span className="bh-ch-card-prog">{chProg?.title ?? 'No programme listings'}</span>
+                          </div>
+                        </button>
+                        {!isWatching && (
+                          <button
+                            type="button"
+                            className="bh-ch-card-tune"
+                            onClick={() => onTuneChannel(ch)}
+                            aria-label={`Tune ${ch.cleanName || cleanChannelTitle(ch.name)}`}
+                            title="Tune channel"
+                          >
+                            <Icon name="play" size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
           )}
-          {onToggleRecord && (
-            <button
-              type="button"
-              className={`bh-mini-action ${isRecording && !isPreviewingOther ? 'is-rec' : ''}`}
-              onClick={() => onToggleRecord(previewChannel, currentProg)}
-            >
-              <Icon name="record" size={13} />
-              <span>{isRecording && !isPreviewingOther ? 'Stop REC' : 'Record'}</span>
-            </button>
+
+          {/* Level 5: Interactive Mini Guide (Schedule Grid + Channel List Toggle) */}
+          {level === 'mini-grid' && (
+            <div className="bh-mini-grid" data-testid="bh-level-mini-grid">
+              <div className="bh-mini-toolbar">
+                <div className="bh-seg-toggle" role="group" aria-label="Mini Guide view style">
+                  <button
+                    type="button"
+                    className={`bh-seg-opt${miniGuideMode === 'grid' ? ' is-active' : ''}`}
+                    data-testid="bh-guide-mode-grid"
+                    onClick={() => setMiniGuideMode('grid')}
+                  >
+                    Schedule Grid
+                  </button>
+                  <button
+                    type="button"
+                    className={`bh-seg-opt${miniGuideMode === 'list' ? ' is-active' : ''}`}
+                    data-testid="bh-guide-mode-list"
+                    onClick={() => setMiniGuideMode('list')}
+                  >
+                    Channel List
+                  </button>
+                </div>
+
+                {miniGuideMode === 'grid' && (
+                  <div className="bh-time-nav" role="group" aria-label="Schedule time window">
+                    <button
+                      type="button"
+                      className="bh-mini-action"
+                      onClick={() => setGridOffsetHours((h) => Math.max(-4, h - 2))}
+                      aria-label="Earlier 2 hours"
+                    >
+                      <Icon name="left" size={12} />
+                      <span>-2h</span>
+                    </button>
+                    {gridOffsetHours !== 0 && (
+                      <button
+                        type="button"
+                        className="bh-mini-action is-active"
+                        onClick={() => setGridOffsetHours(0)}
+                      >
+                        Now
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="bh-mini-action"
+                      onClick={() => setGridOffsetHours((h) => Math.min(12, h + 2))}
+                      aria-label="Later 2 hours"
+                    >
+                      <span>+2h</span>
+                      <Icon name="right" size={12} />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {miniGuideMode === 'grid' ? (
+                <>
+                  <div className="bh-grid-head">
+                    <span>Channel</span>
+                    <div className="bh-grid-times tnum">
+                      <span>{clock(gridStart, timeFormat)}</span>
+                      <span>{clock(gridStart + 30 * 60000, timeFormat)}</span>
+                      <span>{clock(gridStart + 60 * 60000, timeFormat)}</span>
+                      <span>{clock(gridStart + 90 * 60000, timeFormat)}</span>
+                    </div>
+                  </div>
+                  <div className="bh-grid-rows">
+                    {showNowLine && (
+                      <div className="bh-grid-now-line" style={{ left: `calc(154px + (100% - 154px) * ${nowLinePct / 100})` }} />
+                    )}
+                    {gridChannels.map((ch) => {
+                      const slots = scheduleFor(ch, startOfDay(gridStart)).filter(
+                        (p) => p.stop > gridStart && p.start < gridStart + gridSpanMs,
+                      )
+                      return (
+                        <div key={ch.id} className={`bh-grid-row${ch.id === activeChannel.id ? ' is-watching' : ''}`}>
+                          <button
+                            type="button"
+                            className="bh-grid-ch-btn"
+                            onClick={() => setPreviewChannelId(ch.id)}
+                            onDoubleClick={() => onTuneChannel(ch)}
+                          >
+                            <ChannelMark channel={ch} size={22} />
+                            <span>{ch.cleanName || cleanChannelTitle(ch.name)}</span>
+                          </button>
+                          <div className="bh-grid-lane">
+                            {slots.length === 0 ? (
+                              <div className="bh-grid-slot is-empty" style={{ left: '0%', width: '100%' }}>
+                                <span>No programme listings</span>
+                              </div>
+                            ) : (
+                              slots.map((p) => {
+                                const s = Math.max(p.start, gridStart)
+                                const e = Math.min(p.stop, gridStart + gridSpanMs)
+                                const leftPct = ((s - gridStart) / gridSpanMs) * 100
+                                const widthPct = Math.max(5, ((e - s) / gridSpanMs) * 100)
+                                const onAir = p.start <= now && p.stop > now
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    className={`bh-grid-slot${onAir ? ' is-on-air' : ''}`}
+                                    style={{ left: `${leftPct}%`, width: `calc(${widthPct}% - 3px)` }}
+                                    onClick={() => {
+                                      setPreviewChannelId(ch.id)
+                                      onSetLevel('synopsis')
+                                    }}
+                                  >
+                                    <span>{p.start < gridStart ? `< ${p.title}` : p.title}</span>
+                                  </button>
+                                )
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="bh-list-view" data-testid="bh-guide-list-view">
+                  {gridChannels.map((ch) => {
+                    const chNow = programmeAt(ch, now)
+                    const chNext = nextProgramme(ch, now)
+                    const isWatching = ch.id === activeChannel.id
+                    return (
+                      <div key={ch.id} className={`bh-list-row${isWatching ? ' is-watching' : ''}`}>
+                        <button
+                          type="button"
+                          className="bh-list-row-main"
+                          onClick={() => {
+                            setPreviewChannelId(ch.id)
+                            if (!isWatching) onTuneChannel(ch)
+                          }}
+                        >
+                          <ChannelMark channel={ch} size={26} />
+                          <div className="bh-list-row-id">
+                            <strong>{ch.cleanName || cleanChannelTitle(ch.name)}</strong>
+                            <span>{ch.group || 'Broadcast'}</span>
+                          </div>
+                          <div className="bh-list-row-now">
+                            <span className="bh-list-label">Now</span>
+                            <strong>{chNow?.title ?? 'No programme listings'}</strong>
+                          </div>
+                          <div className="bh-list-row-next">
+                            <span className="bh-list-label">Next</span>
+                            <span>{chNext ? `${clock(chNext.start, timeFormat)} · ${chNext.title}` : 'Unavailable'}</span>
+                          </div>
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           )}
-          <button type="button" className="bh-mini-action" onClick={onOpenSources}>
-            <Icon name="sources" size={13} />
-            <span>Sources{serverCount > 0 ? ` (${serverCount})` : ''}</span>
-          </button>
-        </div>
-        <button type="button" className="bh-mini-action" onClick={onOpenFullGuide}>
-          <Icon name="guide" size={13} />
-          <span>Full Mini Guide (G)</span>
-        </button>
-      </div>
+
+          {/* Level 6: Advanced Contextual Channel Hub */}
+          {level === 'context' && (
+            <div className="bh-context-grid" data-testid="bh-level-context">
+              <div className="bh-context-card">
+                <span className="bh-context-label">Channel Identity</span>
+                <dl className="bh-context-dl">
+                  <dt>Channel</dt>
+                  <dd>{previewChannel.number > 0 ? `${String(previewChannel.number).padStart(3, '0')} · ` : ''}{displayName}</dd>
+                  <dt>Category</dt>
+                  <dd>{previewChannel.group || 'Uncategorised'}</dd>
+                  <dt>Stream Feeds</dt>
+                  <dd>{serverCount > 0 ? `${serverCount} configured feed${serverCount === 1 ? '' : 's'}` : 'Sample / single feed'}</dd>
+                  <dt>Catch-Up Archive</dt>
+                  <dd>{previewChannel.tvArchive || previewChannel.catchupType || previewChannel.catchupSource ? `${previewChannel.tvArchiveDuration || 7} days available` : 'Not advertised'}</dd>
+                </dl>
+              </div>
+              <div className="bh-context-card">
+                <span className="bh-context-label">Channel Actions &amp; Recovery</span>
+                <div className="bh-context-actions">
+                  <button type="button" className="bh-mini-action" onClick={onOpenSources}>
+                    <Icon name="sources" size={13} />
+                    <span>Switch Stream Source</span>
+                  </button>
+                  {onOpenDiagnostics && (
+                    <button type="button" className="bh-mini-action" onClick={onOpenDiagnostics}>
+                      <Icon name="activity" size={13} />
+                      <span>Stream Diagnostics</span>
+                    </button>
+                  )}
+                  {onConfigureGuide && (
+                    <button type="button" className="bh-mini-action" onClick={onConfigureGuide}>
+                      <Icon name="guide" size={13} />
+                      <span>Guide &amp; EPG Settings</span>
+                    </button>
+                  )}
+                  <button type="button" className="bh-mini-action" onClick={onOpenFullGuide}>
+                    <Icon name="tv" size={13} />
+                    <span>Channel Schedule Drawer</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Contextual Action Footer */}
+          <div className="bh-footer">
+            <div className="bh-footer-left">
+              {onToggleFavourite && (
+                <button
+                  type="button"
+                  className={`bh-mini-action ${isFav ? 'is-active' : ''}`}
+                  onClick={() => onToggleFavourite(previewChannel)}
+                >
+                  <Icon name="heart" size={13} />
+                  <span>{isFav ? 'Favourited' : 'Favourite'}</span>
+                </button>
+              )}
+              {onToggleRecord && (
+                <button
+                  type="button"
+                  className={`bh-mini-action ${isRecording && !isPreviewingOther ? 'is-rec' : ''}`}
+                  onClick={() => onToggleRecord(previewChannel, currentProg)}
+                >
+                  <Icon name="record" size={13} />
+                  <span>{isRecording && !isPreviewingOther ? 'Stop REC' : 'Record'}</span>
+                </button>
+              )}
+              <button type="button" className="bh-mini-action" onClick={onOpenSources}>
+                <Icon name="sources" size={13} />
+                <span>Sources{serverCount > 0 ? ` (${serverCount})` : ''}</span>
+              </button>
+            </div>
+            <button type="button" className="bh-mini-action" onClick={onOpenFullGuide}>
+              <Icon name="guide" size={13} />
+              <span>Full Schedule (G)</span>
+            </button>
+          </div>
+        </>
+      )}
     </section>
   )
 }

@@ -37,8 +37,7 @@
   width: fit-content;
   max-width: 100%;
   background: color-mix(in oklab, var(--surface, #0e1117) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(var(--glass-blur-floating-soft));
   border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
   border-radius: var(--r-l, 12px);
   padding: 7px 14px;
@@ -137,6 +136,11 @@
   .remote-hint-divider {
     display: none;
   }
+}
+
+@media (max-width: 640px) {
+  .remote-hint-bar { display: none; }
+  .shell.has-remote-hint .page { padding-bottom: 0; }
 }
 
 @media (min-width: 2400px) {

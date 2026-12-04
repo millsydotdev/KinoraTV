@@ -1,0 +1,315 @@
+{
+  "schemaVersion": 2,
+  "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
+  "publishedCommit": "pending-at-report-generation",
+  "confirmedVisualDefectCount": 1,
+  "confirmedFunctionalDefectCount": 0,
+  "missingUiCount": null,
+  "localFindings": [
+    {
+      "findingId": "LOCAL-CUSTOM-ACCENT-SELECTION-STATE",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/231-settings-custom-accent-selected-dark-after-fix.png",
+        "screenshots/232-settings-custom-accent-selected-light-after-fix.png",
+        "screenshots/233-settings-custom-accent-focus-dark-after-fix.png",
+        "screenshots/234-settings-custom-accent-focus-light-after-fix.png",
+        "screenshots/229-settings-accent-custom-light-saturated-final-build.png",
+        "screenshots/230-settings-accent-custom-dark-saturated-final-build.png"
+      ],
+      "observation": "Settings applied is-active to the custom color label but had no selected-state CSS; keyboard focus had no visible focus treatment.",
+      "correction": "Added theme-token selected fill, border and shadow plus a :focus-within outline in src/screens/Settings.css.",
+      "verification": "Production Chromium showed the selected swatch uses the current accent in both themes and the focused input has a 2px theme accent outline.",
+      "limits": "Captured selected and focused states in an isolated browser context; no complete keyboard-only navigation sequence or native Tauri capture was performed."
+    },
+    {
+      "findingId": "LOCAL-MOVIES-REDUCED-MOTION-DRAWER",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [],
+      "observation": "Reduced-motion overrides set transform:none on the closed Quick Look drawer, moving its empty surface into view. The closed aside also remained exposed as an empty Movie Details landmark.",
+      "correction": "Preserved state transforms while disabling drawer transitions under both OS and app reduced-motion settings; hid the inactive aside from assistive technology.",
+      "verification": "Current production Chromium confirmed the closed panel remains at x=1440 for a 1440px viewport under OS and app reduced-motion settings, and aria-hidden=true removes the empty landmark.",
+      "limits": "Verified the closed state on Movies at 1440x900 in Chromium. Native WebView and open/close interaction across all responsive widths were not checked."
+    },
+    {
+      "findingId": "LOCAL-DEMO-MOVIE-METADATA-DISCLOSURE",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [],
+      "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
+      "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
+      "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
+    },
+    {
+      "findingId": "LOCAL-MOVIE-DETAIL-MOBILE-HERO-OVERFLOW",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [],
+      "observation": "At 375px, the detail hero allowed intrinsic-width action groups and tabs to extend beyond the card; the Cast & Crew label wrapped into three lines. The Light-theme mobile backdrop used the light page color under fixed white text.",
+      "correction": "Constrained the detail layout to its mobile width, wrapped the primary action group, kept tab labels on one line in the existing horizontal scroller, and used the theme scrim token for the mobile hero overlay.",
+      "verification": "Production Chromium at 375x812 showed 375px document width, 277px hero content, both watch actions within the hero, all tabs 39px high, and a dark scrim under white text.",
+      "limits": "One demo movie detail was checked at 375x812 in Light theme. Other detail routes, theme modes, and mobile widths remain unverified."
+    },
+    {
+      "findingId": "LOCAL-SERIES-DEMO-DISCLOSURE",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [],
+      "observation": "Fictional series and episode details were shown on the catalogue series detail page without identifying them as illustrative.",
+      "correction": "Reused DemoNote on demo and sample-provider series details. Tightened the series hero metadata spacing on mobile so the note remains inside the initial 375x812 viewport.",
+      "verification": "Production Chromium on /series/ninth-ward showed the disclosure at 1440x900 and fully within the initial 375x812 viewport. Mobile document width remained 375px.",
+      "limits": "One demo series was checked in Light theme at 1440x900 and 375x812. Other series providers, theme modes and widths remain unverified."
+    },
+    {
+      "findingId": "LOCAL-SETTINGS-MOBILE-CATEGORY-NAV",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [],
+      "observation": "The Settings category sidebar stacked as 19 full-width rows above the active section below 860px, pushing Appearance controls far below the initial viewport.",
+      "correction": "Kept the searchable category list on desktop and replaced it on compact layouts with the existing filter field and a labeled native category select.",
+      "verification": "Production Chromium at 375x812 and 800x900 showed the mobile chooser, 44px category control, 375px/800px document width, and Appearance content starting at y=337/y=285. At 1440x900 the desktop navigation remains visible and the mobile chooser is hidden. Selecting Playback & Video navigates to /settings/playback.",
+      "limits": "One active section was checked across 375px, 800px and 1440px widths in Light theme. The category select is shared by all Settings sections; other theme and platform modes remain part of the broader audit."
+    },
+    {
+      "findingId": "LOCAL-HOME-DEMO-DISCLOSURE",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [],
+      "observation": "Sample mode showed fictional featured titles and descriptive metadata in the Home hero without a nearby demo label; the detailed disclosure appeared only at the bottom of the long page.",
+      "correction": "Reused DemoNote in the Home hero when demo titles are enabled, directly below featured metadata.",
+      "verification": "Production Chromium displayed the disclosure at / on both 375x812 and 1440x900. At mobile it occupies x=45, y=212, 285x55px inside the existing 420px hero; the page remains 375px wide.",
+      "limits": "Verified one Home carousel item in Light theme at 375x812 and 1440x900. Other slides, themes and non-demo source modes were not re-captured."
+    },
+    {
+      "findingId": "LOCAL-SETTINGS-DUPLICATE-APPEARANCE-HEADING",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/248-settings-appearance-mobile-single-heading.png",
+        "dom/248-settings-appearance-mobile-single-heading.yml",
+        "computed-styles/settings-appearance-mobile-single-heading.json",
+        "screenshots/244-settings-appearance-mobile-after-compact-nav.png"
+      ],
+      "observation": "The Settings page banner and Appearance section both rendered the same heading and descriptive copy.",
+      "correction": "Removed the redundant inner heading card and its unused CSS; the Settings page banner remains the single heading.",
+      "verification": "Production Chromium at 375x812 and 1440x900 showed one Appearance heading. The mobile picker was visible, desktop picker was hidden, and neither viewport had horizontal overflow.",
+      "limits": "Visual and DOM checks only; no keyboard-only navigation sequence or native Tauri capture was performed."
+    },
+    {
+      "findingId": "LOCAL-PLAYER-CONTROL-CATEGORY-DISCOVERY",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/250-player-control-categories-desktop-after.png",
+        "dom/250-player-control-categories-desktop-after.yml",
+        "computed-styles/player-control-categories-desktop-after.json",
+        "screenshots/251-player-control-categories-mobile-after.png",
+        "dom/251-player-control-categories-mobile-after.yml",
+        "computed-styles/player-control-categories-mobile-after.json",
+        "screenshots/252-player-control-accessibility-mobile-scroll-after.png",
+        "dom/252-player-control-accessibility-mobile-scroll-after.yml",
+        "computed-styles/player-control-accessibility-mobile-scroll-after.json",
+        "screenshots/249-player-control-categories-desktop-before.png",
+        "dom/249-player-control-categories-desktop-before.yml",
+        "computed-styles/player-control-categories-desktop-before.json"
+      ],
+      "observation": "The Player Control Centre used a vertical stack of tall category rows. At 1440x900 the drawer showed only 9 of its 11 categories, leaving Tools and Accessibility below the fold. The Accessibility row also claimed WCAG AA without evidence.",
+      "correction": "Replaced the root rows with a two-column set of status tiles, kept mobile overflow inside the drawer, gave the root the semantics of a labelled button group, used neutral icons with accent feedback, and replaced the compliance claim with the accurate Shortcuts status.",
+      "verification": "Current production Chromium at 1440x900 shows all 11 tiles without scrolling. At 375x812, eight fit at the top and the internally scrollable drawer exposes Accessibility while retaining 375px page width. The sample player has no video or audio elements.",
+      "limits": "Visual and DOM verification only. No player controls that start playback were used; no keyboard-only sequence or native Tauri capture was performed."
+    },
+    {
+      "findingId": "LOCAL-PLAYER-CONTROL-TOUCH-TARGETS",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/254-player-control-audio-mobile-after.png",
+        "dom/254-player-control-audio-mobile-after.yml",
+        "computed-styles/player-control-audio-mobile-after.json",
+        "screenshots/253-player-control-audio-mobile-before.png"
+      ],
+      "observation": "On mobile, the Playback Control Hub Audio submenu exposed 30px back/close controls, roughly 35px tabs and option buttons, and 16px-wide vertical EQ sliders.",
+      "correction": "Added scoped coarse-pointer and narrow-viewport rules that give icons, tabs, option controls, presets, color swatches and vertical EQ sliders at least a 44px touch hit area.",
+      "verification": "Current production Chromium at 375x812 measured a minimum width or height of 44px for every visible Audio submenu target, a 375px document width, and zero video/audio elements. The panel remains vertically scrollable.",
+      "limits": "Visual and computed-DOM verification only. No player control that starts playback was used. Other screen sizes, hardware touch, keyboard-only navigation, and native Tauri were not checked in this pass."
+    },
+    {
+      "findingId": "LOCAL-PLAYER-DOCK-TOUCH-TARGETS",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/256-player-dock-touch-targets-mobile-after.png",
+        "dom/256-player-dock-touch-targets-mobile-after.yml",
+        "computed-styles/player-dock-touch-targets-mobile-after.json",
+        "screenshots/257-player-dock-touch-targets-landscape-after.png",
+        "dom/257-player-dock-touch-targets-landscape-after.yml",
+        "computed-styles/player-dock-touch-targets-landscape-after.json",
+        "screenshots/255-player-dock-touch-targets-mobile-before.png",
+        "computed-styles/player-dock-touch-targets-mobile-before.json"
+      ],
+      "observation": "At 375px, player transport, seek, audio and dock controls measured between 30px and 40px despite Kinora requiring 44px touch targets. In 812x375 landscape, the short-viewport rules reduced them to 30-34px.",
+      "correction": "Added coarse-pointer and compact-landscape sizing for player header buttons, timeline, seek controls, dock actions and secondary controls. Portrait wraps controls into two rows; landscape expands the dock vertically while keeping it inside the viewport.",
+      "verification": "Production Chromium at 375x812 and 812x375 measured all visible interactive controls at least 44px by 44px. Document width matches each viewport; the landscape dock bottom is y=367 of 375px. No audio/video elements were mounted.",
+      "limits": "Browser viewport emulation only. Physical touch hardware, native Tauri, other landscape heights and active-stream backdrop behavior were not checked in this pass."
+    },
+    {
+      "findingId": "LOCAL-SOURCES-MOBILE-TAB-DISCOVERY",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/259-sources-mobile-tabs-after-375.png",
+        "dom/259-sources-mobile-tabs-after-375.yml",
+        "computed-styles/sources-mobile-tabs-after-375.json",
+        "screenshots/260-sources-mobile-header-after-320.png",
+        "dom/260-sources-mobile-header-after-320.yml",
+        "screenshots/258-sources-mobile-tabs-before.png",
+        "computed-styles/sources-mobile-tabs-before.json"
+      ],
+      "observation": "At 375px the Sources tablist was 303px wide with 501px of tab content; the scrollbar was hidden, clipping Discovery and placing Technical & EPG offscreen.",
+      "correction": "Changed only the Sources tablist to a two-column grid at mobile widths, keeping all destinations visible and retaining 44px minimum tab height.",
+      "verification": "Production Chromium at 375x812 and 320x740 shows every Sources tab fully inside its tablist. Document width matches the viewport; no media elements are mounted.",
+      "limits": "Visual and DOM verification only; no keyboard-only tab sequence or native Tauri capture was performed."
+    },
+    {
+      "findingId": "LOCAL-SOURCES-320-HEADER-OVERLAP",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/260-sources-mobile-header-after-320.png",
+        "dom/260-sources-mobile-header-after-320.yml",
+        "computed-styles/sources-mobile-header-after-320.json",
+        "screenshots/258-sources-mobile-tabs-before.png"
+      ],
+      "observation": "At 320px the full-width Add Source action overlapped the mobile menu in the Sources page header.",
+      "correction": "Below 370px the link becomes a 44px plus-icon action with the explicit accessible name Add a source.",
+      "verification": "Production Chromium measured the menu at x=36..72 and Add Source at x=148..192 with no overlap. Document width is 320px.",
+      "limits": "Visual and computed-DOM verification only; tested at 320x740 and 375x812, not on physical mobile hardware."
+    },
+    {
+      "findingId": "LOCAL-SOURCES-ADD-MOBILE-FORM",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/262-sources-add-mobile-375-after.png",
+        "screenshots/263-sources-add-mobile-320-after.png",
+        "screenshots/261-sources-add-mobile-375-before.png"
+      ],
+      "observation": "At 375px the source type picker stacked ten choices in a tall column; at 320px the stepper labels collided and the fixed remote legend obscured the form.",
+      "correction": "Use a two-column mobile picker, compact the stepper below 370px, and hide the remote legend at narrow widths.",
+      "verification": "Production Chromium at 375x812 and 320x740 showed 48px source controls, no horizontal overflow, and the primary action within the initial viewport.",
+      "limits": "No physical mobile hardware was used."
+    },
+    {
+      "findingId": "LOCAL-SETTINGS-APPEARANCE-MOBILE-HEIGHT",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/267-settings-appearance-mobile-375-dark-after.png",
+        "screenshots/268-settings-appearance-mobile-375-light-after.png",
+        "screenshots/265-settings-appearance-mobile-375-before.png"
+      ],
+      "observation": "Seven Appearance theme cards formed a 859px single column at 375px.",
+      "correction": "Use a constrained two-column theme grid at mobile widths.",
+      "verification": "Production Chromium measured the seven-card selector at 476px high at 375px; Dark and Light renders were captured.",
+      "limits": "No physical mobile hardware was used."
+    },
+    {
+      "findingId": "LOCAL-SETTINGS-APPEARANCE-320-OVERFLOW",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/266-settings-appearance-mobile-320-after.png",
+        "computed-styles/266-settings-appearance-mobile-320-after.json",
+        "screenshots/264-settings-appearance-mobile-320-before.png"
+      ],
+      "observation": "Preset tracks, addon children and the Density control forced horizontal overflow at 320px.",
+      "correction": "Allow preset/addon children to shrink and wrap Density options into 44px controls.",
+      "verification": "Production Chromium measured document and body width at exactly 320px and Density controls at 44px high.",
+      "limits": "No physical mobile hardware was used."
+    },
+    {
+      "findingId": "LOCAL-RESOURCE-CARD-MOBILE-TARGETS",
+      "status": "corrected",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/270-news-mobile-card-targets-after.png",
+        "dom/270-news-mobile-card-targets-after.yml",
+        "computed-styles/270-news-mobile-card-targets-after.json",
+        "screenshots/269-news-mobile-card-targets-before.png",
+        "computed-styles/269-news-mobile-card-targets-before.json"
+      ],
+      "observation": "At 375px, favourite, Add Source and Details controls measured 32px, 35px and 33px high; category chips, search, source tabs and selects were 37-41px high. Compact card actions declared 32px dimensions.",
+      "correction": "Raise shared resource-card actions to 44px for coarse pointers and narrow viewports; set 44px minimums for mobile catalogue filters and source controls.",
+      "verification": "At /news 375x812, 74 buttons, inputs and selects measured at least 44x44px; document width was 375px and the browser console had zero errors.",
+      "limits": "Compact resource-card controls are covered by the shared CSS rule but were not opened in a separate production route during this capture."
+    },
+    {
+      "findingId": "LOCAL-TV-REMOTE-HINT-OVERLAP",
+      "status": "open",
+      "category": "visual/interaction",
+      "evidence": [
+        "screenshots/271-news-desktop-remote-hint-overlap.png",
+        "computed-styles/271-news-desktop-overlap-controls.json"
+      ],
+      "observation": "At /news 1440x900, the fixed TV remote hint bar occupies y=850..886 while the Public Discovery, My Sources and Favourites buttons and filter selects occupy y=863..901.",
+      "correction": null,
+      "verification": "Production Chromium measured the 490x36px hint container and intersecting controls. The overlay is pointer-transparent but visibly obscures the row.",
+      "limits": "Placement correction and post-fix verification remain open."
+    },
+    {
+      "findingId": "SG-00-RISK-001",
+      "status": "unverified_source_risk",
+      "category": "material source risk",
+      "evidence": [],
+      "observation": "Nested glass surfaces use source-level 0.92 and 0.94 opacity with blur; actual compositing and fallback were not independently sampled.",
+      "affectedFile": "src/components/BroadcastHub.css",
+      "nextEvidence": "Capture current material over bright and dark backdrops, record computed styles and contrast, and verify reduced-transparency fallback."
+    },
+    {
+      "findingId": "SG-00-RISK-002",
+      "status": "unverified_source_risk",
+      "category": "material source risk",
+      "evidence": [],
+      "observation": "The menu source declares 0.96 opacity with blur; no current rendered compositing sample was present.",
+      "affectedFile": "src/components/MediaContextMenu.css",
+      "nextEvidence": "Capture current material over bright and dark backdrops, record computed styles and contrast, and verify reduced-transparency fallback."
+    },
+    {
+      "findingId": "SG-00-RISK-003",
+      "status": "unverified_source_risk",
+      "category": "material source risk",
+      "evidence": [],
+      "observation": "The expanded player mixes raised surface at 0.92 with cinema blur; rendered role and theme behavior need sampling.",
+      "affectedFile": "src/components/AudioPlayerBar.css",
+      "nextEvidence": "Capture current material over bright and dark backdrops, record computed styles and contrast, and verify reduced-transparency fallback."
+    }
+  ],
+  "openFindings": [
+    {
+      "findingId": "LOCAL-TV-REMOTE-HINT-OVERLAP",
+      "status": "open_confirmed_visual",
+      "category": "layout overlap",
+      "evidence": [
+        "screenshots/271-news-desktop-remote-hint-overlap.png",
+        "computed-styles/271-news-desktop-overlap-controls.json"
+      ],
+      "observation": "In TV mode at 1440x900 on /news, remote hint bounds y=850..886 overlap controls y=863..901. The hint is pointer-transparent but visually occludes controls.",
+      "nextEvidence": "Fix layout and recapture News in TV mode."
+    }
+  ],
+  "countSummary": {
+    "localCorrectedFindings": 17,
+    "confirmedVisualOpen": 1,
+    "unverifiedSourceRisks": 3,
+    "functionalFindingsConfirmed": 0,
+    "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free."
+  },
+  "independentOriginal66Findings": {
+    "available": false,
+    "status": "unclassified",
+    "note": "Original independent finding files were unavailable; see evidence/review-inputs.md. This register is a fresh local evidence register, not a reconciliation of the 66."
+  }
+}

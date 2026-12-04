@@ -62,6 +62,36 @@ const settle = async () => {
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it('persists the reduced-transparency preference from Appearance settings', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const row = [...document.querySelectorAll('.settings-toggle-row')]
+      .find((item) => item.textContent?.includes('Reduce transparency'))
+    const input = row?.querySelector('input[type="checkbox"]') as HTMLInputElement | null
+    expect(input).not.toBeNull()
+    expect(input?.getAttribute('aria-label')).toBe('Reduce transparency')
+    expect(input?.checked).toBe(false)
+
+    await act(async () => input!.click())
+    await settle()
+
+    expect(input?.checked).toBe(true)
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
+  })
+
   it('strips legacy removed preferences during sanitizePrefs', () => {
     const legacy = {
       ...defaultPrefs,

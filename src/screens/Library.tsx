@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { DropdownSelect } from '../components/design-system'
 import { resolve, type Resolved } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
@@ -231,19 +232,21 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
     <div className="stack">
       {/* Viewing Analytics HUD */}
       <section className="library-analytics-card" aria-label="Viewing Analytics">
-        <div className="section-head" style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="section-head" style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <h2 className="section-title"><Icon name="radar" size={18} />Viewing Analytics & Library Metrics</h2>
-          <select
-            className="select select-inline"
+          <DropdownSelect
+            variant="compact"
+            align="right"
             value={analyticsTimeRange}
-            onChange={(e) => setAnalyticsTimeRange(e.target.value as '7d' | '30d' | '1y' | 'all')}
-            aria-label="Time range for viewing metrics"
-          >
-            <option value="7d">Past 7 Days</option>
-            <option value="30d">Past 30 Days</option>
-            <option value="1y">This Year</option>
-            <option value="all">All Time</option>
-          </select>
+            onChange={(val) => setAnalyticsTimeRange(val as '7d' | '30d' | '1y' | 'all')}
+            ariaLabel="Time range for viewing metrics"
+            options={[
+              { value: '7d', label: 'Past 7 Days' },
+              { value: '30d', label: 'Past 30 Days' },
+              { value: '1y', label: 'This Year' },
+              { value: 'all', label: 'All Time' },
+            ]}
+          />
         </div>
         <div className="library-analytics-grid">
           <div className="lib-metric-box">

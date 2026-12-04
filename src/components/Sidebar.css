@@ -9,9 +9,9 @@
   margin: 12px 6px 12px 12px;
   width: calc(var(--side-w, 256px) - 18px);
   border-radius: var(--shell-radius, 20px);
-  background: var(--sidebar-bg, var(--nav));
-  border: 1px solid var(--line);
-  box-shadow: var(--elevation-float, var(--shadow)), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.08));
+  background: var(--glass-structural, var(--glass-sidebar, var(--sidebar-bg, var(--nav))));
+  border: 1px solid var(--glass-edge, var(--line));
+  box-shadow: var(--glass-shadow, var(--elevation-float, var(--shadow))), inset 0 1px 0 var(--glass-highlight, var(--specular-top, rgba(255, 255, 255, 0.08)));
   box-sizing: border-box;
   overflow: hidden;
   z-index: var(--z-sidebar, 40);
@@ -20,8 +20,7 @@
   gap: 0;
   padding: 9px;
   transition: width 220ms cubic-bezier(0.2, 0, 0, 1), margin 220ms ease, padding 220ms ease, height 180ms var(--ease);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: saturate(var(--glass-saturation, 1)) blur(var(--glass-blur-structural));
 }
 
 .sidebar::after {
@@ -171,6 +170,13 @@
   background: var(--surface-3);
 }
 
+@media (pointer: coarse) {
+  .sidebar-mobile-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 .sidebar.is-collapsed .sidebar-collapse-btn {
   margin: 0 auto;
 }
@@ -231,24 +237,24 @@
   color: var(--text-3);
 }
 
-/* Distinct Concentric Rounded Surface for Each Group */
+/* Keep navigation groups open inside the floating shell. */
 .sidebar-group-surface {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 3px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  box-shadow: var(--elevation-1), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.05));
+  gap: 2px;
+  box-shadow: none;
 }
 
 .sidebar.is-collapsed .sidebar-group-surface {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 4px 3px;
-  gap: 3px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 2px;
 }
 
 .sidebar-item-wrap,
@@ -515,15 +521,15 @@
 }
 
 .sidebar-settings-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 3px;
-  box-shadow: var(--elevation-1);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
 }
 
 .sidebar.is-collapsed .sidebar-settings-card {
-  padding: 4px 3px;
+  padding: 0;
 }
 
 /* Mobile Drawer Backdrop */
@@ -532,7 +538,7 @@
   inset: 0;
   background: rgb(var(--scrim) / 0.65);
   z-index: var(--z-sidebar-backdrop, 35);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(var(--glass-blur-scrim-soft));
 }
 
 /* Responsive auto-collapse between 761px and 1100px: mirrors explicit collapsed rail geometry */

@@ -124,6 +124,14 @@
   }
 }
 
+@media (pointer: coarse) {
+  .ds-toast-action-btn,
+  .ds-toast-close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 @keyframes ds-toast-in {
   from {
     opacity: 0;
@@ -140,7 +148,7 @@
   position: fixed;
   inset: 0;
   background: rgb(var(--scrim) / 0.6);
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(var(--glass-blur-scrim-soft));
   z-index: var(--z-notif-drawer, 240);
   display: flex;
   justify-content: flex-end;

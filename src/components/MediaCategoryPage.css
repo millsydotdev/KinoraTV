@@ -237,3 +237,12 @@
     max-width: none;
   }
 }
+
+@media (max-width: 640px) {
+  .media-subcat-chip,
+  .media-search-input,
+  .media-select,
+  .media-toolbar .segmented > button {
+    min-height: 44px;
+  }
+}

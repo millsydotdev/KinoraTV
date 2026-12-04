@@ -6,8 +6,7 @@
   inset: 0;
   z-index: var(--z-modal, 200);
   background: rgb(var(--scrim) / 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--glass-blur-scrim));
   display: grid;
   place-items: center;
   padding: 16px;

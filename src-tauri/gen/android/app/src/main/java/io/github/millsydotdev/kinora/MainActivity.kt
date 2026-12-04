@@ -3,16 +3,35 @@ package io.github.millsydotdev.kinora
 import android.app.UiModeManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : TauriActivity() {
   private var activeWebView: WebView? = null
   private var isTvDevice: Boolean = false
+
+  private inner class SystemBarsBridge {
+    @JavascriptInterface
+    fun setLightIcons(light: Boolean) {
+      val webView = activeWebView ?: return
+      webView.post {
+        val appUri = Uri.parse(webView.url ?: return@post)
+        if (appUri.scheme != "http" || appUri.host != "tauri.localhost" || appUri.port != -1) return@post
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+      }
+    }
+  }
+
+  private val systemBarsBridge = SystemBarsBridge()
 
   private fun detectTvDevice(): Boolean {
     val uiModeManager = getSystemService(UI_MODE_SERVICE) as? UiModeManager
@@ -35,6 +54,33 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     activeWebView = webView
+    webView.addJavascriptInterface(systemBarsBridge, "KinoraSystemBars")
+
+    val syncSystemBarTheme = {
+      webView.evaluateJavascript(
+        """
+        (function () {
+          try {
+            var update = function () {
+              window.KinoraSystemBars.setLightIcons(document.documentElement.dataset.theme === 'light');
+            };
+            if (!window.__kinoraSystemBarsObserver) {
+              window.__kinoraSystemBarsObserver = new MutationObserver(update);
+              window.__kinoraSystemBarsObserver.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ['data-theme']
+              });
+            }
+            update();
+          } catch (_) {}
+        })();
+        """.trimIndent(),
+        null
+      )
+    }
+    webView.post(syncSystemBarTheme)
+    webView.postDelayed(syncSystemBarTheme, 1500)
+
     // Allow live TV channel zapping and next-episode autoplay without extra touch gestures.
     webView.settings.mediaPlaybackRequiresUserGesture = false
     if (isTvDevice) {

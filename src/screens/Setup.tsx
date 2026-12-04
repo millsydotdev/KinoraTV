@@ -67,7 +67,7 @@ export function Setup() {
             <p className="muted">Kinora has no channels or films of its own. It plays TV playlists, guides, and media servers you add, and keeps your favourites on this device.</p>
             <p className="muted">Kinora collects nothing about you and has no account. The hosts you add do see your IP address when Kinora contacts them.</p>
             <p className="muted" style={{ fontSize: '0.8125rem', borderLeft: '2px solid var(--line-strong)', paddingLeft: '10px' }}>
-              Playback requirement: Kinora uses direct HTTP Live Streaming (HLS). DRM is refused. Stream tokens remain in memory and are never persisted in logs or analytics.
+              Playback supports HLS, MPEG-DASH, direct media, and MPEG-TS where the source and device allow it. DRM-protected streams are refused.
             </p>
             <div className="setup-actions">
               <button type="button" className="btn btn-primary" onClick={() => setStep('channels')}>Add channels<Icon name="right" size={18} /></button>

@@ -24,115 +24,115 @@
   line-height: 1.25;
   white-space: nowrap;
   user-select: none;
-  background: rgba(14, 18, 24, 0.9);
-  color: #e2e8f0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--elevation-1);
   transition: transform 120ms var(--ease), border-color 120ms var(--ease);
 }
 
 .tech-badge:hover {
   transform: translateY(-1px);
-  border-color: rgba(255, 255, 255, 0.32);
+  border-color: var(--text-3);
 }
 
 /* Resolution Tiers */
 .tech-badge-res-4k {
-  background: #121722;
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.34);
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--line-strong);
   font-weight: 800;
 }
 
 .tech-badge-res-hd {
-  background: rgba(20, 27, 40, 0.92);
-  color: #e2e8f0;
-  border-color: rgba(148, 163, 184, 0.35);
+  background: var(--surface-2);
+  color: var(--text-2);
+  border-color: var(--line-strong);
 }
 
 .tech-badge-res-sd {
-  background: rgba(24, 28, 36, 0.86);
-  color: #cbd5e1;
-  border-color: rgba(148, 163, 184, 0.24);
+  background: var(--surface-1);
+  color: var(--text-3);
+  border-color: var(--line);
 }
 
 /* HDR Tiers: high-contrast amber gold with dark ink (>9:1 contrast) */
 .tech-badge-hdr {
-  background: #f59e0b;
-  color: #0b0e14;
+  background: var(--warn);
+  color: var(--bg);
   font-weight: 800;
-  border-color: #d97706;
-  box-shadow: 0 1px 6px rgba(245, 158, 11, 0.35);
+  border-color: var(--warn);
+  box-shadow: var(--elevation-1);
 }
 
 .tech-badge-dolby-vision {
-  background: linear-gradient(135deg, #171923, #0d1017);
-  color: #f8fafc;
-  border-color: rgba(245, 158, 11, 0.65);
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: color-mix(in oklab, var(--warn) 65%, var(--line));
   font-weight: 800;
 }
 
 /* Audio Tiers */
 .tech-badge-audio-atmos {
-  background: #0f1b2e;
-  color: #93c5fd;
-  border-color: rgba(96, 165, 250, 0.5);
+  background: color-mix(in oklab, var(--info) 14%, var(--surface-1));
+  color: var(--info);
+  border-color: color-mix(in oklab, var(--info) 50%, var(--line));
 }
 
 .tech-badge-audio-dts {
-  background: #23180f;
-  color: #fdba74;
-  border-color: rgba(249, 115, 22, 0.5);
+  background: color-mix(in oklab, var(--warn) 14%, var(--surface-1));
+  color: var(--warn);
+  border-color: color-mix(in oklab, var(--warn) 50%, var(--line));
 }
 
 .tech-badge-audio-hi {
-  background: #0f2429;
-  color: #67e8f9;
-  border-color: rgba(34, 211, 238, 0.4);
+  background: color-mix(in oklab, var(--ok) 14%, var(--surface-1));
+  color: var(--ok);
+  border-color: color-mix(in oklab, var(--ok) 50%, var(--line));
 }
 
 /* Video Codecs & Framerates */
 .tech-badge-codec {
-  background: rgba(18, 22, 31, 0.9);
-  color: #cbd5e1;
-  border-color: rgba(148, 163, 184, 0.3);
+  background: var(--surface-2);
+  color: var(--text-2);
+  border-color: var(--line);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   letter-spacing: 0.02em;
 }
 
 /* Accessibility (CC / Subtitles / AD) */
 .tech-badge-a11y {
-  background: rgba(20, 24, 34, 0.92);
-  color: #f1f5f9;
-  border-color: rgba(226, 232, 240, 0.42);
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--line-strong);
 }
 
 /* 3D Badge */
 .tech-badge-3d {
-  background: linear-gradient(135deg, #141e30, #241224);
-  color: #7dd3fc;
-  border-color: rgba(56, 189, 248, 0.45);
+  background: color-mix(in oklab, var(--info) 14%, var(--surface-1));
+  color: var(--info);
+  border-color: color-mix(in oklab, var(--info) 50%, var(--line));
 }
 
 /* Broadcast Status: Live / Rec / Catch-up */
 .tech-badge-live {
-  background: #b91c1c;
-  color: #ffffff;
-  border-color: #ef4444;
+  background: var(--broadcast-live-bg);
+  color: var(--broadcast-live-ink);
+  border-color: var(--bad);
   font-weight: 800;
 }
 
 .tech-badge-rec {
-  background: #991b1b;
-  color: #ffffff;
-  border-color: #f87171;
+  background: var(--bad-bg);
+  color: var(--bad);
+  border-color: color-mix(in oklab, var(--bad) 50%, var(--line));
   font-weight: 800;
 }
 
 .tech-badge-catchup {
-  background: #0f2a22;
-  color: #6ee7b7;
-  border-color: rgba(52, 211, 153, 0.45);
+  background: var(--surface-1);
+  color: var(--ok);
+  border-color: color-mix(in oklab, var(--ok) 50%, var(--line));
 }
 
 /* Compact overlay variants for cards, tables, and dense bars */
@@ -143,110 +143,4 @@
   border-radius: 3px;
 }
 
-/* Light theme surface adaptation (keep artwork/player overlays high-contrast) */
-[data-theme='light'] .tech-badge {
-  background: #eef2f7;
-  color: #1e293b;
-  border-color: rgba(15, 23, 42, 0.18);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-[data-theme='light'] .tech-badge-res-4k {
-  background: #0f172a;
-  color: #ffffff;
-  border-color: #0f172a;
-}
-
-[data-theme='light'] .tech-badge-res-hd {
-  background: #e2e8f0;
-  color: #0f172a;
-  border-color: rgba(15, 23, 42, 0.22);
-}
-
-[data-theme='light'] .tech-badge-res-sd {
-  background: #f1f5f9;
-  color: #334155;
-  border-color: rgba(15, 23, 42, 0.16);
-}
-
-[data-theme='light'] .tech-badge-hdr {
-  background: #f59e0b;
-  color: #0b0e14;
-  border-color: #b45309;
-}
-
-[data-theme='light'] .tech-badge-dolby-vision {
-  background: #111827;
-  color: #f8fafc;
-  border-color: #d97706;
-}
-
-[data-theme='light'] .tech-badge-audio-atmos {
-  background: #dbeafe;
-  color: #1e40af;
-  border-color: #93c5fd;
-}
-
-[data-theme='light'] .tech-badge-audio-dts {
-  background: #ffedd5;
-  color: #9a3412;
-  border-color: #fdba74;
-}
-
-[data-theme='light'] .tech-badge-audio-hi {
-  background: #cffafe;
-  color: #155e75;
-  border-color: #67e8f9;
-}
-
-[data-theme='light'] .tech-badge-codec {
-  background: #f1f5f9;
-  color: #1e293b;
-  border-color: rgba(15, 23, 42, 0.2);
-}
-
-[data-theme='light'] .tech-badge-a11y {
-  background: #e2e8f0;
-  color: #0f172a;
-  border-color: rgba(15, 23, 42, 0.28);
-}
-
-[data-theme='light'] .tech-badge-catchup {
-  background: #d1fae5;
-  color: #065f46;
-  border-color: #6ee7b7;
-}
-
-[data-theme='light'] .tech-badge-live,
-[data-theme='light'] .tech-badge-rec {
-  background: #dc2626;
-  color: #ffffff;
-  border-color: #b91c1c;
-}
-
-/* Force dark badges over dark video/poster surfaces regardless of theme */
-.force-dark .tech-badge,
-.streaming-card-top-badges .tech-badge,
-.card-poster-badges .tech-badge,
-.streaming-hero-meta .tech-badge {
-  background: rgba(14, 18, 24, 0.9);
-  color: #e2e8f0;
-  border-color: rgba(255, 255, 255, 0.18);
-}
-
-.force-dark .tech-badge-hdr,
-.streaming-card-top-badges .tech-badge-hdr,
-.card-poster-badges .tech-badge-hdr,
-.streaming-hero-meta .tech-badge-hdr {
-  background: #f59e0b;
-  color: #0b0e14;
-  border-color: #d97706;
-}
-
-.force-dark .tech-badge-live,
-.streaming-card-top-badges .tech-badge-live,
-.streaming-hero-meta .tech-badge-live {
-  background: #b91c1c;
-  color: #ffffff;
-  border-color: #ef4444;
-}
+/* Poster and player artwork keeps the dark badge palette in every theme. */

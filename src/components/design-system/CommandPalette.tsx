@@ -278,8 +278,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      inputRef.current?.focus()
+      return
+    }
     if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopPropagation()
       onClose()
       return
     }
@@ -321,6 +327,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             type="text"
             className="ds-command-input"
             placeholder="Type a command or search screens, channels, settings..."
+            aria-label="Search commands"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)

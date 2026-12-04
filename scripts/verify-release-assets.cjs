@@ -23,6 +23,8 @@ const { spawnSync } = require('child_process');
 const args = process.argv.slice(2);
 let distDir = path.resolve(__dirname, '..', 'release-dist');
 let repoSlug = 'millsydotdev/KinoraTV';
+const requireArm64 = args.includes('--require-arm64');
+const requireAndroid = args.includes('--require-android');
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--dir' && args[i + 1]) {
@@ -125,7 +127,9 @@ if (errors.length === 0) {
       const expectedPrefix = `https://github.com/${repoSlug}/releases/download/${tag}/`;
       const platformsToVerify = [
         ...REQUIRED_PLATFORMS,
-        ...OPTIONAL_PLATFORMS.filter((plat) => Boolean(manifest.platforms?.[plat])),
+        ...(requireArm64
+          ? OPTIONAL_PLATFORMS
+          : OPTIONAL_PLATFORMS.filter((plat) => Boolean(manifest.platforms?.[plat]))),
       ];
       for (const plat of platformsToVerify) {
         const entry = manifest.platforms?.[plat];
@@ -160,6 +164,13 @@ if (errors.length === 0) {
         check(
           manifest.release_url === expectedReleaseUrl,
           `latest.json release_url (${manifest.release_url}) must equal ${expectedReleaseUrl}.`,
+        );
+      }
+
+      if (requireAndroid) {
+        check(
+          Boolean(manifest.android && manifest.android['kinora-tv'] && manifest.android['kinora-remote']),
+          'latest.json is missing required android entries ("kinora-tv" and "kinora-remote") under --require-android.',
         );
       }
 

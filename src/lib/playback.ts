@@ -239,6 +239,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)
   const [tracks, setTracks] = useState<Tracks>(NO_TRACKS)
   const prefsRef = useRef(prefs)
+  const userPaused = useRef(false)
   prefsRef.current = prefs
   const hlsRef = useRef<import('hls.js').default | null>(null)
   const dashRef = useRef<import('dashjs').MediaPlayerClass | null>(null)
@@ -261,6 +262,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let hls: { destroy: () => void } | null = null
     let dash: import('dashjs').MediaPlayerClass | null = null
     let directCleanup: (() => void) | null = null
+    let stalling = false
+    let stallAt = 0
+    let directObjectUrl: string | null = null
     const set = (s: PlaybackState) => { if (live) setCurrent(s) }
     set(LOADING)
     setTracks(NO_TRACKS)
@@ -311,14 +315,35 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       ? state('unsupported', CODEC_HELP)
       : state('error', 'The stream did not start within 30 seconds. It may be offline, blocked where you are, or too slow.', true)))
 
-    const onPlaying = () => { disarm(); set(state('playing')) }
-    const onPause = () => { disarm(); set(state('paused')) }
+    const onPlaying = () => {
+      if (stalling && el.currentTime <= stallAt) return
+      userPaused.current = false
+      stalling = false
+      disarm()
+      set(state('playing'))
+    }
+    const onPause = () => {
+      if (stalling && !userPaused.current) return
+      stalling = false
+      disarm()
+      set(state('paused'))
+    }
     const onWaiting = () => {
+      if (stalling) return
+      stalling = true
+      stallAt = el.currentTime
       set(state('buffering'))
       arm(STALL_TIMEOUT_MS, () => state('error', 'The stream stopped sending video for 30 seconds.', true))
     }
+    const onTimeUpdate = () => {
+      if (!stalling || el.currentTime <= stallAt) return
+      stalling = false
+      disarm()
+      set(state('playing'))
+    }
     const onMediaError = () => {
       if (!el.error) return
+      stalling = false
       receiverSources.delete(el)
       disarm()
       set(el.error.code === 4 ? state('unsupported', CODEC_HELP) : state('error', 'This stream could not be decoded.', true))
@@ -328,7 +353,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       setMuted(el.muted)
       setVolumeState(el.volume)
     }
-    const events: [string, () => void][] = [['playing', onPlaying], ['pause', onPause], ['waiting', onWaiting], ['volumechange', onVolume], ['error', onMediaError]]
+    const events: [string, () => void][] = [['playing', onPlaying], ['pause', onPause], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
     for (const [name, fn] of events) el.addEventListener(name, fn)
 
     const start = async () => {
@@ -429,6 +454,28 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       session = remoteProxySessionKey || opened.session <= 0 ? null : opened.session
       if (opened.format === 'direct') {
+        let sourceUrl = opened.url
+        if (sourceUrl.startsWith('kstream://localhost/')) {
+          try {
+            const response = await fetch(sourceUrl)
+            if (!live) return
+            if (!response.ok) {
+              set(BY_STATUS[response.status] ?? state('error', 'Direct media could not be loaded.', true))
+              stopAttempt()
+              return
+            }
+            directObjectUrl = URL.createObjectURL(await response.blob())
+            if (!live) {
+              URL.revokeObjectURL(directObjectUrl)
+              return
+            }
+            sourceUrl = directObjectUrl
+          } catch {
+            if (live) set(state('error', 'Direct media could not be loaded.', true))
+            stopAttempt()
+            return
+          }
+        }
         const videoWithTracks = el as VideoWithNativeTracks
         const syncDirectTracks = (applyDefaults = false) => {
           if (!live) return
@@ -501,7 +548,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         const onLoadedMeta = () => syncDirectTracks(true)
         const onTrackChanged = () => syncDirectTracks(false)
 
-        el.src = opened.url
+        el.src = sourceUrl
         const tryPlay = () => el.play().catch((e: unknown) => {
           if (!live) return
           if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', onCanPlay, { once: true })
@@ -520,6 +567,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           el.removeEventListener('loadedmetadata', onLoadedMeta)
           el.removeEventListener('canplay', onCanPlay)
           el.removeEventListener('error', onError)
+          if (directObjectUrl) URL.revokeObjectURL(directObjectUrl)
           videoWithTracks.audioTracks?.removeEventListener?.('addtrack', onTrackChanged)
           videoWithTracks.audioTracks?.removeEventListener?.('removetrack', onTrackChanged)
           videoWithTracks.audioTracks?.removeEventListener?.('change', onTrackChanged)
@@ -853,8 +901,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const togglePlay = useCallback(() => {
     const v = video.current
     if (!v) return
-    if (v.paused) v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
-    else v.pause()
+    if (v.paused) {
+      userPaused.current = false
+      v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
+    } else {
+      userPaused.current = true
+      v.pause()
+    }
   }, [video])
 
   const toggleMute = useCallback(() => {

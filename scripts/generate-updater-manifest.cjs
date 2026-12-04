@@ -12,6 +12,8 @@ if (!authVersion) {
 
 const tag = `v${authVersion}`;
 const distArgIdx = process.argv.indexOf('--dist-dir');
+const requireArm64 = process.argv.includes('--require-arm64');
+const requireAndroid = process.argv.includes('--require-android');
 const distDir =
   distArgIdx >= 0 && process.argv[distArgIdx + 1]
     ? path.resolve(process.argv[distArgIdx + 1])
@@ -73,13 +75,15 @@ platforms['linux-x86_64'] = findAssetAndSig([
   /^(?!.*(?:aarch64|arm64)).*\.AppImage$/i
 ]);
 
-// 1b. linux-aarch64 (optional when present in release-dist): aarch64 / arm64 AppImage
+// 1b. linux-aarch64 (required when --require-arm64 is passed): aarch64 / arm64 AppImage
 const linuxArm64 = findOptionalAssetAndSig([
   /(?:aarch64|arm64).*\.AppImage\.tar\.gz$/i,
   /(?:aarch64|arm64).*\.AppImage$/i
 ]);
 if (linuxArm64) {
   platforms['linux-aarch64'] = linuxArm64;
+} else if (requireArm64) {
+  throw new Error('Missing required linux-aarch64 signed AppImage artifact (--require-arm64).');
 }
 
 // 2. windows-x86_64: x64 setup exe or nsis zip
@@ -91,7 +95,7 @@ platforms['windows-x86_64'] = findAssetAndSig([
   /^(?!.*(?:arm64|aarch64)).*\.exe$/i
 ]);
 
-// 2b. windows-aarch64 (optional when present in release-dist): arm64 / aarch64 setup exe or nsis zip
+// 2b. windows-aarch64 (required when --require-arm64 is passed): arm64 / aarch64 setup exe or nsis zip
 const windowsArm64 = findOptionalAssetAndSig([
   /(?:arm64|aarch64).*\.nsis\.zip$/i,
   /(?:arm64|aarch64).*setup\.exe$/i,
@@ -99,6 +103,8 @@ const windowsArm64 = findOptionalAssetAndSig([
 ]);
 if (windowsArm64) {
   platforms['windows-aarch64'] = windowsArm64;
+} else if (requireArm64) {
+  throw new Error('Missing required windows-aarch64 signed installer artifact (--require-arm64).');
 }
 
 // 3. darwin-aarch64: aarch64 app tar.gz
@@ -137,10 +143,14 @@ const android = {};
 const androidTvApk = findOptionalAndroidApk([/^KinoraTV_.*_android-universal\.apk$/i]);
 if (androidTvApk) {
   android['kinora-tv'] = androidTvApk;
+} else if (requireAndroid) {
+  throw new Error('Missing required KinoraTV Android APK artifact (--require-android).');
 }
 const androidRemoteApk = findOptionalAndroidApk([/^KinoraRemote_.*_android\.apk$/i]);
 if (androidRemoteApk) {
   android['kinora-remote'] = androidRemoteApk;
+} else if (requireAndroid) {
+  throw new Error('Missing required Kinora Remote Android APK artifact (--require-android).');
 }
 
 function loadStructuredReleaseNotes(version) {

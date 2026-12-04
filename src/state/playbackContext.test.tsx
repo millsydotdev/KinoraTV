@@ -79,6 +79,25 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.pipMode).toBe('docked')
   })
 
+  it('allows only one quick recovery restart until playback progresses', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>
+      )
+    })
+
+    await act(async () => currentContext?.triggerAutoRecovery())
+    expect(currentContext?.retryAttempt).toBe(1)
+
+    await act(async () => currentContext?.triggerAutoRecovery())
+    expect(currentContext?.retryAttempt).toBe(1)
+    expect(currentContext?.watchdogState).toBe('stalled')
+  })
+
   it('preserves existing stream without restarting when playing identical streamUrl', async () => {
     await act(async () => {
       root.render(

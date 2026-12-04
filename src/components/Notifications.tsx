@@ -44,6 +44,7 @@ interface NotificationContextType {
   markAllRead: () => void
   clear: (id: string) => void
   clearAll: () => void
+  dismissByKey: (dedupeKey: string) => void
   isCenterOpen: boolean
   openCenter: () => void
   closeCenter: () => void
@@ -252,6 +253,28 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setNotifications([])
   }, [dismissToast])
 
+  const dismissByKey = useCallback((dedupeKey: string) => {
+    const key = dedupeKey.trim()
+    if (!key) return
+    setToasts((prev) => {
+      let changed = false
+      const next = prev.filter((item) => {
+        if (item.dedupeKey === key) {
+          changed = true
+          const existingTimer = timers.current.get(item.id)
+          if (existingTimer?.timer !== null && existingTimer?.timer !== undefined) {
+            window.clearTimeout(existingTimer.timer)
+          }
+          timers.current.delete(item.id)
+          return false
+        }
+        return true
+      })
+      if (changed) toastsRef.current = next
+      return changed ? next : prev
+    })
+  }, [])
+
   const closeCenter = useCallback(() => setIsCenterOpen(false), [])
 
   const unreadCount = notifications.filter((n) => !n.read).length
@@ -266,6 +289,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         markAllRead,
         clear,
         clearAll,
+        dismissByKey,
         isCenterOpen,
         openCenter: () => setIsCenterOpen(true),
         closeCenter,
@@ -350,6 +374,7 @@ const defaultNotificationContext: NotificationContextType = {
   markAllRead: () => {},
   clear: () => {},
   clearAll: () => {},
+  dismissByKey: () => {},
   isCenterOpen: false,
   openCenter: () => {},
   closeCenter: () => {},

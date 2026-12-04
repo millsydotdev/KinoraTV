@@ -167,7 +167,7 @@ export function StreamingHero({
 
         <p className="streaming-hero-synopsis">{current.synopsis}</p>
 
-        <div className="streaming-hero-meta">
+        <div className="streaming-hero-meta force-dark">
           {current.ageRating && (
             <AgeRatingBadge rating={current.ageRating} />
           )}
@@ -539,7 +539,7 @@ export function StreamingCard({
   const cardQualityBadges = (badges ?? []).slice(0, 2) as TechnicalFormat[]
 
   const topBadgesElement = (
-    <div className="streaming-card-top-badges">
+    <div className="streaming-card-top-badges force-dark">
       {episodeBadge && (
         <span className="streaming-card-badge is-episode">{episodeBadge}</span>
       )}

@@ -41,6 +41,7 @@ const LOCKOUT_DURATION_SECS: u64 = 30;
 const MAX_AUDIT_LOG_ITEMS: usize = 100;
 const API_RATE_LIMIT_WINDOW_SECS: u64 = 10;
 const API_RATE_LIMIT_MAX_REQUESTS: u32 = 240;
+const MAX_RATE_LIMIT_ENTRIES: usize = 256;
 pub const SERVER_API_VERSION: &str = "1.0";
 pub const MIN_COMPATIBLE_CLIENT_VERSION: &str = "0.6.0";
 
@@ -362,6 +363,7 @@ pub struct RemoteServerManager {
     inner: Arc<Mutex<ServerInner>>,
     stream_proxy: crate::lan_proxy::LanStreamProxy,
     artwork_store: Arc<crate::artwork::ArtworkStore>,
+    updater_cache: Arc<crate::updater::UpdaterCache>,
 }
 
 impl Default for RemoteServerManager {
@@ -451,6 +453,7 @@ impl RemoteServerManager {
             })),
             stream_proxy: crate::lan_proxy::LanStreamProxy::new(policy),
             artwork_store: Arc::new(crate::artwork::ArtworkStore::new(artwork_dir)),
+            updater_cache: Arc::new(crate::updater::UpdaterCache::default()),
         }
     }
 
@@ -464,7 +467,15 @@ impl RemoteServerManager {
             same_version_refresh: res.same_version_refresh,
         };
         let mut state = self.inner.lock().await;
-        state.update_status = Some(summary);
+        state.update_status = Some(summary.clone());
+        let payload = serde_json::json!({
+            "type": "update_status",
+            "updateStatus": summary
+        });
+        let msg = format!("data: {payload}\n\n");
+        state
+            .sse_senders
+            .retain(|(_, _, sender)| sender.try_send(msg.clone()).is_ok());
     }
 
     pub async fn get_update_status(&self) -> Option<ServerUpdateSummary> {
@@ -1238,6 +1249,37 @@ fn save_trusted_devices_to_disk(data_dir: &Path, devices: &[TrustedDevice]) -> R
     fs::rename(&temp_path, &file_path).map_err(|_| ())
 }
 
+fn api_rate_limit_exceeded(
+    limits: &mut HashMap<String, (Instant, u32)>,
+    peer_ip: &str,
+    now: Instant,
+) -> bool {
+    if !limits.contains_key(peer_ip) && limits.len() >= MAX_RATE_LIMIT_ENTRIES {
+        limits.retain(|_, (started, _)| {
+            now.duration_since(*started) < Duration::from_secs(API_RATE_LIMIT_WINDOW_SECS * 2)
+        });
+        while limits.len() >= MAX_RATE_LIMIT_ENTRIES {
+            let oldest = limits
+                .iter()
+                .min_by_key(|(_, (started, _))| *started)
+                .map(|(peer, _)| peer.clone());
+            if let Some(peer) = oldest {
+                limits.remove(&peer);
+            } else {
+                break;
+            }
+        }
+    }
+
+    let entry = limits.entry(peer_ip.to_string()).or_insert((now, 0));
+    if now.duration_since(entry.0) >= Duration::from_secs(API_RATE_LIMIT_WINDOW_SECS) {
+        *entry = (now, 1);
+    } else {
+        entry.1 = entry.1.saturating_add(1);
+    }
+    entry.1 > API_RATE_LIMIT_MAX_REQUESTS
+}
+
 async fn handle_connection<S, F>(
     mut stream: S,
     addr: SocketAddr,
@@ -1317,33 +1359,21 @@ async fn handle_connection<S, F>(
         return;
     }
 
-    // Per-IP sliding-window rate limiting on control and metadata API endpoints
+    // Per-IP fixed-window rate limiting on control and metadata API endpoints
     // (excludes /api/stream/h/ media segment transfers so video playback is never throttled).
     if path.starts_with("/api/") && !path.starts_with("/api/stream/h/") {
         let peer_ip = addr.ip().to_string();
         let now_inst = Instant::now();
         let mut state = manager.inner.lock().await;
-        let entry = state.rate_limits.entry(peer_ip).or_insert((now_inst, 0));
-        if now_inst.duration_since(entry.0) >= Duration::from_secs(API_RATE_LIMIT_WINDOW_SECS) {
-            *entry = (now_inst, 1);
-        } else {
-            entry.1 = entry.1.saturating_add(1);
-            if entry.1 > API_RATE_LIMIT_MAX_REQUESTS {
-                drop(state);
-                let body = r#"{"error":"Rate limit exceeded. Retry shortly."}"#;
-                let resp = format!(
-                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: {API_RATE_LIMIT_WINDOW_SECS}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes()).await;
-                return;
-            }
-        }
-        // Keep rate-limit map bounded
-        if state.rate_limits.len() > 256 {
-            state.rate_limits.retain(|_, (ts, _)| {
-                now_inst.duration_since(*ts) < Duration::from_secs(API_RATE_LIMIT_WINDOW_SECS * 2)
-            });
+        if api_rate_limit_exceeded(&mut state.rate_limits, &peer_ip, now_inst) {
+            drop(state);
+            let body = r#"{"error":"Rate limit exceeded. Retry shortly."}"#;
+            let resp = format!(
+                "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: {API_RATE_LIMIT_WINDOW_SECS}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            return;
         }
     }
 
@@ -1427,6 +1457,63 @@ async fn handle_connection<S, F>(
             let json = info.to_string();
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
+                json.len(),
+                json
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        }
+        ("POST", "/api/update/check") => {
+            if !validate_token(
+                &manager,
+                auth_token.as_deref(),
+                &[
+                    DeviceCapability::RemoteControl,
+                    DeviceCapability::MediaBrowse,
+                    DeviceCapability::ClientSync,
+                    DeviceCapability::AiAgent,
+                ],
+            )
+            .await
+            {
+                send_unauthorized(&mut stream).await;
+                return;
+            }
+            let allow_pre = std::env::var("KINORA_UPDATE_CHANNEL")
+                .map(|v| v.trim().eq_ignore_ascii_case("prerelease"))
+                .unwrap_or(false);
+            let (status_line, json) = match crate::updater::check_for_updates_cached(
+                &manager.updater_cache,
+                None,
+                env!("CARGO_PKG_VERSION"),
+                allow_pre,
+                false,
+            )
+            .await
+            {
+                Ok(res) => {
+                    manager.set_update_status(&res).await;
+                    let summary = manager.get_update_status().await;
+                    (
+                        "200 OK",
+                        serde_json::json!({
+                            "ok": true,
+                            "version": env!("CARGO_PKG_VERSION"),
+                            "updateStatus": summary
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(err) => (
+                    "502 Bad Gateway",
+                    serde_json::json!({
+                        "ok": false,
+                        "error": err.message
+                    })
+                    .to_string(),
+                ),
+            };
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
                 json.len(),
                 json
             );
@@ -4343,6 +4430,7 @@ pub fn get_embedded_remote_html() -> &'static str {
         <span class="conn-dot" aria-hidden="true"></span>
         <span id="connText">Connected</span>
       </span>
+      <button type="button" class="btn-unpair" id="btnCheckUpdates" style="display:none;" onclick="triggerServerUpdateCheck()">Updates</button>
       <button type="button" class="btn-unpair" id="btnDisconnect" style="display:none;" onclick="disconnect()">Unpair</button>
     </div>
   </header>
@@ -4574,36 +4662,68 @@ pub fn get_embedded_remote_html() -> &'static str {
       toastTimer = setTimeout(() => el.classList.remove('show'), durationMs || 1800);
     }
 
+    function applyServerUpdateStatus(upd, runningVersion, isManual) {
+      if (!upd || !upd.status) return;
+      if (upd.status !== 'available' || !upd.latestVersion) {
+        if (isManual) {
+          showToast('Kinora Server is up to date (v' + (runningVersion || upd.currentVersion || '') + ')', 3000);
+        }
+        return;
+      }
+      const ver = String(upd.latestVersion);
+      let dismissed = null;
+      try { dismissed = localStorage.getItem('kinora_web_dismissed_update_v1'); } catch (_) {}
+      if (!isManual && dismissed === ver) return;
+      if (isManual) {
+        try { localStorage.removeItem('kinora_web_dismissed_update_v1'); } catch (_) {}
+      }
+
+      const bar = document.getElementById('updateBanner');
+      const txt = document.getElementById('updateBannerText');
+      const link = document.getElementById('updateBannerLink');
+      const dismissBtn = document.getElementById('updateBannerDismiss');
+      const safeUrl = typeof upd.releaseUrl === 'string' && upd.releaseUrl.startsWith('https://github.com/millsydotdev/KinoraTV/releases/')
+        ? upd.releaseUrl
+        : 'https://github.com/millsydotdev/KinoraTV/releases/tag/v' + encodeURIComponent(ver);
+      if (txt) txt.textContent = 'Kinora Server v' + ver + ' is available (running v' + (runningVersion || upd.currentVersion) + ')';
+      if (link) link.href = safeUrl;
+      if (bar) bar.classList.add('show');
+      if (dismissBtn) {
+        dismissBtn.onclick = () => {
+          try { localStorage.setItem('kinora_web_dismissed_update_v1', ver); } catch (_) {}
+          if (bar) bar.classList.remove('show');
+        };
+      }
+      showToast('Update available: Kinora Server v' + ver, 4500);
+    }
+
     async function checkServerUpdateStatus() {
       try {
         const res = await fetch('/api/info');
         if (!res.ok) return;
         const info = await res.json();
-        const upd = info && info.updateStatus;
-        if (!upd || upd.status !== 'available' || !upd.latestVersion) return;
-        const ver = String(upd.latestVersion);
-        let dismissed = null;
-        try { dismissed = localStorage.getItem('kinora_web_dismissed_update_v1'); } catch (_) {}
-        if (dismissed === ver) return;
-
-        const bar = document.getElementById('updateBanner');
-        const txt = document.getElementById('updateBannerText');
-        const link = document.getElementById('updateBannerLink');
-        const dismissBtn = document.getElementById('updateBannerDismiss');
-        const safeUrl = typeof upd.releaseUrl === 'string' && upd.releaseUrl.startsWith('https://github.com/millsydotdev/KinoraTV/releases/')
-          ? upd.releaseUrl
-          : 'https://github.com/millsydotdev/KinoraTV/releases/tag/v' + encodeURIComponent(ver);
-        if (txt) txt.textContent = 'Kinora Server v' + ver + ' is available (running v' + (info.version || upd.currentVersion) + ')';
-        if (link) link.href = safeUrl;
-        if (bar) bar.classList.add('show');
-        if (dismissBtn) {
-          dismissBtn.onclick = () => {
-            try { localStorage.setItem('kinora_web_dismissed_update_v1', ver); } catch (_) {}
-            if (bar) bar.classList.remove('show');
-          };
-        }
-        showToast('Update available: Kinora Server v' + ver, 4500);
+        applyServerUpdateStatus(info && info.updateStatus, info && info.version, false);
       } catch (_) {}
+    }
+
+    async function triggerServerUpdateCheck() {
+      if (!authToken) return;
+      showToast('Checking Kinora Server updates...', 2000);
+      try {
+        const res = await fetch('/api/update/check', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + authToken }
+        });
+        if (res.status === 401) { disconnect(true); return; }
+        const data = await res.json();
+        if (!res.ok || !data || !data.ok) {
+          showToast('Update check failed: ' + ((data && data.error) || 'could not reach releases'), 4000);
+          return;
+        }
+        applyServerUpdateStatus(data.updateStatus, data.version, true);
+      } catch (_) {
+        showToast('Update check failed: network error', 4000);
+      }
     }
 
     function setConnectionStatus(online) {
@@ -4789,6 +4909,7 @@ pub fn get_embedded_remote_html() -> &'static str {
     function showPairing() {
       document.getElementById('pairingView').style.display = 'flex';
       document.getElementById('mainViews').style.display = 'none';
+      document.getElementById('btnCheckUpdates').style.display = 'none';
       document.getElementById('btnDisconnect').style.display = 'none';
       document.getElementById('connPill').style.display = 'none';
       if (sseSource) { sseSource.close(); sseSource = null; }
@@ -4797,6 +4918,7 @@ pub fn get_embedded_remote_html() -> &'static str {
     function showRemote() {
       document.getElementById('pairingView').style.display = 'none';
       document.getElementById('mainViews').style.display = 'flex';
+      document.getElementById('btnCheckUpdates').style.display = 'inline-flex';
       document.getElementById('btnDisconnect').style.display = 'inline-flex';
       document.getElementById('connPill').style.display = 'inline-flex';
       setConnectionStatus(true);
@@ -5169,7 +5291,9 @@ pub fn get_embedded_remote_html() -> &'static str {
       sseSource.onmessage = (e) => {
         try {
           const state = JSON.parse(e.data);
-          if (state && !state.type) {
+          if (state && state.type === 'update_status' && state.updateStatus) {
+            applyServerUpdateStatus(state.updateStatus, state.updateStatus.currentVersion, false);
+          } else if (state && !state.type) {
             updatePlaybackUi(state);
           }
         } catch (err) {}
@@ -5235,6 +5359,33 @@ pub fn get_embedded_remote_html() -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn api_rate_limit_map_stays_capped_for_recent_unique_addresses() {
+        let now = Instant::now();
+        let mut limits = (0..MAX_RATE_LIMIT_ENTRIES)
+            .map(|index| (format!("192.0.2.{index}"), (now, 1)))
+            .collect();
+
+        assert!(!api_rate_limit_exceeded(&mut limits, "198.51.100.1", now));
+        assert_eq!(limits.len(), MAX_RATE_LIMIT_ENTRIES);
+        assert!(limits.contains_key("198.51.100.1"));
+    }
+
+    #[test]
+    fn api_rate_limit_resets_after_its_window() {
+        let now = Instant::now();
+        let mut limits = HashMap::new();
+        for _ in 0..API_RATE_LIMIT_MAX_REQUESTS {
+            assert!(!api_rate_limit_exceeded(&mut limits, "192.0.2.1", now));
+        }
+        assert!(api_rate_limit_exceeded(&mut limits, "192.0.2.1", now));
+        assert!(!api_rate_limit_exceeded(
+            &mut limits,
+            "192.0.2.1",
+            now + Duration::from_secs(API_RATE_LIMIT_WINDOW_SECS)
+        ));
+    }
+
     #[tokio::test]
     async fn stores_and_returns_server_update_status_and_web_remote_hook() {
         let mgr = RemoteServerManager::new(None);
@@ -5264,11 +5415,21 @@ mod tests {
             install_hint: None,
             current_build_commit: None,
         };
+        let (tx, mut rx) = mpsc::channel(4);
+        mgr.inner
+            .lock()
+            .await
+            .sse_senders
+            .push((1, "test-client".into(), tx));
         mgr.set_update_status(&result).await;
         let stored = mgr.get_update_status().await.unwrap();
         assert_eq!(stored.status, "available");
         assert_eq!(stored.latest_version.as_deref(), Some("0.6.3"));
+        let sse_event = rx.try_recv().expect("expected SSE update_status event");
+        assert!(sse_event.contains("\"type\":\"update_status\""));
+        assert!(sse_event.contains("0.6.3"));
         assert!(get_embedded_remote_html().contains("checkServerUpdateStatus"));
+        assert!(get_embedded_remote_html().contains("triggerServerUpdateCheck"));
         assert!(get_embedded_remote_html().contains("updateBanner"));
     }
 

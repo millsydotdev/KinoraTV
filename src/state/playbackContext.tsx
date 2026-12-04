@@ -505,11 +505,15 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const triggerAutoRecovery = useCallback(() => {
     setWatchdogState('stalled')
     const fellBack = storeRef.current.autoFallbackEnabled && attemptServerFallback()
-    if (!fellBack) {
-      setFallbackNotice('Stream stall detected (>10s). Re-establishing stream buffer...')
-      playbackRef.current.retry()
+    if (fellBack) return
+    if (retryAttempt > 0) {
+      setFallbackNotice('Stream is still buffering. Waiting for playback timeout...')
+      return
     }
-  }, [attemptServerFallback])
+    setRetryAttempt(1)
+    setFallbackNotice('Stream stall detected (>10s). Re-establishing stream buffer...')
+    playbackRef.current.retry()
+  }, [attemptServerFallback, retryAttempt])
   const triggerAutoRecoveryRef = useRef(triggerAutoRecovery)
   triggerAutoRecoveryRef.current = triggerAutoRecovery
 

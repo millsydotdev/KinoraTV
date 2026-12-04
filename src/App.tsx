@@ -3,8 +3,6 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate,
 import { ToastProvider } from './components/Toast'
 import { NotificationProvider } from './components/Notifications'
 import { BackgroundTaskProvider } from './components/BackgroundTaskCenter'
-import { CommandPalette } from './components/design-system/CommandPalette'
-import { ShortcutsModal } from './components/design-system/ShortcutsModal'
 import { NavMenuContext, PageHeader } from './components/PageHeader'
 import { Sidebar } from './components/Sidebar'
 import { StateBlock } from './components/ui'
@@ -41,15 +39,17 @@ const GamingScreen = lazy(() => import('./screens/GamingScreen').then((m) => ({ 
 const NatureScienceScreen = lazy(() => import('./screens/NatureScienceScreen').then((m) => ({ default: m.NatureScienceScreen })))
 const LanguageScreen = lazy(() => import('./screens/LanguageScreen').then((m) => ({ default: m.LanguageScreen })))
 const ArchivesScreen = lazy(() => import('./screens/ArchivesScreen').then((m) => ({ default: m.ArchivesScreen })))
+const CommandPalette = lazy(() => import('./components/design-system/CommandPalette').then((m) => ({ default: m.CommandPalette })))
+const ShortcutsModal = lazy(() => import('./components/design-system/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })))
+const RemoteControlModal = lazy(() => import('./components/RemoteControlModal').then((m) => ({ default: m.RemoteControlModal })))
+const TraktSettingsModal = lazy(() => import('./components/TraktSettingsModal').then((m) => ({ default: m.TraktSettingsModal })))
+const DownloadsModal = lazy(() => import('./components/DownloadsModal').then((m) => ({ default: m.DownloadsModal })))
 import { AudioPlayerBar } from './components/AudioPlayerBar'
 import { OfflineBanner } from './components/OfflineBanner'
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 import { WhatsNewModal, hasSeenWhatsNew } from './components/WhatsNewModal'
 import { AmbientScreensaver } from './components/AmbientScreensaver'
-import { RemoteControlModal } from './components/RemoteControlModal'
 import { RemoteHintBar } from './components/RemoteHintBar'
-import { TraktSettingsModal } from './components/TraktSettingsModal'
-import { DownloadsModal } from './components/DownloadsModal'
 import { channelRef, downloadRef } from './data/refs'
 import { useFeatureFlag } from './lib/featureFlags'
 import { loadTraktConfig, performTraktSync } from './lib/trakt'
@@ -222,6 +222,7 @@ function Shell() {
   const inPlayer = pathname.startsWith('/watch/') || pathname === '/setup'
   const [navOpen, setNavOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const paletteReturnFocusRef = useRef<HTMLElement | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
@@ -331,6 +332,13 @@ function Shell() {
     el.dataset.artworkBg = prefs.showArtworkBackgrounds ? 'show' : 'hide'
     el.dataset.ratings = prefs.showMediaRatings ? 'show' : 'hide'
     applyThemeTokensToElement(el, prefs.theme, prefs.accent, prefs.customAccent)
+    const transparency = window.matchMedia?.('(prefers-reduced-transparency: reduce)')
+    const syncTransparency = () => {
+      el.dataset.transparency = prefs.reduceTransparency || transparency?.matches ? 'reduced' : 'full'
+    }
+    syncTransparency()
+    transparency?.addEventListener?.('change', syncTransparency)
+    return () => transparency?.removeEventListener?.('change', syncTransparency)
   }, [
     prefs.theme,
     prefs.density,
@@ -340,6 +348,7 @@ function Shell() {
     prefs.layoutMode,
     prefs.viewMode,
     prefs.reduceMotion,
+    prefs.reduceTransparency,
     prefs.animatedTransitions,
     prefs.showArtworkBackgrounds,
     prefs.showMediaRatings,
@@ -570,12 +579,32 @@ function Shell() {
     screensaverActive,
   }
 
+  const openCommandPalette = useCallback(() => {
+    const active = document.activeElement
+    paletteReturnFocusRef.current = active instanceof HTMLElement && active !== document.body
+      ? active
+      : document.querySelector<HTMLElement>('.header-grid-btn')
+    setPaletteOpen(true)
+  }, [])
+  const closeCommandPalette = useCallback(() => {
+    setPaletteOpen(false)
+    const target = paletteReturnFocusRef.current
+    window.requestAnimationFrame(() => {
+      const state = shortcutStateRef.current
+      if (
+        !state.paletteOpen && !state.shortcutsOpen && !state.whatsNewOpen && !state.remoteModalOpen &&
+        !state.traktModalOpen && !state.downloadsModalOpen && !state.screensaverActive &&
+        target?.isConnected
+      ) target.focus()
+    })
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
+      const t = e.target
       const typing = Boolean(
-        t && (
-          t.isContentEditable ||
+        t instanceof Element && (
+          (t instanceof HTMLElement && t.isContentEditable) ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) ||
           t.closest('input, textarea, select, [contenteditable="true"]')
         )
@@ -584,7 +613,8 @@ function Shell() {
       // Command palette: Ctrl+K or Cmd+K
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && !e.shiftKey) {
         e.preventDefault()
-        setPaletteOpen((prev) => !prev)
+        if (shortcutStateRef.current.paletteOpen) closeCommandPalette()
+        else openCommandPalette()
         return
       }
 
@@ -648,7 +678,7 @@ function Shell() {
       }
     }
 
-    const openPalette = () => setPaletteOpen(true)
+    const openPalette = openCommandPalette
     const openShortcuts = () => setShortcutsOpen(true)
     const onOnline = () => window.dispatchEvent(new CustomEvent('kinora:network-online'))
 
@@ -687,7 +717,7 @@ function Shell() {
       unregMode()
       unregSettings()
     }
-  }, [navigate, prefs.viewMode, setPref])
+  }, [navigate, prefs.viewMode, setPref, openCommandPalette, closeCommandPalette])
 
   useEffect(() => {
     if (updater.state.stage === 'updated' && !hasSeenWhatsNew(APP_VERSION)) {
@@ -830,8 +860,8 @@ function Shell() {
           onUpdateLyrics={mediaLibrary.updateAudioLyrics}
         />
       )}
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {paletteOpen && <Suspense fallback={null}><CommandPalette open onClose={closeCommandPalette} /></Suspense>}
+      {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal open onClose={() => setShortcutsOpen(false)} /></Suspense>}
       <WhatsNewModal
         open={whatsNewOpen}
         onClose={() => setWhatsNewOpen(false)}
@@ -845,16 +875,20 @@ function Shell() {
             : null
         }
       />
-      <RemoteControlModal open={remoteModalOpen} onClose={() => setRemoteModalOpen(false)} />
-      <TraktSettingsModal open={traktModalOpen} onClose={() => setTraktModalOpen(false)} />
-      <DownloadsModal
-        open={downloadsModalOpen}
-        onClose={() => setDownloadsModalOpen(false)}
-        onPlayItem={(item) => {
-          setDownloadsModalOpen(false)
-          navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)
-        }}
-      />
+      {remoteModalOpen && <Suspense fallback={null}><RemoteControlModal open onClose={() => setRemoteModalOpen(false)} /></Suspense>}
+      {traktModalOpen && <Suspense fallback={null}><TraktSettingsModal open onClose={() => setTraktModalOpen(false)} /></Suspense>}
+      {downloadsModalOpen && (
+        <Suspense fallback={null}>
+          <DownloadsModal
+            open
+            onClose={() => setDownloadsModalOpen(false)}
+            onPlayItem={(item) => {
+              setDownloadsModalOpen(false)
+              navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)
+            }}
+          />
+        </Suspense>
+      )}
       {isScreensaverEnabled && (
         <AmbientScreensaver
           visible={screensaverActive}

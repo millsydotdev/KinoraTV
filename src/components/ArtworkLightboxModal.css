@@ -4,7 +4,7 @@
   inset: 0;
   z-index: 120;
   background: rgba(0, 0, 0, 0.88);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(var(--glass-blur-scrim-focus));
   display: flex;
   flex-direction: column;
   animation: lightboxFadeIn 180ms var(--ease);

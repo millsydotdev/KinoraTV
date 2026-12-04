@@ -14,8 +14,7 @@
   background: rgb(var(--scrim, 0 0 0) / 0.88);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
   border-radius: var(--radius-lg, 12px);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(var(--glass-blur-optical));
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
   overflow: hidden;
   animation: zapHudSlideIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;

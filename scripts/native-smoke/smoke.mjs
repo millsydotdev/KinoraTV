@@ -124,9 +124,12 @@ try {
   await js(`window.__csp = window.__csp || []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI))`).catch(() => {})
 
   if (phase === 'fresh') {
+    await js(`window.__keyboardErrors = []; window.addEventListener('error', e => window.__keyboardErrors.push(e.message))`)
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))`)
+    ok('global keyboard handler accepts window targets', (await js(`return window.__keyboardErrors.length`)) === 0)
     await go('/live?view=channels')
     ok('first run shows nothing fictional', !(await text()).includes('Northlight One'))
-    await go('/settings/appearance'); await clickText('.theme-pick', 'Light'); await wait(300)
+    await go('/settings/appearance'); await clickText('.settings-theme-option-card', 'Light'); await wait(300)
     ok('theme set to Light', (await js('return document.documentElement.dataset.theme')) === 'light')
     ok('credentials in an address are refused', /username and password/.test(await addUrl('https://alice:pw@playlists.example/list.m3u')))
     ok('a private address is refused', /local, private or reserved/.test(await addUrl('http://10.1.2.3/list.m3u')))
@@ -190,7 +193,7 @@ try {
   }
 
   if (phase === 'formats') {
-    ok('formats playlist added', /Playlist read: 6 channels/.test(await addUrl(`${S1}/formats.m3u`, 'Formats') ?? ''))
+    ok('formats playlist added', /Playlist read: 7 channels/.test(await addUrl(`${S1}/formats.m3u`, 'Formats') ?? ''))
     const v = 'document.querySelector("video.player-video")'
     await watch('Format fMP4')
     ok('fMP4/CMAF plays', !!(await playing(30000, 2)), await status())
@@ -216,15 +219,18 @@ try {
     await watch('Format Break')
     ok('a discontinuity (ad break) is crossed', !!(await until(`document.querySelector("video.player-video")?.currentTime > 14`, 40000)), await status())
     await watch('Format File')
-    const refused = await until(`(() => { const t = document.querySelector('.player-status')?.textContent ?? ''; return /not HLS|file|format/i.test(t) ? t : null })()`, 15000)
-    ok('a direct video file is refused with a reason', !!refused, refused ?? await status())
+    ok('direct MP4 playback works', !!(await playing(30000, 1)), await status())
+    await watch('Format MPEG-TS')
+    ok('direct MPEG-TS playback works', !!(await playing(30000, 1)), await status())
     // The docked player and the Watching label follow real media.
     await go('/live')
-    ok('Live TV marks nothing as watching on arrival', !(await text()).includes('WATCHING') && !(await text()).includes('Now Playing'))
+    const restoredWatch = await js(`return [...document.querySelectorAll('.guide-channel-tune')].some(b => b.getAttribute('aria-label').includes('Format MPEG-TS') && b.getAttribute('aria-label').includes('now watching'))`)
+    ok('Live TV keeps the active channel marked as Watching on return', restoredWatch)
     await js(`[...document.querySelectorAll('.guide-channel-tune')].find(b => b.getAttribute('aria-label').includes('Format fMP4')).click()`)
-    const docked = await until(`(() => { const v = document.querySelector('.live-player-video'); return v && !v.paused && v.currentTime > 1 })()`, 30000)
+    const docked = await until(`(() => { const v = document.querySelector('.pip-video-element'); return v && !v.paused && v.currentTime > 1 })()`, 30000)
     ok('the docked player really plays', !!docked)
-    ok('only then does it say Watching and Now Playing', (await text()).includes('Now Playing') && !!(await js(`return document.querySelector('.watching')`)))
+    const tunedWatch = await js(`return [...document.querySelectorAll('.guide-channel-tune')].some(b => b.getAttribute('aria-label').includes('Format fMP4') && b.getAttribute('aria-label').includes('now watching'))`)
+    ok('Live TV marks the newly tuned channel as Watching', tunedWatch)
     await clickSel('[aria-label="Close player"]'); await wait(800)
     ok('closing it clears Watching', !(await js(`return document.querySelector('.watching')`)) && !(await text()).includes('Now Playing'))
   }
@@ -232,7 +238,7 @@ try {
   if (phase === 'playback') {
     await go('/live')
     await js(`[...document.querySelectorAll('.guide-channel-tune')].find(b => b.getAttribute('aria-label').includes('Fixture HLS')).click()`); await wait(500)
-    ok('selecting a channel in Live TV docks the player', !!(await js(`return document.querySelector('.mini-player')`)))
+    ok('selecting a channel in Live TV docks the player', !!(await js(`return document.querySelector('.pip-dock-container.is-docked')`)))
     await watch('Fixture HLS')
     ok('HLS master playlist plays (variant chosen, TS segments)', !!(await playing()), await status())
     await clickSel('[aria-label="Pause"]'); await wait(800)
@@ -256,11 +262,11 @@ try {
     const drm = await until(`(() => { const t = document.querySelector('.player-status')?.textContent ?? ''; return /DRM|protected|cannot/i.test(t) ? t : null })()`, 20000)
     ok('DRM-protected HLS is refused with a reason', !!drm, drm ?? await status())
     await watch('Fixture MP4')
-    const mp4 = await until(`(() => { const t = document.querySelector('.player-status')?.textContent ?? ''; return /not HLS|HLS only|cannot play/i.test(t) ? t : null })()`, 20000)
-    ok('a non-HLS stream is refused with a reason', !!mp4, mp4 ?? await status())
+    const mp4 = await playing(30000, 1)
+    ok('direct MP4 playback works', !!mp4, await status())
     await watch('Fixture Missing')
-    const miss = await until(`(() => { const t = document.querySelector('.player-status')?.textContent ?? ''; return /could not|failed|unavailable|error|HTTP|not found/i.test(t) ? t : null })()`, 40000)
-    ok('missing segments end in an error state, not a hang', !!miss, miss ?? await status())
+    const miss = await until(`(() => { const phase = document.querySelector('[data-testid="player-recovery-stage"]')?.dataset.recoveryPhase; return phase === 'failed' || phase === 'reconnecting' ? phase : null })()`, 40000)
+    ok('missing segments reach a visible recovery state instead of hanging', !!miss, miss ?? await status())
     const t0 = Date.now()
     await watch('Fixture Slow')
     const slow = await playing(30000, 0.5)
@@ -609,11 +615,14 @@ try {
   if (phase === 'recovery') {
     // A failing stream recovers with Retry once its server has the segments again.
     await watch('Fixture Missing')
-    ok('a stream with missing segments shows Retry', !!(await until(`[...document.querySelectorAll('.player-status button')].some(b => b.textContent.includes('Retry'))`, 40000)))
+    await until(`document.querySelector('video.player-video')`)
+    await js(`window.__mediaTrace = []; const v = document.querySelector('video.player-video'); for (const n of ['playing', 'waiting', 'pause', 'stalled', 'error', 'timeupdate']) v.addEventListener(n, () => window.__mediaTrace.push({ n, t: v.currentTime, p: v.paused, r: v.readyState, e: v.error?.code }))`)
+    const buffering = await until(`window.__mediaTrace.some(e => e.n === 'waiting')`, 15000)
+    const mediaTrace = await js(`return { events: window.__mediaTrace.slice(-24), status: document.querySelector('.recovery-stage')?.innerText ?? null }`)
+    ok('missing segments enter buffering before automatic recovery', !!buffering, JSON.stringify(mediaTrace))
     for (const f of ['seg00.ts', 'seg01.ts']) fs.copyFileSync(`${FX}/hls/${f}`, `${FX}/missing/${f}`)
     try {
-      await clickText('.player-status button', 'Retry')
-      ok('Retry recovers once the segments exist', !!(await playing(30000, 0.5)), await status())
+      ok('automatic recovery resumes after segments return', !!(await playing(30000, 0.5)), await status())
     } finally {
       for (const f of ['seg00.ts', 'seg01.ts']) fs.rmSync(`${FX}/missing/${f}`, { force: true })
     }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { StoreProvider } from '../state/store'
@@ -11,6 +11,7 @@ import { StoreProvider } from '../state/store'
 describe('Kinora Premium Sidebar Component Suite', () => {
   let container: HTMLDivElement
   let root: Root
+  let opener: HTMLButtonElement | null = null
 
   beforeEach(() => {
     localStorage.clear()
@@ -24,6 +25,9 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       root.unmount()
     })
     container.remove()
+    opener?.remove()
+    opener = null
+    vi.restoreAllMocks()
   })
 
   const mount = async (initialPath = '/') => {
@@ -117,6 +121,67 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     })
 
     expect(sidebar?.classList.contains('is-collapsed')).toBe(false)
+  })
+
+  it('contains focus in the mobile navigation drawer and restores its opener', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    opener = document.createElement('button')
+    opener.textContent = 'Open menu'
+    document.body.appendChild(opener)
+    opener.focus()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter>
+            <Sidebar open onClose={() => {}} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const closeButton = container.querySelector<HTMLButtonElement>('.sidebar-mobile-close')!
+    expect(sidebar.getAttribute('role')).toBe('dialog')
+    expect(sidebar.getAttribute('aria-modal')).toBe('true')
+    expect(document.activeElement).toBe(closeButton)
+
+    const focusable = Array.from(sidebar.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((el) => getComputedStyle(el).display !== 'none')
+    const first = focusable[0]!
+    const last = focusable[focusable.length - 1]!
+
+    await act(async () => {
+      first.focus()
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(last)
+
+    await act(async () => {
+      last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(first)
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter>
+            <Sidebar open={false} onClose={() => {}} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    expect(document.activeElement).toBe(opener)
   })
 
   it('displays group divider lines when collapsed', async () => {

@@ -127,6 +127,8 @@ describe('a new user', () => {
   it('sees no fictional content and makes zero network calls before choosing to continue', async () => {
     await mount('/setup')
     expect(text()).toContain('Kinora has no channels or films of its own')
+    expect(text()).toContain('Playback supports HLS, MPEG-DASH, direct media, and MPEG-TS')
+    expect(text()).not.toContain('uses direct HTTP Live Streaming (HLS)')
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(text()).not.toContain('Harbour Lights')

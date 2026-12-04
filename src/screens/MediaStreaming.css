@@ -965,7 +965,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(var(--glass-blur-scrim-soft));
   z-index: 99;
   animation: fadeIn 0.2s ease;
 }
@@ -1244,11 +1244,15 @@
   .streaming-btn-watch,
   .streaming-btn-pill,
   .streaming-dot,
-  .streaming-rail-btn,
-  .movies-side-panel {
+  .streaming-rail-btn {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+
+  .movies-side-panel {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -1259,9 +1263,13 @@
 [data-motion="reduce"] .streaming-btn-watch,
 [data-motion="reduce"] .streaming-btn-pill,
 [data-motion="reduce"] .streaming-dot,
-[data-motion="reduce"] .streaming-rail-btn,
-[data-motion="reduce"] .movies-side-panel {
+[data-motion="reduce"] .streaming-rail-btn {
   animation: none !important;
   transition: none !important;
   transform: none !important;
+}
+
+[data-motion="reduce"] .movies-side-panel {
+  animation: none !important;
+  transition: none !important;
 }

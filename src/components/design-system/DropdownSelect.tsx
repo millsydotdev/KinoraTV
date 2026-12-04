@@ -14,6 +14,8 @@ export interface DropdownSelectProps {
   options: DropdownSelectOption[]
   onChange: (value: string) => void
   ariaLabel?: string
+  'aria-label'?: string
+  'aria-labelledby'?: string
   placeholder?: string
   disabled?: boolean
   variant?: 'default' | 'compact' | 'ghost'
@@ -31,12 +33,15 @@ export function DropdownSelect({
   options,
   onChange,
   ariaLabel,
+  'aria-label': ariaLabelAttr,
+  'aria-labelledby': ariaLabelledBy,
   placeholder = 'Select...',
   disabled = false,
   variant = 'default',
   className = '',
   align = 'left',
 }: DropdownSelectProps) {
+  const effectiveAriaLabel = ariaLabel ?? ariaLabelAttr
   const generatedId = useId()
   const triggerId = externalId || `ds-dropdown-${generatedId}`
   const listboxId = `${triggerId}-listbox`
@@ -130,7 +135,24 @@ export function DropdownSelect({
       }
     } else if (e.key === 'Escape' && open) {
       e.preventDefault()
+      e.stopPropagation()
       setOpen(false)
+      triggerRef.current?.focus()
+    } else if (e.key === 'Tab' && open) {
+      setOpen(false)
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const ch = e.key.toLowerCase()
+      const start = open && activeIndex >= 0 ? activeIndex + 1 : 0
+      for (let offset = 0; offset < options.length; offset++) {
+        const idx = (start + offset) % options.length
+        const opt = options[idx]
+        if (opt && !opt.disabled && opt.label.toLowerCase().startsWith(ch)) {
+          e.preventDefault()
+          if (!open) setOpen(true)
+          setActiveIndex(idx)
+          break
+        }
+      }
     }
   }
 
@@ -144,7 +166,8 @@ export function DropdownSelect({
         id={triggerId}
         type="button"
         role="combobox"
-        aria-label={ariaLabel}
+        aria-label={effectiveAriaLabel}
+        aria-labelledby={ariaLabelledBy}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
@@ -162,7 +185,8 @@ export function DropdownSelect({
         <div
           id={listboxId}
           role="listbox"
-          aria-label={ariaLabel}
+          aria-label={effectiveAriaLabel}
+          aria-labelledby={ariaLabelledBy}
           className={`ds-dropdown-menu is-align-${align}`}
         >
           {options.map((opt, idx) => {
@@ -175,9 +199,10 @@ export function DropdownSelect({
                 type="button"
                 role="option"
                 aria-selected={isSelected}
+                aria-disabled={opt.disabled || undefined}
                 disabled={opt.disabled}
                 className={`ds-dropdown-option${isSelected ? ' is-selected' : ''}${isActive ? ' is-active' : ''}`}
-                onMouseEnter={() => setActiveIndex(idx)}
+                onMouseEnter={() => { if (!opt.disabled) setActiveIndex(idx) }}
                 onClick={() => commitIndex(idx)}
               >
                 <span className="ds-dropdown-option-label">{opt.label}</span>

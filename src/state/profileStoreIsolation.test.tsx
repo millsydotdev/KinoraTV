@@ -39,7 +39,7 @@ describe('profile store isolation', () => {
 
   it('switches library and preferences together without copying the previous profile', async () => {
     localStorage.setItem('kinora.library.v2', JSON.stringify({ recentSearches: ['adult'], watched: [], watchlist: [] }))
-    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, themeMode: 'light' }))
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, themeMode: 'light', reduceTransparency: true }))
     let profileId = ''
 
     await act(async () => {
@@ -56,6 +56,7 @@ describe('profile store isolation', () => {
 
     expect(store?.library.recentSearches).toEqual(['kids'])
     expect(store?.prefs.themeMode).toBe('midnight')
+    expect(store?.prefs.reduceTransparency).toBe(false)
     expect(JSON.parse(localStorage.getItem(`kinora.library.v2.${profileId}`)!).recentSearches).toEqual(['kids'])
     expect(JSON.parse(localStorage.getItem(`kinora.prefs.v2.${profileId}`)!).themeMode).toBe('midnight')
   })

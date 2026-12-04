@@ -13,6 +13,7 @@ clip() { ffmpeg -loglevel error -y -f lavfi -i "$1=size=640x360:rate=25" -f lavf
 ( cd "$F/aes" && head -c 16 /dev/urandom > key.bin && printf 'key.bin?token=KEYTOKEN\n%s/key.bin\n' "$F/aes" > keyinfo \
   && clip testsrc2 660 -hls_key_info_file keyinfo -hls_segment_filename 'seg%02d.ts' index.m3u8 )
 ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=25 -t 3 -c:v libx264 -pix_fmt yuv420p "$F/progressive.mp4"
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 12 -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 96k -f mpegts "$F/progressive.ts"
 printf '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nhls/index.m3u8?v=lo\n#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=640x360\nhls/index.m3u8?v=hi\n' > "$F/master.m3u8"
 printf '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg00.ts\n#EXTINF:2.0,\nseg01.ts\n#EXT-X-ENDLIST\n' > "$F/missing/index.m3u8"
 printf '#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://drm.example/key",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXTINF:2.0,\nseg00.ts\n' > "$F/drm.m3u8"
@@ -72,6 +73,8 @@ $S/live/index.m3u8
 $S/break/index.m3u8
 #EXTINF:-1 tvg-id="fm.mp4" group-title="Formats",Format File
 $S/progressive.mp4
+#EXTINF:-1 tvg-id="fm.ts" group-title="Formats",Format MPEG-TS
+$S/progressive.ts
 EOF
 printf 'this is not a playlist\n<<<>>>\n' > "$F/bad.m3u"
 printf '<!doctype html><html><body>Sign in</body></html>' > "$F/login.html"

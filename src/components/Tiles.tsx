@@ -213,7 +213,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
       <Link to={to} className="card card-poster" aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu}>
         {flag && <span className="card-flag">{flag}</span>}
         {badges && badges.length > 0 && (
-          <span className="card-poster-badges">
+          <span className="card-poster-badges force-dark">
             {badges.map((b) => (
               <TechnicalBadge key={b} format={b} compact />
             ))}

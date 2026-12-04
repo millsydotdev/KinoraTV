@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { defaultPrefs, dropSourceRefs, emptyLibrary, sanitizePrefs } from './store'
 
 describe('saved preferences', () => {
+  it('defaults legacy transparency settings to false and sanitizes invalid values', () => {
+    expect((defaultPrefs as any).reduceTransparency).toBe(false)
+    expect(sanitizePrefs({ ...defaultPrefs, reduceTransparency: true } as any).reduceTransparency).toBe(true)
+    expect(sanitizePrefs({ ...defaultPrefs, reduceTransparency: 'yes' } as any).reduceTransparency).toBe(false)
+  })
+
   it('drops the removed source-checking settings so they are no longer stored', () => {
     const stored = { ...defaultPrefs, autoRefresh: true, refreshInterval: '12h', validateOnAdd: true, dropAfterFailures: '5', parallelChecks: 8 }
     const clean = sanitizePrefs(stored)

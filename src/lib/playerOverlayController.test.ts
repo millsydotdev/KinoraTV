@@ -96,6 +96,16 @@ describe('playerOverlayController (centralised 12-mode overlay state machine)', 
     const withModal = reducePlayerOverlay(INITIAL_PLAYER_OVERLAY_STATE, { type: 'SET_BLOCKING_MODAL', modal: 'restricted' })
     expect(shouldAutoHideHud(withModal)).toBe(false)
     expect(allowsTransientFeedback(withModal)).toBe(false)
+
+    // Unpinned L1 compact channel banner auto-hides with HUD and does not trap Escape exit
+    const compact = reducePlayerOverlay(INITIAL_PLAYER_OVERLAY_STATE, { type: 'OPEN_HUB', level: 'compact' })
+    expect(shouldAutoHideHud(compact)).toBe(true)
+    expect(hasOverlayToUnwind(compact)).toBe(false)
+
+    // Pinning the hub holds HUD visible and registers as an active overlay to unwind on Escape
+    const pinnedCompact = reducePlayerOverlay(compact, { type: 'TOGGLE_HUB_PIN' })
+    expect(shouldAutoHideHud(pinnedCompact)).toBe(false)
+    expect(hasOverlayToUnwind(pinnedCompact)).toBe(true)
   })
 
   it('supports opening all 11 Control Hub categories', () => {

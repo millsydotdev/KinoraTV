@@ -67,8 +67,9 @@ When evaluating potential vulnerabilities, keep Kinora's core security invariant
    - User data is stored in user-scoped paths (`0700` directories, `0600` files).
    - Saved sources and credentials are never transmitted to external servers or telemetry platforms.
 
-4. **HLS and Media Restrictions:**
-   - Kinora explicitly refuses non-HLS formats, DRM streams, and unknown encryption schemes at the protocol layer.
+4. **Guarded Playback Formats:**
+   - HLS, MPEG-DASH, and direct HTTP(S) media, including MPEG-TS, are served through the native guarded stream path; the page receives opaque handles rather than upstream addresses.
+   - DRM streams and unsupported encryption schemes are refused at the protocol layer.
 
 5. **Parental PIN Cryptographic Protection:**
    - Parental PINs are hashed using salted SHA-256 (`kinora:<salt>:<pin>`). Plaintext PINs are never persisted.

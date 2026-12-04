@@ -7,7 +7,7 @@ import { PageHeader } from '../components/PageHeader'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
 import { ContentRail } from '../components/ContentRail'
 import { useToast } from '../components/Toast'
-import { ChannelMark, Art } from '../components/ui'
+import { ChannelMark, Art, DemoNote } from '../components/ui'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
 import { deriveChannelBadges, deriveMediaBadges } from '../lib/qualityBadges'
@@ -191,6 +191,9 @@ function HomeHero({
             </div>
           )}
         </div>
+        {store.demoTitles && (
+          <DemoNote>Demo mode: titles, schedules and media details are illustrative.</DemoNote>
+        )}
         <p className="home-hero-desc">
           {currentSlide?.synopsis ??
             'Stream live television, browse guides and discover curated media.'}

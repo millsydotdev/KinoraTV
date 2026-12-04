@@ -77,10 +77,10 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 16px 18px;
+  padding: 15px 18px;
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: var(--r-m);
+  border-radius: 10px;
   transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
 }
 .lib-metric-box:hover {

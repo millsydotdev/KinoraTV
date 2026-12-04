@@ -81,5 +81,56 @@ describe('DropdownSelect (single-caret accessible combobox)', () => {
     })
     expect(onChange).toHaveBeenCalledWith('1080p')
     expect(host.querySelector('[role="listbox"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('skips disabled options, supports typeahead, and restores focus on Escape', async () => {
+    const onChange = vi.fn()
+    const optsWithDisabled = [
+      { value: 'auto', label: 'Auto' },
+      { value: '4k', label: '4K HDR', disabled: true },
+      { value: '720p', label: '720p' },
+    ]
+    await act(async () => {
+      root.render(
+        <DropdownSelect
+          value="auto"
+          options={optsWithDisabled}
+          onChange={onChange}
+          ariaLabel="Streaming quality"
+        />,
+      )
+    })
+
+    const trigger = host.querySelector('[role="combobox"]') as HTMLButtonElement
+    trigger.focus()
+
+    // Open and press ArrowDown: must skip disabled 4K HDR directly to 720p
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    const disabledOpt = host.querySelectorAll('[role="option"]')[1] as HTMLButtonElement
+    expect(disabledOpt.getAttribute('aria-disabled')).toBe('true')
+    expect(trigger.getAttribute('aria-activedescendant')).toContain('-opt-2')
+
+    // Escape closes menu without changing value and restores focus to trigger
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[role="listbox"]')).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(trigger)
+
+    // Typeahead '7' opens and highlights 720p, Enter commits it
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: '7', bubbles: true }))
+    })
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onChange).toHaveBeenCalledWith('720p')
   })
 })

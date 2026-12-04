@@ -14,7 +14,7 @@
 
 .share-modal-dialog::backdrop {
   background: rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--glass-blur-scrim));
 }
 
 .share-modal-content {

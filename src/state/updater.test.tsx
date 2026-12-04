@@ -514,7 +514,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(errToast?.getAttribute('role')).toBe('alert')
     expect(errToast?.textContent).toContain('Retry Check')
 
-    // 2. Network reconnect automatically triggers a silent background check and surfaces update
+    // 2. Network reconnect automatically triggers a silent background check, clears the stale offline error toast, and surfaces update
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
     await act(async () => {
       window.dispatchEvent(new Event('online'))
@@ -523,6 +523,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     })
     expect(nativeMocks.checkForUpdates).toHaveBeenCalledTimes(1)
     expect(textOf('stage')).toBe('available')
+    expect(document.querySelector('.ds-toast-error')).toBeNull()
 
     // 3. Install failure toast offers Retry Install which re-runs installUpdate and succeeds
     await clickButton('Download & Install')

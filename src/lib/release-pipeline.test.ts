@@ -310,10 +310,18 @@ describe('Release manifest generation and asset verification scripts', () => {
       extraLines.push(`${sha256(bytes)}  ${name}`)
       extraLines.push(`${sha256(sigBytes)}  ${name}.sig`)
     }
+    const tvApk = `KinoraTV_${PKG_VERSION}_android-universal.apk`
+    const remoteApk = `KinoraRemote_${PKG_VERSION}_android.apk`
+    const tvBytes = Buffer.from(`ANDROID-TV-APK:${PKG_VERSION}`, 'utf8')
+    const remoteBytes = Buffer.from(`ANDROID-REMOTE-APK:${PKG_VERSION}`, 'utf8')
+    writeFileSync(join(dir, tvApk), tvBytes)
+    writeFileSync(join(dir, remoteApk), remoteBytes)
+    extraLines.push(`${sha256(tvBytes)}  ${tvApk}`)
+    extraLines.push(`${sha256(remoteBytes)}  ${remoteApk}`)
     const existingSums = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8')
     writeFileSync(join(dir, 'SHA256SUMS.txt'), `${existingSums}${extraLines.join('\n')}\n`, 'utf8')
 
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir, '--require-arm64', '--require-android'], { cwd: REPO_ROOT })
     const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
       platforms: Record<string, { url: string; signature: string }>
     }
@@ -328,7 +336,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     expect(manifest.platforms['linux-aarch64']?.url).toContain('_aarch64.AppImage')
     expect(manifest.platforms['windows-aarch64']?.url).toContain('_arm64-setup.exe')
 
-    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir, '--require-arm64', '--require-android'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       env: fixtureEnv,

@@ -1,9 +1,40 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { ACCENTS, THEME_BG, THEME_PRESETS, accentTokens, contrast, safeHex } from './theme'
+
+const globalCss = readFileSync(new URL('../styles/global.css', import.meta.url), 'utf8')
+const technicalBadgesCss = readFileSync(new URL('../components/TechnicalBadges.css', import.meta.url), 'utf8')
 
 describe('accent tokens', () => {
   it('keeps the default dark navigation charcoal instead of pure black', () => {
     expect(THEME_PRESETS.find((preset) => preset.id === 'kinora-default')?.navHex).toBe('#080c10')
+  })
+
+  it('keeps shared surface, border, and metadata tokens tied to the active theme', () => {
+    expect(globalCss).toMatch(/--surface-selected:\s*color-mix\(in oklab, var\(--accent\) 15%, var\(--surface-2\)\)/)
+    expect(globalCss).toContain('--surface-elevated: var(--surface-3);')
+    expect(globalCss).toContain('--surface-card: var(--surface-1);')
+    expect(globalCss).toContain('--surface-input: var(--surface-2);')
+    expect(globalCss).toContain('--surface-drawer: var(--surface-2);')
+    expect(globalCss).toContain('--surface-modal: var(--surface-2);')
+    expect(globalCss).toContain('--surface-popover: var(--surface-2);')
+    expect(globalCss).toContain('--surface-input: var(--surface-1);')
+    expect(globalCss).toContain('--surface-modal: var(--surface-1);')
+    expect(globalCss).toContain('--text-primary: var(--text);')
+    expect(globalCss).toContain('--text-secondary: var(--text-2);')
+    expect(globalCss).toContain('--text-muted: var(--text-3);')
+    expect(globalCss).toContain('--text-heading: var(--text);')
+    expect(globalCss).toContain('--text-metadata: var(--text-2);')
+    expect(globalCss).toContain('--graphite-border: var(--line);')
+    expect(globalCss).toContain('--steel-border-hover: var(--line-strong);')
+    expect(globalCss).toContain('--glass-edge: var(--line-strong);')
+    expect(globalCss).toContain('--glass-sidebar: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);')
+  })
+
+  it('uses theme tokens for technical badge colors instead of a separate light palette', () => {
+    expect(technicalBadgesCss).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i)
+    expect(technicalBadgesCss).not.toContain("[data-theme='light']")
+    expect(technicalBadgesCss).toMatch(/\.tech-badge-catchup\s*\{[^}]*background:\s*var\(--surface-1\)/s)
   })
 
   for (const theme of Object.keys(THEME_BG) as (keyof typeof THEME_BG)[]) {

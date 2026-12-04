@@ -4,8 +4,7 @@
   inset: 0;
   z-index: 200;
   background: rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--glass-blur-scrim));
   display: flex;
   align-items: center;
   justify-content: center;

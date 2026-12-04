@@ -613,11 +613,11 @@ jobs:
 
       - name: Generate latest.json updater manifest
         run: |
-          node scripts/generate-updater-manifest.cjs
+          node scripts/generate-updater-manifest.cjs --require-arm64 --require-android
 
       - name: Verify all release assets, checksums, Minisign signatures, and updater manifest
         run: |
-          node scripts/verify-release-assets.cjs --dir release-dist
+          node scripts/verify-release-assets.cjs --dir release-dist --require-arm64 --require-android
 
       - name: Generate AUR and Flathub store manifests for this release
         run: |

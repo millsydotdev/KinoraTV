@@ -5,8 +5,7 @@
   right: 16px;
   z-index: var(--z-audio-bar, 75);
   background: color-mix(in oklab, var(--raised) 92%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(var(--glass-blur-cinema));
   border: 1px solid var(--line-strong);
   border-radius: 16px;
   box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top, rgba(255, 255, 255, 0.08));
@@ -102,14 +101,21 @@
 
 .audio-player-live-badge {
   font-size: 0.65rem;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.06em;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: color-mix(in oklab, var(--accent) 30%, transparent);
-  color: var(--accent-text);
-  border: 1px solid color-mix(in oklab, var(--accent) 50%, transparent);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--broadcast-live-bg, #dc2626);
+  color: var(--broadcast-live-ink, #ffffff);
+  border: 1px solid transparent;
   flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-player-bar {
+    animation: none;
+    transition: none;
+  }
 }
 
 .audio-player-provider {

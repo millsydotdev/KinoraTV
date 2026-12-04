@@ -743,3 +743,22 @@
   color: #38bdf8;
   font-weight: 600;
 }
+
+@media (pointer: coarse), (max-width: 640px) {
+  .res-card-fav-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .res-action-btn,
+  .res-details-btn {
+    min-height: 44px;
+  }
+
+  .res-compact-fav,
+  .res-compact-add-btn,
+  .res-compact-play-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
