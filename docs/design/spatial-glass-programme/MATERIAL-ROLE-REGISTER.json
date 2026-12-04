@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "f46118a26d983076cf326c8311613f176c8b91e3",
+  "sourceCommit": "d5c75295dca24d2437cbd9cdab7b403002e9c78e",
   "roleInheritance": {
     "Structural": "Global material with slightly higher opacity and near-global blur.",
     "Floating": "Global material with slightly lower opacity and shorter blur.",
