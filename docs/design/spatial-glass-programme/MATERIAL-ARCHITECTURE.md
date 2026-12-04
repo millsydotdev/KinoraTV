@@ -1,22 +1,23 @@
-# Stage 02 material architecture
+# Spatial Glass material architecture
 
-`src/lib/theme.ts` resolves the palette, semantic accents, readability and tint colour. `src/lib/material.ts` validates material preferences and resolves material roles, global and per-surface values. `src/App.tsx` applies both resolvers to the document root in one update cycle. CSS composes the theme-derived tint with alpha fills and independent foreground content.
+`src/lib/theme.ts` resolves semantic colour and theme tokens. `src/lib/material.ts` sanitises user preferences and resolves one effective record per registered surface. `src/App.tsx` applies the values and runtime capability state to the document root. The `.material-surface` rule in `src/styles/global.css` owns optical composition; components own geometry, layout and interaction.
 
-## Precedence
+## Resolution order
 
-1. Built-in role tuning defines opacity and blur offsets.
-2. The chosen preset supplies material defaults.
-3. Global values override preset defaults.
-4. Role tuning applies to a surface.
-5. Individual surface properties override that result.
-6. Dense, cinema and modal contexts retain their existing layout and foreground ownership.
-7. Reduced transparency and forced colours force solid, readable fills.
-8. Unsupported backdrop filters or a solid performance tier remove sampling and use theme-derived fills.
+1. A preset supplies defaults. Global user values replace those defaults.
+2. A material role adjusts opacity and blur for the surface's use.
+3. A surface override replaces its role value.
+4. The effective tier and rendering environment apply mandatory constraints. A local surface tier can be stricter than the global tier, never less restrictive.
+5. Each resolved record retains global, role and override requests, effective values, inheritance, constraints, and backdrop capabilities.
 
-The UI stores requested values. The effective material has a 68% minimum background alpha for normal active surfaces; forced accessibility modes use opaque fills. Foreground opacity is never changed. Surface CSS variables are derived from a finite allowlist and remain independent across surfaces.
+The Settings editor displays the resolver's requested and effective values. It does not recalculate opacity or blur in the view. Opacity has per-surface legibility limits instead of a universal floor. Solid, reduced transparency, forced colors, increased contrast, and unsupported backdrop filters resolve to opaque fills without backdrop sampling. Balanced blur is capped at 12px; Full is capped at 32px. Lightweight disables sampling. Preset changes reset global values to the preset and retain per-surface overrides.
 
-Preferences keep the existing storage key and profile scoping. The appearance schema is version 3. Version 2 colour settings are retained and material defaults are added. Invalid material preferences are bounded or discarded by `sanitizeMaterial`; unknown surface IDs are ignored. No playback state is part of the material settings update.
+CSS consumes `--material-<surface>-*-effective` tokens from the resolver. The same composition controls tint, opacity, saturation, edge, highlight, reflection, shadow, elevation, depth and ambient illumination. Surfaces with no effective sampling receive a `none` filter value, rather than a zero-radius blur that may still composite.
 
-Portals render under the document root and receive the same root material tokens. Cinema surfaces keep `.force-dark` palette aliases. Native video is composited by the WebView and cannot be claimed as optically sampled by CSS; controls use a themed translucent fill and fallback.
+Preferences retain the existing storage key and profile scoping. `sanitizeMaterial` bounds values and ignores unknown surface identifiers. Material preferences do not include playback state. Portals rendered under the document root receive the same CSS tokens.
 
-Broadcast Hub's channel-number badge is a reviewed precision sub-surface. It inherits the Hub's theme-derived tint and material values, with a 94% minimum fill alpha so small digits remain legible over detailed artwork. The Hub panel itself remains independently adjustable.
+The Broadcast Hub channel-number badge remains a precision sub-surface with a 94% minimum fill alpha. Cinema controls retain theme-derived cinema tokens. Native video remains a WebView media surface and is not sampled or read back by this CSS system.
+
+## Verification scope
+
+Resolver tests cover preset/tier constraints, per-surface values, legibility limits and effective tokens. Production Chromium computed styles are recorded in the Stage 02B evidence. Native WebKitGTK, WebView2, macOS WebKit, Android WebView and television hardware are not claimed as verified in that report.

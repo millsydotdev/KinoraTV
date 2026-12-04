@@ -6,6 +6,10 @@ The local remediation log contains 18 findings: 17 marked corrected and one open
 
 Confirmed functional findings: 0 in this limited visual/evidence pass. No exhaustive functional audit was completed, so this does not establish defect-free behavior. The original independent review's 66 finding files were unavailable; they remain unclassified, not reconciled.
 
+## Stage 02B material findings
+
+KUI-MAT-001 through KUI-MAT-009 have implementation corrections recorded in `STAGE-02B-REPORT.md`; runtime evidence is limited to exercised Chromium routes and states. KUI-MAT-010 is partial because the generated inventory does not replace contextual review of every material declaration. No independent acceptance is claimed. Four registered roles remain prepared or unmounted: Assistant workspace, Control Centre, submenu and bottom sheet.
+
 ## Stage 01B independent findings
 
 KUI-COL-001, 002, 003, 004 and 006 are corrected within the audited resolver, settings consumers and cinema aliases. KUI-COL-005 is partial: the explicit baseline and guard cover 6,930 inventory IDs, with 597 declarations manually reviewed, 8 fixed exceptions and 6,325 consumers still explicitly unverified. See `STAGE-01B-REPORT.md` for each root cause, change, test, visual evidence and limitation. These dispositions are implementation records only; independent acceptance remains pending.

@@ -37,8 +37,16 @@ Local focused resolver tests pass (11 tests). TypeScript typecheck and productio
 
 No comparative CPU/GPU, memory, frame-time, dropped-frame or native WebKitGTK measurements were available. No playback or audio stream was started; continuity is protected by limiting edits to presentation layers, but active-playback continuity was not demonstrated. WebView2, macOS WebKit, Android WebView, 4K and television hardware were not available for native verification.
 
-The evidence archive is outside Git at the path and checksum recorded in the final completion section. It contains current-build captures and machine-readable style samples only for the routes and states actually exercised. It is not exhaustive reviewer acceptance evidence.
+The review archive is outside Git at `.local/stage02b-20261204/Kinora-v0.6.2-Stage-02B-Spatial-Glass-Corrections-Review.zip`. It contains current-build captures and machine-readable style samples only for the routes and states actually exercised. The adjacent `.sha256` file records its checksum. It is not exhaustive reviewer acceptance evidence.
 
 ## Final verification record
 
-Pending final test and CI run.
+Implementation commit: `ae02c72` (`fix(appearance): enforce resolved spatial material roles`). Version remains `0.6.2`.
+
+- `npm run test:gate` passed: repository guard, Markdown lint, version/changelog checks, TypeScript, five performance budget tests, 190 Vitest files / 1,474 tests, timezone invariance in Europe/London, America/New_York and Pacific/Auckland, cargo fmt, clippy, and Rust tests (296 passed, 1 ignored, plus three binary tests). The gate skipped native build steps because its optional prerequisites were unavailable.
+- The gate ran before the final CSS fallback token addition. After that addition, `npm run guard` passed for 1,005 files; `npm run check:colors` passed with 7,381 records and 8,015 explicitly unverified; `npm run version:check` confirmed 0.6.2; production build and focused resolver tests passed. The final commit hook passed Markdown lint, TypeScript and 479 related tests across 75 files.
+- Isolated native WebKitGTK smoke against synthetic local fixtures passed 15/15 checks. The app and fixture processes were stopped; the owner's data hash was unchanged.
+- Production Chromium checks captured Balanced, Solid and forced-colors computed styles. Solid made all 13 material elements on the Appearance route opaque and disabled backdrop filtering. Dense Settings used no backdrop filter. Shadow and reflection were present. Sidebar opacity requests of 35%, 56%, 75% and 100% resolved to 42%, 56%, 75% and 100% respectively.
+- GitHub CI run `47378513134` for the starting baseline passed after the initially cancelled macOS arm64 job was rerun. CI for implementation commit `ae02c72` will be recorded after the authorized branch push.
+
+The archive includes the representative Chromium screenshots, computed-style JSON, gallery, this report and verification summary. The full test output and the exhaustive route family are not included; the pass counts and material limitations above are the record for this run.

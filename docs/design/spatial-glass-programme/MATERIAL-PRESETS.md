@@ -16,4 +16,4 @@ All presets preserve the selected theme, accent and environmental tint. These ar
 | High Contrast | Opaque, no blur and stronger edge definition. |
 | Performance | Near-opaque, no blur, low depth and simple effects. |
 
-Global controls allow opacity (35-100% requested, 68% effective minimum in normal rendering), blur (0-32 px), saturation (75-130%), and bounded 0-100% tint, edge, highlight, reflection, shadow, elevation, depth and ambient illumination. Performance tiers are full, balanced, lightweight and solid.
+Global controls allow opacity (35-100% requested), blur (0-32 px requested), saturation (75-130%), and bounded 0-100% tint, edge, highlight, reflection, shadow, elevation, depth and ambient illumination. Effective opacity uses a surface-specific legibility limit; the Settings editor shows requested and effective values. Balanced caps blur at 12px, Full at 32px, and Lightweight and Solid disable backdrop sampling. Matte and High Contrast enforce Solid; OLED and Performance enforce Lightweight. Selecting a preset resets global values to that preset and retains independent surface overrides.

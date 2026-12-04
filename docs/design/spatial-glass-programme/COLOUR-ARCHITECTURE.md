@@ -35,6 +35,6 @@ Compatibility aliases are derived in the resolver where their values should foll
 
 Reduced transparency continues to use the existing `data-transparency` preference/media-query path and glass fallbacks. Forced colors remain a browser/system concern and are not disabled by the resolver.
 
-## Future material integration
+## Material and colour ownership
 
-Stage 02 material composition is resolved in `src/lib/material.ts`; the colour resolver owns palette and semantic role values only. The material resolver owns global and per-surface opacity, blur, tint, saturation, highlight, shadow, reflection and intensity. Requested values remain separate from effective values, which can be constrained by accessibility and rendering capability. The current migration is partial; fixed material declarations remain inventoried for follow-up.
+Stage 02B keeps palette and semantic role resolution in `src/lib/theme.ts`. `src/lib/material.ts` owns global and per-surface opacity, blur, tint, saturation, highlight, shadow, reflection and intensity. Requested values remain separate from effective values, which are constrained by accessibility and rendering capability. The shared CSS composition consumes effective material tokens. `MATERIAL-ROLE-REGISTER.json` records actual mounts and remaining future roles; `STAGE-02B-REPORT.md` records the limits of current integration and verification.

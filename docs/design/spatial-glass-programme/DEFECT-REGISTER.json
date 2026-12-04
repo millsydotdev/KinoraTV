@@ -39,7 +39,7 @@
       "category": "visual/interaction",
       "evidence": [],
       "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
-      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: \u201cDemo mode: some titles and media specifications are illustrative.\u201d",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
       "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
       "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
     },
@@ -300,6 +300,106 @@
       "observation": "The resolver and editor provide global material properties and independent overrides for 16 of 34 registered surface roles. The automated inventory contains 4,013 declarations, including 1,125 material-surface candidates; one channel-number precision sub-surface is individually reviewed. Production migration, native behavior, and broad accessibility visual verification remain incomplete.",
       "affectedFile": "src/lib/material.ts",
       "nextEvidence": "Migrate or justify remaining production material declarations, then verify supported native WebViews and capture route, responsive, accessibility, and performance evidence."
+    },
+    {
+      "findingId": "KUI-MAT-001",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Material CSS was derived from requested surface values after global tier resolution, allowing Solid to be bypassed.",
+      "correction": "Central resolver now produces per-surface effective values and CSS tokens after tier and environment constraints.",
+      "verification": "Resolver tests and isolated Chromium computed styles showed opaque mounted Solid surfaces with no backdrop filter.",
+      "limits": "Native WebViews remain unverified."
+    },
+    {
+      "findingId": "KUI-MAT-002",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "A universal 68% opacity floor silently raised every active surface.",
+      "correction": "Replaced it with per-surface legibility limits and requested/effective reporting.",
+      "verification": "Unit tests cover per-surface effective opacity and the Settings editor uses the same resolver record.",
+      "limits": "Broad composited contrast measurement remains incomplete."
+    },
+    {
+      "findingId": "KUI-MAT-003",
+      "status": "partial",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Component styles redeclared material backgrounds and shadows; the shared shadow omitted working reflection.",
+      "correction": "Shared material composition now owns fill, filter, border, shadow, highlight and reflection; major duplicate implementations were removed.",
+      "verification": "Chromium computed styles show an active shadow and reflection token.",
+      "limits": "Not every fixed declaration was manually reviewed."
+    },
+    {
+      "findingId": "KUI-MAT-004",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Collapsed and responsive root selections used accent fills independent of the selection material.",
+      "correction": "Expanded, collapsed and tablet root selections now use resolved material fill and opacity.",
+      "verification": "Styles reviewed and Chromium checked in normal and Solid tier states.",
+      "limits": "Nested navigation and all remote focus states remain unverified."
+    },
+    {
+      "findingId": "KUI-MAT-005",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "The central recovery card had a fixed 92% fill and no recovery surface id.",
+      "correction": "Recovery card and fallback banner now use the recovery material role; the stage backdrop remains environmental.",
+      "verification": "Production browser style checks and existing recovery component tests.",
+      "limits": "Every recovery phase was not individually captured."
+    },
+    {
+      "findingId": "KUI-MAT-006",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Registry status inferred full integration from incomplete consumers.",
+      "correction": "Generated role register maps source paths and selectors and distinguishes verified, unverified, partial, future and awaiting-migration roles.",
+      "verification": "Material inventory generation and mount review.",
+      "limits": "Route-family visual coverage remains incomplete."
+    },
+    {
+      "findingId": "KUI-MAT-007",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Settings displayed Math.max(68, requested) instead of resolved values.",
+      "correction": "Editor now displays resolver requested/effective opacity and blur, inheritance, constraints, tier and filter capability.",
+      "verification": "Typecheck and Chromium checks for Settings, Sidebar, header and search.",
+      "limits": "Assistive technology review remains open."
+    },
+    {
+      "findingId": "KUI-MAT-008",
+      "status": "corrected",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Full and Balanced were not meaningfully separated and zero blur still requested sampling.",
+      "correction": "Full caps at 32px, Balanced at 12px, and ineffective sampling resolves to none; Solid and Lightweight disable sampling.",
+      "verification": "Resolver tests plus browser Solid and forced-colors checks.",
+      "limits": "Native performance and hardware behavior are unmeasured."
+    },
+    {
+      "findingId": "KUI-MAT-009",
+      "status": "partial",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Preview showed only a role label over sample backgrounds.",
+      "correction": "Preview now uses the selected material with shared Buttons and illustrative content over three backdrops.",
+      "verification": "Production Settings route check.",
+      "limits": "All presets and all mounted roles were not captured."
+    },
+    {
+      "findingId": "KUI-MAT-010",
+      "status": "partial",
+      "category": "material architecture",
+      "evidence": [],
+      "observation": "Candidate CSS declarations were counted as mounted surface integrations.",
+      "correction": "Inventory generator records source paths/selectors and separates integration statuses from raw declaration candidates.",
+      "verification": "Generator run and generated register.",
+      "limits": "Thousands of declaration candidates still need contextual manual review."
     }
   ],
   "openFindings": [],

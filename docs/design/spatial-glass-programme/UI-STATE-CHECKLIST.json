@@ -13015,5 +13015,31 @@
     ],
     "captured": "Chromium production preview at 1440 CSS pixels: Appearance editor, per-sidebar opacity override, independent header comparison, and actual reduced-transparency preference with opaque backgrounds/no blur.",
     "notCaptured": "Preset matrix, low/medium/high/full opacity sweep, all 16 independent surface controls, theme matrix, active video, recovery, forced colors, reduced motion, focus/keyboard, responsive tablet/mobile/ultrawide/TV, native visual capture and full route regression."
+  },
+  "stage02bMaterialVerification": {
+    "sourceCommit": "ae02c72",
+    "directlyCheckedStates": [
+      "default balanced appearance",
+      "Solid tier on the Appearance route",
+      "forced-colors and increased-contrast emulation"
+    ],
+    "computedStyleProperties": [
+      "background alpha",
+      "backdrop-filter",
+      "box-shadow",
+      "border-color",
+      "effective opacity token",
+      "effective blur token",
+      "reflection token"
+    ],
+    "fullChecklistCoverage": false,
+    "unverified": [
+      "eleven-preset screenshot gallery",
+      "all surface roles and responsive modes",
+      "native webviews",
+      "active playback and audio continuity",
+      "TV remote focus sequences",
+      "comparative performance"
+    ]
   }
 }

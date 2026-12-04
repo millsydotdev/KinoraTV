@@ -7404,5 +7404,25 @@
     ],
     "limitations": "Other registered roles and route surfaces have no production material consumer yet. Candidate classification is automated, not review.",
     "evidenceArchive": ".local/stage02-20261204-a1/Kinora-v0.6.2-Stage-02-Spatial-Glass-Review.zip"
+  },
+  "stage02bMaterialReview": {
+    "sourceCommit": "ae02c72",
+    "registeredRoles": 34,
+    "mountedProductionRoles": 30,
+    "preparedOrUnmountedRoles": [
+      "assistant",
+      "controlCentre",
+      "submenu",
+      "bottomSheet"
+    ],
+    "runtimeVerifiedRoles": [
+      "sidebar",
+      "header",
+      "search",
+      "settings"
+    ],
+    "captureRoute": "/settings/appearance",
+    "browser": "Chromium via isolated Playwright context",
+    "note": "This additive record does not replace the historical route/state census or claim exhaustive runtime coverage."
   }
 }
