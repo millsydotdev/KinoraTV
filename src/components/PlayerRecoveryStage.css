@@ -249,6 +249,7 @@
 .recovery-btn.is-primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+  color: var(--accent-hover-ink);
   transform: translateY(-1px);
 }
 

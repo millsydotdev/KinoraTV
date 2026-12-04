@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { ACCENTS, THEME_BG, THEME_PRESETS, accentTokens, contrast, resolveAppearance, safeHex } from './theme'
+import { ACCENTS, ACCENT_ROLES, THEME_BG, THEME_PRESETS, accentTokens, contrast, defaultAppearance, matchesThemePreset, readableForeground, resolveAppearance, safeHex } from './theme'
 
 const globalCss = readFileSync(new URL('../styles/global.css', import.meta.url), 'utf8')
 const technicalBadgesCss = readFileSync(new URL('../components/TechnicalBadges.css', import.meta.url), 'utf8')
+const derivedStateCss = [
+  '../screens/Home.css', '../screens/Detail.css', '../screens/Player.css', '../components/VirtualKeyboard.css',
+  '../components/QuickSearchModal.css', '../components/PlayerRecoveryStage.css', '../components/EpisodeDetailModal.css',
+].map((path) => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n')
 
 describe('accent tokens', () => {
   it('keeps the default dark navigation charcoal instead of pure black', () => {
@@ -52,6 +56,99 @@ describe('accent tokens', () => {
     expect(contrast(t.text, THEME_BG.dark)).toBeGreaterThanOrEqual(4.5)
     const l = accentTokens('#fafafa', 'light')
     expect(contrast(l.text, THEME_BG.light)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('chooses a passing foreground for #777777 and neighbouring greys', () => {
+    for (let value = 0; value <= 255; value++) {
+      const hex = `#${value.toString(16).padStart(2, '0').repeat(3)}`
+      const ink = readableForeground([hex])
+      expect(contrast(ink, hex), `${ink} on ${hex}`).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(accentTokens('#777777', 'dark').ink).toBe('#000000')
+    expect(contrast(accentTokens('#777777', 'dark').ink, '#777777')).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('passes a systematic sRGB sample with a foreground chosen for each fill', () => {
+    for (let r = 0; r <= 255; r += 32) {
+      for (let g = 0; g <= 255; g += 32) {
+        for (let b = 0; b <= 255; b += 32) {
+          const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`
+          expect(contrast(readableForeground([hex]), hex), hex).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
+  })
+
+  it('chooses contrast independently for hover, pressed, nav and progress fills', () => {
+    for (const theme of Object.keys(THEME_BG) as (keyof typeof THEME_BG)[]) {
+      const resolved = resolveAppearance({ theme, accent: 'custom', customAccent: '#777777' })
+      for (const [fill, ink] of [
+        ['--accent', '--accent-ink'], ['--accent-hover', '--accent-hover-ink'], ['--accent-pressed', '--accent-pressed-ink'],
+        ['--nav-selected-fill', '--nav-selected-ink'], ['--progress-fill', '--progress-ink'], ['--slider-thumb', '--slider-thumb-ink'],
+        ['--secondary-accent-fill', '--secondary-accent-ink'],
+      ] as const) expect(contrast(resolved.tokens[ink]!, resolved.tokens[fill]!)).toBeGreaterThanOrEqual(4.5)
+      expect(resolved.tokens['--accent-pressed']).not.toBe('')
+    }
+  })
+
+  it('keeps derived interactive fills readable across themes and curated accents', () => {
+    for (const theme of Object.keys(THEME_BG) as (keyof typeof THEME_BG)[]) {
+      for (const accent of Object.keys(ACCENTS) as (keyof typeof ACCENTS)[]) {
+        const resolved = resolveAppearance({ theme, accent, customAccent: ACCENTS[accent] })
+        for (const [fill, ink] of [
+          ['--accent', '--accent-ink'], ['--accent-hover', '--accent-hover-ink'], ['--accent-pressed', '--accent-pressed-ink'],
+          ['--role-primary-action', '--role-primary-action-ink'], ['--role-primary-action-hover', '--role-primary-action-hover-ink'],
+          ['--nav-selected-fill', '--nav-selected-ink'], ['--progress-fill', '--progress-ink'], ['--slider-thumb', '--slider-thumb-ink'],
+          ['--secondary-accent-fill', '--secondary-accent-ink'], ['--cinema-accent', '--cinema-accent-ink'],
+          ['--cinema-accent-hover', '--cinema-accent-hover-ink'], ['--cinema-accent-pressed', '--cinema-accent-pressed-ink'],
+        ] as const) expect(contrast(resolved.tokens[ink]!, resolved.tokens[fill]!), `${theme}/${accent}: ${fill}`).toBeGreaterThanOrEqual(4.5)
+        for (const fill of ['--nav-selected-fill', '--nav-selected-end-fill'] as const)
+          expect(contrast(resolved.tokens['--nav-selected-ink']!, resolved.tokens[fill]!), `${theme}/${accent} nav gradient ${fill}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it('pairs production hover and pressed fills with their independently resolved ink', () => {
+    expect(derivedStateCss).toContain('background: var(--accent-hover);\n  color: var(--accent-hover-ink);')
+    expect(derivedStateCss).toContain('background: var(--accent-pressed); color: var(--accent-pressed-ink);')
+    expect(globalCss).toContain('background: var(--role-primary-action-hover); color: var(--role-primary-action-hover-ink);')
+  })
+
+  it('provides validated role overrides and distinct distribution behavior', () => {
+    const base = { theme: 'dark' as const, accent: 'blue' as const, customAccent: '#2f6fd6' }
+    const minimal = resolveAppearance({ ...base, appearance: { accentDistribution: 'minimal', accentIntensity: 1 } })
+    const balanced = resolveAppearance({ ...base, appearance: { accentDistribution: 'balanced', accentIntensity: 1 } })
+    const immersive = resolveAppearance({ ...base, appearance: { accentDistribution: 'immersive', accentIntensity: 1 } })
+    const custom = resolveAppearance({ ...base, appearance: { accentDistribution: 'custom', accentIntensity: 1, roleOverrides: { navigationSelection: 0.9, primaryActions: 0.25 } } })
+    expect(minimal.tokens['--nav-selected-fill']).not.toBe(balanced.tokens['--nav-selected-fill'])
+    expect(immersive.tokens['--material-tint']).not.toBe('transparent')
+    expect(custom.roleInfluence.navigationSelection).toBe(0.9)
+    expect(custom.roleInfluence.primaryActions).toBe(0.25)
+    expect(Object.keys(custom.roleInfluence).sort()).toEqual([...ACCENT_ROLES].sort())
+  })
+
+  it('derives an immersive environmental tint, lets explicit tint win, and keeps OLED black', () => {
+    const base = { theme: 'dark' as const, accent: 'blue' as const, customAccent: '#2f6fd6' }
+    const auto = resolveAppearance({ ...base, appearance: { accentDistribution: 'immersive', accentIntensity: 1 } })
+    const explicit = resolveAppearance({ ...base, appearance: { accentDistribution: 'immersive', accentIntensity: 1, environmentTint: '#c23d79' } })
+    expect(auto.tokens['--effective-environment-tint']).toBe(auto.secondary)
+    expect(auto.tokens['--bg']).not.toBe('#050507')
+    expect(explicit.tokens['--effective-environment-tint']).toBe('#c23d79')
+    const oled = resolveAppearance({ theme: 'oled', accent: 'blue', customAccent: '#2f6fd6', appearance: { accentDistribution: 'immersive', accentIntensity: 1 } })
+    expect(oled.tokens['--bg']).toBe('#000000')
+  })
+
+  it('uses generated, inherited, and explicit companion colors as distinct states', () => {
+    const preset = THEME_PRESETS.find((item) => item.id === 'kinora-default')!
+    const selection = { theme: preset.theme, themeMode: preset.theme, accent: preset.accent, customAccent: preset.accentHex, appearance: { ...defaultAppearance, accentIntensity: preset.glowIntensity, secondaryAccentMode: 'inherited' as const } }
+    expect(matchesThemePreset(preset, selection)).toBe(true)
+    expect(matchesThemePreset(preset, { ...selection, appearance: { ...selection.appearance, roleOverrides: { navigationSelection: 0.5 } } })).toBe(false)
+    const inherited = resolveAppearance({ theme: preset.theme, accent: preset.accent, customAccent: preset.accentHex, appearance: selection.appearance })
+    const custom = resolveAppearance({ theme: preset.theme, accent: preset.accent, customAccent: preset.accentHex, appearance: { ...selection.appearance, secondaryAccentMode: 'custom', secondaryAccent: '#4f8b78' } })
+    const automatic = resolveAppearance({ theme: preset.theme, accent: preset.accent, customAccent: preset.accentHex })
+    expect(inherited.secondary).toBe(preset.secondaryAccentHex.toLowerCase())
+    expect(custom.secondary).toBe('#4f8b78')
+    expect(automatic.secondary).not.toBe(custom.secondary)
   })
 
   it('rejects anything that is not a 6-digit hex colour', () => {
@@ -111,6 +208,21 @@ describe('accent tokens', () => {
     expect(immersive.secondary).toBe('#ec4899')
     expect(immersive.tokens['--material-tint']).toBe('#d2691e')
     expect(immersive.tokens['--live']).toBe('#dc2626')
+  })
+
+  it('makes every custom role change a live semantic token used by production CSS', () => {
+    const base = { theme: 'dark' as const, accent: 'blue' as const, customAccent: '#2f6fd6' }
+    const names = ['navigationSelection', 'navigationIcons', 'primaryActions', 'secondaryActions', 'contentSelection', 'progress', 'sliders', 'focus', 'environmentBackground', 'supportingSurfaces', 'glassTint', 'materialEdges', 'ambientIllumination', 'playerControls', 'menus', 'dialogs', 'notifications'] as const
+    const outputs = ['--nav-selected-fill', '--nav-icon-active', '--role-primary-action', '--role-secondary-action-edge', '--surface-selected', '--progress-fill', '--slider-thumb', '--focus', '--bg', '--surface-2', '--glass-surface', '--glass-edge', '--glass-highlight', '--cinema-accent', '--surface-popover', '--surface-modal', '--role-notification-accent']
+    for (let index = 0; index < names.length; index++) {
+      const role = names[index]!, output = outputs[index]!
+      const roleOverrides = Object.fromEntries(names.map((name) => [name, name === role ? 1 : 0]))
+      const changed = resolveAppearance({ ...base, appearance: { accentDistribution: 'custom', accentIntensity: 1, roleOverrides } })
+      const neutral = resolveAppearance({ ...base, appearance: { accentDistribution: 'custom', accentIntensity: 1, roleOverrides: Object.fromEntries(names.map((name) => [name, 0])) } })
+      expect(changed.tokens[output], role).not.toBe(neutral.tokens[output])
+    }
+    expect(globalCss).toContain('--surface-selected: var(--cinema-surface-selected);')
+    expect(globalCss).toContain('--glass-edge: color-mix(in oklab, var(--cinema-line) 78%, var(--cinema-edge-highlight));')
   })
 
   it('keeps extreme custom accents in gamut and derives readable labels on every environment', () => {

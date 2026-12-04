@@ -16,7 +16,7 @@ import {
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
-import { ACCENTS, THEME_BG, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
+import { ACCENTS, ACCENT_ROLES, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { activeChannels, createSource, fileLabel, removeSource, restoreSource, runImport, toSaved, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
@@ -109,7 +109,7 @@ export interface Prefs {
   showMediaRatings: boolean
   /** 'system' follows the OS colour scheme; the resolved theme is stored in `theme`. */
   themeMode: 'dark' | 'midnight' | 'dim' | 'slate' | 'oled' | 'light' | 'system'
-  appearanceVersion: 1
+  appearanceVersion: 2
   appearance: AppearanceConfig
   /** Optional custom User-Agent override for stream playback. Empty string means default Kinora agent. */
   customUserAgent: string
@@ -149,7 +149,7 @@ export const defaultPrefs: Prefs = {
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
   layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'dark',
-  appearanceVersion: 1, appearance: defaultAppearance,
+  appearanceVersion: 2, appearance: defaultAppearance,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
   reminderAlerts: true, recordingAlerts: true, refreshAlerts: false,
 }
@@ -229,9 +229,27 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
   } = stored
   const pick = <K extends keyof Prefs>(key: K, allowed: readonly Prefs[K][]) => (allowed.includes(p[key]) ? p[key] : defaultPrefs[key])
   const appearance = p.appearance && typeof p.appearance === 'object' ? p.appearance : defaultAppearance
+  const theme = pick('theme', Object.keys(THEME_BG) as ThemeName[])
+  const themeModes = [...(Object.keys(THEME_BG) as ThemeName[]), 'system'] as const
+  const themeMode = themeModes.includes(p.themeMode as ThemeName | 'system') ? p.themeMode : theme
+  const storedRoleOverrides = appearance.roleOverrides && typeof appearance.roleOverrides === 'object' && !Array.isArray(appearance.roleOverrides)
+    ? appearance.roleOverrides as Record<string, unknown>
+    : {}
+  const roleOverrides = Object.fromEntries(ACCENT_ROLES.flatMap((role) => {
+    const value = storedRoleOverrides[role]
+    return typeof value === 'number' && Number.isFinite(value) ? [[role, Math.max(0, Math.min(1, value))]] : []
+  }))
+  const secondaryAccent = typeof appearance.secondaryAccent === 'string' ? safeHex(appearance.secondaryAccent) : null
+  const validSecondaryMode = ['automatic', 'inherited', 'custom'].includes(appearance.secondaryAccentMode)
+  const legacyPreset = !validSecondaryMode && secondaryAccent
+    ? THEME_PRESETS.find((preset) => preset.theme === theme && preset.theme === themeMode && preset.accent === p.accent && preset.secondaryAccentHex.toLowerCase() === secondaryAccent && preset.glowIntensity === appearance.accentIntensity && appearance.accentDistribution === 'balanced' && !appearance.environmentTint)
+    : undefined
+  const secondaryAccentMode = validSecondaryMode
+    ? appearance.secondaryAccentMode
+    : legacyPreset ? 'inherited' : secondaryAccent ? 'custom' : 'automatic'
   return {
     ...p,
-    theme: pick('theme', Object.keys(THEME_BG) as ThemeName[]),
+    theme,
     accent: pick('accent', [...(Object.keys(ACCENTS) as AccentName[]), 'custom']),
     customAccent: safeHex(p.customAccent) ?? defaultPrefs.customAccent,
     density: pick('density', ['compact', 'comfortable', 'spacious']),
@@ -243,13 +261,15 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     showArtworkBackgrounds: p.showArtworkBackgrounds !== false,
     animatedTransitions: p.animatedTransitions !== false,
     showMediaRatings: p.showMediaRatings !== false,
-    themeMode: pick('themeMode', ['dark', 'midnight', 'dim', 'slate', 'oled', 'light', 'system']),
-    appearanceVersion: 1,
+    themeMode,
+    appearanceVersion: 2,
     appearance: {
       accentDistribution: ['minimal', 'balanced', 'immersive', 'custom'].includes(appearance.accentDistribution) ? appearance.accentDistribution : defaultAppearance.accentDistribution,
       accentIntensity: typeof appearance.accentIntensity === 'number' && Number.isFinite(appearance.accentIntensity) ? Math.min(1, Math.max(0, appearance.accentIntensity)) : defaultAppearance.accentIntensity,
-      secondaryAccent: typeof appearance.secondaryAccent === 'string' ? safeHex(appearance.secondaryAccent) : null,
+      secondaryAccentMode,
+      secondaryAccent: secondaryAccentMode === 'custom' ? secondaryAccent : null,
       environmentTint: typeof appearance.environmentTint === 'string' ? safeHex(appearance.environmentTint) : null,
+      roleOverrides,
     },
     refreshSchedule: pick('refreshSchedule', ['4h', '8h', '12h', '24h', 'manual']),
     reminderAlerts: p.reminderAlerts !== false,

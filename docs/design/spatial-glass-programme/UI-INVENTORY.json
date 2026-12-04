@@ -7328,5 +7328,52 @@
       "reason": "Native WebKitGTK runtime smoke passed fresh/playback/formats/recovery against isolated fixtures. No current-build native screenshots, OS chrome/dialog captures or visual parity measurements were made."
     }
   ],
-  "canonicalChecklistFile": "UI-STATE-CHECKLIST.json"
+  "canonicalChecklistFile": "UI-STATE-CHECKLIST.json",
+  "stage01bReview": {
+    "captureId": "kinora-stage-01b-2026-12-04",
+    "sourceCommit": "46c28aa265e03bae224582e05454a7573239c187 plus reviewed working-tree changes; final commit pending",
+    "evidenceRoot": ".local/stage01b",
+    "routeScreenshots": 31,
+    "routeFamilies": "Current production preview, fictional sample catalogue, desktop route captures; representative mobile and TV News captures; appearance states and computed root/force-dark context.",
+    "coverageStatus": "Representative regression evidence. Existing Stage 01 route/state inventory and incomplete coverage are preserved; this capture does not replace the broader 779-item checklist.",
+    "limits": [
+      "No active stream/audio playback",
+      "No physical remote or TV",
+      "No native current-build screenshots",
+      "Not every dialog, menu, loading, empty or recovery state captured"
+    ],
+    "capturedRoutes": [
+      "Home",
+      "Discover",
+      "Genres",
+      "Live TV",
+      "Recordings",
+      "Movies",
+      "Movie detail",
+      "Series",
+      "Series detail",
+      "Radio",
+      "Music",
+      "Podcasts",
+      "Audiobooks",
+      "Documentaries",
+      "Education",
+      "News",
+      "Sports",
+      "Books",
+      "Culture",
+      "Gaming",
+      "Nature and Science",
+      "Language",
+      "Archives",
+      "Search",
+      "Library",
+      "Artwork",
+      "Sources",
+      "Appearance settings",
+      "Playback settings",
+      "Data settings",
+      "Setup"
+    ]
+  }
 }

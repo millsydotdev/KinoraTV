@@ -876,7 +876,7 @@
 }
 
 .prog.is-selected {
-  background: var(--surface-3);
+  background: var(--surface-selected);
   border: 2px solid var(--accent) !important;
   box-shadow: 0 0 14px var(--accent-glow, color-mix(in oklab, var(--accent) 55%, transparent)), inset 0 0 6px var(--accent-soft, color-mix(in oklab, var(--accent) 25%, transparent)) !important;
   border-radius: 4px;

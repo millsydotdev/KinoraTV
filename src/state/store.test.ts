@@ -16,11 +16,27 @@ describe('saved preferences', () => {
   })
 
   it('migrates old preference records and recovers invalid appearance values', () => {
-    const migrated = sanitizePrefs({ ...defaultPrefs, appearance: undefined, appearanceVersion: undefined } as any)
-    expect(migrated.appearanceVersion).toBe(1)
+    const migrated = sanitizePrefs({ ...defaultPrefs, theme: 'light', themeMode: undefined, appearance: undefined, appearanceVersion: undefined } as any)
+    expect(migrated.themeMode).toBe('light')
+    expect(migrated.appearanceVersion).toBe(2)
     expect(migrated.appearance).toEqual(defaultPrefs.appearance)
-    const recovered = sanitizePrefs({ ...defaultPrefs, appearance: { accentDistribution: 'wild', accentIntensity: 8, secondaryAccent: 'red', environmentTint: '#12ab9F' } } as any)
-    expect(recovered.appearance).toEqual({ accentDistribution: 'balanced', accentIntensity: 1, secondaryAccent: null, environmentTint: '#12ab9f' })
+    const recovered = sanitizePrefs({ ...defaultPrefs, theme: 'slate', themeMode: 'system', appearance: { accentDistribution: 'wild', accentIntensity: 8, secondaryAccent: 'red', environmentTint: '#12ab9F', roleOverrides: { navigationSelection: 4, focus: 0.5, fake: 1 } } } as any)
+    expect(recovered.themeMode).toBe('system')
+    expect(recovered.appearance).toEqual({ accentDistribution: 'balanced', accentIntensity: 1, secondaryAccentMode: 'automatic', secondaryAccent: null, environmentTint: '#12ab9f', roleOverrides: { navigationSelection: 1, focus: 0.5 } })
+    const invalidMode = sanitizePrefs({ ...defaultPrefs, theme: 'oled', themeMode: 'not-a-theme' } as any)
+    expect(invalidMode.themeMode).toBe('oled')
+  })
+
+  it('keeps a valid explicit theme mode and migrates version 1 companion values', () => {
+    const explicit = sanitizePrefs({ ...defaultPrefs, theme: 'light', themeMode: 'dark' } as any)
+    expect(explicit.theme).toBe('light')
+    expect(explicit.themeMode).toBe('dark')
+
+    const legacy = sanitizePrefs({ ...defaultPrefs, theme: 'dark', themeMode: 'dark', appearanceVersion: 1,
+      appearance: { accentDistribution: 'balanced', accentIntensity: 1, secondaryAccent: '#ff253b', environmentTint: null } } as any)
+    expect(legacy.appearanceVersion).toBe(2)
+    expect(legacy.appearance.secondaryAccentMode).toBe('inherited')
+    expect(legacy.appearance.secondaryAccent).toBeNull()
   })
 })
 

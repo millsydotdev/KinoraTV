@@ -158,7 +158,7 @@
   font-style: italic;
   line-height: 1.05;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: var(--accent-ink, #ffffff);
   text-shadow: 0 4px 24px rgba(0, 0, 0, 0.9);
   margin-bottom: 6px;
 }
@@ -228,7 +228,7 @@
   box-sizing: border-box;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--accent-ink, #ffffff) !important;
+  color: var(--accent-ink, #ffffff);
   font-weight: 700;
   font-size: 0.9375rem;
   box-shadow: 0 4px 20px var(--accent-glow, color-mix(in oklab, var(--accent) 55%, transparent)), 0 0 12px var(--accent-glow, color-mix(in oklab, var(--accent) 35%, transparent));
@@ -239,8 +239,10 @@
 .btn-hero-watch:hover {
   transform: translateY(-2px);
   background: var(--accent-hover);
+  color: var(--accent-hover-ink);
   box-shadow: 0 6px 26px color-mix(in oklab, var(--accent) 75%, transparent);
 }
+.btn-hero-watch:active { background: var(--accent-pressed); color: var(--accent-pressed-ink); }
 
 .btn-hero-secondary {
   display: inline-flex;
@@ -778,7 +780,7 @@
   padding: 0 24px;
   border-radius: 9999px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink, #ffffff);
   font-weight: 700;
   font-size: 0.9375rem;
   text-decoration: none;
@@ -790,9 +792,11 @@
 
 .home-btn-watch:hover {
   background: var(--accent-hover, #f40612);
+  color: var(--accent-hover-ink, #ffffff);
   transform: scale(1.02);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
 }
+.home-btn-watch:active { background: var(--accent-pressed); color: var(--accent-pressed-ink); }
 
 .home-btn-info {
   display: inline-flex;

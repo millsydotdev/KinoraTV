@@ -9483,7 +9483,9 @@
       "item": "Reduced motion.",
       "status": "not_captured",
       "evidence": [],
-      "relatedEvidence": ["screenshots/235-movies-sidepanel-reduced-motion-after-fix.png"],
+      "relatedEvidence": [
+        "screenshots/235-movies-sidepanel-reduced-motion-after-fix.png"
+      ],
       "reason": "The screenshot shows a closed drawer but does not verify reduced-motion behavior, so it is retained as related context rather than direct evidence."
     },
     {
@@ -12886,9 +12888,21 @@
     "canonicalSource": "requestedSurfaceItems in this file; stable IDs and item-specific evidence are authoritative.",
     "historicalManifestPreserved": "The archived capture-manifest.json is unchanged; its prior summary is retained above as historical metadata.",
     "decisions": [
-      {"id": "req-10-10-movies-171", "status": "captured", "reason": "The supplied checklist includes current production movie detail captures and limits the claim to the static screen; the generic manifest row incorrectly downgraded this direct evidence."},
-      {"id": "req-11-11-series-and-episodes-193", "status": "captured", "reason": "The supplied checklist includes desktop and mobile production captures of the requested series detail screen; the generic manifest row referenced older related screens."},
-      {"id": "req-18-accessibility-and-input-492", "status": "not_captured", "reason": "A static screenshot of a closed drawer does not prove reduced-motion behavior; the image is retained only as related context."}
+      {
+        "id": "req-10-10-movies-171",
+        "status": "captured",
+        "reason": "The supplied checklist includes current production movie detail captures and limits the claim to the static screen; the generic manifest row incorrectly downgraded this direct evidence."
+      },
+      {
+        "id": "req-11-11-series-and-episodes-193",
+        "status": "captured",
+        "reason": "The supplied checklist includes desktop and mobile production captures of the requested series detail screen; the generic manifest row referenced older related screens."
+      },
+      {
+        "id": "req-18-accessibility-and-input-492",
+        "status": "not_captured",
+        "reason": "A static screenshot of a closed drawer does not prove reduced-motion behavior; the image is retained only as related context."
+      }
     ]
   },
   "unverifiedInventory": [
@@ -12965,5 +12979,26 @@
     "Accessibility snapshots are browser accessibility-tree captures, not a screen-reader audit. Forced-colors, contrast and reduced-motion were emulated, not configured in the host OS.",
     "Some additional screenshots are viewport captures and others full-page captures; capture mode is listed per image in this manifest. All images remain individual lossless PNG files."
   ],
-  "note": "State records are actual captured states. Checklist statuses are evidence classification, not a claim that every listed UI state was exercised."
+  "note": "State records are actual captured states. Checklist statuses are evidence classification, not a claim that every listed UI state was exercised.",
+  "stage01bReview": {
+    "captureId": "kinora-stage-01b-2026-12-04",
+    "capturedRoutes": 30,
+    "representativeStates": [
+      "appearance Minimal, Balanced, Immersive automatic/explicit tint, Custom roles, secondary automatic/custom, preset, System Light/Dark",
+      "custom #777 hover and pressed",
+      "News desktop, mobile 390x844 and TV 1440x900",
+      "computed root and .force-dark tokens"
+    ],
+    "checks": {
+      "newsToolbarTvLayout": "measured without overlap; persistent audio not active",
+      "mobileNews": "document width equals 390 CSS px",
+      "tvNews": "toolbar and remote hint measured with 3px gap"
+    },
+    "notCaptured": [
+      "active persistent audio playback",
+      "every app dialog and detached portal",
+      "native current-build visual capture",
+      "physical controller and screen reader"
+    ]
+  }
 }

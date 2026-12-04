@@ -193,6 +193,7 @@
 
 .episode-detail-hero-play:hover .hero-play-circle {
   background: var(--accent-hover, #f40612);
+  color: var(--accent-hover-ink, #ffffff);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
 }
 

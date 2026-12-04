@@ -270,6 +270,12 @@
   --shadow: var(--cinema-shadow);
   --card-shadow: var(--cinema-card-shadow);
   --shadow-card: var(--cinema-card-shadow);
+  --shadow-modal: 0 24px 64px rgb(0 0 0 / .65);
+  --elevation-1: 0 2px 8px rgb(0 0 0 / .3);
+  --elevation-2: 0 8px 24px rgb(0 0 0 / .45);
+  --elevation-3: 0 20px 48px rgb(0 0 0 / .6);
+  --elevation-float: 0 14px 36px rgb(0 0 0 / .52);
+  --elevation-modal: 0 24px 64px rgb(0 0 0 / .68);
   --specular-top: var(--cinema-specular-top);
   --text: var(--cinema-text);
   --text-2: var(--cinema-text-2);
@@ -282,35 +288,121 @@
   --text-faint: var(--cinema-text-3);
   --accent-deep: color-mix(in oklab, var(--accent) 40%, var(--cinema-surface));
   --accent-soft: color-mix(in oklab, var(--accent) 20%, transparent);
+  --accent: var(--cinema-accent);
+  --accent-primary: var(--cinema-accent);
+  --accent-ink: var(--cinema-accent-ink);
+  --accent-contrast: var(--cinema-accent-ink);
+  --accent-hover: var(--cinema-accent-hover);
+  --accent-hover-ink: var(--cinema-accent-hover-ink);
+  --accent-pressed: var(--cinema-accent-pressed);
+  --accent-pressed-ink: var(--cinema-accent-pressed-ink);
+  --accent-active-ink: var(--cinema-accent-pressed-ink);
+  --accent-active: var(--accent-pressed);
+  --accent-secondary: var(--cinema-secondary);
+  --edge-highlight: var(--cinema-edge-highlight);
+  --ambient-illumination: var(--cinema-ambient-illumination);
+  --glass-edge: color-mix(in oklab, var(--cinema-line) 78%, var(--cinema-edge-highlight));
+  --glass-highlight: color-mix(in oklab, var(--cinema-specular-top) 78%, var(--cinema-ambient-illumination));
+  --accent-gradient: linear-gradient(90deg, var(--cinema-accent), var(--accent-pressed));
+  --accent-gradient-ink: var(--cinema-accent-ink);
+  --accent-light: var(--cinema-focus);
+  --focus-ring: 0 0 0 2px var(--cinema-focus);
+  --primary: var(--cinema-accent);
+  --role-primary-action: var(--cinema-role-primary-action);
+  --role-primary-action-ink: var(--cinema-role-primary-action-ink);
+  --role-primary-action-hover: var(--cinema-role-primary-action-hover);
+  --role-primary-action-hover-ink: var(--cinema-role-primary-action-hover-ink);
+  --role-secondary-action-edge: var(--cinema-role-secondary-action-edge);
+  --progress-fill: var(--cinema-progress-fill);
+  --progress-ink: var(--cinema-progress-ink);
+  --slider-thumb: var(--cinema-slider-thumb);
+  --slider-thumb-ink: var(--cinema-slider-thumb-ink);
+  --slider-thumb-border: var(--cinema-slider-thumb-ink);
+  --nav-selected-fill: var(--cinema-nav-selected-fill);
+  --nav-selected-ink: var(--cinema-nav-selected-ink);
+  --nav-selected-bg: linear-gradient(90deg, var(--nav-selected-fill), var(--cinema-surface-2));
   --focus: var(--cinema-focus);
   --focus-ring-color: var(--cinema-focus);
   --line: var(--cinema-line);
   --line-strong: var(--cinema-line);
   --surface-elevated: var(--cinema-surface-3);
   --surface-card: var(--cinema-surface);
+  --surface-selected: var(--cinema-surface-selected);
+  --ok: var(--cinema-ok);
+  --warn: var(--cinema-warn);
+  --bad: var(--cinema-bad);
+  --info: var(--cinema-info);
+  --selection-bg: var(--cinema-selection-bg);
+  --selection-fg: var(--cinema-text);
   --surface-input: var(--cinema-surface-2);
   --surface-drawer: var(--cinema-surface-2);
-  --surface-modal: var(--cinema-surface-2);
-  --surface-popover: var(--cinema-surface-2);
+  --surface-modal: var(--cinema-surface-modal);
+  --surface-popover: var(--cinema-surface-popover);
+  --surface-hover: var(--cinema-surface-2);
+  --surface-low: var(--cinema-surface);
+  --surface-lowest: var(--cinema-bg);
+  --surface-pop: var(--surface-popover);
+  --surface-4: var(--cinema-surface-3);
+  --panel: var(--cinema-surface);
+  --card: var(--cinema-surface);
+  --bg-card: var(--cinema-surface);
+  --card-bg: var(--cinema-surface);
+  --bg-app: var(--cinema-bg);
+  --main-bg: var(--cinema-bg);
+  --sidebar-bg: var(--cinema-nav);
+  --hero-bg: var(--cinema-bg);
+  --overlay-bg: color-mix(in srgb, var(--cinema-bg) 85%, black);
   --text-primary: var(--cinema-text);
   --text-secondary: var(--cinema-text-2);
   --text-muted: var(--cinema-text-3);
   --text-heading: var(--cinema-text);
   --text-link: var(--cinema-focus);
+  --fg: var(--cinema-text);
+  --fg-muted: var(--cinema-text-2);
+  --fg-dim: var(--cinema-text-3);
+  --muted: var(--cinema-text-3);
+  --text-faint: var(--cinema-text-3);
+  --text-tertiary: var(--cinema-text-3);
   --accent-text: var(--cinema-focus);
   --icon-fg: var(--cinema-text-2);
   --icon-active: var(--cinema-focus);
   --border-accent: var(--accent);
   --border-subtle: var(--cinema-line);
   --border-standard: var(--cinema-line);
+  --border: var(--cinema-line);
+  --border-color: var(--cinema-line);
+  --border-medium: var(--cinema-line);
+  --border-focus: var(--cinema-focus);
+  --line-subtle: var(--cinema-line);
   --border-hover: var(--cinema-line);
+  --border-strong: color-mix(in oklab, var(--cinema-line) 75%, var(--cinema-text));
   --state-selected: color-mix(in oklab, var(--accent) 15%, var(--cinema-surface-2));
   --state-hover: color-mix(in oklab, white 8%, transparent);
   --state-active: color-mix(in oklab, white 14%, transparent);
   --state-disabled: color-mix(in oklab, white 4%, transparent);
+  --state-error: var(--bad);
+  --state-warning: var(--warn);
+  --state-success: var(--ok);
+  --positive: var(--ok);
+  --negative: var(--bad);
+  --danger: var(--bad);
+  --bg-elevated: var(--cinema-surface-3);
+  --bg-surface-elevated: var(--cinema-surface-3);
+  --bg-surface: var(--cinema-surface);
+  --bg-hover: var(--state-hover);
   --live: #dc2626;
+  --glass-sidebar: color-mix(in srgb, var(--cinema-nav) 82%, transparent);
+  --glass-structural: var(--glass-sidebar);
   --glass-surface: color-mix(in srgb, rgb(var(--bg-rgb)) 82%, white 6%);
   --glass-raised: color-mix(in srgb, rgb(var(--bg-rgb)) 90%, white 10%);
+  --glass-floating: var(--glass-raised);
+  --glass-interactive: var(--glass-surface);
+  --glass-optical: var(--glass-raised);
+  --glass-dense: var(--cinema-surface-2);
+  --glass-modal: var(--glass-raised);
+  --glass-ambient: var(--cinema-bg);
+  --glass-fallback: var(--cinema-surface);
+  --glass-shadow: 0 14px 36px rgb(0 0 0 / .52);
   --glass-edge: rgb(255 255 255 / 0.16);
   --glass-highlight: rgb(255 255 255 / 0.08);
   --broadcast-live-bg: #dc2626;
@@ -332,6 +424,9 @@
   --accent-ink: #ffffff;
   --accent-text: #ff6b73;
   --accent-hover: color-mix(in oklab, var(--accent) 86%, var(--mix-to));
+  --accent-hover-ink: var(--accent-ink);
+  --accent-pressed-ink: var(--accent-ink);
+  --accent-active-ink: var(--accent-ink);
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-deep: color-mix(in oklab, var(--accent) 40%, var(--surface));
   --accent-primary: var(--accent);
@@ -340,6 +435,18 @@
   --accent-glow: 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent);
   --accent-active: var(--accent);
   --nav-selected-bg: var(--accent-gradient);
+  --nav-selected-fill: var(--accent-soft);
+  --nav-selected-ink: var(--text);
+  --nav-icon-active: var(--accent);
+  --role-primary-action: var(--accent);
+  --role-primary-action-ink: var(--accent-ink);
+  --role-primary-action-hover: var(--accent-hover);
+  --role-primary-action-hover-ink: var(--accent-ink);
+  --role-secondary-action-edge: var(--line-strong);
+  --progress-ink: var(--accent-ink);
+  --slider-thumb: var(--accent);
+  --slider-thumb-ink: var(--accent-ink);
+  --slider-thumb-border: var(--accent-ink);
   --progress-fill: var(--accent);
   /* Legacy and component token aliases (resolve dynamically per active theme) */
   --fg: var(--text);
@@ -758,8 +865,16 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   font-weight: 600; font-size: 0.9375rem; white-space: nowrap; border: 1px solid transparent;
   transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
-.btn-primary { background: var(--accent); color: var(--accent-ink); }
-.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary { background: var(--role-primary-action); color: var(--role-primary-action-ink); }
+.btn-primary:hover { background: var(--role-primary-action-hover); color: var(--role-primary-action-hover-ink); }
+.btn-primary:active:not(:disabled) { background: var(--accent-pressed); color: var(--accent-pressed-ink); }
+.force-dark .btn-primary { background: var(--role-primary-action); color: var(--role-primary-action-ink); }
+.force-dark .btn-primary:hover { background: var(--role-primary-action-hover); color: var(--role-primary-action-hover-ink); }
+.force-dark .btn-primary:active:not(:disabled) { background: var(--cinema-role-primary-action-pressed); color: var(--cinema-role-primary-action-pressed-ink); }
+.btn-secondary:hover { border-color: var(--role-secondary-action-edge); }
+.force-dark .btn-secondary:hover { border-color: color-mix(in oklab, var(--cinema-secondary) 32%, var(--cinema-line)); }
+input[type='range'] { accent-color: var(--slider-thumb, var(--accent)); }
+progress { accent-color: var(--progress-fill, var(--accent)); }
 .btn-secondary { background: var(--glass-interactive, color-mix(in oklab, var(--surface) 92%, transparent)); border-color: var(--glass-edge, var(--line-strong)); color: var(--text); box-shadow: inset 0 1px 0 var(--glass-highlight, transparent); }
 .btn-secondary:hover { background: var(--surface-2); }
 .btn-ghost { border-color: var(--line-strong); color: var(--text); }
@@ -1362,7 +1477,7 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
 .toast-success { border-color: color-mix(in oklab, var(--ok) 45%, var(--line)); }
 .toast-warning { border-color: color-mix(in oklab, var(--warn) 45%, var(--line)); }
 .toast-error { border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); }
-.toast-info { border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); }
+.toast-info { border-color: color-mix(in oklab, var(--role-notification-accent) 45%, var(--line)); }
 .toast button { font-weight: 700; padding: 6px 10px; border-radius: var(--r-s); color: var(--accent-text); }
 .toast button:hover { background: var(--surface-2); }
 .toast button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

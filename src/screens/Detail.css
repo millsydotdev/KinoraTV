@@ -158,6 +158,7 @@
 }
 .title-actions-primary .btn-primary:hover {
   background: var(--accent-hover);
+  color: var(--accent-hover-ink);
   box-shadow: 0 6px 24px color-mix(in oklab, var(--accent) 75%, transparent);
   transform: translateY(-1px);
 }

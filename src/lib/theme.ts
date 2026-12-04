@@ -14,15 +14,42 @@ export type ThemeName = keyof typeof THEME_BG
 export type ThemeMode = ThemeName | 'system'
 export type AccentDistribution = 'minimal' | 'balanced' | 'immersive' | 'custom'
 
+export const ACCENT_ROLES = [
+  'navigationSelection', 'navigationIcons', 'primaryActions', 'secondaryActions', 'contentSelection',
+  'progress', 'sliders', 'focus', 'environmentBackground', 'supportingSurfaces', 'glassTint',
+  'materialEdges', 'ambientIllumination', 'playerControls', 'menus', 'dialogs', 'notifications',
+] as const
+export type AccentRole = typeof ACCENT_ROLES[number]
+export type AccentRoleOverrides = Partial<Record<AccentRole, number>>
+export const ACCENT_ROLE_LABELS: Record<AccentRole, string> = {
+  navigationSelection: 'Navigation selection', navigationIcons: 'Navigation icons', primaryActions: 'Primary actions',
+  secondaryActions: 'Supporting accents', contentSelection: 'Content selection', progress: 'Progress controls', sliders: 'Slider controls',
+  focus: 'Focus indicators', environmentBackground: 'Environment tint', supportingSurfaces: 'Supporting surfaces', glassTint: 'Glass tint',
+  materialEdges: 'Material edge highlights', ambientIllumination: 'Ambient illumination', playerControls: 'Player controls',
+  menus: 'Menus', dialogs: 'Dialogs', notifications: 'Notifications',
+}
+
 export interface AppearanceConfig {
   accentDistribution: AccentDistribution
   accentIntensity: number
+  secondaryAccentMode: 'automatic' | 'inherited' | 'custom'
   secondaryAccent: string | null
   environmentTint: string | null
+  roleOverrides: AccentRoleOverrides
 }
 
 export const defaultAppearance: AppearanceConfig = {
-  accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccent: null, environmentTint: null,
+  accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'automatic', secondaryAccent: null, environmentTint: null, roleOverrides: {},
+}
+
+const ROLE_PROFILES: Record<Exclude<AccentDistribution, 'custom'>, Record<AccentRole, number>> = {
+  minimal: { navigationSelection: 0.12, navigationIcons: 0.3, primaryActions: 1, secondaryActions: 0.2, contentSelection: 0.12, progress: 1, sliders: 0.9, focus: 1, environmentBackground: 0.04, supportingSurfaces: 0.05, glassTint: 0.08, materialEdges: 0.22, ambientIllumination: 0.02, playerControls: 0.42, menus: 0.08, dialogs: 0.06, notifications: 0.18 },
+  balanced: { navigationSelection: 0.35, navigationIcons: 0.5, primaryActions: 1, secondaryActions: 0.42, contentSelection: 0.3, progress: 1, sliders: 0.92, focus: 1, environmentBackground: 0.2, supportingSurfaces: 0.18, glassTint: 0.25, materialEdges: 0.4, ambientIllumination: 0.2, playerControls: 0.65, menus: 0.25, dialogs: 0.2, notifications: 0.35 },
+  immersive: { navigationSelection: 0.64, navigationIcons: 0.72, primaryActions: 1, secondaryActions: 0.7, contentSelection: 0.58, progress: 1, sliders: 0.95, focus: 1, environmentBackground: 0.82, supportingSurfaces: 0.52, glassTint: 0.62, materialEdges: 0.72, ambientIllumination: 0.55, playerControls: 0.86, menus: 0.48, dialogs: 0.4, notifications: 0.55 },
+}
+
+export function defaultAccentRoleValue(distribution: AccentDistribution, role: AccentRole) {
+  return ROLE_PROFILES[distribution === 'custom' ? 'balanced' : distribution][role]
 }
 
 export function safeHex(value: string): string | null {
@@ -84,6 +111,28 @@ export function contrast(a: string, b: string) {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+const INK_NEAR_BLACK = '#111318'
+const INK_BLACK = '#000000'
+const INK_WHITE = '#ffffff'
+
+export function readableForeground(backgrounds: string[], minimum = 4.5) {
+  const candidates = [INK_NEAR_BLACK, INK_WHITE, INK_BLACK]
+  const best = candidates
+    .map((color) => ({ color, ratio: Math.min(...backgrounds.map((background) => contrast(color, background))) }))
+    .sort((a, b) => b.ratio - a.ratio)
+  const preferred = best.find((item) => item.color !== INK_BLACK && item.ratio >= minimum)
+  return (preferred ?? best[0]!).color
+}
+
+function resolvedRoleInfluence(distribution: AccentDistribution, overrides: AccentRoleOverrides = {}) {
+  return Object.fromEntries(ACCENT_ROLES.map((role) => [
+    role,
+    typeof overrides[role] === 'number' && Number.isFinite(overrides[role])
+      ? clamp(overrides[role]!)
+      : defaultAccentRoleValue(distribution, role),
+  ])) as Record<AccentRole, number>
+}
+
 function readableAccent(accent: string, surface: string) {
   const source = toOklch(accent)
   const candidates = [fromOklch({ ...source, l: 0 }), fromOklch({ ...source, l: 1 })]
@@ -103,7 +152,7 @@ function readableAccent(accent: string, surface: string) {
 
 export function accentTokens(accent: string, theme: ThemeName) {
   const bg = THEME_BG[theme]
-  const ink = contrast('#ffffff', accent) >= contrast('#111318', accent) ? '#ffffff' : '#111318'
+  const ink = readableForeground([accent])
   const text = readableAccent(accent, bg)
   return { accent, ink, text }
 }
@@ -123,6 +172,17 @@ export const THEME_PRESETS: ThemePreset[] = [
   { id: 'ocean-cyan', name: 'Ocean', description: 'Cool cyan and deep marine blue surfaces.', theme: 'midnight', accent: 'cyan', accentHex: '#06b6d4', secondaryAccentHex: '#38bdf8', bgHex: '#070b0f', surfaceHex: '#0f1720', navHex: '#000000', glowIntensity: 0.9 },
 ]
 
+export function matchesThemePreset(preset: ThemePreset, selection: {
+  theme: ThemeName; themeMode: ThemeMode; accent: AccentName | 'custom'; customAccent: string; appearance: Partial<AppearanceConfig>
+}) {
+  const appearance = { ...defaultAppearance, ...selection.appearance }
+  return selection.theme === preset.theme && selection.themeMode === preset.theme && selection.accent === preset.accent &&
+    (preset.accent !== 'custom' || safeHex(selection.customAccent) === preset.accentHex.toLowerCase()) &&
+    appearance.accentDistribution === 'balanced' && appearance.accentIntensity === preset.glowIntensity &&
+    appearance.secondaryAccentMode === 'inherited' && appearance.environmentTint === null &&
+    Object.keys(appearance.roleOverrides).length === 0
+}
+
 type Environment = { bg: string; nav: string; surface: string; surface2: string; surface3: string; text: string; text2: string; text3: string; line: string; lineStrong: string; shadow: string }
 const ENVIRONMENTS: Record<ThemeName, Environment> = {
   dark: { bg: '#050507', nav: '#080c10', surface: '#0e0e12', surface2: '#14141a', surface3: '#1a1a22', text: '#f5f5f5', text2: '#b4b7bd', text3: '#858a93', line: 'rgba(255,255,255,.07)', lineStrong: 'rgba(255,255,255,.12)', shadow: '0 18px 44px rgba(0,0,0,.65)' },
@@ -141,35 +201,83 @@ export interface AppearanceInput {
 const rgbTriplet = (hex: string) => rgb(hex).map((v) => Math.round(v * 255)).join(' ')
 const mixOklch = (a: string, b: string, amount: number) => {
   const x = toOklch(a), y = toOklch(b)
+  const t = clamp(amount)
   const h0 = x.c < 0.02 ? y.h : x.h
   const h1 = y.c < 0.02 ? x.h : y.h
   const hueDelta = ((h1 - h0 + 540) % 360) - 180
-  return fromOklch({ l: x.l + (y.l - x.l) * amount, c: x.c + (y.c - x.c) * amount, h: (h0 + hueDelta * amount + 360) % 360 })
+  return fromOklch({ l: x.l + (y.l - x.l) * t, c: x.c + (y.c - x.c) * t, h: (h0 + hueDelta * t + 360) % 360 })
 }
 
 export function resolveAppearance(input: AppearanceInput) {
   const mode = input.themeMode ?? input.theme
   const theme: ThemeName = mode === 'system' ? input.systemTheme ?? input.theme : mode
   const config = { ...defaultAppearance, ...input.appearance }
+  if (input.appearance?.secondaryAccentMode === undefined && safeHex(input.appearance?.secondaryAccent ?? '')) config.secondaryAccentMode = 'custom'
   const accent = input.accent === 'custom' ? safeHex(input.customAccent) ?? ACCENTS.red : ACCENTS[input.accent]
   const env = { ...ENVIRONMENTS[theme] }
   const tint = safeHex(config.environmentTint ?? '')
   const intensity = clamp(Number.isFinite(config.accentIntensity) ? config.accentIntensity : defaultAppearance.accentIntensity)
   const distribution = ['minimal', 'balanced', 'immersive', 'custom'].includes(config.accentDistribution) ? config.accentDistribution : 'balanced'
-  const surfaceAmount = distribution === 'minimal' ? 0.025 * intensity : distribution === 'immersive' ? 0.14 * intensity : distribution === 'custom' ? 0.09 * intensity : 0.06 * intensity
-  const tintAmount = tint ? 0.08 * intensity : distribution === 'immersive' ? 0.045 * intensity : 0
-  const tone = (hex: string) => tintAmount && tint ? mixOklch(hex, tint, tintAmount) : hex
-  const background = tone(env.bg)
+  const preset = THEME_PRESETS.find((item) => item.theme === theme && item.accent === input.accent && (item.accent !== 'custom' || item.accentHex.toLowerCase() === safeHex(input.customAccent)))
+  const generatedSecondary = fromOklch({ ...toOklch(accent), h: (toOklch(accent).h + 38) % 360, c: toOklch(accent).c * 0.8 })
+  const secondary = config.secondaryAccentMode === 'custom'
+    ? safeHex(config.secondaryAccent ?? '') ?? generatedSecondary
+    : config.secondaryAccentMode === 'inherited' ? preset?.secondaryAccentHex.toLowerCase() ?? generatedSecondary : generatedSecondary
+  const roleInfluence = resolvedRoleInfluence(distribution, config.roleOverrides)
+  const role = (name: AccentRole) => roleInfluence[name] * (['primaryActions', 'progress', 'sliders', 'focus'].includes(name) ? 1 : intensity)
+  const effectiveTint = tint ?? (distribution === 'immersive' || distribution === 'custom' ? secondary : null)
+  const tintBase = tint
+    ? distribution === 'minimal' ? 0.045 : distribution === 'immersive' ? 0.08 : 0.06
+    : distribution === 'immersive' || distribution === 'custom' ? 0.045 : 0
+  const tintAmount = (name: AccentRole) => tintBase * role(name)
+  const tone = (hex: string, name: AccentRole = 'supportingSurfaces') => effectiveTint && tintAmount(name) > 0
+    ? mixOklch(hex, effectiveTint, tintAmount(name))
+    : hex
+  // OLED's black canvas changes only for an explicit user tint; automatic Immersive tint stays on surfaces.
+  const background = theme === 'oled' && !tint ? env.bg : tone(env.bg, 'environmentBackground')
   const surface = tone(env.surface)
   const surface2 = tone(env.surface2)
   const surface3 = tone(env.surface3)
   const accentOnSurface = readableAccent(accent, surface2)
-  const secondary = safeHex(config.secondaryAccent ?? '') ?? fromOklch({ ...toOklch(accent), h: (toOklch(accent).h + 38) % 360, c: toOklch(accent).c * 0.8 })
-  const accentSurface = surfaceAmount ? mixOklch(surface2, accent, surfaceAmount) : surface2
-  const press = mixOklch(accent, theme === 'light' ? '#000000' : '#ffffff', theme === 'light' ? 0.14 : -0.14)
-  const hover = mixOklch(accent, theme === 'light' ? '#000000' : '#ffffff', theme === 'light' ? 0.08 : 0.08)
-  const ink = contrast('#ffffff', accent) >= contrast('#111318', accent) ? '#ffffff' : '#111318'
+  const accentSurface = mixOklch(surface2, accent, 0.02 + role('contentSelection') * 0.12)
+  const ink = readableForeground([accent])
+  // Move hover and pressed fills toward the chosen ink's opposite extreme, never beyond the sRGB range.
+  const stateExtreme = ink === INK_WHITE ? INK_BLACK : INK_WHITE
+  const hover = mixOklch(accent, stateExtreme, 0.08)
+  const press = mixOklch(accent, stateExtreme, 0.14)
+  const hoverInk = readableForeground([hover])
+  const pressInk = readableForeground([press])
+  const gradientInk = readableForeground([accent, ...Array.from({ length: 11 }, (_, i) => mixOklch(accent, press, (i + 1) / 12)), press])
+  const navSelectedFill = mixOklch(surface2, accent, role('navigationSelection'))
+  const navInitialInk = readableForeground([navSelectedFill])
+  const navSelectedEnd = mixOklch(navSelectedFill, navInitialInk === INK_WHITE ? INK_BLACK : INK_WHITE, 0.08)
+  const navSelectedInk = readableForeground([navSelectedFill, ...Array.from({ length: 11 }, (_, i) => mixOklch(navSelectedFill, navSelectedEnd, (i + 1) / 12)), navSelectedEnd])
+  const progressFill = mixOklch(surface3, accent, role('progress'))
+  const sliderThumb = mixOklch(env.text2, accent, role('sliders'))
+  const focusBase = mixOklch(accent, env.text, 1 - roleInfluence.focus)
+  const focus = readableAccent(focusBase, surface2)
+  const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
+  const secondaryInk = readableForeground([secondaryFill])
+  const materialTint = effectiveTint ?? secondary
+  const effectiveGlassTint = mixOklch(surface2, materialTint, Math.min(0.18, role('glassTint') * intensity * 0.18))
   const darkEnv = ENVIRONMENTS.dark
+  const cinemaAccent = mixOklch(accent, darkEnv.surface, 1 - role('playerControls'))
+  const cinemaInk = readableForeground([cinemaAccent])
+  const cinemaExtreme = cinemaInk === INK_WHITE ? INK_BLACK : INK_WHITE
+  const cinemaHover = mixOklch(cinemaAccent, cinemaExtreme, 0.08)
+  const cinemaPress = mixOklch(cinemaAccent, cinemaExtreme, 0.14)
+  const cinemaSecondary = readableAccent(mixOklch(secondary, darkEnv.surface, 1 - role('playerControls')), darkEnv.surface2)
+  const cinemaPrimary = mixOklch(darkEnv.surface3, accent, role('primaryActions'))
+  const cinemaPrimaryInk = readableForeground([cinemaPrimary])
+  const cinemaPrimaryHover = mixOklch(cinemaPrimary, cinemaPrimaryInk === INK_WHITE ? INK_BLACK : INK_WHITE, 0.08)
+  const cinemaPrimaryPress = mixOklch(cinemaPrimary, cinemaPrimaryInk === INK_WHITE ? INK_BLACK : INK_WHITE, 0.14)
+  const cinemaNavFill = mixOklch(darkEnv.surface2, cinemaAccent, role('navigationSelection'))
+  const cinemaProgress = mixOklch(darkEnv.surface3, cinemaAccent, role('progress'))
+  const cinemaSlider = mixOklch(darkEnv.text2, cinemaAccent, role('sliders'))
+  const cinemaEdge = mixOklch(darkEnv.text3, cinemaSecondary, role('materialEdges') * 0.45)
+  const ambientPercent = Math.round((2 + role('ambientIllumination') * 18) * intensity)
+  const ambient = ambientPercent < 1 ? 'transparent' : `color-mix(in oklab, ${materialTint} ${ambientPercent}%, transparent)`
+  const cinemaAmbient = ambientPercent < 1 ? 'transparent' : `color-mix(in oklab, ${cinemaSecondary} ${ambientPercent}%, transparent)`
   const tokens: Record<string, string> = {
     '--bg': background, '--bg-rgb': rgbTriplet(background), '--bg-app': background, '--main-bg': background,
     '--nav': tone(env.nav), '--sidebar-bg': tone(env.nav), '--surface': surface, '--surface-1': surface,
@@ -189,45 +297,86 @@ export function resolveAppearance(input: AppearanceInput) {
     '--hero-bg': background, '--overlay-bg': `color-mix(in srgb, ${background} 85%, #000000)`,
     '--accent': accent, '--accent-rgb': rgbTriplet(accent), '--accent-primary': accent,
     '--accent-secondary': secondary, '--accent-ink': ink, '--accent-contrast': ink,
+    '--accent-hover-ink': hoverInk, '--accent-pressed-ink': pressInk,
+    '--accent-gradient-ink': gradientInk, '--secondary-accent-fill': secondaryFill, '--secondary-accent-ink': secondaryInk,
     '--accent-text': accentOnSurface, '--accent-light': accentOnSurface, '--accent-hover': hover,
     '--accent-active': press, '--accent-pressed': press, '--accent-selected': accent,
-    '--accent-soft': `color-mix(in oklab, ${accent} ${distribution === 'minimal' ? 7 : 15 + intensity * 10}%, transparent)`,
+    '--accent-soft': `color-mix(in oklab, ${accent} ${Math.round(4 + role('navigationSelection') * intensity * 22)}%, transparent)`,
     '--accent-deep': mixOklch(accent, surface, 0.42), '--accent-gradient': `linear-gradient(90deg, ${accent} 0%, ${press} 100%)`,
     '--accent-glow': `0 0 ${Math.round(10 + intensity * 16)}px color-mix(in oklab, ${accent} ${Math.round(20 + intensity * 35)}%, transparent)`,
-    '--focus': accentOnSurface, '--focus-ring-color': accentOnSurface, '--progress-fill': accent,
-    '--nav-selected-bg': `linear-gradient(90deg, ${accent} 0%, ${mixOklch(accent, surface, .25)} 100%)`,
+    '--focus': focus, '--focus-ring-color': focus, '--focus-ring': `0 0 0 2px ${focus}`,
+    '--progress-fill': progressFill, '--progress-ink': readableForeground([progressFill]),
+    '--nav-selected-fill': navSelectedFill, '--nav-selected-ink': navSelectedInk,
+    '--nav-selected-end-fill': navSelectedEnd,
+    '--nav-selected-bg': `linear-gradient(90deg, ${navSelectedFill} 0%, ${navSelectedEnd} 100%)`,
+    '--nav-icon-active': readableAccent(mixOklch(env.text2, accent, role('navigationIcons')), surface2),
     '--surface-selected': accentSurface, '--surface-elevated': surface3, '--surface-card': surface,
-    '--surface-input': surface2, '--surface-drawer': surface2, '--surface-modal': surface2, '--surface-popover': surface2,
+    '--surface-input': surface2, '--surface-drawer': surface2,
+    '--surface-modal': mixOklch(surface2, accent, role('dialogs') * 0.08),
+    '--surface-popover': mixOklch(surface2, accent, role('menus') * 0.1),
+    '--role-primary-action': mixOklch(surface3, accent, role('primaryActions')),
+    '--role-primary-action-ink': readableForeground([mixOklch(surface3, accent, role('primaryActions'))]),
+    '--role-primary-action-hover': mixOklch(mixOklch(surface3, accent, role('primaryActions')), stateExtreme, 0.08),
+    '--role-primary-action-hover-ink': readableForeground([mixOklch(mixOklch(surface3, accent, role('primaryActions')), stateExtreme, 0.08)]),
+    '--role-secondary-action': secondaryFill, '--role-secondary-action-ink': secondaryInk,
+    '--role-secondary-action-edge': mixOklch(env.text3, secondary, role('secondaryActions') * 0.45),
+    '--role-content-selection': accentSurface,
+    '--role-menu-selection': mixOklch(surface2, accent, role('menus') * 0.2),
+    '--role-dialog-selection': mixOklch(surface2, accent, role('dialogs') * 0.18),
+    '--role-notification-accent': mixOklch(accent, secondary, role('notifications') * 0.25),
+    '--role-supporting-surface': mixOklch(surface2, secondary, role('supportingSurfaces') * 0.16),
+    '--slider-thumb': sliderThumb, '--slider-thumb-ink': readableForeground([sliderThumb]),
+    '--slider-thumb-border': readableForeground([sliderThumb], 3),
+    '--cinema-accent': cinemaAccent, '--cinema-accent-ink': cinemaInk,
+    '--cinema-accent-hover': cinemaHover, '--cinema-accent-hover-ink': readableForeground([cinemaHover]),
+    '--cinema-accent-pressed': cinemaPress, '--cinema-accent-pressed-ink': readableForeground([cinemaPress]),
+    '--cinema-secondary': cinemaSecondary,
+    '--cinema-role-primary-action': cinemaPrimary, '--cinema-role-primary-action-ink': cinemaPrimaryInk,
+    '--cinema-role-primary-action-hover': cinemaPrimaryHover, '--cinema-role-primary-action-hover-ink': readableForeground([cinemaPrimaryHover]),
+    '--cinema-role-primary-action-pressed': cinemaPrimaryPress, '--cinema-role-primary-action-pressed-ink': readableForeground([cinemaPrimaryPress]),
+    '--cinema-role-secondary-action-edge': mixOklch(darkEnv.text3, cinemaSecondary, role('secondaryActions') * 0.45),
+    '--cinema-nav-selected-fill': cinemaNavFill, '--cinema-nav-selected-ink': readableForeground([cinemaNavFill]),
+    '--cinema-progress-fill': cinemaProgress, '--cinema-progress-ink': readableForeground([cinemaProgress]),
+    '--cinema-slider-thumb': cinemaSlider, '--cinema-slider-thumb-ink': readableForeground([cinemaSlider]),
+    '--cinema-surface-modal': mixOklch(darkEnv.surface2, cinemaAccent, role('dialogs') * 0.08),
+    '--cinema-surface-popover': mixOklch(darkEnv.surface2, cinemaAccent, role('menus') * 0.1),
+    '--cinema-edge-highlight': cinemaEdge, '--cinema-ambient-illumination': cinemaAmbient,
+    '--cinema-surface-selected': mixOklch(darkEnv.surface2, cinemaAccent, role('contentSelection') * 0.6),
+    '--cinema-ok': '#3ecf8e', '--cinema-warn': '#f2b84b', '--cinema-bad': '#ff7070', '--cinema-info': '#7db8ff',
+    '--cinema-selection-bg': `color-mix(in oklab, ${cinemaAccent} ${Math.round(role('contentSelection') * 28)}%, transparent)`,
     '--text-primary': env.text, '--text-secondary': env.text2, '--text-muted': env.text3,
     '--text-disabled': env.text3, '--text-heading': env.text, '--text-link': accentOnSurface,
     '--border-subtle': env.line, '--border-standard': env.lineStrong, '--border-accent': accent,
     '--graphite-border': env.line, '--strong-divider': env.lineStrong, '--steel-border': env.line,
     '--steel-border-hover': env.lineStrong, '--border-strong': `color-mix(in oklab, ${env.lineStrong} 80%, ${env.text})`,
     '--cool-highlight': theme === 'light' ? 'rgba(20,30,50,.04)' : 'rgba(255,255,255,.05)',
-    '--focus-ring': `0 0 0 2px ${accentOnSurface}`,
     '--state-hover': `color-mix(in oklab, ${env.text} ${theme === 'light' ? 5 : 8}%, transparent)`,
     '--state-active': `color-mix(in oklab, ${env.text} ${theme === 'light' ? 10 : 14}%, transparent)`,
     '--state-disabled': `color-mix(in oklab, ${env.text} 4%, transparent)`,
     '--state-error': theme === 'light' ? '#b42318' : '#ff7070', '--state-warning': theme === 'light' ? '#8a5a00' : '#f2b84b',
     '--state-success': theme === 'light' ? '#12754a' : '#3ecf8e',
-    '--selection-bg': `color-mix(in oklab, ${accent} 25%, transparent)`, '--selection-fg': env.text,
-    '--slider-track': env.lineStrong, '--slider-thumb': accent, '--icon-fg': env.text2, '--icon-active': accentOnSurface,
-    '--material-tint': tint ?? (distribution === 'immersive' ? accent : 'transparent'),
-    '--edge-highlight': theme === 'light' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.08)',
-    '--ambient-illumination': distribution === 'minimal' ? 'transparent' : `color-mix(in oklab, ${tint ?? accent} ${Math.round(6 + intensity * 12)}%, transparent)`,
+    '--selection-bg': `color-mix(in oklab, ${accent} ${Math.round(role('contentSelection') * 28)}%, transparent)`, '--selection-fg': env.text,
+    '--slider-track': env.lineStrong, '--icon-fg': env.text2, '--icon-active': readableAccent(mixOklch(env.text2, accent, role('navigationIcons')), surface2),
+    '--material-tint': materialTint ?? 'transparent', '--effective-environment-tint': effectiveTint ?? 'transparent',
+    '--glass-surface': `color-mix(in srgb, ${effectiveGlassTint} 82%, transparent)`,
+    '--glass-raised': `color-mix(in srgb, ${mixOklch(surface3, materialTint ?? surface3, role('glassTint') * intensity * 0.16)} 90%, transparent)`,
+    '--edge-highlight': mixOklch(env.text, secondary, role('materialEdges') * intensity * 0.3),
+    '--ambient-illumination': ambient,
+    '--glass-edge': `color-mix(in oklab, ${env.lineStrong} 78%, ${mixOklch(env.text, secondary, role('materialEdges') * intensity * 0.3)})`,
+    '--glass-highlight': `color-mix(in oklab, ${theme === 'light' ? '#ffffff' : env.text} 78%, ${ambient})`,
     '--shadow-tint': theme === 'light' ? 'rgba(20,30,50,.16)' : 'rgba(0,0,0,.65)',
     '--cinema-bg': darkEnv.bg, '--cinema-bg-rgb': rgbTriplet(darkEnv.bg), '--cinema-nav': darkEnv.nav, '--cinema-surface': darkEnv.surface,
     '--cinema-surface-2': darkEnv.surface2, '--cinema-surface-3': darkEnv.surface3,
     '--cinema-text': darkEnv.text, '--cinema-text-2': darkEnv.text2, '--cinema-text-3': darkEnv.text3,
     '--cinema-shadow': darkEnv.shadow, '--cinema-card-shadow': '0 10px 28px rgba(0,0,0,.55)', '--cinema-specular-top': 'rgba(255,255,255,.08)',
-    '--cinema-focus': readableAccent(accent, darkEnv.surface2), '--cinema-line': darkEnv.lineStrong,
+    '--cinema-focus': readableAccent(mixOklch(accent, darkEnv.text, 1 - roleInfluence.focus), darkEnv.surface2), '--cinema-line': darkEnv.lineStrong,
     '--live': '#dc2626', '--broadcast-live-bg': '#dc2626', '--broadcast-live-ink': '#ffffff',
     '--ok': theme === 'light' ? '#12754a' : '#3ecf8e', '--warn': theme === 'light' ? '#8a5a00' : '#f2b84b',
     '--bad': theme === 'light' ? '#b42318' : '#ff7070', '--info': theme === 'light' ? '#1d5fb8' : '#7db8ff',
   }
   // Keep legacy aliases derived from the semantic roles so existing consumers follow the same palette.
   for (const [alias, role] of Object.entries({ '--fg': '--text-primary', '--fg-muted': '--text-secondary', '--fg-dim': '--text-muted', '--muted': '--text-muted', '--text-faint': '--text-muted', '--text-tertiary': '--text-muted', '--border': '--border-standard', '--border-color': '--border-standard', '--border-hover': '--border-standard', '--border-focus': '--focus', '--border-medium': '--border-standard', '--line-subtle': '--border-subtle', '--surface-hover': '--surface-2', '--surface-low': '--surface-1', '--surface-lowest': '--bg', '--surface-pop': '--surface-popover', '--surface-4': '--surface-3', '--panel': '--surface', '--card': '--surface-card', '--bg-card': '--surface-card', '--card-bg': '--surface-card', '--primary': '--accent', '--positive': '--ok', '--negative': '--bad', '--danger': '--bad', '--accent-contrast': '--accent-ink' })) tokens[alias] = `var(${role})`
-  return { mode, theme, accent, secondary, distribution, intensity, tokens }
+  return { mode, theme, accent, secondary, distribution, intensity, roleInfluence, tokens }
 }
 
 export function applyThemeTokensToElement(el: HTMLElement, theme: ThemeName, accent: AccentName | 'custom', customAccent: string, appearance?: Partial<AppearanceConfig>, themeMode?: ThemeMode, systemTheme?: 'dark' | 'light') {

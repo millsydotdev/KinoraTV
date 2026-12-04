@@ -344,9 +344,9 @@
 
 /* 5. Active Navigation Item: Restrained Accent Tint with Left Accent Bar */
 .sidebar-root-btn.is-active {
-  color: var(--text);
+  color: var(--nav-selected-ink);
   font-weight: 600;
-  background: linear-gradient(90deg, var(--accent-soft) 0%, transparent 100%);
+  background: var(--nav-selected-bg);
   border-color: color-mix(in oklab, var(--accent) 34%, transparent);
   box-shadow: var(--elevation-1);
 }
@@ -359,15 +359,15 @@
   bottom: 9px;
   width: 3.5px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--nav-icon-active);
 }
 
 .sidebar-root-btn.is-active .sidebar-icon {
-  color: var(--accent);
+  color: var(--nav-icon-active);
 }
 
 .sidebar-root-btn.is-active .sidebar-chevron {
-  color: var(--accent);
+  color: var(--nav-icon-active);
 }
 
 /* 6. Collapsed Navigation Item Styling (44px button inside 48px inner slot, zero clipping) */
@@ -499,14 +499,14 @@
 }
 
 .sidebar-child-link.is-active {
-  color: var(--text);
+  color: var(--nav-selected-ink);
   font-weight: 600;
   background: var(--accent-soft, color-mix(in oklab, var(--accent) 14%, transparent));
-  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+  border-color: color-mix(in oklab, var(--nav-icon-active) 30%, transparent);
 }
 
 .sidebar-child-link.is-active .sidebar-child-icon {
-  color: var(--accent);
+  color: var(--nav-icon-active);
 }
 
 /* 9. Visually Separate Settings Area Anchored at Bottom */

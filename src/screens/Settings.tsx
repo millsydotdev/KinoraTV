@@ -22,7 +22,7 @@ import {
 import { useOptionalUpdater } from '../state/updater'
 import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, THEME_PRESETS, safeHex, type AccentName } from '../lib/theme'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, THEME_PRESETS, defaultAccentRoleValue, matchesThemePreset, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
@@ -474,11 +474,7 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
         <h4 className="settings-aside-card-title">Theme Presets</h4>
         <div className="settings-presets-grid" role="group" aria-label="Theme Presets">
           {THEME_PRESETS.map((p) => {
-            const isPresetActive =
-              prefs.themeMode === p.theme &&
-              prefs.theme === p.theme &&
-              prefs.accent === p.accent &&
-              (p.accent !== 'custom' || (prefs.customAccent ?? '').toLowerCase() === p.accentHex.toLowerCase())
+            const isPresetActive = matchesThemePreset(p, prefs)
             return (
               <button
                 key={p.id}
@@ -492,7 +488,7 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
                   setPref('theme', p.theme)
                   setPref('accent', p.accent)
                   if (p.accent === 'custom') setPref('customAccent', p.accentHex)
-                  setPref('appearance', { accentDistribution: 'balanced', accentIntensity: p.glowIntensity, secondaryAccent: p.secondaryAccentHex.toLowerCase(), environmentTint: null })
+                  setPref('appearance', { ...prefs.appearance, accentDistribution: 'balanced', accentIntensity: p.glowIntensity, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {} })
                   toast(`Applied ${p.name} preset`)
                 }}
               >
@@ -559,6 +555,10 @@ function AppearanceSection({
   toggle?: (key: BoolPref, title: string, hint?: string, pending?: boolean) => ReactNode
 }) {
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
+  const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  const resolvedAppearance = resolveAppearance({ theme: prefs.theme, themeMode: currentThemeMode, systemTheme, accent: prefs.accent, customAccent: prefs.customAccent, appearance: prefs.appearance })
+  const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
+  const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
 
   return (
     <>
@@ -738,7 +738,7 @@ function AppearanceSection({
         <div className="settings-toggle-row">
           <span className="settings-toggle-info">
             <span className="settings-toggle-title">Accent distribution</span>
-            <span className="settings-toggle-desc">Choose how widely the accent appears.</span>
+            <span className="settings-toggle-desc">{prefs.appearance.accentDistribution === 'minimal' ? 'Keeps accent on actions, progress and focus.' : prefs.appearance.accentDistribution === 'immersive' ? 'Adds restrained palette tint to surfaces and lighting.' : prefs.appearance.accentDistribution === 'custom' ? 'Set accent influence for each application role.' : 'Balances navigation, selections and supporting surfaces.'}</span>
           </span>
           <select
             className="ds-select"
@@ -767,19 +767,36 @@ function AppearanceSection({
         <div className="settings-toggle-row">
           <span className="settings-toggle-info">
             <span className="settings-toggle-title">Secondary accent</span>
-            <span className="settings-toggle-desc">Optional companion colour for supporting highlights.</span>
+            <span className="settings-toggle-desc">A companion hue for selected highlights and material tint.</span>
           </span>
+          <select
+            className="ds-select"
+            aria-label="Secondary accent source"
+            value={prefs.appearance.secondaryAccentMode}
+            onChange={(event) => {
+              const mode = event.target.value as Prefs['appearance']['secondaryAccentMode']
+              setPref('appearance', { ...prefs.appearance, secondaryAccentMode: mode, secondaryAccent: mode === 'custom' ? resolvedAppearance.secondary : null })
+            }}
+          >
+            <option value="automatic">Automatic companion</option>
+            <option value="inherited" disabled={!inheritedPreset}>Inherit preset colour</option>
+            <option value="custom">Custom override</option>
+          </select>
           <input
             type="color" aria-label="Secondary accent colour"
-            value={prefs.appearance.secondaryAccent ?? prefs.customAccent}
-            onChange={(event) => setPref('appearance', { ...prefs.appearance, secondaryAccent: safeHex(event.target.value) })}
+            value={prefs.appearance.secondaryAccentMode === 'custom' ? prefs.appearance.secondaryAccent ?? resolvedAppearance.secondary : resolvedAppearance.secondary}
+            disabled={prefs.appearance.secondaryAccentMode !== 'custom'}
+            onChange={(event) => setPref('appearance', { ...prefs.appearance, secondaryAccentMode: 'custom', secondaryAccent: safeHex(event.target.value) })}
           />
-          {prefs.appearance.secondaryAccent && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, secondaryAccent: null })}>Automatic</button>}
+          <span className="settings-appearance-value" aria-live="polite">
+            {prefs.appearance.secondaryAccentMode === 'custom' ? 'Custom override' : prefs.appearance.secondaryAccentMode === 'inherited' && inheritedPreset ? `Inherited from ${inheritedPreset.name}` : 'Automatic companion'}: {resolvedAppearance.secondary.toUpperCase()}
+          </span>
+          {prefs.appearance.secondaryAccentMode !== 'automatic' && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, secondaryAccentMode: 'automatic', secondaryAccent: null })}>Reset to Automatic</button>}
         </div>
         <div className="settings-toggle-row">
           <span className="settings-toggle-info">
             <span className="settings-toggle-title">Environmental tint</span>
-            <span className="settings-toggle-desc">Blend a subtle tint into supporting surfaces.</span>
+            <span className="settings-toggle-desc">Immersive derives a restrained tint automatically. Choose a colour to override it.</span>
           </span>
           <input
             type="color" aria-label="Environmental tint colour"
@@ -788,6 +805,26 @@ function AppearanceSection({
           />
           {prefs.appearance.environmentTint && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, environmentTint: null })}>Clear tint</button>}
         </div>
+        {prefs.appearance.accentDistribution === 'custom' && <div className="settings-appearance-roles" aria-label="Custom accent role influence">
+          <div className="settings-appearance-roles-heading">
+            <div><strong>Role influence</strong><span>Unchanged roles inherit Balanced defaults. Focus colours stay contrast-checked.</span></div>
+            {Object.keys(prefs.appearance.roleOverrides).length > 0 && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, roleOverrides: {} })}>Reset all roles</button>}
+          </div>
+          {ACCENT_ROLES.map((role: AccentRole) => {
+            const override = prefs.appearance.roleOverrides[role]
+            const value = override ?? defaultAccentRoleValue('balanced', role)
+            return <div className="settings-appearance-role" key={role}>
+              <label htmlFor={`accent-role-${role}`}>{ACCENT_ROLE_LABELS[role]}<small>{override === undefined ? 'Inherited' : 'Custom'}</small></label>
+              <input id={`accent-role-${role}`} type="range" min="0" max="100" step="5" value={Math.round(value * 100)} aria-valuetext={`${Math.round(value * 100)} percent accent influence`} onChange={(event) => setPref('appearance', { ...prefs.appearance, roleOverrides: { ...prefs.appearance.roleOverrides, [role]: Number(event.target.value) / 100 } })} />
+              <output htmlFor={`accent-role-${role}`}>{Math.round(value * 100)}%</output>
+              {override !== undefined && <button type="button" className="btn btn-secondary" aria-label={`Reset ${ACCENT_ROLE_LABELS[role]} to inherited`} onClick={() => {
+                const roleOverrides = { ...prefs.appearance.roleOverrides }
+                delete roleOverrides[role]
+                setPref('appearance', { ...prefs.appearance, roleOverrides })
+              }}>Reset</button>}
+            </div>
+          })}
+        </div>}
       </div>
 
       {/* Layout */}

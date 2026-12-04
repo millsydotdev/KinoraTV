@@ -11,14 +11,15 @@ Resolution order:
 3. The selected curated accent or validated custom accent supplies the interactive accent. An optional companion accent overrides the deterministic hue-rotated companion.
 4. The theme environment supplies canvas, navigation, surfaces, text, borders and shadows. An optional environmental tint blends into the supporting surfaces in OKLCH.
 5. Accent distribution and intensity determine how strongly accent and tint influence selected surfaces, soft fills and illumination.
-6. Contrast-aware accent text, accent ink, focus, progress, selections and semantic status roles are resolved.
-7. Compatibility aliases map existing CSS consumers onto semantic roles. `.force-dark` reads explicit cinema tokens, including when the app theme is Light. Selected body portals in Player carry a local cinema context.
+6. Contrast-aware foregrounds are resolved independently for primary and companion accents, hover, pressed, selected, gradient, navigation, progress, slider and cinema fills. The resolver compares near-black, black and white, and clamps OKLCH mix amounts before conversion.
+7. Seventeen validated Custom role overrides inherit from the selected Minimal, Balanced or Immersive defaults. Role values are versioned in preferences and only exposed where production consumers exist.
+8. Compatibility aliases map existing CSS consumers onto semantic roles. `.force-dark` redeclares the relevant aliases from explicit cinema tokens, including when the app theme is Light. Selected body portals in Player carry a local cinema context.
 
 Presets set a concrete theme mode, theme, accent, companion accent and preset intensity, and clear custom environment tint. This exits System mode intentionally. Individual theme and accent controls preserve unrelated appearance preferences.
 
 ## Palette generation
 
-Hex input is validated as six-digit sRGB. Conversion uses OKLCH for hue-aware tint and supporting-color derivation; out-of-gamut colors reduce chroma before conversion back to sRGB. The automatic companion rotates hue by 38 degrees and reduces chroma. Text on accent fills chooses the higher-contrast of white or near-black. Accent text is adjusted along the OKLCH lightness axis to meet 4.5:1 against the resolved theme's secondary surface.
+Hex input is validated as six-digit sRGB. Conversion uses OKLCH for hue-aware tint and supporting-color derivation; out-of-gamut colors reduce chroma before conversion back to sRGB. The automatic companion rotates hue by 38 degrees and reduces chroma. Text on each accent fill chooses a passing candidate among near-black, black and white, falling back to the higher-contrast black/white candidate where neither meets the target. Derived fills are resolved independently so the original accent's ink is not reused blindly. Accent text is adjusted along the OKLCH lightness axis to meet 4.5:1 against the resolved theme's secondary surface.
 
 The contrast target is a resolver guard for the sampled surface. It is not a claim of full WCAG conformance: every component, font size, alpha-composited backdrop, forced-color mode, media artwork and device rendering still needs direct review.
 
@@ -30,10 +31,10 @@ Compatibility aliases are derived in the resolver where their values should foll
 
 ## Persistence and runtime
 
-`appearanceVersion: 1` and the nested `appearance` object live in `Prefs`, serialized with the existing `kinora.prefs.v2[.<profileId>]` key. Existing records migrate by receiving `defaultAppearance`; each profile continues to read and write its own key. Preset and theme settings do not touch playback state or remount the shell. OS scheme changes reapply tokens in place.
+`appearanceVersion: 2` and the nested `appearance` object live in `Prefs`, serialized with the existing `kinora.prefs.v2[.<profileId>]` key. Version 1 role settings and legacy theme fields are migrated; a valid `themeMode` wins, otherwise a valid legacy theme is preserved, with safe defaults for invalid or missing values. Each profile continues to read and write its own key. Preset and theme settings do not touch playback state or remount the shell. OS scheme changes reapply tokens in place. Preset matching includes role, tint and companion-source overrides.
 
 Reduced transparency continues to use the existing `data-transparency` preference/media-query path and glass fallbacks. Forced colors remain a browser/system concern and are not disabled by the resolver.
 
 ## Future material integration
 
-Stage 02 can consume environmental surface, material tint, edge highlight, ambient illumination and shadow tint roles. It should add material composition and per-surface controls without creating a second theme engine or changing the requested-versus-resolved mode model.
+Stage 02 owns material composition and its global/per-surface opacity, blur, tint, saturation, highlight, shadow, reflection and intensity controls. The colour resolver owns palette and semantic role values only. Keep current fixed-opacity surfaces registered in `COLOUR-EXCEPTIONS.md`; do not change them as part of this stage. This separation avoids a second theme engine and preserves the requested-versus-resolved mode model.

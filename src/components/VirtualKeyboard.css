@@ -277,6 +277,7 @@
 .virtual-kb-btn-submit:hover,
 .virtual-kb-btn-submit:focus-visible {
   background: var(--accent-hover);
+  color: var(--accent-hover-ink);
   transform: scale(1.04);
   box-shadow: 0 6px 16px color-mix(in oklab, var(--accent) 45%, transparent);
 }

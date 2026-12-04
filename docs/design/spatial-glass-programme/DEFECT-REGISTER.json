@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
-  "publishedCommit": "pending-at-report-generation",
+  "publishedCommit": "pending",
   "confirmedVisualDefectCount": 0,
   "confirmedFunctionalDefectCount": 0,
   "missingUiCount": null,
@@ -293,11 +293,138 @@
     "confirmedVisualOpen": 0,
     "unverifiedSourceRisks": 3,
     "functionalFindingsConfirmed": 0,
-    "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free."
+    "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free.",
+    "stage01bFindings": 6
   },
   "independentOriginal66Findings": {
     "available": false,
     "status": "unclassified",
     "note": "Original independent finding files were unavailable; see evidence/review-inputs.md. This register is a fresh local evidence register, not a reconciliation of the 66."
-  }
+  },
+  "stage01bFindings": [
+    {
+      "id": "KUI-COL-001",
+      "status": "Corrected",
+      "sources": [
+        "src/lib/theme.ts",
+        "src/lib/theme.test.ts",
+        "src/screens/Home.css",
+        "src/screens/Detail.css",
+        "src/screens/Player.css",
+        "src/components/design-system/design-system.css",
+        "src/components/VirtualKeyboard.css",
+        "src/components/QuickSearchModal.css",
+        "src/components/PlayerRecoveryStage.css",
+        "src/components/EpisodeDetailModal.css"
+      ],
+      "rootCause": "The foreground candidate set excluded pure black, so neither #111318 nor white met 4.5:1 on #777777. Derived hover/pressed fills also reused the base accent ink and the old dark pressed mix used a negative amount.",
+      "correction": "Passing foreground candidate is selected per fill from near-black, black and white; OKLCH mix amounts clamp to [0,1]. Tests include #777777, neighboring greys, a sampled sRGB cube, accent/theme matrix and derived fills. Production Chromium shows black ink on #777 hover/pressed fills.",
+      "tests": "theme.test.ts checks every grayscale value, systematic sampled sRGB colours, a curated accent/theme set and independent foregrounds on derived fills; browser evidence records #777 hover and press.",
+      "visualEvidence": [
+        "screenshots/before-custom-777-hover.png",
+        "screenshots/custom-777-home-hover.png",
+        "screenshots/custom-777-home-pressed.png",
+        "computed/root-final.json"
+      ],
+      "limits": "Resolver math does not establish contrast for every composited component or artwork state."
+    },
+    {
+      "id": "KUI-COL-002",
+      "status": "Corrected",
+      "sources": [
+        "src/lib/theme.ts",
+        "src/state/store.tsx",
+        "src/screens/Settings.tsx",
+        "src/screens/Settings.css",
+        "src/styles/global.css",
+        "src/components/Sidebar.css",
+        "src/screens/LiveTV.css"
+      ],
+      "rootCause": "Custom accent distribution changed one fixed blend amount and had no persisted per-role controls or independent production consumers.",
+      "correction": "Appearance v2 provides 17 inherited role controls, individual reset and reset-all; tests cover sanitization, migration, role effects and preset distinctions. Current Appearance snapshot records actual controls.",
+      "tests": "theme.test.ts checks role bounds/effects, preset distinctions and role override application; store.test.ts checks v1/missing config migration and invalid values.",
+      "visualEvidence": [
+        "screenshots/appearance-final-custom-role.png",
+        "screenshots/appearance-final-minimal.png",
+        "screenshots/appearance-final-balanced.png",
+        "computed/root-final.json"
+      ],
+      "limits": "Physical remote navigation was not exercised; Stage 17 Appearance Studio remains out of scope."
+    },
+    {
+      "id": "KUI-COL-003",
+      "status": "Corrected",
+      "sources": [
+        "src/lib/theme.ts",
+        "src/screens/Settings.tsx",
+        "src/screens/Settings.css"
+      ],
+      "rootCause": "The companion value was stored without an explicit source mode, Settings used the saved custom primary as its display fallback, and only a limited set of production roles consumed the generated value.",
+      "correction": "Automatic, inherited and custom companion sources are distinct; Automatic uses the generated companion and custom value is shown. Settings captures include Automatic and Custom states; resolver tests verify affected semantic consumers.",
+      "tests": "theme.test.ts checks automatic, inherited and custom companion results and separate secondary fills; browser evidence records the custom companion consumer state.",
+      "visualEvidence": [
+        "screenshots/appearance-final-auto-companion.png",
+        "screenshots/appearance-final-secondary-custom.png",
+        "screenshots/secondary-automatic-consumer.png",
+        "screenshots/secondary-custom-consumer.png",
+        "computed/secondary-consumer-comparison.json"
+      ],
+      "limits": "A neutral gray primary accent has no chroma to rotate. No real stream was playing during evidence capture."
+    },
+    {
+      "id": "KUI-COL-004",
+      "status": "Corrected",
+      "sources": [
+        "src/lib/theme.ts",
+        "src/lib/theme.test.ts",
+        "src/styles/global.css"
+      ],
+      "rootCause": "Tint amount was calculated for Immersive without an explicit tint, but the tone function returned the untinted environment whenever tint was null.",
+      "correction": "Immersive derives restrained tint automatically, explicit tint takes precedence, and automatic OLED retains black canvas. Resolver tests and production captures cover automatic and explicit tint.",
+      "tests": "theme.test.ts checks Immersive automatic tint, explicit precedence, Minimal/Balanced distinctions and OLED black; current production screenshots capture automatic and explicit tint.",
+      "visualEvidence": [
+        "screenshots/appearance-final-immersive-auto.png",
+        "screenshots/appearance-final-immersive-explicit.png"
+      ],
+      "limits": "Physical display behavior and all light-theme routes were not exhaustively tested."
+    },
+    {
+      "id": "KUI-COL-005",
+      "status": "Partial",
+      "sources": [
+        "scripts/colour-inventory.mjs",
+        "scripts/colour-review-guard.mjs",
+        "package.json",
+        "docs/design/spatial-glass-programme/COLOUR-USAGE-INVENTORY.json",
+        "docs/design/spatial-glass-programme/COLOUR-REVIEWED-BASELINE.json"
+      ],
+      "rootCause": "The generated inventory labelled declarations by filename/context and exposed that candidate classification without a separate reviewed-status baseline or guard against newly generated IDs.",
+      "correction": "Inventory v2 distinguishes automatic classification from review status. Guard blocks new unlisted IDs. Current: 6,930 declarations; 597 manually reviewed; 8 fixed exceptions; 6,325 unverified.",
+      "tests": "colour-review-guard.mjs assert self-checks cover a known record and an unlisted new ID; npm run check:colors verifies inventory freshness and baseline coverage.",
+      "visualEvidence": [
+        "programme/COLOUR-USAGE-INVENTORY.json",
+        "programme/COLOUR-REVIEWED-BASELINE.json",
+        "programme/COLOUR-EXCEPTIONS.md"
+      ],
+      "limits": "Not all declarations were inspected or migrated. Reviewed baseline requires continuing maintenance."
+    },
+    {
+      "id": "KUI-COL-006",
+      "status": "Corrected for audited aliases",
+      "sources": [
+        "src/lib/theme.ts",
+        "src/styles/global.css",
+        "src/screens/Player.css"
+      ],
+      "rootCause": "Some compatibility aliases were resolved at the document root. Descendants with .force-dark changed local semantic values but continued inheriting aliases that already held the root theme values.",
+      "correction": "Cinema aliases are recomputed from local dark tokens. Current production Chromium records root and .force-dark computed roles in Light/Dark sample contexts.",
+      "tests": "theme.test.ts checks light/dark cinema tokens and .force-dark local role values; current production Chromium records root and .force-dark computed values.",
+      "visualEvidence": [
+        "computed/contexts-final.json",
+        "screenshots/appearance-final-system-light.png",
+        "screenshots/appearance-final-system-dark.png"
+      ],
+      "limits": "Detached native portals and every Broadcast Hub, Mini Guide, Control Hub, detail hero and persistent playback state were not individually sampled."
+    }
+  ]
 }

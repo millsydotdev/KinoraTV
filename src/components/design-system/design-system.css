@@ -56,12 +56,14 @@
 
 /* Button Variants */
 .ds-btn-primary {
-  background: var(--accent);
-  color: var(--accent-ink, #fff);
+  background: var(--role-primary-action);
+  color: var(--role-primary-action-ink);
 }
 .ds-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover, color-mix(in oklab, var(--accent) 88%, var(--mix-to, #ffffff)));
+  background: var(--role-primary-action-hover);
+  color: var(--role-primary-action-hover-ink);
 }
+.ds-btn-primary:active:not(:disabled) { background: var(--accent-pressed); color: var(--accent-pressed-ink); }
 
 .ds-btn-secondary {
   background: var(--glass-interactive, var(--surface-2));
@@ -71,7 +73,7 @@
 }
 .ds-btn-secondary:hover:not(:disabled) {
   background: var(--surface-3);
-  border-color: var(--line-strong);
+  border-color: var(--role-secondary-action-edge);
 }
 
 .ds-btn-ghost {
@@ -222,7 +224,7 @@
 
 .ds-progress-fill {
   height: 100%;
-  background: var(--accent);
+  background: var(--progress-fill);
   border-radius: 2px;
   transition: width 0.3s ease;
 }

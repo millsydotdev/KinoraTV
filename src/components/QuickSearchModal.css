@@ -227,7 +227,9 @@
 
 .quick-search-action-btn:hover {
   background: var(--accent-hover);
+  color: var(--accent-hover-ink);
 }
+.quick-search-action-btn:active { background: var(--accent-pressed); color: var(--accent-pressed-ink); }
 
 .quick-search-item-badge {
   font-size: 0.725rem;

@@ -5,6 +5,7 @@ import postcss from 'postcss'
 
 const root = process.cwd()
 const destination = path.join(root, 'docs/design/spatial-glass-programme/COLOUR-USAGE-INVENTORY.json')
+const reviewBaselinePath = path.join(root, 'docs/design/spatial-glass-programme/COLOUR-REVIEWED-BASELINE.json')
 const colorToken = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)|\b(?:oklch|oklab|color|color-mix)\([^)]*\)|\b(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen|transparent|currentcolor|canvas|canvastext)\b/gi
 const files = []
 async function walk(dir) {
@@ -55,9 +56,16 @@ for (const file of files.sort()) {
     })
   }
 }
+const uniqueRecords = new Map(records.map((record) => [record.id, record]))
+records.splice(0, records.length, ...uniqueRecords.values())
 records.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.id.localeCompare(b.id))
 const summary = Object.fromEntries([...new Set(records.map((x) => x.classification))].sort().map((name) => [name, records.filter((x) => x.classification === name).length]))
-const output = `${JSON.stringify({ schemaVersion: 1, generatedBy: 'scripts/colour-inventory.mjs', sourceRoots: ['src/'], recordCount: records.length, summary, records }, null, 2)}\n`
+const baseline = JSON.parse(await readFile(reviewBaselinePath, 'utf8').catch(() => '{"records":[]}'))
+const reviewed = new Map(baseline.records.map((entry) => [entry.id, entry]))
+const output = `${JSON.stringify({ schemaVersion: 2, generatedBy: 'scripts/colour-inventory.mjs', sourceRoots: ['src/'], recordCount: records.length, summary, reviewPolicy: 'Automatic classifications are candidates, not findings or approvals. See COLOUR-REVIEWED-BASELINE.json.', records: records.map((record) => {
+  const review = reviewed.get(record.id)
+  return { ...record, automaticClassification: record.classification, reviewStatus: review?.status ?? 'unverified consumer', reviewNote: review?.note ?? null }
+}) }, null, 2)}\n`
 if (process.argv.includes('--check')) {
   const current = await readFile(destination, 'utf8').catch(() => '')
   if (current !== output) {

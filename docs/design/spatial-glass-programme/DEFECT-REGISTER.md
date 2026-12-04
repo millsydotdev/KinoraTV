@@ -5,3 +5,7 @@ One confirmed open visual finding is recorded: `LOCAL-TV-REMOTE-HINT-OVERLAP`, a
 The local remediation log contains 18 findings: 17 marked corrected and one open. Three additional material concerns are source-level risks only, not confirmed visual defects: Broadcast Hub opacity, Media Context Menu opacity, and Audio Player Bar mixed opacity/blur. These require rendered compositing evidence before deciding on changes.
 
 Confirmed functional findings: 0 in this limited visual/evidence pass. No exhaustive functional audit was completed, so this does not establish defect-free behavior. The original independent review's 66 finding files were unavailable; they remain unclassified, not reconciled.
+
+## Stage 01B independent findings
+
+KUI-COL-001, 002, 003, 004 and 006 are corrected within the audited resolver, settings consumers and cinema aliases. KUI-COL-005 is partial: the explicit baseline and guard cover 6,930 inventory IDs, with 597 declarations manually reviewed, 8 fixed exceptions and 6,325 consumers still explicitly unverified. See `STAGE-01B-REPORT.md` for each root cause, change, test, visual evidence and limitation. These dispositions are implementation records only; independent acceptance remains pending.
