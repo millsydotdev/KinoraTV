@@ -25,7 +25,8 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'dial
   return (
     <dialog
       ref={ref}
-      className={`${variant}${wide ? ' dialog-wide' : ''}`}
+      className={`${variant} material-surface${wide ? ' dialog-wide' : ''}`}
+      data-material-surface={variant === 'sheet' ? 'drawer' : 'dialog'}
       aria-labelledby={titleId}
       aria-describedby={describedBy}
       onClose={onClose}

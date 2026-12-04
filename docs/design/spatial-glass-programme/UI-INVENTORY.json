@@ -7375,5 +7375,34 @@
       "Data settings",
       "Setup"
     ]
+  },
+  "stage02Material": {
+    "status": "partial",
+    "inventory": "MATERIAL-SURFACE-INVENTORY.json",
+    "declarationCount": 4013,
+    "candidateMaterialSurfaceCount": 1125,
+    "individuallyReviewed": 1,
+    "integratedRoles": 16,
+    "registeredRoles": 34,
+    "integrated": [
+      "sidebar",
+      "sidebarSelection",
+      "header",
+      "search",
+      "videoDock",
+      "playbackControls",
+      "broadcastHub",
+      "playerHub",
+      "playerInfo",
+      "recovery",
+      "audioBar",
+      "menu",
+      "contextMenu",
+      "dialog",
+      "drawer",
+      "settings"
+    ],
+    "limitations": "Other registered roles and route surfaces have no production material consumer yet. Candidate classification is automated, not review.",
+    "evidenceArchive": ".local/stage02-20261204-a1/Kinora-v0.6.2-Stage-02-Spatial-Glass-Review.zip"
   }
 }

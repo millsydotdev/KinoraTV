@@ -377,7 +377,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <>
       <aside
         ref={asideRef}
-        className={`sidebar${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`}
+        className={`sidebar material-surface${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`}
+        data-material-surface="sidebar"
         role={isMobileViewport ? 'dialog' : undefined}
         aria-modal={isMobileViewport && open ? true : undefined}
         aria-label={isMobileViewport ? 'Navigation menu' : 'Main navigation'}
@@ -433,7 +434,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                         <NavLink
                           to={section.to ?? '/'}
                           end={section.to === '/'}
-                          className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active' : ''}`}
+                          className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active material-surface' : ''}`}
+                          data-material-surface="sidebarSelection"
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
                         >
                           <span className="sidebar-icon-box">
@@ -456,7 +458,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                       <div className="sidebar-group-header-row">
                         <button
                           type="button"
-                          className={`sidebar-root-btn ${isHeaderActive ? 'is-active' : ''}`}
+                          className={`sidebar-root-btn ${isHeaderActive ? 'is-active material-surface' : ''}`}
+                          data-material-surface="sidebarSelection"
                           onClick={() => {
                             if (collapsed || (isCompactViewport && !open)) {
                               const target = section.to ?? section.children?.[0]?.to ?? '/'

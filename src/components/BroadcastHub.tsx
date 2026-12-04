@@ -237,7 +237,8 @@ export function BroadcastHub({
 
   return (
     <section
-      className={`broadcast-hub is-level-${level}${isCompact ? ' is-compact' : ''}${isExpanded ? ' is-expanded' : ''}${!currentProg ? ' is-no-epg' : ''}`}
+      className={`broadcast-hub material-surface is-level-${level}${isCompact ? ' is-compact' : ''}${isExpanded ? ' is-expanded' : ''}${!currentProg ? ' is-no-epg' : ''}`}
+      data-material-surface="broadcastHub"
       role="region"
       aria-label="Now and Next Programme Mini Guide"
       data-testid="broadcast-hub"

@@ -68,6 +68,7 @@ import {
 import { initializeRemoteControlBridge } from './lib/remoteServerSync'
 import { GamepadController } from './lib/gamepadNav'
 import { applyThemeTokensToElement } from './lib/theme'
+import { resolveMaterial } from './lib/material'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
 import { StoreProvider, useStore } from './state/store'
@@ -332,10 +333,14 @@ function Shell() {
     el.dataset.artworkBg = prefs.showArtworkBackgrounds ? 'show' : 'hide'
     el.dataset.ratings = prefs.showMediaRatings ? 'show' : 'hide'
     const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
-    const syncTheme = () => applyThemeTokensToElement(
-      el, prefs.theme, prefs.accent, prefs.customAccent, prefs.appearance, prefs.themeMode,
-      scheme?.matches ? 'dark' : 'light',
-    )
+    const syncTheme = () => {
+      applyThemeTokensToElement(
+        el, prefs.theme, prefs.accent, prefs.customAccent, prefs.appearance, prefs.themeMode,
+        scheme?.matches ? 'dark' : 'light',
+      )
+      const material = resolveMaterial(prefs.material)
+      for (const [name, value] of Object.entries(material.tokens)) el.style.setProperty(name, value)
+    }
     syncTheme()
     scheme?.addEventListener?.('change', syncTheme)
     const transparency = window.matchMedia?.('(prefers-reduced-transparency: reduce)')
@@ -354,6 +359,7 @@ function Shell() {
     prefs.accent,
     prefs.customAccent,
     prefs.appearance,
+    prefs.material,
     prefs.themeMode,
     prefs.textSize,
     prefs.layoutMode,

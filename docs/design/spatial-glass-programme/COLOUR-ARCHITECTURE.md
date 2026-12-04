@@ -31,10 +31,10 @@ Compatibility aliases are derived in the resolver where their values should foll
 
 ## Persistence and runtime
 
-`appearanceVersion: 2` and the nested `appearance` object live in `Prefs`, serialized with the existing `kinora.prefs.v2[.<profileId>]` key. Version 1 role settings and legacy theme fields are migrated; a valid `themeMode` wins, otherwise a valid legacy theme is preserved, with safe defaults for invalid or missing values. Each profile continues to read and write its own key. Preset and theme settings do not touch playback state or remount the shell. OS scheme changes reapply tokens in place. Preset matching includes role, tint and companion-source overrides.
+`appearanceVersion: 3` and the nested `appearance` object live in `Prefs`, serialized with the existing `kinora.prefs.v2[.<profileId>]` key. Version 1 role settings and legacy theme fields are migrated; a valid `themeMode` wins, otherwise a valid legacy theme is preserved, with safe defaults for invalid or missing values. Each profile continues to read and write its own key. Preset and theme settings do not touch playback state or remount the shell. OS scheme changes reapply tokens in place. Preset matching includes role, tint and companion-source overrides.
 
 Reduced transparency continues to use the existing `data-transparency` preference/media-query path and glass fallbacks. Forced colors remain a browser/system concern and are not disabled by the resolver.
 
 ## Future material integration
 
-Stage 02 owns material composition and its global/per-surface opacity, blur, tint, saturation, highlight, shadow, reflection and intensity controls. The colour resolver owns palette and semantic role values only. Keep current fixed-opacity surfaces registered in `COLOUR-EXCEPTIONS.md`; do not change them as part of this stage. This separation avoids a second theme engine and preserves the requested-versus-resolved mode model.
+Stage 02 material composition is resolved in `src/lib/material.ts`; the colour resolver owns palette and semantic role values only. The material resolver owns global and per-surface opacity, blur, tint, saturation, highlight, shadow, reflection and intensity. Requested values remain separate from effective values, which can be constrained by accessibility and rendering capability. The current migration is partial; fixed material declarations remain inventoried for follow-up.

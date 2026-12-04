@@ -39,7 +39,7 @@
       "category": "visual/interaction",
       "evidence": [],
       "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
-      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: \u201cDemo mode: some titles and media specifications are illustrative.\u201d",
       "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
       "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
     },
@@ -285,6 +285,21 @@
       "observation": "The expanded player mixes raised surface at 0.92 with cinema blur; rendered role and theme behavior need sampling.",
       "affectedFile": "src/components/AudioPlayerBar.css",
       "nextEvidence": "Capture current material over bright and dark backdrops, record computed styles and contrast, and verify reduced-transparency fallback."
+    },
+    {
+      "findingId": "SG-02-MAT-001",
+      "status": "partially_corrected",
+      "category": "material rendering and coverage",
+      "evidence": [
+        ".local/stage02-20261204-a1/computed-styles/production-surfaces-final.json",
+        ".local/stage02-20261204-a1/computed-styles/independent-sidebar-override-final.json",
+        ".local/stage02-20261204-a1/computed-styles/reduced-transparency-user-setting.json",
+        "MATERIAL-SURFACE-INVENTORY.json",
+        "MATERIAL-ROLE-REGISTER.json"
+      ],
+      "observation": "The resolver and editor provide global material properties and independent overrides for 16 of 34 registered surface roles. The automated inventory contains 4,013 declarations, including 1,125 material-surface candidates; one channel-number precision sub-surface is individually reviewed. Production migration, native behavior, and broad accessibility visual verification remain incomplete.",
+      "affectedFile": "src/lib/material.ts",
+      "nextEvidence": "Migrate or justify remaining production material declarations, then verify supported native WebViews and capture route, responsive, accessibility, and performance evidence."
     }
   ],
   "openFindings": [],

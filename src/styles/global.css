@@ -532,13 +532,19 @@
   --head-h: 64px;
   --scrim: 0 0 0;
   --audio-bar-height: 0px;
-  --glass-surface: color-mix(in srgb, var(--surface-2) 82%, transparent);
-  --glass-raised: color-mix(in srgb, var(--surface-3) 90%, transparent);
-  --glass-edge: var(--line-strong);
-  --glass-sidebar: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);
-  --glass-highlight: color-mix(in srgb, var(--text) 8%, transparent);
-  --glass-shadow: var(--elevation-float);
-  --glass-blur: 16px;
+  --material-opacity-effective-global: max(68%, var(--material-opacity-global, 84%));
+  --material-blur-effective-global: var(--material-blur-global, 18px);
+  --material-saturation-effective-global: var(--material-saturation-global, 1.08);
+  --material-ambient-light: color-mix(in srgb, var(--material-tint-color, var(--surface-2)) calc(var(--material-ambient-strength, .16) * 12%), transparent);
+  --material-composed-tint: color-mix(in srgb, color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) var(--material-tint-strength, 18%)), var(--material-ambient-light) 8%);
+  --glass-surface: color-mix(in srgb, var(--material-composed-tint) var(--material-opacity-effective-global), transparent);
+  --glass-raised: color-mix(in srgb, var(--surface-3) var(--material-opacity-effective-global), transparent);
+  --glass-edge: color-mix(in srgb, var(--text) calc(var(--material-edge-strength, .38) * 32%), var(--line-strong));
+  --glass-sidebar: color-mix(in srgb, var(--sidebar-bg) var(--material-opacity-effective-global), transparent);
+  --glass-highlight: color-mix(in srgb, var(--text) calc(var(--material-highlight-strength, .22) * 16%), var(--material-ambient-light));
+  --glass-reflection: color-mix(in srgb, var(--text) calc(var(--material-reflection-strength, .12) * 12%), transparent);
+  --glass-shadow: 0 calc(4px + var(--material-elevation-strength, .55) * 12px) calc(16px + var(--material-depth-strength, .5) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-strength, 48%), transparent);
+  --glass-blur: var(--material-blur-effective-global);
   /* Role aliases resolve through the active theme and its transparency fallbacks. */
   --glass-ambient: var(--bg);
   --glass-structural: var(--glass-sidebar);
@@ -549,19 +555,19 @@
   --glass-modal: var(--glass-raised);
   --glass-cinema: rgb(var(--scrim) / 0.72);
   --glass-fallback: var(--surface-1);
-  --glass-saturation: 1.08;
-  --glass-blur-structural: 16px;
-  --glass-blur-floating-soft: 12px;
-  --glass-blur-floating: 20px;
-  --glass-blur-interactive: 12px;
-  --glass-blur-modal: 16px;
+  --glass-saturation: var(--material-saturation-effective-global);
+  --glass-blur-structural: var(--material-blur-effective-global);
+  --glass-blur-floating-soft: calc(var(--material-blur-effective-global) * .67);
+  --glass-blur-floating: var(--material-blur-effective-global);
+  --glass-blur-interactive: calc(var(--material-blur-effective-global) * .67);
+  --glass-blur-modal: var(--material-blur-effective-global);
   --glass-blur-scrim-soft: 4px;
   --glass-blur-scrim: 8px;
   --glass-blur-scrim-strong: 12px;
   --glass-blur-scrim-focus: 16px;
-  --glass-blur-cinema-soft: 12px;
-  --glass-blur-cinema: 16px;
-  --glass-blur-optical: 22px;
+  --glass-blur-cinema-soft: calc(var(--material-blur-effective-global) * .67);
+  --glass-blur-cinema: var(--material-blur-effective-global);
+  --glass-blur-optical: calc(var(--material-blur-effective-global) * 1.22);
   --bottom-chrome-offset: var(--audio-bar-height, 0px);
   /* Unified z-index layering scale */
   --z-header: 20;
@@ -593,8 +599,473 @@
   --guide-row: 64px;
 }
 
+/* Surface requests inherit global material values; accessibility rules change only effective rendering. */
+.material-surface {
+  --material-opacity-effective: var(--material-opacity-effective-global);
+  --material-blur-effective: var(--material-blur-effective-global, var(--material-blur-global, 18px));
+  --material-saturation-effective: var(--material-saturation-global, 1.08);
+  --material-tint-effective: var(--material-tint-strength, 18%);
+  --material-edge-effective: var(--material-edge-strength, .38);
+  --material-highlight-effective: var(--material-highlight-strength, .22);
+  --material-reflection-effective: var(--material-reflection-strength, .12);
+  --material-shadow-effective: var(--material-shadow-strength, 48%);
+  --material-elevation-effective: var(--material-elevation-strength, .55);
+  --material-depth-effective: var(--material-depth-strength, .5);
+  --material-ambient-effective: var(--material-ambient-strength, .16);
+  --material-local-ambient: color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-ambient-effective) * 12%));
+  --material-local-tint: color-mix(in srgb, color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) var(--material-tint-effective)), var(--material-local-ambient) 8%);
+  background-color: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
+  backdrop-filter: saturate(var(--material-saturation-effective)) blur(var(--material-blur-effective));
+  -webkit-backdrop-filter: saturate(var(--material-saturation-effective)) blur(var(--material-blur-effective));
+  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective) * 32%), var(--line-strong));
+  box-shadow: 0 calc(4px + var(--material-elevation-effective) * 12px) calc(16px + var(--material-depth-effective) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 16%), var(--material-local-ambient)), inset 0 -1px 0 color-mix(in srgb, var(--text) calc(var(--material-reflection-effective) * 12%), transparent);
+}
+.force-dark .material-surface { --material-tint-color: color-mix(in srgb, var(--cinema-surface-2), var(--cinema-secondary) var(--material-tint-strength, 18%)); }
+:is(.material-surface)[data-material-surface='sidebar'] {
+  --material-opacity-effective: max(68%, var(--material-sidebar-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-sidebar-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-sidebar-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-sidebar-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-sidebar-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-sidebar-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-sidebar-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-sidebar-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-sidebar-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-sidebar-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-sidebar-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='sidebarSelection'] {
+  --material-opacity-effective: max(68%, var(--material-sidebarSelection-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-sidebarSelection-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-sidebarSelection-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-sidebarSelection-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-sidebarSelection-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-sidebarSelection-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-sidebarSelection-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-sidebarSelection-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-sidebarSelection-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-sidebarSelection-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-sidebarSelection-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='header'] {
+  --material-opacity-effective: max(68%, var(--material-header-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-header-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-header-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-header-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-header-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-header-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-header-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-header-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-header-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-header-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-header-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='search'] {
+  --material-opacity-effective: max(68%, var(--material-search-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-search-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-search-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-search-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-search-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-search-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-search-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-search-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-search-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-search-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-search-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='content'] {
+  --material-opacity-effective: max(68%, var(--material-content-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-content-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-content-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-content-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-content-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-content-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-content-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-content-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-content-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-content-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-content-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='mediaCard'] {
+  --material-opacity-effective: max(68%, var(--material-mediaCard-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-mediaCard-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-mediaCard-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-mediaCard-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-mediaCard-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-mediaCard-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-mediaCard-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-mediaCard-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-mediaCard-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-mediaCard-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-mediaCard-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='homeControls'] {
+  --material-opacity-effective: max(68%, var(--material-homeControls-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-homeControls-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-homeControls-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-homeControls-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-homeControls-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-homeControls-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-homeControls-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-homeControls-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-homeControls-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-homeControls-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-homeControls-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='guideToolbar'] {
+  --material-opacity-effective: max(68%, var(--material-guideToolbar-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-guideToolbar-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-guideToolbar-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-guideToolbar-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-guideToolbar-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-guideToolbar-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-guideToolbar-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-guideToolbar-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-guideToolbar-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-guideToolbar-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-guideToolbar-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='guideInfo'] {
+  --material-opacity-effective: max(68%, var(--material-guideInfo-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-guideInfo-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-guideInfo-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-guideInfo-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-guideInfo-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-guideInfo-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-guideInfo-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-guideInfo-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-guideInfo-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-guideInfo-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-guideInfo-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='channelDrawer'] {
+  --material-opacity-effective: max(68%, var(--material-channelDrawer-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-channelDrawer-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-channelDrawer-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-channelDrawer-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-channelDrawer-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-channelDrawer-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-channelDrawer-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-channelDrawer-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-channelDrawer-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-channelDrawer-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-channelDrawer-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='videoDock'] {
+  --material-opacity-effective: max(68%, var(--material-videoDock-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-videoDock-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-videoDock-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-videoDock-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-videoDock-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-videoDock-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-videoDock-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-videoDock-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-videoDock-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-videoDock-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-videoDock-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='playbackControls'] {
+  --material-opacity-effective: max(68%, var(--material-playbackControls-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-playbackControls-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-playbackControls-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-playbackControls-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-playbackControls-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-playbackControls-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-playbackControls-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-playbackControls-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-playbackControls-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-playbackControls-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-playbackControls-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='broadcastHub'] {
+  --material-opacity-effective: max(68%, var(--material-broadcastHub-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-broadcastHub-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-broadcastHub-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-broadcastHub-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-broadcastHub-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-broadcastHub-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-broadcastHub-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-broadcastHub-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-broadcastHub-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-broadcastHub-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-broadcastHub-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='miniGuide'] {
+  --material-opacity-effective: max(68%, var(--material-miniGuide-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-miniGuide-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-miniGuide-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-miniGuide-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-miniGuide-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-miniGuide-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-miniGuide-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-miniGuide-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-miniGuide-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-miniGuide-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-miniGuide-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='playerHub'] {
+  --material-opacity-effective: max(68%, var(--material-playerHub-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-playerHub-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-playerHub-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-playerHub-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-playerHub-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-playerHub-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-playerHub-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-playerHub-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-playerHub-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-playerHub-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-playerHub-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='playerInfo'] {
+  --material-opacity-effective: max(68%, var(--material-playerInfo-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-playerInfo-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-playerInfo-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-playerInfo-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-playerInfo-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-playerInfo-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-playerInfo-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-playerInfo-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-playerInfo-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-playerInfo-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-playerInfo-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='recovery'] {
+  --material-opacity-effective: max(68%, var(--material-recovery-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-recovery-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-recovery-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-recovery-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-recovery-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-recovery-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-recovery-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-recovery-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-recovery-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-recovery-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-recovery-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='audioBar'] {
+  --material-opacity-effective: max(68%, var(--material-audioBar-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-audioBar-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-audioBar-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-audioBar-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-audioBar-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-audioBar-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-audioBar-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-audioBar-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-audioBar-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-audioBar-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-audioBar-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='audioExpanded'] {
+  --material-opacity-effective: max(68%, var(--material-audioExpanded-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-audioExpanded-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-audioExpanded-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-audioExpanded-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-audioExpanded-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-audioExpanded-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-audioExpanded-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-audioExpanded-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-audioExpanded-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-audioExpanded-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-audioExpanded-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='menu'] {
+  --material-opacity-effective: max(68%, var(--material-menu-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-menu-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-menu-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-menu-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-menu-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-menu-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-menu-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-menu-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-menu-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-menu-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-menu-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='submenu'] {
+  --material-opacity-effective: max(68%, var(--material-submenu-opacity, var(--material-menu-opacity, var(--material-opacity-global))));
+  --material-blur-effective: var(--material-submenu-blur, var(--material-menu-blur, var(--material-blur-global)));
+  --material-saturation-effective: var(--material-submenu-saturation, var(--material-menu-saturation, var(--material-saturation-global)));
+  --material-tint-effective: var(--material-submenu-tint, var(--material-menu-tint, var(--material-tint-strength)));
+  --material-edge-effective: var(--material-submenu-edge, var(--material-menu-edge, var(--material-edge-strength)));
+  --material-highlight-effective: var(--material-submenu-highlight, var(--material-menu-highlight, var(--material-highlight-strength)));
+  --material-reflection-effective: var(--material-submenu-reflection, var(--material-menu-reflection, var(--material-reflection-strength)));
+  --material-shadow-effective: var(--material-submenu-shadow, var(--material-menu-shadow, var(--material-shadow-strength)));
+  --material-elevation-effective: var(--material-submenu-elevation, var(--material-menu-elevation, var(--material-elevation-strength)));
+  --material-depth-effective: var(--material-submenu-depth, var(--material-menu-depth, var(--material-depth-strength)));
+  --material-ambient-effective: var(--material-submenu-ambient, var(--material-menu-ambient, var(--material-ambient-strength)));
+}
+:is(.material-surface)[data-material-surface='contextMenu'] {
+  --material-opacity-effective: max(68%, var(--material-contextMenu-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-contextMenu-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-contextMenu-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-contextMenu-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-contextMenu-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-contextMenu-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-contextMenu-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-contextMenu-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-contextMenu-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-contextMenu-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-contextMenu-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='popover'] {
+  --material-opacity-effective: max(68%, var(--material-popover-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-popover-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-popover-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-popover-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-popover-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-popover-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-popover-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-popover-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-popover-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-popover-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-popover-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='dialog'] {
+  --material-opacity-effective: max(68%, var(--material-dialog-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-dialog-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-dialog-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-dialog-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-dialog-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-dialog-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-dialog-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-dialog-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-dialog-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-dialog-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-dialog-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='drawer'] {
+  --material-opacity-effective: max(68%, var(--material-drawer-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-drawer-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-drawer-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-drawer-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-drawer-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-drawer-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-drawer-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-drawer-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-drawer-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-drawer-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-drawer-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='bottomSheet'] {
+  --material-opacity-effective: max(68%, var(--material-bottomSheet-opacity, var(--material-drawer-opacity, var(--material-opacity-global))));
+  --material-blur-effective: var(--material-bottomSheet-blur, var(--material-drawer-blur, var(--material-blur-global)));
+  --material-saturation-effective: var(--material-bottomSheet-saturation, var(--material-drawer-saturation, var(--material-saturation-global)));
+  --material-tint-effective: var(--material-bottomSheet-tint, var(--material-drawer-tint, var(--material-tint-strength)));
+  --material-edge-effective: var(--material-bottomSheet-edge, var(--material-drawer-edge, var(--material-edge-strength)));
+  --material-highlight-effective: var(--material-bottomSheet-highlight, var(--material-drawer-highlight, var(--material-highlight-strength)));
+  --material-reflection-effective: var(--material-bottomSheet-reflection, var(--material-drawer-reflection, var(--material-reflection-strength)));
+  --material-shadow-effective: var(--material-bottomSheet-shadow, var(--material-drawer-shadow, var(--material-shadow-strength)));
+  --material-elevation-effective: var(--material-bottomSheet-elevation, var(--material-drawer-elevation, var(--material-elevation-strength)));
+  --material-depth-effective: var(--material-bottomSheet-depth, var(--material-drawer-depth, var(--material-depth-strength)));
+  --material-ambient-effective: var(--material-bottomSheet-ambient, var(--material-drawer-ambient, var(--material-ambient-strength)));
+}
+:is(.material-surface)[data-material-surface='notification'] {
+  --material-opacity-effective: max(68%, var(--material-notification-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-notification-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-notification-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-notification-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-notification-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-notification-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-notification-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-notification-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-notification-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-notification-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-notification-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='task'] {
+  --material-opacity-effective: max(68%, var(--material-task-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-task-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-task-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-task-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-task-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-task-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-task-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-task-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-task-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-task-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-task-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='settings'] {
+  --material-opacity-effective: max(68%, var(--material-settings-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-settings-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-settings-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-settings-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-settings-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-settings-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-settings-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-settings-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-settings-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-settings-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-settings-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='microphone'] {
+  --material-opacity-effective: max(68%, var(--material-microphone-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-microphone-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-microphone-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-microphone-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-microphone-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-microphone-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-microphone-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-microphone-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-microphone-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-microphone-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-microphone-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='command'] {
+  --material-opacity-effective: max(68%, var(--material-command-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-command-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-command-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-command-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-command-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-command-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-command-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-command-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-command-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-command-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-command-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='device'] {
+  --material-opacity-effective: max(68%, var(--material-device-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-device-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-device-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-device-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-device-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-device-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-device-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-device-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-device-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-device-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-device-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='assistant'] {
+  --material-opacity-effective: max(68%, var(--material-assistant-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-assistant-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-assistant-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-assistant-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-assistant-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-assistant-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-assistant-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-assistant-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-assistant-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-assistant-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-assistant-ambient, var(--material-ambient-strength));
+}
+:is(.material-surface)[data-material-surface='controlCentre'] {
+  --material-opacity-effective: max(68%, var(--material-controlCentre-opacity, var(--material-opacity-global)));
+  --material-blur-effective: var(--material-controlCentre-blur, var(--material-blur-global));
+  --material-saturation-effective: var(--material-controlCentre-saturation, var(--material-saturation-global));
+  --material-tint-effective: var(--material-controlCentre-tint, var(--material-tint-strength));
+  --material-edge-effective: var(--material-controlCentre-edge, var(--material-edge-strength));
+  --material-highlight-effective: var(--material-controlCentre-highlight, var(--material-highlight-strength));
+  --material-reflection-effective: var(--material-controlCentre-reflection, var(--material-reflection-strength));
+  --material-shadow-effective: var(--material-controlCentre-shadow, var(--material-shadow-strength));
+  --material-elevation-effective: var(--material-controlCentre-elevation, var(--material-elevation-strength));
+  --material-depth-effective: var(--material-controlCentre-depth, var(--material-depth-strength));
+  --material-ambient-effective: var(--material-controlCentre-ambient, var(--material-ambient-strength));
+}
 @media (prefers-reduced-transparency: reduce) {
-  :root { --glass-surface: var(--glass-fallback); --glass-raised: var(--surface-elevated); --glass-sidebar: var(--sidebar-bg); --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
+  :root { --material-opacity-effective-global: 100%; --material-blur-effective-global: 0px; --glass-surface: var(--glass-fallback); --glass-raised: var(--surface-elevated); --glass-sidebar: var(--sidebar-bg); --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
+  .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; }
   .force-dark { --glass-surface: rgb(var(--bg-rgb)); --glass-raised: rgb(var(--bg-rgb)); }
   .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .ds-modal-dialog, .ds-tooltip {
     backdrop-filter: none;
@@ -602,6 +1073,8 @@
 }
 
 :root[data-transparency='reduced'] {
+  --material-opacity-effective-global: 100%;
+  --material-blur-effective-global: 0px;
   --glass-surface: var(--glass-dense);
   --glass-raised: var(--surface-elevated);
   --glass-sidebar: var(--sidebar-bg);
@@ -620,6 +1093,7 @@
   --glass-blur-cinema: 0px;
   --glass-blur-optical: 0px;
 }
+:root[data-transparency='reduced'] .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; }
 :root[data-transparency='reduced'] .force-dark {
   --glass-surface: rgb(var(--bg-rgb));
   --glass-raised: rgb(var(--bg-rgb));
@@ -644,12 +1118,17 @@
 }
 
 @supports not (backdrop-filter: blur(1px)) {
-  :root { --glass-surface: var(--glass-fallback); --glass-raised: var(--surface-elevated); --glass-sidebar: var(--sidebar-bg); --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
+  :root { --material-opacity-effective-global: 100%; --material-blur-effective-global: 0px; --glass-surface: var(--glass-fallback); --glass-raised: var(--surface-elevated); --glass-sidebar: var(--sidebar-bg); --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
+  .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; }
   .force-dark { --glass-surface: rgb(var(--bg-rgb)); --glass-raised: rgb(var(--bg-rgb)); }
   .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,
   .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,
   .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,
   .stream-telemetry-hud, .remote-hint-container { backdrop-filter: none; }
+}
+
+@media (forced-colors: active) {
+  .material-surface { background: Canvas !important; border: 1px solid CanvasText !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 }
 [data-density='compact'] { --gutter: clamp(12px, 2vw, 28px); --gap: 10px; --section-gap: 26px; --guide-row: 52px; --head-h: 66px; }
 [data-density='spacious'] { --gutter: clamp(20px, 3.4vw, 60px); --gap: 22px; --section-gap: 56px; --guide-row: 76px; --head-h: 84px; }
@@ -1439,7 +1918,7 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
 
 /* Dialogs, sheets, toasts (raised surface) */
 dialog.dialog:not([open]), dialog.sheet:not([open]) { display: none !important; }
-dialog.dialog[open] { display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); padding: 0; background: var(--glass-modal); color: var(--text); border: 1px solid var(--glass-edge); border-radius: var(--r-xl); box-shadow: var(--elevation-modal), inset 0 1px 0 var(--glass-highlight); overflow: hidden; animation: dialog-in 200ms var(--ease); backdrop-filter: blur(var(--glass-blur-modal)); }
+dialog.dialog[open] { display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); padding: 0; background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent); color: var(--text); border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong)); border-radius: var(--r-xl); box-shadow: 0 calc(4px + var(--material-elevation-effective, var(--material-elevation-strength, .55)) * 12px) calc(16px + var(--material-depth-effective, var(--material-depth-strength, .5)) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective, var(--material-shadow-strength, 48%)), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, var(--material-highlight-strength, .22)) * 16%), var(--material-local-ambient, transparent)); overflow: hidden; animation: dialog-in 200ms var(--ease); backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); }
 dialog.dialog.dialog-wide[open] { width: min(860px, calc(100vw - 32px)); }
 .modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal, 200); background: rgb(var(--scrim) / 0.68); display: flex; align-items: center; justify-content: center; padding: 16px; animation: dialog-in 180ms var(--ease); }
 dialog.dialog::backdrop, dialog.sheet::backdrop { background: rgb(var(--scrim) / 0.6); }
@@ -1448,7 +1927,7 @@ dialog.dialog::backdrop, dialog.sheet::backdrop { background: rgb(var(--scrim) /
 .dialog-head h2 { font-size: 1.25rem; font-weight: 700; }
 .dialog-body { flex: 1; min-height: 0; padding: 16px 24px 8px; overflow-y: auto; scrollbar-width: thin; max-height: calc(100vh - 160px); max-height: calc(100dvh - 160px); }
 .dialog-foot { flex: none; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 16px 24px 22px; }
-dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; width: min(540px, 100vw); padding: 0; background: var(--glass-modal); color: var(--text); border: 0; border-left: 1px solid var(--glass-edge); box-shadow: var(--elevation-modal), inset 1px 0 0 var(--glass-highlight); overflow: hidden; animation: sheet-in 240ms var(--ease); backdrop-filter: blur(var(--glass-blur-modal)); }
+dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; width: min(540px, 100vw); padding: 0; background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent); color: var(--text); border: 0; border-left: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong)); box-shadow: 0 calc(4px + var(--material-elevation-effective, var(--material-elevation-strength, .55)) * 12px) calc(16px + var(--material-depth-effective, var(--material-depth-strength, .5)) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective, var(--material-shadow-strength, 48%)), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, var(--material-highlight-strength, .22)) * 16%), var(--material-local-ambient, transparent)), inset 0 -1px 0 color-mix(in srgb, var(--text) calc(var(--material-reflection-effective, var(--material-reflection-strength, .12)) * 12%), transparent); overflow: hidden; animation: sheet-in 240ms var(--ease); backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   dialog.dialog[open], dialog.sheet[open] { backdrop-filter: none; }
@@ -1493,7 +1972,7 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
 
 @supports (backdrop-filter: blur(1px)) {
   .pch-root {
-    backdrop-filter: saturate(var(--glass-saturation, 1)) blur(var(--glass-blur-floating));
+    backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--glass-blur-floating));
   }
 }
 

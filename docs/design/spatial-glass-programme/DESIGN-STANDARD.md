@@ -44,3 +44,7 @@ The programme should deliver configurable environmental color, user-selected acc
 - Do not enable microphone capture without an explicit user action.
 - Preserve the Tauri security boundary, strict CSP, native access policy, profile isolation, playback continuity, and current-version release controls.
 - Stage 01 does not authorize Stage 02 or independent acceptance.
+
+## Material foundation (Stage 02)
+
+Use `src/lib/material.ts` and `.material-surface` for integrated structural and floating surfaces. Theme tokens provide tint; material settings provide composition and alpha. Keep foregrounds independent from surface alpha. Reduced transparency and forced colours use opaque/system fills. The active integration list is in `MATERIAL-ROLE-REGISTER.json`; registered future roles are not evidence of migration.

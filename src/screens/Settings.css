@@ -129,6 +129,11 @@
 }
 
 /* Standard Settings Section Card */
+.settings-section-card.material-surface {
+  background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
+  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
+}
+
 .settings-section-card {
   display: flex;
   flex-direction: column;
@@ -733,6 +738,24 @@
 .settings-appearance-role input { width: min(34%, 220px); min-height: 44px; }
 .settings-appearance-role output { min-width: 3ch; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
 .settings-appearance-role .btn { min-height: 44px; }
+.settings-material-global, .settings-material-surfaces { display: grid; gap: 8px; margin-top: 12px; }
+.settings-section-card.material-surface { background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent); backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global))); }
+.settings-material-range { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(120px, 1.4fr) 5ch auto; align-items: center; gap: 12px; min-height: 44px; }
+.settings-material-range label { display: grid; gap: 2px; color: var(--text-2); font-size: .85rem; }
+.settings-material-range small { color: var(--text-3); font-size: .72rem; }
+.settings-material-range output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.settings-material-range .btn { min-height: 36px; }
+.settings-material-advanced { border-top: 1px solid var(--line); padding-top: 10px; }
+.settings-material-advanced summary { min-height: 40px; display: flex; align-items: center; color: var(--text-2); cursor: pointer; }
+.settings-material-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-material-previews { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.material-preview-backdrop { min-height: 112px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 10px; border-radius: var(--r-m); color: white; overflow: hidden; isolation: isolate; }
+.material-preview-backdrop.bright { background: linear-gradient(130deg, #e4b985, #d7e1e3 50%, #657d76); }
+.material-preview-backdrop.dark { background: linear-gradient(130deg, #10151f, #252237 50%, #090b10); }
+.material-preview-backdrop.complex { background: repeating-linear-gradient(135deg, #334b44 0 14px, #bf9c6e 14px 28px, #354158 28px 42px); }
+.material-preview-backdrop > span { font-size: .72rem; text-shadow: 0 1px 4px #000; }
+.material-preview-backdrop .material-surface { align-self: flex-start; padding: 10px 14px; border: 1px solid var(--glass-edge); border-radius: 12px; color: var(--text); font-size: .8rem; }
+.page-header.is-overlay.material-surface { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; border-color: transparent; }
 
 /* Fallback / responsive rules */
 @media (max-width: 860px) {
@@ -834,4 +857,6 @@
   .settings-appearance-role { flex-wrap: wrap; }
   .settings-appearance-role label { flex-basis: 100%; }
   .settings-appearance-role input { flex: 1; width: auto; }
+  .settings-material-range { grid-template-columns: minmax(120px, 1fr) minmax(90px, 1.2fr) 5ch auto; gap: 8px; }
+  .settings-material-previews { grid-template-columns: 1fr; }
 }

@@ -23,6 +23,7 @@ import { useOptionalUpdater } from '../state/updater'
 import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, THEME_PRESETS, defaultAccentRoleValue, matchesThemePreset, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, materialPresetValues, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
@@ -97,6 +98,38 @@ function Row({ title, hint, pending, badge, children, htmlFor, id }: { title: st
       <div className="set-control">{children}</div>
     </div>
   )
+}
+
+type MaterialSetter = <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
+
+function updateMaterialValue(prefs: MaterialConfig, setPref: MaterialSetter, property: MaterialProperty, value: number) {
+  setPref('material', { ...prefs, values: { ...prefs.values, [property]: value } })
+}
+
+function updateSurfaceValue(prefs: MaterialConfig, setPref: MaterialSetter, surface: MaterialSurface, property: MaterialProperty, value: number) {
+  setPref('material', { ...prefs, surfaces: { ...prefs.surfaces, [surface]: { ...prefs.surfaces[surface], [property]: value } } })
+}
+
+function resetSurfaceProperty(prefs: MaterialConfig, setPref: MaterialSetter, surface: MaterialSurface, property: MaterialProperty) {
+  const surfaces = { ...prefs.surfaces }
+  const override = { ...surfaces[surface] }
+  delete override[property]
+  if (Object.keys(override).length) surfaces[surface] = override
+  else delete surfaces[surface]
+  setPref('material', { ...prefs, surfaces })
+}
+
+function MaterialRange({ label, property, min, max, step, value, unit, inherited, onChange, onReset }: {
+  label: string; property: MaterialProperty; min: number; max: number; step: number; value: number; unit: string
+  inherited?: boolean; onChange: (value: number) => void; onReset?: () => void
+}) {
+  const id = `material-${property}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  return <div className="settings-material-range" data-material-property={property}>
+    <label htmlFor={id}>{label}{inherited && <small>Inherits role</small>}</label>
+    <input id={id} type="range" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
+    <output htmlFor={id}>{Math.round(value)}{unit}</output>
+    {onReset && !inherited && <button type="button" className="btn btn-secondary" onClick={onReset} aria-label={`Reset ${label} to inherited`}>Reset</button>}
+  </div>
 }
 
 function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
@@ -554,9 +587,11 @@ function AppearanceSection({
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
   toggle?: (key: BoolPref, title: string, hint?: string, pending?: boolean) => ReactNode
 }) {
+  const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
   const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   const resolvedAppearance = resolveAppearance({ theme: prefs.theme, themeMode: currentThemeMode, systemTheme, accent: prefs.accent, customAccent: prefs.customAccent, appearance: prefs.appearance })
+  const resolvedMaterial = resolveMaterial(prefs.material)
   const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
 
@@ -825,6 +860,65 @@ function AppearanceSection({
             </div>
           })}
         </div>}
+      </div>
+
+      <div className="settings-section-card material-surface" id="set-material-glass" data-material-surface="settings">
+        <h3 className="settings-card-title">Material and Glass</h3>
+        <p className="settings-toggle-desc">Materials control surface tint, translucency, filtering and optical depth. Text and controls keep separate contrast. Opacity below 68% renders at 68% on active surfaces for readability.</p>
+        <div className="settings-toggle-row">
+          <label className="settings-toggle-info" htmlFor="material-preset"><span className="settings-toggle-title">Material preset</span><span className="settings-toggle-desc">Presets adjust optical behaviour and keep your theme and accent.</span></label>
+          <select id="material-preset" className="ds-select" value={prefs.material.preset} onChange={(event) => {
+            const preset = event.target.value as keyof typeof MATERIAL_PRESETS
+            setPref('material', { ...prefs.material, preset, values: { ...materialPresetValues(preset), tier: prefs.material.values.tier } })
+          }}>
+            {Object.entries(MATERIAL_PRESETS).map(([id, preset]) => <option key={id} value={id}>{preset.label}</option>)}
+          </select>
+        </div>
+        <div className="settings-material-global">
+          <MaterialRange label="Background opacity" property="opacity" min={35} max={100} step={1} value={prefs.material.values.opacity * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'opacity', value / 100)} />
+          <p className="settings-appearance-value">Transparency: {Math.round((1 - prefs.material.values.opacity) * 100)}%. Effective opacity: {Math.round(Math.max(68, prefs.material.values.opacity * 100))}%.</p>
+          <MaterialRange label="Backdrop blur" property="blur" min={0} max={32} step={1} value={prefs.material.values.blur} unit="px" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'blur', value)} />
+          <details className="settings-material-advanced"><summary>Advanced material controls</summary>
+            <MaterialRange label="Backdrop saturation" property="saturation" min={75} max={130} step={1} value={prefs.material.values.saturation * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'saturation', value / 100)} />
+            <MaterialRange label="Tint intensity" property="tint" min={0} max={50} step={1} value={prefs.material.values.tint * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'tint', value / 100)} />
+            <MaterialRange label="Edge visibility" property="edge" min={0} max={100} step={1} value={prefs.material.values.edge * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'edge', value / 100)} />
+            <MaterialRange label="Edge highlight" property="highlight" min={0} max={100} step={1} value={prefs.material.values.highlight * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'highlight', value / 100)} />
+            <MaterialRange label="Reflection" property="reflection" min={0} max={100} step={1} value={prefs.material.values.reflection * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'reflection', value / 100)} />
+            <MaterialRange label="Shadow" property="shadow" min={0} max={100} step={1} value={prefs.material.values.shadow * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'shadow', value / 100)} />
+            <MaterialRange label="Elevation" property="elevation" min={0} max={100} step={1} value={prefs.material.values.elevation * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'elevation', value / 100)} />
+            <MaterialRange label="Material depth" property="depth" min={0} max={100} step={1} value={prefs.material.values.depth * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'depth', value / 100)} />
+            <MaterialRange label="Ambient illumination" property="ambient" min={0} max={100} step={1} value={prefs.material.values.ambient * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'ambient', value / 100)} />
+            <label className="settings-toggle-row"><span className="settings-toggle-info"><span className="settings-toggle-title">Performance tier</span><span className="settings-toggle-desc">Full and balanced can blur. Lightweight and solid avoid backdrop sampling.</span></span><select className="ds-select" value={prefs.material.values.tier} onChange={(event) => setPref('material', { ...prefs.material, values: { ...prefs.material.values, tier: event.target.value as MaterialConfig['values']['tier'] } })}><option value="full">Full optical</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid fallback</option></select></label>
+          </details>
+        </div>
+        <div className="settings-material-surfaces">
+          <div className="settings-toggle-row">
+            <label className="settings-toggle-info" htmlFor="material-surface"><span className="settings-toggle-title">Application surface</span><span className="settings-toggle-desc">Each surface inherits its material role unless a property is overridden.</span></label>
+            <select id="material-surface" className="ds-select" value={materialSurface} onChange={(event) => setMaterialSurface(event.target.value as MaterialSurface)}>
+              {MATERIAL_ACTIVE_SURFACES.map((id) => { const [role, label] = MATERIAL_SURFACES[id]; return <option key={id} value={id}>{label} - {role}</option> })}
+            </select>
+          </div>
+          <MaterialRange label="Surface opacity" property="opacity" min={35} max={100} step={1} value={(prefs.material.surfaces[materialSurface]?.opacity ?? Number.parseFloat(resolvedMaterial.tokens[`--material-${materialSurface}-opacity`] ?? '84%') / 100) * 100} unit="%" inherited={prefs.material.surfaces[materialSurface]?.opacity === undefined} onChange={(value) => updateSurfaceValue(prefs.material, setPref, materialSurface, 'opacity', value / 100)} onReset={() => resetSurfaceProperty(prefs.material, setPref, materialSurface, 'opacity')} />
+          <MaterialRange label="Surface blur" property="blur" min={0} max={32} step={1} value={prefs.material.surfaces[materialSurface]?.blur ?? Number.parseFloat(resolvedMaterial.tokens[`--material-${materialSurface}-blur`] ?? '0')} unit="px" inherited={prefs.material.surfaces[materialSurface]?.blur === undefined} onChange={(value) => updateSurfaceValue(prefs.material, setPref, materialSurface, 'blur', value)} onReset={() => resetSurfaceProperty(prefs.material, setPref, materialSurface, 'blur')} />
+          <details className="settings-material-advanced"><summary>Override other material properties</summary>
+            {(['saturation', 'tint', 'edge', 'highlight', 'reflection', 'shadow', 'elevation', 'depth', 'ambient'] as MaterialProperty[]).map((property) => {
+              const value = prefs.material.surfaces[materialSurface]?.[property] ?? Number(resolvedMaterial.tokens[`--material-${materialSurface}-${property}-value`])
+              const [min, max] = property === 'saturation' ? [75, 130] : [0, 100]
+              return <MaterialRange key={property} label={property[0]!.toUpperCase() + property.slice(1)} property={property} min={min} max={max} step={1} value={value * 100} unit="%" inherited={prefs.material.surfaces[materialSurface]?.[property] === undefined} onChange={(next) => updateSurfaceValue(prefs.material, setPref, materialSurface, property, next / 100)} onReset={() => resetSurfaceProperty(prefs.material, setPref, materialSurface, property)} />
+            })}
+          </details>
+          <div className="settings-material-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...prefs.material, surfaces: { ...prefs.material.surfaces, [materialSurface]: {} } })}>Inherit role defaults</button>
+            <button type="button" className="btn btn-secondary" onClick={() => { const surfaces = { ...prefs.material.surfaces }; delete surfaces[materialSurface]; setPref('material', { ...prefs.material, surfaces }) }}>Reset surface</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...defaultMaterial, preset: 'spatial' })}>Reset all materials</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...prefs.material, surfaces: {} })}>Clear all overrides</button>
+          </div>
+          <div className="settings-material-previews" aria-label="Material previews on contrasting backdrops">
+            <div className="material-preview-backdrop bright"><span>Bright artwork</span><div className="material-surface" data-material-surface={materialSurface}>{MATERIAL_SURFACES[materialSurface][1]}</div></div>
+            <div className="material-preview-backdrop dark"><span>Dark artwork</span><div className="material-surface" data-material-surface={materialSurface}>{MATERIAL_SURFACES[materialSurface][1]}</div></div>
+            <div className="material-preview-backdrop complex"><span>Detailed scene</span><div className="material-surface" data-material-surface={materialSurface}>{MATERIAL_SURFACES[materialSurface][1]}</div></div>
+          </div>
+        </div>
       </div>
 
       {/* Layout */}

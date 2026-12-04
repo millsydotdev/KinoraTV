@@ -108,7 +108,7 @@ function Menu({ icon, label, children }: { icon: IconName; label: string; childr
       <button type="button" className="icon-btn" aria-label={label} aria-expanded={open} aria-haspopup="true" data-tip={label} onClick={() => setOpen(!open)}>
         <Icon name={icon} />
       </button>
-      {open && <div className="menu-pop" role="group" aria-label={label}>{children(() => setOpen(false))}</div>}
+      {open && <div className="menu-pop material-surface" data-material-surface="menu" role="group" aria-label={label}>{children(() => setOpen(false))}</div>}
     </div>
   )
 }
@@ -1955,7 +1955,7 @@ export function Player() {
 
       {/* Fallback Notice Banner */}
       {fallbackNotice && (
-        <div className="player-fallback-banner" role="alert">
+        <div className="player-fallback-banner material-surface" data-material-surface="recovery" role="alert">
           <Icon name="warning" size={16} />
           <span>{fallbackNotice}</span>
           <button type="button" className="text-link" onClick={dismissFallbackNotice}>Dismiss</button>
@@ -1992,7 +1992,7 @@ export function Player() {
       {/* Redesigned Adaptive Top Player Header */}
       <div className={`player-top${isHubExpanded ? ' is-compact-header' : ''}`} ref={playerTopRef}>
         <div className="player-heading">
-          <div className="player-header-capsule" data-testid="player-header-capsule">
+          <div className="player-header-capsule material-surface" data-material-surface="playbackControls" data-testid="player-header-capsule">
             <button
               type="button"
               className="player-head-btn player-back-btn"
@@ -2083,13 +2083,13 @@ export function Player() {
 
           {/* Non-obstructive status pill ONLY for sample streams or active-video buffering/paused */}
           {!showCentralRecovery && hasRealStream && (playback.state.status === 'buffering' || playback.state.status === 'paused') && (
-            <p className="player-status" role="status">
+            <p className="player-status material-surface" data-material-surface="playerInfo" role="status">
               <Icon name={playback.state.status === 'paused' ? 'pause' : 'activity'} size={14} />
               <span>{playbackText(playback.state)}</span>
             </p>
           )}
           {!hasRealStream && (
-            <p className="player-status" role="status">
+            <p className="player-status material-surface" data-material-surface="playerInfo" role="status">
               <Icon name="sources" size={14} />
               <span>{`No stream connected: sample ${item.kind === 'channel' ? 'channel' : 'title'}.`}</span>
               <Link to="/sources" className="text-link">Manage sources</Link>
@@ -2101,7 +2101,8 @@ export function Player() {
           {sleepTimerRemaining !== null && sleepTimerRemaining > 0 && (
             <button
               type="button"
-              className="player-sleep-hud-badge"
+              className="player-sleep-hud-badge material-surface"
+              data-material-surface="playerInfo"
               onClick={() => {
                 setSleepTimerMinutes(null)
                 setSleepTimerRemaining(null)
@@ -2117,7 +2118,7 @@ export function Player() {
             </button>
           )}
 
-          <div className="player-top-capsule" role="toolbar" aria-label="Player window and info controls">
+          <div className="player-top-capsule material-surface" data-material-surface="playbackControls" role="toolbar" aria-label="Player window and info controls">
             {channelItem && (
               <button
                 type="button"
@@ -2194,7 +2195,8 @@ export function Player() {
       {activeSkip.active && activeSkip.interval && (
         <button
           type="button"
-          className="player-skip-intro-btn"
+          className="player-skip-intro-btn material-surface"
+          data-material-surface="playbackControls"
           onClick={() => {
             if (activeSkip.interval) {
               const target = activeSkip.interval.endSec
@@ -2282,7 +2284,7 @@ export function Player() {
 
       {/* Unified Single OSD Notice Slot (Layer 5: suppressed while Layer 6 blocking modals are active) */}
       {allowsTransientFeedback(overlay) && (subNudgeNotice || transientNotice) && (
-        <div className="player-osd-transient-hud" role="status" aria-live="polite">
+        <div className="player-osd-transient-hud material-surface" data-material-surface="playbackControls" role="status" aria-live="polite">
           {subNudgeNotice && <Icon name="subtitles" size={16} />}
           <span>{subNudgeNotice ?? transientNotice}</span>
         </div>
@@ -2290,7 +2292,7 @@ export function Player() {
 
       {/* Unified Adaptive Floating Playback Control Console */}
       <div className="player-bottom" ref={playerBottomRef}>
-        <div className="player-dock" data-testid="player-control-dock">
+        <div className="player-dock material-surface" data-material-surface="videoDock" data-testid="player-control-dock">
           {/* Contextual Timeline Zone: Live Dual-Track (with EPG) / Live Status Strip (without EPG) / VOD Dual-Layer */}
           {channelItem && programme && (
             <div className="live-dual-timeline" data-testid="live-dual-timeline" aria-label="Live broadcast and timeshift timeline">
@@ -2379,7 +2381,7 @@ export function Player() {
               onMouseLeave={() => setScrubHover(null)}
             >
               {scrubHover && (
-                <div className="scrub-hover-preview" style={{ left: `${scrubHover.percent}%` }}>
+                <div className="scrub-hover-preview material-surface" data-material-surface="playbackControls" style={{ left: `${scrubHover.percent}%` }}>
                   {hoverStoryboardCue ? (
                     <div className="scrub-hover-thumb scrub-hover-sprite" style={getSpriteStyle(hoverStoryboardCue)} />
                   ) : previewArt ? (
@@ -3177,7 +3179,8 @@ export function Player() {
       {(activeDrawer === 'controls' || activeDrawer === 'servers' || activeDrawer === 'diagnostics' || (activeDrawer === 'epg' && channelItem)) && (
         <aside
           ref={playerDrawerRef}
-          className="player-drawer"
+          className="player-drawer material-surface"
+          data-material-surface={activeDrawer === 'epg' ? 'guideInfo' : 'playerHub'}
           role="region"
           aria-label={
             activeDrawer === 'controls'
@@ -3823,7 +3826,7 @@ export function Player() {
 
       {/* Edge & Drag Gesture OSD HUD */}
       {allowsTransientFeedback(overlay) && gestureOsd && (
-        <div className="player-gesture-hud" role="status" aria-live="polite">
+        <div className="player-gesture-hud material-surface" data-material-surface="playbackControls" role="status" aria-live="polite">
           <div className="player-gesture-icon-wrap">
             <Icon
               name={

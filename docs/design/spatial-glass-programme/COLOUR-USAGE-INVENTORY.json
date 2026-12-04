@@ -110086,5 +110086,6 @@
       "reviewStatus": "unverified consumer",
       "reviewNote": null
     }
-  ]
+  ],
+  "stage02MaterialNote": "Stage 02 generated a separate 4007-declaration appearance inventory. It does not change colour-review statuses; material candidate declarations remain individually unreviewed."
 }

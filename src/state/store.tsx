@@ -17,6 +17,7 @@ import {
 } from '../lib/native'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
+import { defaultMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
 import { activeChannels, createSource, fileLabel, removeSource, restoreSource, runImport, toSaved, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
@@ -109,8 +110,9 @@ export interface Prefs {
   showMediaRatings: boolean
   /** 'system' follows the OS colour scheme; the resolved theme is stored in `theme`. */
   themeMode: 'dark' | 'midnight' | 'dim' | 'slate' | 'oled' | 'light' | 'system'
-  appearanceVersion: 2
+  appearanceVersion: 3
   appearance: AppearanceConfig
+  material: MaterialConfig
   /** Optional custom User-Agent override for stream playback. Empty string means default Kinora agent. */
   customUserAgent: string
   /** Optional custom HTTP Referrer override for stream playback. Empty string means none. */
@@ -149,7 +151,7 @@ export const defaultPrefs: Prefs = {
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
   layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'dark',
-  appearanceVersion: 2, appearance: defaultAppearance,
+  appearanceVersion: 3, appearance: defaultAppearance, material: defaultMaterial,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
   reminderAlerts: true, recordingAlerts: true, refreshAlerts: false,
 }
@@ -262,7 +264,7 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     animatedTransitions: p.animatedTransitions !== false,
     showMediaRatings: p.showMediaRatings !== false,
     themeMode,
-    appearanceVersion: 2,
+    appearanceVersion: 3,
     appearance: {
       accentDistribution: ['minimal', 'balanced', 'immersive', 'custom'].includes(appearance.accentDistribution) ? appearance.accentDistribution : defaultAppearance.accentDistribution,
       accentIntensity: typeof appearance.accentIntensity === 'number' && Number.isFinite(appearance.accentIntensity) ? Math.min(1, Math.max(0, appearance.accentIntensity)) : defaultAppearance.accentIntensity,
@@ -271,6 +273,7 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
       environmentTint: typeof appearance.environmentTint === 'string' ? safeHex(appearance.environmentTint) : null,
       roleOverrides,
     },
+    material: sanitizeMaterial(p.material),
     refreshSchedule: pick('refreshSchedule', ['4h', '8h', '12h', '24h', 'manual']),
     reminderAlerts: p.reminderAlerts !== false,
     recordingAlerts: p.recordingAlerts !== false,

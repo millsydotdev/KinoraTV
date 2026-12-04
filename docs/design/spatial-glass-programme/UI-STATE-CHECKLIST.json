@@ -13000,5 +13000,20 @@
       "native current-build visual capture",
       "physical controller and screen reader"
     ]
+  },
+  "stage02Material": {
+    "status": "partial",
+    "screenshots": [
+      ".local/stage02-20261204-a1/screenshots/settings-default-desktop-final.png",
+      ".local/stage02-20261204-a1/screenshots/settings-sidebar-override-final.png",
+      ".local/stage02-20261204-a1/screenshots/reduced-transparency-user-setting.png"
+    ],
+    "computedStyles": [
+      ".local/stage02-20261204-a1/computed-styles/production-surfaces-final.json",
+      ".local/stage02-20261204-a1/computed-styles/independent-sidebar-override-final.json",
+      ".local/stage02-20261204-a1/computed-styles/reduced-transparency-user-setting.json"
+    ],
+    "captured": "Chromium production preview at 1440 CSS pixels: Appearance editor, per-sidebar opacity override, independent header comparison, and actual reduced-transparency preference with opaque backgrounds/no blur.",
+    "notCaptured": "Preset matrix, low/medium/high/full opacity sweep, all 16 independent surface controls, theme matrix, active video, recovery, forced colors, reduced motion, focus/keyboard, responsive tablet/mobile/ultrawide/TV, native visual capture and full route regression."
   }
 }

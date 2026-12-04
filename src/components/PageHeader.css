@@ -138,12 +138,13 @@
   width: clamp(160px, 16vw, 260px);
   padding: 0 14px;
   border-radius: 999px;
-  background: var(--glass-interactive, var(--surface-input, rgba(18, 22, 28, 0.94)));
-  border: 1px solid var(--glass-edge, var(--line-strong, rgba(255, 255, 255, 0.12)));
+  background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
   color: var(--text-2, #b4b7bd);
   font-size: 0.865rem;
-  box-shadow: var(--elevation-1), inset 0 1px 0 var(--glass-highlight, var(--specular-top, rgba(255, 255, 255, 0.06)));
-  backdrop-filter: saturate(var(--glass-saturation, 1)) blur(var(--glass-blur-interactive));
+  box-shadow: 0 calc(4px + var(--material-elevation-effective, var(--material-elevation-strength, .55)) * 12px) calc(16px + var(--material-depth-effective, var(--material-depth-strength, .5)) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective, var(--material-shadow-strength, 48%)), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, var(--material-highlight-strength, .22)) * 16%), var(--material-local-ambient, transparent)), inset 0 -1px 0 color-mix(in srgb, var(--text) calc(var(--material-reflection-effective, var(--material-reflection-strength, .12)) * 12%), transparent);
+  backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
+  -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
   transition: width 200ms var(--ease), border-color 150ms var(--ease), background 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 
@@ -196,10 +197,11 @@
   max-height: 440px;
   overflow-y: auto;
   border-radius: 12px;
-  background: var(--glass-floating, var(--surface-popover, var(--surface)));
-  border: 1px solid var(--glass-edge, var(--line-strong));
+  background: color-mix(in srgb, var(--material-tint-color, var(--surface-popover)) var(--material-opacity-effective, var(--material-opacity-effective-global)), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
   box-shadow: var(--elevation-modal, var(--shadow-modal)), inset 0 1px 0 var(--glass-highlight, transparent);
-  backdrop-filter: saturate(var(--glass-saturation, 1)) blur(var(--glass-blur-floating));
+  backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
+  -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
   z-index: var(--z-popover, 120);
   display: flex;
   flex-direction: column;

@@ -10,11 +10,12 @@
   bottom: calc(var(--measured-bottom-hud-h, 126px) + 12px);
   width: min(880px, calc(100% - 36px));
   z-index: 65;
-  background: rgba(13, 16, 24, 0.92);
-  backdrop-filter: blur(var(--glass-blur-optical));
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
+  backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
+  -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
+  border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
   border-radius: 20px;
-  box-shadow: var(--elevation-modal), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: 0 calc(4px + var(--material-elevation-effective, var(--material-elevation-strength, .55)) * 12px) calc(16px + var(--material-depth-effective, var(--material-depth-strength, .5)) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective, var(--material-shadow-strength, 48%)), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, var(--material-highlight-strength, .22)) * 16%), var(--material-local-ambient, transparent));
   padding: 14px 18px;
   color: #f5f5f5;
   display: flex;
@@ -71,13 +72,14 @@
   flex: none;
 }
 
+/* Channel digits need a precision backing over detailed artwork. */
 .bh-logo-num {
   position: absolute;
   bottom: -4px;
   right: -5px;
   padding: 1px 4px;
   border-radius: 5px;
-  background: rgba(10, 12, 18, 0.94);
+  background: color-mix(in srgb, var(--material-local-tint) max(94%, var(--material-opacity-effective)), transparent);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #f8fafc;
   font-size: 0.62rem;

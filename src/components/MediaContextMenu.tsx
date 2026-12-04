@@ -79,7 +79,8 @@ export function MediaContextMenu({
       {isOpen && !diagOpen && (
         <div
           ref={menuRef}
-          className="media-context-menu"
+          className="media-context-menu material-surface"
+          data-material-surface="contextMenu"
           style={{ left: adjustedX, top: adjustedY }}
           role="menu"
           aria-label={`Actions for ${title}`}

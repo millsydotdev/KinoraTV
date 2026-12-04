@@ -257,9 +257,9 @@ export function resolveAppearance(input: AppearanceInput) {
   const focusBase = mixOklch(accent, env.text, 1 - roleInfluence.focus)
   const focus = readableAccent(focusBase, surface2)
   const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
-  const secondaryInk = readableForeground([secondaryFill])
   const materialTint = effectiveTint ?? secondary
   const effectiveGlassTint = mixOklch(surface2, materialTint, Math.min(0.18, role('glassTint') * intensity * 0.18))
+  const secondaryInk = readableForeground([secondaryFill])
   const darkEnv = ENVIRONMENTS.dark
   const cinemaAccent = mixOklch(accent, darkEnv.surface, 1 - role('playerControls'))
   const cinemaInk = readableForeground([cinemaAccent])
@@ -357,13 +357,9 @@ export function resolveAppearance(input: AppearanceInput) {
     '--state-success': theme === 'light' ? '#12754a' : '#3ecf8e',
     '--selection-bg': `color-mix(in oklab, ${accent} ${Math.round(role('contentSelection') * 28)}%, transparent)`, '--selection-fg': env.text,
     '--slider-track': env.lineStrong, '--icon-fg': env.text2, '--icon-active': readableAccent(mixOklch(env.text2, accent, role('navigationIcons')), surface2),
-    '--material-tint': materialTint ?? 'transparent', '--effective-environment-tint': effectiveTint ?? 'transparent',
-    '--glass-surface': `color-mix(in srgb, ${effectiveGlassTint} 82%, transparent)`,
-    '--glass-raised': `color-mix(in srgb, ${mixOklch(surface3, materialTint ?? surface3, role('glassTint') * intensity * 0.16)} 90%, transparent)`,
+    '--material-tint': materialTint ?? 'transparent', '--material-tint-color': effectiveGlassTint, '--effective-environment-tint': effectiveTint ?? 'transparent',
     '--edge-highlight': mixOklch(env.text, secondary, role('materialEdges') * intensity * 0.3),
     '--ambient-illumination': ambient,
-    '--glass-edge': `color-mix(in oklab, ${env.lineStrong} 78%, ${mixOklch(env.text, secondary, role('materialEdges') * intensity * 0.3)})`,
-    '--glass-highlight': `color-mix(in oklab, ${theme === 'light' ? '#ffffff' : env.text} 78%, ${ambient})`,
     '--shadow-tint': theme === 'light' ? 'rgba(20,30,50,.16)' : 'rgba(0,0,0,.65)',
     '--cinema-bg': darkEnv.bg, '--cinema-bg-rgb': rgbTriplet(darkEnv.bg), '--cinema-nav': darkEnv.nav, '--cinema-surface': darkEnv.surface,
     '--cinema-surface-2': darkEnv.surface2, '--cinema-surface-3': darkEnv.surface3,

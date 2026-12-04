@@ -62382,5 +62382,6 @@
       "note": null
     }
   ],
-  "sourceCommit": "29ac5c2761679d001bd5381b95f9157e9ac4db8b"
+  "sourceCommit": "29ac5c2761679d001bd5381b95f9157e9ac4db8b",
+  "stage02MaterialNote": "Stage 02 generated a separate 4007-declaration appearance inventory. It does not change colour-review statuses; material candidate declarations remain individually unreviewed."
 }

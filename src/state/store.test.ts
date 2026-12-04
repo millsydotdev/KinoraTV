@@ -18,7 +18,7 @@ describe('saved preferences', () => {
   it('migrates old preference records and recovers invalid appearance values', () => {
     const migrated = sanitizePrefs({ ...defaultPrefs, theme: 'light', themeMode: undefined, appearance: undefined, appearanceVersion: undefined } as any)
     expect(migrated.themeMode).toBe('light')
-    expect(migrated.appearanceVersion).toBe(2)
+    expect(migrated.appearanceVersion).toBe(3)
     expect(migrated.appearance).toEqual(defaultPrefs.appearance)
     const recovered = sanitizePrefs({ ...defaultPrefs, theme: 'slate', themeMode: 'system', appearance: { accentDistribution: 'wild', accentIntensity: 8, secondaryAccent: 'red', environmentTint: '#12ab9F', roleOverrides: { navigationSelection: 4, focus: 0.5, fake: 1 } } } as any)
     expect(recovered.themeMode).toBe('system')
@@ -34,9 +34,19 @@ describe('saved preferences', () => {
 
     const legacy = sanitizePrefs({ ...defaultPrefs, theme: 'dark', themeMode: 'dark', appearanceVersion: 1,
       appearance: { accentDistribution: 'balanced', accentIntensity: 1, secondaryAccent: '#ff253b', environmentTint: null } } as any)
-    expect(legacy.appearanceVersion).toBe(2)
+    expect(legacy.appearanceVersion).toBe(3)
     expect(legacy.appearance.secondaryAccentMode).toBe('inherited')
     expect(legacy.appearance.secondaryAccent).toBeNull()
+  })
+
+  it('migrates version 2 colour preferences without dropping roles and sanitizes material overrides', () => {
+    const migrated = sanitizePrefs({ ...defaultPrefs, appearanceVersion: 2, appearance: { ...defaultPrefs.appearance, roleOverrides: { focus: 0.75 } }, material: {
+      preset: 'spatial', values: { ...defaultPrefs.material.values, opacity: 0.2 }, surfaces: { sidebar: { opacity: 0.4 }, unknown: { blur: 30 }, header: { blur: Number.NaN } },
+    } } as any)
+    expect(migrated.appearanceVersion).toBe(3)
+    expect(migrated.appearance.roleOverrides.focus).toBe(0.75)
+    expect(migrated.material.values.opacity).toBe(0.35)
+    expect(migrated.material.surfaces).toEqual({ sidebar: { opacity: 0.4 } })
   })
 })
 

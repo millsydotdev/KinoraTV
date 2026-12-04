@@ -21,3 +21,7 @@ Stage 00B's engineering baseline is conditionally accepted; its exhaustive visua
 The complete evidence archive is local-only at `.local/stage00b/Kinora-v0.6.2-Stage-00B-Complete-UI-Baseline.zip`; its SHA-256 is beside it. Large captures and private user evidence are excluded from Git.
 
 Stage 01 browser evidence and the review gallery are local-only at `.local/stage01/Kinora-v0.6.2-Stage-01-Colour-Architecture-Review.zip`; its SHA-256 is beside it. The archive uses demonstration content and excludes saved sources.
+
+- [Stage 02 report](STAGE-02-REPORT.md)
+- [Material architecture](MATERIAL-ARCHITECTURE.md), [presets](MATERIAL-PRESETS.md), [fallbacks](MATERIAL-FALLBACKS.md), [performance](MATERIAL-PERFORMANCE.md), [machine-readable surface inventory](MATERIAL-SURFACE-INVENTORY.json), and [role register](MATERIAL-ROLE-REGISTER.json)
+- [Stage 02 validation results](STAGE-02-TEST-RESULTS.md)

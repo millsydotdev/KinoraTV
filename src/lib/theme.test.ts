@@ -31,8 +31,8 @@ describe('accent tokens', () => {
     expect(globalCss).toContain('--text-metadata: var(--text-2);')
     expect(globalCss).toContain('--graphite-border: var(--line);')
     expect(globalCss).toContain('--steel-border-hover: var(--line-strong);')
-    expect(globalCss).toContain('--glass-edge: var(--line-strong);')
-    expect(globalCss).toContain('--glass-sidebar: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);')
+    expect(globalCss).toContain('--glass-edge: color-mix(in srgb, var(--text) calc(var(--material-edge-strength, .38) * 32%), var(--line-strong));')
+    expect(globalCss).toContain('--glass-sidebar: color-mix(in srgb, var(--sidebar-bg) var(--material-opacity-effective-global), transparent);')
   })
 
   it('uses theme tokens for technical badge colors instead of a separate light palette', () => {
@@ -213,7 +213,7 @@ describe('accent tokens', () => {
   it('makes every custom role change a live semantic token used by production CSS', () => {
     const base = { theme: 'dark' as const, accent: 'blue' as const, customAccent: '#2f6fd6' }
     const names = ['navigationSelection', 'navigationIcons', 'primaryActions', 'secondaryActions', 'contentSelection', 'progress', 'sliders', 'focus', 'environmentBackground', 'supportingSurfaces', 'glassTint', 'materialEdges', 'ambientIllumination', 'playerControls', 'menus', 'dialogs', 'notifications'] as const
-    const outputs = ['--nav-selected-fill', '--nav-icon-active', '--role-primary-action', '--role-secondary-action-edge', '--surface-selected', '--progress-fill', '--slider-thumb', '--focus', '--bg', '--surface-2', '--glass-surface', '--glass-edge', '--glass-highlight', '--cinema-accent', '--surface-popover', '--surface-modal', '--role-notification-accent']
+    const outputs = ['--nav-selected-fill', '--nav-icon-active', '--role-primary-action', '--role-secondary-action-edge', '--surface-selected', '--progress-fill', '--slider-thumb', '--focus', '--bg', '--surface-2', '--material-tint-color', '--edge-highlight', '--ambient-illumination', '--cinema-accent', '--surface-popover', '--surface-modal', '--role-notification-accent']
     for (let index = 0; index < names.length; index++) {
       const role = names[index]!, output = outputs[index]!
       const roleOverrides = Object.fromEntries(names.map((name) => [name, name === role ? 1 : 0]))

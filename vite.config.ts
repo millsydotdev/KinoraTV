@@ -17,5 +17,6 @@ export default defineConfig(({ mode }) => ({
   // Keep Rust compiler output visible when running under `tauri dev`.
   clearScreen: false,
   // Small font subsets would otherwise be inlined as data: URLs, which the Tauri CSP (font-src 'self') blocks.
-  build: { assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined) },
+  // Keep both standard and WebKit backdrop-filter declarations for Chromium and Tauri WebKit.
+  build: { assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined), cssMinify: false },
 }))

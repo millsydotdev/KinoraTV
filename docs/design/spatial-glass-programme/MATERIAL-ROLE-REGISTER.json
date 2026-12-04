@@ -1,0 +1,401 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "f46118a26d983076cf326c8311613f176c8b91e3",
+  "roleInheritance": {
+    "Structural": "Global material with slightly higher opacity and near-global blur.",
+    "Floating": "Global material with slightly lower opacity and shorter blur.",
+    "Interactive": "Global material with higher opacity and reduced blur.",
+    "Optical": "Global material with lower opacity and bounded richer blur.",
+    "Dense": "High opacity with no per-item blur.",
+    "Modal": "High opacity with reduced blur.",
+    "Cinema": "Cinematic color context with independently resolved foregrounds.",
+    "Audio": "Persistent listening surfaces with restrained blur.",
+    "Voice and assistant": "Prepared role only; no unsupported interface is rendered."
+  },
+  "precisionSubsurfaceExceptions": [
+    {
+      "id": "KUI-MAT-BROADCAST-CHANNEL-NUMBER",
+      "parent": "broadcastHub",
+      "selector": ".bh-logo-num",
+      "role": "high-contrast channel number badge",
+      "minimumOpacity": 0.94,
+      "reason": "Small channel digits must remain legible over detailed artwork."
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "sidebar",
+      "stableId": "KUI-MAT-SIDEBAR",
+      "role": "Structural",
+      "label": "Sidebar",
+      "consumer": "src/components/Sidebar.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "sidebarSelection",
+      "stableId": "KUI-MAT-SIDEBAR-SELECTION",
+      "role": "Interactive",
+      "label": "Sidebar selection",
+      "consumer": "src/components/Sidebar.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "header",
+      "stableId": "KUI-MAT-HEADER",
+      "role": "Structural",
+      "label": "Header",
+      "consumer": "src/components/PageHeader.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "search",
+      "stableId": "KUI-MAT-SEARCH",
+      "role": "Interactive",
+      "label": "Global search",
+      "consumer": "src/components/PageHeader.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "content",
+      "stableId": "KUI-MAT-CONTENT",
+      "role": "Dense",
+      "label": "Content panel",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "mediaCard",
+      "stableId": "KUI-MAT-MEDIA-CARD",
+      "role": "Dense",
+      "label": "Media card",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "homeControls",
+      "stableId": "KUI-MAT-HOME-CONTROLS",
+      "role": "Floating",
+      "label": "Home controls",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "guideToolbar",
+      "stableId": "KUI-MAT-GUIDE-TOOLBAR",
+      "role": "Structural",
+      "label": "TV Guide toolbar",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "guideInfo",
+      "stableId": "KUI-MAT-GUIDE-INFO",
+      "role": "Floating",
+      "label": "TV Guide information",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "channelDrawer",
+      "stableId": "KUI-MAT-CHANNEL-DRAWER",
+      "role": "Modal",
+      "label": "Channel drawer",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "dialog or sheet portal on document root",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "videoDock",
+      "stableId": "KUI-MAT-VIDEO-DOCK",
+      "role": "Cinema",
+      "label": "Video transport dock",
+      "consumer": "src/screens/Player.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "forced-dark playback subtree; video remains a native media surface",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "playbackControls",
+      "stableId": "KUI-MAT-PLAYBACK-CONTROLS",
+      "role": "Interactive",
+      "label": "Playback controls",
+      "consumer": "src/screens/Player.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "broadcastHub",
+      "stableId": "KUI-MAT-BROADCAST-HUB",
+      "role": "Optical",
+      "label": "Broadcast Hub",
+      "consumer": "src/components/BroadcastHub.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "miniGuide",
+      "stableId": "KUI-MAT-MINI-GUIDE",
+      "role": "Dense",
+      "label": "Mini Guide",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "playerHub",
+      "stableId": "KUI-MAT-PLAYER-HUB",
+      "role": "Floating",
+      "label": "Player Control Hub",
+      "consumer": "src/screens/Player.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "playerInfo",
+      "stableId": "KUI-MAT-PLAYER-INFO",
+      "role": "Dense",
+      "label": "Player information",
+      "consumer": "src/screens/Player.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "recovery",
+      "stableId": "KUI-MAT-RECOVERY",
+      "role": "Floating",
+      "label": "Recovery interface",
+      "consumer": "src/screens/Player.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "audioBar",
+      "stableId": "KUI-MAT-AUDIO-BAR",
+      "role": "Audio",
+      "label": "Persistent audio player",
+      "consumer": "src/components/AudioPlayerBar.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "audioExpanded",
+      "stableId": "KUI-MAT-AUDIO-EXPANDED",
+      "role": "Audio",
+      "label": "Expanded audio player",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "menu",
+      "stableId": "KUI-MAT-MENU",
+      "role": "Floating",
+      "label": "Menu",
+      "consumer": "src/screens/Player.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "submenu",
+      "stableId": "KUI-MAT-SUBMENU",
+      "role": "Floating",
+      "label": "Submenu",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "contextMenu",
+      "stableId": "KUI-MAT-CONTEXT-MENU",
+      "role": "Floating",
+      "label": "Context menu",
+      "consumer": "src/components/MediaContextMenu.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "popover",
+      "stableId": "KUI-MAT-POPOVER",
+      "role": "Floating",
+      "label": "Popover",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "dialog",
+      "stableId": "KUI-MAT-DIALOG",
+      "role": "Modal",
+      "label": "Dialog",
+      "consumer": "src/components/Dialog.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "dialog or sheet portal on document root",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "drawer",
+      "stableId": "KUI-MAT-DRAWER",
+      "role": "Modal",
+      "label": "Drawer",
+      "consumer": "src/components/Dialog.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "dialog or sheet portal on document root",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "bottomSheet",
+      "stableId": "KUI-MAT-BOTTOM-SHEET",
+      "role": "Modal",
+      "label": "Bottom sheet",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "dialog or sheet portal on document root",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "notification",
+      "stableId": "KUI-MAT-NOTIFICATION",
+      "role": "Floating",
+      "label": "Notification",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "task",
+      "stableId": "KUI-MAT-TASK",
+      "role": "Floating",
+      "label": "Background task",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "settings",
+      "stableId": "KUI-MAT-SETTINGS",
+      "role": "Dense",
+      "label": "Settings surface",
+      "consumer": "src/screens/Settings.tsx",
+      "consumerStatus": "integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
+      "id": "microphone",
+      "stableId": "KUI-MAT-MICROPHONE",
+      "role": "Voice and assistant",
+      "label": "Microphone HUD",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "command",
+      "stableId": "KUI-MAT-COMMAND",
+      "role": "Floating",
+      "label": "Command interface",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "device",
+      "stableId": "KUI-MAT-DEVICE",
+      "role": "Floating",
+      "label": "Device interface",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "assistant",
+      "stableId": "KUI-MAT-ASSISTANT",
+      "role": "Voice and assistant",
+      "label": "Assistant workspace",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    },
+    {
+      "id": "controlCentre",
+      "stableId": "KUI-MAT-CONTROL-CENTRE",
+      "role": "Structural",
+      "label": "Control Centre",
+      "consumer": null,
+      "consumerStatus": "registered-for-later-stage",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "registered only; no editor control or production effect yet"
+    }
+  ]
+}

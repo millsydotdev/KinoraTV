@@ -658,7 +658,7 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
 
   return (
     <div className="header-search-container" ref={containerRef}>
-      <form className="search-pill-form" onSubmit={handleSubmit} role="search">
+      <form className="search-pill-form material-surface" data-material-surface="search" onSubmit={handleSubmit} role="search">
         <label htmlFor="header-search-input" className="sr-only">Search</label>
         <Icon name="search" size={16} />
         <input
@@ -713,7 +713,8 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
         <div
           ref={dropdownRef}
           id="header-search-dropdown"
-          className="header-search-popover"
+          className="header-search-popover material-surface"
+          data-material-surface="search"
           style={{
             top: `${popoverPos.top}px`,
             right: `${popoverPos.right}px`,
@@ -820,7 +821,7 @@ export function PageHeader({
   }, [])
 
   return (
-    <header className={`page-header${overlay ? ' is-overlay' : ''}${tabs ? ' has-tabs' : ''}`}>
+    <header className={`page-header material-surface${overlay ? ' is-overlay' : ''}${tabs ? ' has-tabs' : ''}`} data-material-surface="header">
       <div className="page-header-main-row">
       <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={openNav}><Icon name="menu" /></button>
       

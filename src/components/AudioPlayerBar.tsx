@@ -592,7 +592,7 @@ export function AudioPlayerBar({
 
   return (
     <>
-      <aside className="audio-player-bar" aria-label="Audio Playback Bar">
+      <aside className="audio-player-bar material-surface" data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
           onWaiting={() => setLoading(true)}
