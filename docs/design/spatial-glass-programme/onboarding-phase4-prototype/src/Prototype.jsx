@@ -1,0 +1,230 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconCloudOff, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPhoto, IconPoint, IconRadio, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX } from '@tabler/icons-react'
+import { Badge, Button, Checkbox, Input, Modal, SwitchControl } from '@kinora/components/design-system'
+import { addFixtureOnce, buildEasyPath, INTERESTS, validateExampleAddress } from './flow.mjs'
+
+const KEY = 'kinora.onboardingPrototype.v1'
+const Tabler = { IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconCloudOff, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPhoto, IconPoint, IconRadio, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX }
+const FAMILY = {
+  'live-tv': ['Add Live TV', 'IconDeviceTv'], films: ['Add films and series', 'IconMovie'], radio: ['Set up radio', 'IconRadio'],
+  music: ['Explore music', 'IconMusic'], podcasts: ['Add a podcast feed', 'IconBroadcast'], audiobooks: ['Explore audiobooks', 'IconHeadphones'], books: ['Add books', 'IconBook'],
+}
+const INTEGRATIONS = [
+  ['media-server', 'Plex, Jellyfin and Emby', 'Personal media server', 'Partially implemented', 'IconServer'],
+  ['tracking', 'Trakt', 'Watch tracking and list sync', 'Requires verification', 'IconArrowsExchange'],
+  ['metadata', 'TMDb, TVmaze and TVDB', 'Metadata and artwork', 'Requires verification', 'IconPhoto'],
+  ['catalogues', 'Podcasts and OPDS', 'Feeds and catalogues', 'Implemented paths', 'IconBooks'],
+  ['subtitles', 'Subtitle services', 'Languages and subtitle search', 'Requires verification', 'IconSubtitles'],
+  ['history', 'Listening history', 'History sync', 'Proposed', 'IconHistory'],
+  ['music', 'Spotify and Last.fm', 'Music services', 'Proposed', 'IconMusic'],
+  ['cloud', 'Cloud storage', 'Remote backup', 'Unavailable', 'IconCloudOff'],
+]
+const GROUPS = [
+  ['Personal and home', [['appearance', 'Appearance', 'Current theme and viewing comfort', 'Current'], ['accessibility', 'Accessibility', 'Text, contrast, motion and transparency', 'Available'], ['household', 'Household profiles', 'Local profiles and family controls', 'Optional']]],
+  ['Libraries and sources', [['library', 'Media libraries', 'Folders, mounted storage and servers', 'Optional'], ['live-tv', 'Live TV sources', 'Playlist, provider and optional guide', 'Optional'], ['family', 'Music, radio, podcasts and books', 'Family-specific source paths', 'Available'], ['integrations', 'Accounts and integrations', 'Scope, status and disconnect', 'Review']]],
+  ['Playback and devices', [['playback', 'Playback preferences', 'Subtitles and viewing preferences', 'Available'], ['audio', 'Audio and speakers', 'Output is not reported', 'Unverified'], ['video', 'Video and displays', 'Display is not reported', 'Unverified'], ['devices', 'Devices and input', 'Pairing needs platform verification', 'Review'], ['microphone', 'Microphone and voice', 'Future capability; no permission requested', 'Unavailable']]],
+  ['Privacy and recovery', [['privacy', 'Privacy and permissions', 'Review access before requesting it', 'Available'], ['backup', 'Backup and restoration', 'Inspect a synthetic fixture', 'Optional'], ['storage', 'Storage', 'Browser capacity is not reported', 'Unverified']]],
+]
+
+const fresh = () => ({
+  route: 'welcome', mode: 'easy', step: 'interests', interests: [], household: false, accessibility: false,
+  familyType: 'Films and series', locations: [], fixtures: [], deferred: [], integrations: {},
+  prefs: { highContrast: false, largeText: false, reduceMotion: false, reduceTransparency: false },
+  tvMode: false, paused: false, complete: false, lastRoute: 'easy',
+})
+function readDraft() {
+  try { const saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); return saved ? { ...fresh(), ...saved, route: 'welcome', tvMode: false } : fresh() }
+  catch { return fresh() }
+}
+function Icon({ name, size = 20 }) {
+  const Glyph = Tabler[name] || Tabler.IconPoint
+  return <Glyph size={size} stroke={1.8} aria-hidden="true" focusable="false" />
+}
+function Action({ children, kind = 'secondary', ...props }) {
+  return <Button variant={kind} size="large" className="op-action" data-tv-focusable="true" {...props}>{children}</Button>
+}
+function Choice({ checked, icon, title, detail, onClick, compact = false }) {
+  return <button type="button" className={`op-choice ${checked ? 'is-selected' : ''} ${compact ? 'is-compact' : ''}`} aria-pressed={checked} data-tv-focusable="true" onClick={onClick}><span className="op-choice-icon"><Icon name={icon} /></span><span className="op-choice-copy"><strong>{title}</strong>{detail && <small>{detail}</small>}</span><span className="op-check" aria-hidden="true">{checked && <Icon name="IconCheck" size={14} />}</span></button>
+}
+function Status({ children, tone = 'neutral' }) { return <Badge className="op-status" tone={({ success: 'emerald', warning: 'amber', danger: 'crimson', info: 'blue', neutral: 'slate' })[tone]}>{children}</Badge> }
+function Heading({ eyebrow, title, children }) { return <div className="op-heading"><p className="op-eyebrow">{eyebrow}</p><h1>{title}</h1>{children && <p className="op-lede">{children}</p>}</div> }
+
+export function Prototype() {
+  const [s, setS] = useState(readDraft)
+  const [form, setForm] = useState({ address: '', location: 'Local folder', guide: false })
+  const [modal, setModal] = useState(null)
+  const [message, setMessage] = useState('')
+  const [connection, setConnection] = useState('idle')
+  const [task, setTask] = useState('')
+  const [returnRoute, setReturnRoute] = useState('welcome')
+  const fixtureTimer = useRef(null)
+  const pageRef = useRef(null)
+
+  useEffect(() => { try { sessionStorage.setItem(KEY, JSON.stringify({ ...s, route: 'welcome', tvMode: false })) } catch { /* In-memory prototype remains available. */ } }, [s])
+  useEffect(() => { window.scrollTo(0, 0); const heading = pageRef.current?.querySelector('h1'); heading?.setAttribute('tabindex', '-1'); heading?.focus({ preventScroll: true }) }, [s.route, s.step, task])
+  const path = useMemo(() => buildEasyPath(s), [s.interests, s.household, s.accessibility])
+  const index = Math.max(0, path.indexOf(s.step))
+  const interest = s.route === 'task'
+    ? ({ library: 'films', 'live-tv': 'live-tv' }[task] || (INTERESTS.some((item) => item.id === task) ? task : ''))
+    : s.step.startsWith('source:') ? s.step.slice(7) : ''
+  const progress = Math.round(((index + 1) / path.length) * 100)
+  const onWelcome = s.route === 'welcome', onEasy = s.route === 'easy', onAdvanced = s.route === 'advanced' || s.route === 'task'
+
+  function update(patch) { setS((prev) => ({ ...prev, ...patch })) }
+  function pref(patch) { setS((prev) => ({ ...prev, prefs: { ...prev.prefs, ...patch } })) }
+  function go(route) { window.clearTimeout(fixtureTimer.current); setConnection('idle'); update({ route }); setMessage(''); setForm({ address: '', location: 'Local folder', guide: false }) }
+  function beginEasy() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage(''); update({ route: 'easy', mode: 'easy', step: 'interests', paused: false, complete: false }) }
+  function beginAdvanced() { update({ route: 'advanced', mode: 'advanced', paused: false, complete: false }) }
+  function back() {
+    if (s.route === 'easy') { const i = Math.max(0, path.indexOf(s.step)); return i ? update({ step: path[i - 1] }) : go('welcome') }
+    if (s.route === 'task') return go('advanced')
+    go('welcome')
+  }
+  function next() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage(''); const p = buildEasyPath(s), i = Math.max(0, p.indexOf(s.step)); update({ step: p[Math.min(i + 1, p.length - 1)], route: 'easy', lastRoute: 'easy' }) }
+  function defer() { const id = interest || s.step; update({ deferred: addFixtureOnce(s.deferred, id) }); next() }
+  function addFixture() {
+    update({ fixtures: addFixtureOnce(s.fixtures, `fixture-${interest}`) })
+    setConnection(s.route === 'task' ? 'idle' : 'success')
+    if (s.route === 'task') setMessage(`${FAMILY[interest]?.[0] || 'Media'} fixture added to this prototype review.`)
+    else next()
+  }
+  function saveLeave() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); update({ route: 'welcome', paused: true, lastRoute: s.mode === 'advanced' ? 'advanced' : 'easy' }); setMessage('Draft saved in this browser tab only.') }
+  function switchMode(mode) { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage(''); update(mode === 'advanced' ? { route: 'advanced', mode } : { route: 'easy', mode, step: path.includes(s.step) ? s.step : 'interests' }) }
+  function toggleInterest(id) { update({ interests: s.interests.includes(id) ? s.interests.filter((x) => x !== id) : [...s.interests, id] }) }
+  function fixtureCheck(label, result = 'success') {
+    window.clearTimeout(fixtureTimer.current)
+    setConnection('loading'); setMessage('Checking a local prototype fixture. No network request is made.')
+    fixtureTimer.current = window.setTimeout(() => { setConnection(result); setMessage(result === 'success' ? `Prototype fixture: ${label} is ready. No real connection was made.` : `Prototype fixture: ${label} did not respond. Retry, edit, or skip.`) }, 350)
+  }
+  function cancelFixture() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage('Preview cancelled. No connection was made.') }
+  function restart() { window.clearTimeout(fixtureTimer.current); try { sessionStorage.removeItem(KEY) } catch { /* No Kinora data is stored. */ } setS(fresh()); setMessage(''); setConnection('idle') }
+  function openTask(id) { setTask(id); setConnection('idle'); setForm({ address: '', location: 'Local folder', guide: false }); go('task') }
+  function openAccessibility() { setReturnRoute(s.route); go('accessibility') }
+  function resumeDraft() { setMessage(''); setConnection('idle'); update({ route: s.lastRoute === 'advanced' ? 'advanced' : 'easy', paused: false }) }
+
+  function sourceBlock() {
+    const [title, icon] = FAMILY[interest] || ['Choose a source', 'IconFolder']
+    const already = s.fixtures.includes(`fixture-${interest}`)
+    return <>
+      <div className="op-source-banner"><Icon name={icon} /><div><small>Development fixture only. No provider, folder or device is contacted.</small></div><Status tone="info">SIMULATED</Status></div>
+      {interest === 'films' ? <div className="op-two-panel">
+        <section className="op-panel"><h2>Where is it stored?</h2><p>Choose a location first. Network shares must already be mounted by your operating system.</p>{['Local folder', 'External drive', 'Mounted network share', 'Media server'].map((v) => <Choice key={v} compact checked={form.location === v} icon={v === 'Media server' ? 'IconServer' : v.includes('network') ? 'IconWifi' : v.includes('drive') ? 'IconDeviceUsb' : 'IconFolder'} title={v} detail={v === 'Media server' ? 'Plex, Jellyfin or Emby' : 'Prototype fixture path only'} onClick={() => setForm((old) => ({ ...old, location: v }))} />)}</section>
+        <section className="op-panel"><h2>Classify this library</h2><div className="op-segment">{['Films and series', 'Films', 'Series'].map((v) => <button key={v} className={s.familyType === v ? 'is-active' : ''} aria-pressed={s.familyType === v} onClick={() => update({ familyType: v })} data-tv-focusable="true">{v}</button>)}</div>{form.location === 'Media server' ? <><Input label="Server address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://media.example" helperText="Reserved example host only; no request is sent." /><Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('media server') }}>Preview connection</Action></> : <div className="op-folder-row"><Icon name="IconFolder" /><div><strong>{s.locations.join(', ') || 'No folder selected'}</strong><small>No picker, file read or scan is started.</small></div><Action onClick={() => update({ locations: addFixtureOnce(s.locations, form.location === 'External drive' ? '/Demo/External/Films' : form.location === 'Mounted network share' ? '/Demo/Mounted/Films' : '/Demo/Films') })}>Add fixture location</Action></div>}{s.locations.length > 0 && <button className="op-text-action" onClick={() => update({ locations: s.locations.slice(0, -1) })}>Remove last fixture location</button>}</section>
+      </div> : null}
+      {interest === 'live-tv' && <div className="op-two-panel"><section className="op-panel"><h2>Choose a TV source</h2>{['M3U playlist', 'Provider account'].map((v) => <Choice key={v} compact checked={(form.source || 'M3U playlist') === v} icon={v.includes('Provider') ? 'IconBuildingBroadcastTower' : 'IconList'} title={v} detail={v.includes('Provider') ? 'Support requires verification' : 'Import does not confirm playback'} onClick={() => setForm((old) => ({ ...old, source: v }))} />)}<Checkbox checked={form.guide} onChange={(e) => setForm((old) => ({ ...old, guide: e.target.checked }))} label="Add an optional programme guide" description="Guide import and stream playback are separate." />{form.guide && <Input label="Example programme guide" value={form.guideAddress || ''} onChange={(e) => setForm((old) => ({ ...old, guideAddress: e.target.value }))} placeholder="https://guide.example/guide.xml" helperText="Optional. Uses a reserved .example address only." />}</section><section className="op-panel"><h2>Example playlist address</h2><Input label="Playlist address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://playlist.example/list.m3u" helperText="Only .example addresses are accepted." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address) || (form.guide ? validateExampleAddress(form.guideAddress || '') : ''); setMessage(error); if (!error) fixtureCheck('playlist import', form.source === 'Provider account' ? 'failure' : 'success') }}>Preview import</Action></section></div>}
+      {interest === 'radio' && <div className="op-two-panel"><section className="op-panel"><h2>Browse radio</h2><p>Browsing is separate from guaranteed playback.</p><Status tone="success">BROWSE EXPERIENCE</Status></section><section className="op-panel"><h2>Add a station fixture</h2><Input label="Station address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://radio.example/stream" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('radio station') }}>Preview station</Action></section></div>}
+      {interest === 'podcasts' && <div className="op-two-panel"><section className="op-panel"><h2>Subscribe by address</h2><Input label="Podcast feed" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://podcast.example/feed.xml" helperText="Reserved example host only." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('podcast feed') }}>Preview feed</Action></section><section className="op-panel"><h2>Import a list</h2><p>OPML is represented by a local fixture. No file picker is opened.</p><Action onClick={() => setMessage('Prototype fixture: 3 example feeds are ready to review.')}>Load OPML fixture</Action></section></div>}
+      {interest === 'books' && <div className="op-two-panel"><section className="op-panel"><h2>Book files</h2><p>Use a synthetic sample, not a personal file.</p><Action onClick={() => setMessage('Prototype fixture: example.epub is ready. No file was opened.')}>Use sample book file</Action></section><section className="op-panel"><h2>OPDS catalogue</h2><Input label="Catalogue address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://books.example/opds" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('OPDS catalogue') }}>Preview catalogue</Action></section></div>}
+      {['music', 'audiobooks'].includes(interest) && <section className="op-panel op-discovery"><h2>{interest === 'music' ? 'Music discovery' : 'Audiobook library'}</h2><p>{interest === 'music' ? 'Browse discovery surfaces. A music account or playback connection is not available here.' : 'Browse supported files. Playback depends on a verified player path.'}</p><Status tone="warning">{interest === 'music' ? 'NO PLAYBACK CONNECTOR' : 'PLAYBACK NEEDS VERIFICATION'}</Status></section>}
+      {message && connection !== 'idle' && <div className={`op-result ${connection}`} role="status"><Icon name={connection === 'success' ? 'IconCircleCheck' : connection === 'loading' ? 'IconLoader2' : 'IconAlertTriangle'} />{message}{connection === 'loading' ? <Action onClick={cancelFixture}>Cancel preview</Action> : connection === 'failure' ? <><Action onClick={() => fixtureCheck(title, 'success')}>Retry fixture</Action><Action onClick={cancelFixture}>Cancel</Action></> : <><Action onClick={addFixture}>Add fixture to review</Action><Action onClick={cancelFixture}>Cancel</Action></>}</div>}
+      {already && <div className="op-result success"><Icon name="IconCircleCheck" />This fixture is already in your review. Going back will not add it twice.</div>}
+    </>
+  }
+
+  function preferences() {
+    return <div className="op-settings">{[['largeText', 'Larger text', 'Increase text size in this prototype only.'], ['highContrast', 'Higher contrast', 'Strengthen text, focus and surface separation.'], ['reduceMotion', 'Reduce motion', 'Turn off nonessential transitions.'], ['reduceTransparency', 'Reduce transparency', 'Use opaque surfaces.']].map(([id, label, desc]) => <SwitchControl key={id} checked={s.prefs[id]} onChange={(v) => pref({ [id]: v })} label={label} description={desc} />)}</div>
+  }
+
+  function household() {
+    return <div className="op-two-panel"><section className="op-panel"><h2>This device</h2><p>Profiles are optional and local in this prototype.</p><div className="op-profile"><Icon name="IconUserCircle" /><div><strong>Primary profile</strong><small>No Kinora account.</small></div><Status tone="success">CURRENT</Status></div><Action onClick={() => update({ fixtureProfile: 'Family profile' })}>Add a prototype profile</Action>{s.fixtureProfile && <div className="op-profile"><Icon name="IconUsers" /><div><strong>Family profile</strong><small>Fixture only; no profile was created.</small></div><Button variant="ghost" onClick={() => update({ fixtureProfile: '' })}>Remove</Button></div>}</section><section className="op-panel"><h2>Family controls</h2><Checkbox checked={Boolean(s.kidsMode)} onChange={(e) => update({ kidsMode: e.target.checked })} label="Preview Kids Mode" description="No PIN is saved or changed." /><Status tone="warning">PIN FLOW NOT ACTIVE</Status></section></div>
+  }
+
+  function review() {
+    const selected = INTERESTS.filter((i) => s.interests.includes(i.id))
+    return <><div className="op-review-list">{selected.length ? selected.map((item) => <div className="op-review-row" key={item.id}><span><Icon name={item.icon} /></span><div><strong>{item.label}</strong><small>{s.fixtures.includes(`fixture-${item.id}`) ? 'Prototype fixture added; no provider connection.' : s.deferred.includes(item.id) ? 'Deferred; return later.' : 'No source connected.'}</small></div><Status tone={s.fixtures.includes(`fixture-${item.id}`) ? 'success' : 'neutral'}>{s.fixtures.includes(`fixture-${item.id}`) ? 'FIXTURE' : s.deferred.includes(item.id) ? 'DEFERRED' : 'NOT CONNECTED'}</Status><Button variant="ghost" onClick={() => update({ step: `source:${item.id}` })}>Edit</Button></div>) : <div className="op-empty"><Icon name="IconSparkles" /><strong>Explore first, configure later</strong><span>No interests selected. This is a complete setup choice.</span></div>}</div><div className="op-review-note"><Icon name="IconInfoCircle" /><p>Finishing records this prototype journey in this tab only. It does not add sources, scan folders or change Kinora settings.</p></div></>
+  }
+
+  function renderEasy() {
+    if (s.step === 'interests') return <><Heading eyebrow="YOUR EXPERIENCE" title="What would you like to bring together?">Choose as many as you like. Only matching setup steps will follow.</Heading><div className="op-interest-grid">{INTERESTS.map((i) => <Choice key={i.id} checked={s.interests.includes(i.id)} icon={i.icon} title={i.label} detail={i.detail} onClick={() => toggleInterest(i.id)} />)}</div><div className="op-inline-options"><Checkbox checked={s.household} onChange={(e) => update({ household: e.target.checked })} label="Set up a household profile" description="Optional. Profiles stay in this prototype tab." /><Checkbox checked={s.accessibility} onChange={(e) => update({ accessibility: e.target.checked })} label="Review accessibility options" description="Optional and revisitable later." /></div><button className="op-text-action" onClick={() => setModal({ kind: 'journeys' })}>Try a sample journey</button></>
+    if (interest) return <><Heading eyebrow="ADD MEDIA" title={FAMILY[interest][0]}>This step is optional. Example fixtures show the interaction; no service or device is contacted.</Heading>{sourceBlock()}</>
+    if (s.step === 'household') return <><Heading eyebrow="HOUSEHOLD" title="Profiles are optional">Create only the profiles you need. Kinora accounts are not required.</Heading>{household()}</>
+    if (s.step === 'accessibility') return <><Heading eyebrow="ACCESSIBILITY" title="Make Kinora comfortable">These preferences affect this prototype tab only.</Heading>{preferences()}</>
+    if (s.step === 'review') return <><Heading eyebrow="REVIEW" title="Your choices are ready to review">Prototype fixtures are for review only; no real source is connected.</Heading>{review()}</>
+    return null
+  }
+
+  function renderAdvanced() {
+    return <><Heading eyebrow="SETUP WORKSPACE" title="Choose a section to work on">Work section by section, in any order. Guided choices stay available if you switch back.</Heading><div className="op-advanced-groups">{GROUPS.map(([label, items]) => <section className="op-task-group" key={label}><h2>{label}</h2>{items.map(([id, title, desc, status]) => <button className="op-task-row" key={id} onClick={() => openTask(id)} data-tv-focusable="true"><span className="op-task-icon"><Icon name={id === 'library' ? 'IconFolder' : id === 'integrations' ? 'IconWorld' : id === 'audio' ? 'IconHeadphones' : id === 'video' ? 'IconDeviceTv' : id === 'devices' ? 'IconDeviceRemote' : id === 'backup' ? 'IconHistory' : id === 'privacy' ? 'IconShieldLock' : 'IconSettings'} /></span><span className="op-task-copy"><strong>{title}</strong><small>{desc}</small></span><Status tone={['Current', 'Available'].includes(status) ? 'success' : ['Review', 'Unverified'].includes(status) ? 'warning' : 'neutral'}>{status}</Status><Icon name="IconChevronRight" /></button>)}</section>)}</div></>
+  }
+
+  function renderIntegrations() {
+    return <><Heading eyebrow="ACCOUNTS AND SERVICES" title="Connect only what you need">Each service has a purpose and permission. Every outcome here is a local fixture.</Heading><div className="op-integration-list">{INTEGRATIONS.map(([id, title, kind, maturity, icon]) => { const state = s.integrations[id] || ''; const unavailable = maturity === 'Unavailable'; return <div className="op-integration-row" key={id}><span className="op-task-icon"><Icon name={icon} /></span><div className="op-task-copy"><strong>{title}</strong><small>{kind} · {maturity}</small></div><Status tone={state === 'simulated' ? 'success' : state === 'failed' || unavailable || maturity === 'Proposed' || maturity.includes('verification') ? 'warning' : 'neutral'}>{state === 'simulated' ? 'SIMULATED' : state === 'failed' ? 'RETRY AVAILABLE' : maturity.toUpperCase()}</Status>{state === 'simulated' ? <Button variant="ghost" onClick={() => update({ integrations: { ...s.integrations, [id]: '' } })}>Disconnect</Button> : <Button variant="secondary" disabled={unavailable} onClick={() => setModal({ kind: 'integration', id, title, integrationKind: kind })}>{unavailable ? 'Unavailable' : state === 'failed' ? 'Reconnect' : 'Review scope'}</Button>}</div> })}</div></>
+  }
+
+  function renderTask() {
+    if (task === 'integrations') return renderIntegrations()
+    if (['appearance', 'accessibility', 'playback'].includes(task)) return <><Heading eyebrow="PERSONALISATION" title="Keep your preferences yours">These controls affect this prototype tab only.</Heading>{preferences()}</>
+    if (task === 'household') return <><Heading eyebrow="HOUSEHOLD" title="Profiles are optional">No Kinora account is required.</Heading>{household()}</>
+    if (task === 'library' || task === 'live-tv') { const item = task === 'library' ? 'films' : 'live-tv'; return <><Heading eyebrow="MEDIA SOURCES" title={FAMILY[item][0]}>Choose a fixture path. No scan or request is made.</Heading>{sourceBlock()}</> }
+    if (task === 'family') return <><Heading eyebrow="MEDIA FAMILIES" title="Choose a catalogue or source">The next step depends on the family.</Heading><div className="op-interest-grid">{INTERESTS.filter((i) => ['radio', 'music', 'podcasts', 'audiobooks', 'books'].includes(i.id)).map((i) => <Choice key={i.id} checked={s.interests.includes(i.id)} icon={i.icon} title={i.label} detail={i.detail} onClick={() => setTask(i.id)} />)}</div></>
+    if (['radio', 'music', 'podcasts', 'audiobooks', 'books'].includes(task)) return <><Heading eyebrow="MEDIA SOURCES" title={FAMILY[task][0]}>Choose a fixture path. No scan or request is made.</Heading>{sourceBlock()}</>
+    if (task === 'audio') return <><Heading eyebrow="AUDIO AND SPEAKERS" title="Capability is not reported">Preferences, detection and effective output remain separate.</Heading><div className="op-capabilities">{[['Output device', 'Detected: not reported'], ['Speaker layout', 'Detected: not detected'], ['PCM or passthrough', 'Requested: not requested'], ['Current output', 'Observed: not reported'], ['Calibration', 'Unavailable in this prototype']].map(([a, b]) => <div key={a}><Icon name="IconHeadphones" /><span><strong>{a}</strong><small>{b}</small></span><Status tone="warning">UNVERIFIED</Status></div>)}</div><p className="op-muted">Player Control Hub remains the location for software audio controls. No hardware API is called.</p></>
+    if (task === 'video') return <><Heading eyebrow="VIDEO AND DISPLAYS" title="Display capabilities are not reported">A preference does not prove it is applied or effective.</Heading><div className="op-settings"><SwitchControl checked={Boolean(s.prefs.captions)} onChange={(v) => pref({ captions: v })} label="Prefer subtitles when available" description="Prototype preference only." /><SwitchControl checked={Boolean(s.prefs.audioDescription)} onChange={(v) => pref({ audioDescription: v })} label="Prefer audio description" description="No display or stream is inspected." /></div><Status tone="warning">HDR AND REFRESH RATE: UNVERIFIED</Status></>
+    if (task === 'devices') return <><Heading eyebrow="DEVICES AND INPUT" title="Pair only a verified device">No pairing session has started and no devices have been discovered.</Heading><div className="op-review-note"><Icon name="IconDeviceRemote" /><p>Pairing requires an explicit action and platform confirmation. This prototype does not scan a network.</p></div><Action onClick={() => setModal({ kind: 'permission', pairing: true })}>Review pairing disclosure</Action></>
+    if (task === 'microphone') return <><Heading eyebrow="MICROPHONE AND VOICE" title="Unavailable in this build">No microphone permission has been requested. Voice control and external agents remain future capabilities.</Heading><Status tone="warning">NOT REQUESTED · UNAVAILABLE</Status></>
+    if (task === 'privacy') return <><Heading eyebrow="PRIVACY" title="Review access before each action">Nothing has been requested or sent.</Heading><div className="op-review-note"><Icon name="IconShieldLock" /><p>Folder access comes from the system picker. External services explain their scope. You can cancel or disconnect.</p></div><Action onClick={() => setModal({ kind: 'permission' })}>Review permission disclosure</Action></>
+    if (task === 'backup') return <><Heading eyebrow="BACKUP AND RESTORE" title="Inspect a prototype backup">No file picker is opened and no data is changed.</Heading>{restoreBody()}</>
+    if (task === 'storage') return <><Heading eyebrow="STORAGE" title="Capacity is not reported">Browser preview does not read host storage.</Heading><Status tone="warning">UNAVAILABLE IN BROWSER</Status></>
+    return <><Heading eyebrow="PLAYBACK" title="Playback preferences">Settings stay separate from observed capabilities.</Heading>{preferences()}</>
+  }
+
+  function restoreBody() { return <div className="op-two-panel"><section className="op-panel"><h2>Backup fixture</h2><p>Use a synthetic preview. No file is read.</p><Action onClick={() => update({ backupPreview: true })}>Load sample backup</Action>{s.backupPreview && <div className="op-result success"><Icon name="IconCircleCheck" />Example settings and source records are ready to review. Nothing was applied.</div>}</section><section className="op-panel"><h2>Restore action</h2><Status tone="warning">NOT APPLIED</Status><p>Merge and replace behavior is undecided. Restore stays disabled.</p><Action onClick={() => update({ backupPreview: false })}>Cancel preview</Action></section></div> }
+  function renderSamples() { return <><Heading eyebrow="SAMPLE CONTENT" title="Explore without connecting a source">Illustrative items only. They are not playable and do not enter personal history.</Heading><div className="op-sample-list">{[['Films', 'The Quiet Atlas'], ['Series', 'Harbour Light'], ['Live TV', 'Channel preview']].map(([family, title]) => <div className="op-sample-row" key={title}><span className="op-task-icon"><Icon name={family === 'Films' ? 'IconMovie' : family === 'Series' ? 'IconDeviceTv' : 'IconBroadcast'} /></span><div><strong>{title}</strong><small>{family} · sample detail only</small></div><Status tone="warning">SAMPLE · NO PLAYBACK</Status><Button variant="ghost" onClick={() => setMessage(`${title}: no playback or history entry was created.`)}>Open detail</Button></div>)}</div></> }
+  function renderRestore() { return <><Heading eyebrow="RESTORE" title="Inspect before restoring">The preview is read-only. No current data is changed.</Heading>{restoreBody()}</> }
+  function renderComplete() { return <div className="op-complete"><span><Icon name="IconCheck" size={26} /></span><Heading eyebrow="PROTOTYPE JOURNEY COMPLETE" title="Your starting point is ready">This is a review of your choices, not a real Kinora configuration.</Heading><div className="op-review-note"><Icon name="IconLock" /><p>No Kinora profile, library, source, credential, preference, playback history, device or integration was changed. The prototype draft stays in this tab only.</p></div><div className="op-actions-inline"><Action kind="primary" onClick={restart}>Start another example</Action><Action onClick={() => go('welcome')}>Return to welcome</Action></div></div> }
+
+  function body() {
+    if (onWelcome) return <Welcome s={s} beginEasy={beginEasy} beginAdvanced={beginAdvanced} go={go} resume={resumeDraft} saveLeave={saveLeave} />
+    if (onEasy) return renderEasy()
+    if (s.route === 'advanced') return renderAdvanced()
+    if (s.route === 'task') return renderTask()
+    if (s.route === 'samples') return renderSamples()
+    if (s.route === 'restore') return renderRestore()
+    if (s.route === 'accessibility') return <><Heading eyebrow="ACCESSIBILITY" title="Make Kinora comfortable">These preferences apply to the prototype only.</Heading>{preferences()}</>
+    if (s.route === 'complete') return renderComplete()
+    return null
+  }
+
+  function footer() {
+    if (onWelcome || s.route === 'complete') return null
+    if (onEasy) return <footer className="op-footer"><Button variant="ghost" onClick={back}>Back</Button><span>{interest ? 'Optional step · skip is always available' : 'Choices can be edited before finishing.'}</span><div>{s.step !== 'review' && <Button variant="ghost" onClick={defer}>Skip this step</Button>}{s.step === 'review' ? <Action kind="primary" onClick={() => update({ route: 'complete', complete: true })}>Finish setup</Action> : <Action kind="primary" onClick={next}>Continue</Action>}</div></footer>
+    if (s.route === 'advanced') return <footer className="op-footer"><Button variant="ghost" onClick={() => switchMode('easy')}>Guided setup</Button><span>Save and leave at any time.</span><Action kind="primary" onClick={saveLeave}>Save and leave</Action></footer>
+    if (s.route === 'task') return <footer className="op-footer"><Button variant="ghost" onClick={back}>Back to workspace</Button><span>Prototype fixtures only.</span><Action kind="primary" onClick={() => go('advanced')}>Return to workspace</Action></footer>
+    if (s.route === 'samples') return <footer className="op-footer"><Button variant="ghost" onClick={() => go('welcome')}>Back</Button><span>No playback history is created.</span><Action kind="primary" onClick={beginEasy}>Start Easy Setup</Action></footer>
+    if (s.route === 'restore') return <footer className="op-footer"><Button variant="ghost" onClick={() => { update({ backupPreview: false }); go('welcome') }}>Cancel restore</Button><span>Preview only. Nothing is applied.</span><Action disabled kind="primary">Apply restore</Action></footer>
+    return <footer className="op-footer"><Button variant="ghost" onClick={() => go(returnRoute)}>Back</Button><span>Accessibility is revisitable later.</span><Action kind="primary" onClick={() => go(returnRoute)}>Done</Action></footer>
+  }
+
+  useEffect(() => {
+    const listener = (event) => {
+      if (event.key === 'Escape' && !modal) { if (s.route === 'easy') back(); else if (s.route === 'accessibility') go(returnRoute); else if (s.route !== 'welcome') go('welcome') }
+      if (!s.tvMode || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || event.target.matches('input,textarea,select')) return
+      const candidates = [...document.querySelectorAll('.op-shell button:not(:disabled), .op-shell a[href]')].filter((el) => el.getClientRects().length)
+      const active = document.activeElement
+      if (!candidates.includes(active)) { event.preventDefault(); candidates[0]?.focus(); return }
+      const a = active.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2
+      const [dx, dy] = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key]
+      const nextItem = candidates.filter((el) => el !== active).map((el) => { const r = el.getBoundingClientRect(), x = r.left + r.width / 2 - ax, y = r.top + r.height / 2 - ay, ahead = x * dx + y * dy; return { el, ahead, score: Math.abs(x * dy - y * dx) * 2 + Math.hypot(x, y) * .25 } }).filter((v) => v.ahead > 0).sort((a, b) => a.score - b.score)[0]
+      if (nextItem) { event.preventDefault(); nextItem.el.focus() }
+    }
+    window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener)
+  }, [s.tvMode, s.route, s.step, modal, returnRoute])
+
+  return <div className={`op-shell ${s.tvMode ? 'is-tv' : ''} ${s.prefs.largeText ? 'is-large-text' : ''}`} data-route={s.route} data-contrast={s.prefs.highContrast ? 'high' : 'normal'} data-transparency={s.prefs.reduceTransparency ? 'reduced' : 'normal'} data-motion={s.prefs.reduceMotion ? 'reduce' : 'system'}>
+    <header className="op-topbar"><a className="op-brand" href="#welcome" onClick={(e) => { e.preventDefault(); go('welcome') }}><img src="/kinora-mark.svg" alt="" /><span><strong>Kinora</strong><small>FIRST RUN PROTOTYPE</small></span></a><div className="op-topbar-right"><span className="op-fixture-label"><i />Development fixtures only</span>{s.route === 'easy' && <Button variant="ghost" onClick={() => switchMode('advanced')}>Advanced</Button>}{(s.route === 'advanced' || s.route === 'task') && <Button variant="ghost" onClick={() => switchMode('easy')}>Guided Setup</Button>}<Button variant="ghost" onClick={openAccessibility}>Accessibility</Button><Button variant={s.tvMode ? 'accent' : 'ghost'} onClick={() => update({ tvMode: !s.tvMode })}>{s.tvMode ? 'TV navigation on' : 'TV view'}</Button></div></header>
+    {onEasy && <div className="op-progress"><span>Easy Setup <small>{index + 1} of {path.length}</small></span><div role="progressbar" aria-label="Easy Setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><i style={{ width: `${progress}%` }} /></div></div>}
+    <div className={`op-body ${onWelcome ? 'is-welcome' : ''} ${onAdvanced ? 'is-advanced' : ''}`}>
+      {onAdvanced && <aside className="op-rail"><p>SETUP WORKSPACE</p>{GROUPS.map(([group, items]) => <section key={group}><small>{group}</small>{items.slice(0, group === 'Personal and home' ? 2 : 3).map(([id, title]) => <button key={id} className={task === id ? 'is-active' : ''} onClick={() => openTask(id)}>{title}</button>)}</section>)}<button className="op-rail-leave" onClick={saveLeave}>Save and leave</button></aside>}
+      <main className="op-main" ref={pageRef}>{body()}</main>
+    </div>
+    {footer()}
+    {message && !(interest && (onEasy || s.route === 'task') && (connection !== 'idle' || ['live-tv', 'radio', 'podcasts', 'books'].includes(interest))) && <div className="op-toast" role="status"><Icon name="IconInfoCircle" />{message}<button onClick={() => setMessage('')} aria-label="Dismiss message"><Icon name="IconX" /></button></div>}
+    <Modal isOpen={Boolean(modal)} onClose={() => setModal(null)} title={modal?.kind === 'journeys' ? 'Try a sample journey' : modal?.kind === 'integration' ? `Review ${modal.title}` : modal?.pairing ? 'Before pairing' : 'Review permission'} description="Prototype fixture only. Nothing is sent or written to Kinora.">
+      {modal?.kind === 'journeys' ? <div className="op-journeys">{[['live-tv', 'Beginner Live TV', ['live-tv']], ['local', 'Local films and series', ['films']], ['server', 'Media server household', ['films', 'live-tv'], true], ['kids', 'Household with children', ['films', 'live-tv'], true, false, true], ['listen', 'Podcast and book listener', ['podcasts', 'books']], ['cinema', 'Home cinema enthusiast', ['films']], ['access', 'Accessibility-focused setup', ['live-tv'], false, true]].map(([id, title, interests, household, accessibility, kids]) => <button key={id} onClick={() => { update({ interests, household: Boolean(household), accessibility: Boolean(accessibility), kidsMode: Boolean(kids), fixtureProfile: '', fixtures: [], deferred: [], locations: [], integrations: {}, step: 'interests', route: 'easy', mode: 'easy', paused: false }); setModal(null) }}><strong>{title}</strong><small>{interests.length === 1 ? 'One matching source step' : `${interests.length} matching source steps`}</small><Icon name="IconChevronRight" /></button>)}</div> : modal?.kind === 'integration' ? <div className="op-disclosure"><p><strong>Purpose:</strong> {modal.integrationKind}</p><p>Provider-owned sign-in is simulated. No password, token or provider URL is requested.</p><div className="op-actions"><Action kind="primary" onClick={() => { update({ integrations: { ...s.integrations, [modal.id]: 'simulated' } }); setModal(null); setMessage('Prototype fixture: simulated authorisation only. No provider was contacted.') }}>Simulate connection</Action><Action onClick={() => { setModal(null); setMessage('Authorisation cancelled. No connection was made.') }}>Cancel</Action><Action onClick={() => { update({ integrations: { ...s.integrations, [modal.id]: 'failed' } }); setModal(null); setConnection('failure'); setMessage('Prototype fixture: connection failed. Reconnect or leave it unconnected.') }}>Preview failure</Action></div></div> : <div className="op-disclosure"><p>{modal?.pairing ? 'The platform must confirm device identity and a matching code before control is granted.' : 'The next step would open the system picker or provider-owned authorisation.'}</p><p>No permission was requested, no pairing code exists, and no network request was made.</p><div className="op-actions"><Action kind="primary" onClick={() => { setModal(null); setMessage('Disclosure reviewed. No permission or pairing request was started.') }}>Understood</Action><Action onClick={() => { setModal(null); setMessage('Cancelled. No permission was requested.') }}>Cancel</Action></div></div>}
+    </Modal>
+  </div>
+}
+
+function Welcome({ s, beginEasy, beginAdvanced, go, resume, saveLeave }) {
+  return <section className="op-welcome" aria-label="Welcome"><div className="op-welcome-copy"><p className="op-eyebrow">YOUR MEDIA, IN ONE PLACE</p><h1>Welcome to Kinora</h1><p className="op-welcome-lede">Bring the media you care about into one thoughtful space. Choose a few interests and Kinora will only show the setup that fits.</p><p className="op-account-note"><Icon name="IconLock" size={16} />No Kinora account is required. Optional services may need their own account or network access.</p><div className="op-welcome-actions">{s.paused && <Action kind="primary" onClick={resume}>Resume setup</Action>}<Action kind="primary" onClick={beginEasy}>Easy Setup</Action><Action onClick={beginAdvanced}>Advanced Setup</Action></div><nav className="op-welcome-links" aria-label="Other setup options"><button onClick={() => go('restore')} data-tv-focusable="true">Restore a backup</button><button onClick={() => go('samples')} data-tv-focusable="true">Explore sample content</button><button onClick={saveLeave} data-tv-focusable="true">Set up later</button></nav><p className="op-prototype-note"><i />Isolated prototype. No real Kinora data is changed.</p></div><div className="op-welcome-art" role="img" aria-label="Warm, quiet living room in evening light" /><button className="op-access-link" onClick={() => go('accessibility')} data-tv-focusable="true"><Icon name="IconTypography" size={18} />Accessibility preferences</button></section>
+}
