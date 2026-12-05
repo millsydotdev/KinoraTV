@@ -42,21 +42,20 @@ export function RadioScreen() {
         <span className="media-hero-kicker">LIVE AUDIO & BROADCAST</span>
         <h2 className="media-hero-title">Internet Radio & Broadcasters</h2>
         <p className="media-hero-subtitle">
-          Tune in to live internet radio, public service broadcasters, community stations, and commercial audio streams worldwide.
-          Featuring verified direct streams and the open Radio Browser global directory.
+          Browse station directories, broadcaster sources and community radio. Stream availability and supported formats depend on each source.
         </p>
 
         <div className="media-hero-stats">
           <span className="media-stat-item">
-            <Icon name="radar" size={14} /> <strong>Direct Live Audio</strong> Streaming
+            <Icon name="radar" size={14} /> <strong>Station</strong> Directories
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="audio" size={14} /> <strong>Public & Independent</strong> Broadcasters
+            <Icon name="audio" size={14} /> <strong>Public & Independent</strong> Sources
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Commercial-Free</strong> High-Fidelity Feeds
+            <Icon name="check" size={14} /> <strong>Source</strong> Availability Varies
           </span>
         </div>
 

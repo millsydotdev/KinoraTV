@@ -2,6 +2,8 @@
 
 Stage 00B's engineering baseline is conditionally accepted; its exhaustive visual audit remains open. Stage 01 implements the shared color foundation. Later stages remain planned, and only the independent reviewer may accept a stage.
 
+- [Unified v0.6.2 programme baseline](UNIFIED-PROGRAMME-BASELINE.md): repository reconciliation, frontend coverage, visual and functional findings, package dependencies, onboarding coordination and current verification status.
+
 - [Roadmap](PROGRAMME-ROADMAP.md)
 - [Baseline](BASELINE.md)
 - [UI source inventory](UI-INVENTORY.md) and [machine-readable inventory](UI-INVENTORY.json)
@@ -28,3 +30,5 @@ Stage 01 browser evidence and the review gallery are local-only at `.local/stage
 - [Stage 03 report](STAGE-03-REPORT.md), [geometry architecture](GEOMETRY-ARCHITECTURE.md), [token register](GEOMETRY-TOKEN-REGISTER.json), [usage inventory](GEOMETRY-USAGE-INVENTORY.json), [typography](TYPOGRAPHY-STANDARD.md), [spacing](SPACING-STANDARD.md), [iconography](ICONOGRAPHY-STANDARD.md), [motion](MOTION-STANDARD.md), and [focus](FOCUS-ARCHITECTURE.md)
 - [Stage 06B onboarding master blueprint](ONBOARDING-MASTER-BLUEPRINT.md): source-backed current-state assessment and proposed experience architecture. No production redesign is approved by this document.
 - [Stage 06B Phase 2 experience architecture](ONBOARDING-PHASE-2-ARCHITECTURE.md) and [visual direction gallery](ONBOARDING-DIRECTION-GALLERY.md): journeys, dependencies, integrations, screen inventory and three owner-review concepts.
+- [Stage 06B Phase 3 high-fidelity onboarding gallery](ONBOARDING-PHASE-3-GALLERY.md): 19 individual screens with desktop, phone and TV compositions, conditional journeys, interaction/state inventory, capability truth and implementation dependencies. Design evidence only; production UI is not authorized by this phase.
+- [Stage 06B Phase 4 interactive onboarding prototype](onboarding-phase4-prototype/README.md): local React preview, isolation boundaries, user journeys, and [design QA](onboarding-phase4-prototype/design-qa.md). No production onboarding or configuration service was changed.

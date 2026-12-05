@@ -166,7 +166,7 @@ export function BooksScreen() {
             onClick={() => fileInputRef.current?.click()}
           >
             <Icon name="folder" size={15} />
-            <span>Open Local Book (.epub, .pdf, .txt)</span>
+            <span>Open a local book</span>
           </button>
           <button
             type="button"
@@ -372,11 +372,9 @@ export function BooksScreen() {
     </div>
   )
 
-  const featured = ['res-boo-project-gutenberg', 'res-boo-standard-ebooks', 'res-boo-open-library', 'res-boo-comic-book-plus']
-
   return (
     <>
-      <MediaCategoryPage categoryId="books" customBannerHero={customHero} featuredIds={featured} />
+      <MediaCategoryPage categoryId="books" customBannerHero={customHero} cardVariant="compact" />
       <BookReaderModal
         isOpen={readerOpen}
         onClose={() => setReaderOpen(false)}

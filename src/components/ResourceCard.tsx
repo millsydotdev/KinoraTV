@@ -159,11 +159,9 @@ export function ResourceCard({
       <>
         <article
           className={`res-card res-card-compact ${isPlaying ? 'is-playing' : ''} ${!isEnabled ? 'is-disabled-card' : ''}`}
-          tabIndex={0}
-          onClick={onOpenDetails}
-          onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetails() }}
           onContextMenu={handleContextMenu}
         >
+        <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={onOpenDetails} />
         <div className="res-compact-media" style={{ '--card-hue': hue } as React.CSSProperties}>
           {(!resolvedSrc || imgFailed || !imgLoaded) && (
             <div className="res-compact-fallback">
@@ -192,12 +190,6 @@ export function ResourceCard({
           </div>
           <div className="res-compact-meta">
             <span className="res-role-pill-inline">{roleLabel}</span>
-            {resource.provider && (
-              <>
-                <span className="res-compact-separator" aria-hidden="true">·</span>
-                <span className="res-compact-provider">{resource.provider}</span>
-              </>
-            )}
           </div>
         </div>
 
@@ -268,11 +260,9 @@ export function ResourceCard({
     <>
       <article
         className={`res-card res-card-${computedVariant} ${!isEnabled ? 'is-disabled-card' : ''}`}
-        tabIndex={0}
-        onClick={onOpenDetails}
-        onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetails() }}
         onContextMenu={handleContextMenu}
       >
+      <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={onOpenDetails} />
       {/* Visual Header / Artwork Tile */}
       <div className={`res-card-media res-media-${computedVariant}`} style={{ '--card-hue': hue } as React.CSSProperties}>
         {(!resolvedSrc || imgFailed || !imgLoaded) && (

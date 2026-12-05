@@ -872,7 +872,7 @@ function useStoreValue(
   }, [playlists, clientSync.status])
 
   useEffect(() => {
-    if (clientSync.status === 'connected') return
+    if (demoActive || clientSync.status === 'connected') return
     const watchProgress = Object.entries(library.progress || {}).map(([ref, p]) => ({
       itemRef: ref,
       title: ref,
@@ -885,7 +885,7 @@ function useStoreValue(
       watchlist: library.watchlist || [],
       watchProgress,
     })
-  }, [library, clientSync.status])
+  }, [demoActive, library, clientSync.status])
 
   useEffect(() => {
     if (typeof window === 'undefined' || clientSync.status === 'connected') return
@@ -1441,7 +1441,7 @@ function useStoreValue(
         const include = action === 'toggle' ? !exists : action === 'add'
         return exists === include ? l : { ...l, favourites: include ? [ref, ...l.favourites] : l.favourites.filter((item) => item !== ref) }
       })
-      if (clientSync.status === 'connected') {
+      if (!demoActive && clientSync.status === 'connected') {
         const syncAction = action === 'toggle' ? 'toggle_favourite' : action === 'add' ? 'add_favourite' : 'remove_favourite'
         void clientSync.toggleLibraryItem(syncAction, String(ref))
       }
@@ -1452,7 +1452,7 @@ function useStoreValue(
         const include = action === 'toggle' ? !exists : action === 'add'
         return exists === include ? l : { ...l, watchlist: include ? [ref, ...l.watchlist] : l.watchlist.filter((item) => item !== ref) }
       })
-      if (clientSync.status === 'connected') {
+      if (!demoActive && clientSync.status === 'connected') {
         const syncAction = action === 'toggle' ? 'toggle_watchlist' : action === 'add' ? 'add_watchlist' : 'remove_watchlist'
         void clientSync.toggleLibraryItem(syncAction, String(ref))
       }
@@ -1464,7 +1464,7 @@ function useStoreValue(
         if (watched) for (const r of refs) delete progress[r]
         return { ...l, watched: watched ? [...refs, ...rest] : rest, progress }
       })
-      if (watched && clientSync.status === 'connected') {
+      if (watched && !demoActive && clientSync.status === 'connected') {
         for (const r of refs) {
           void clientSync.toggleLibraryItem('mark_watched', String(r))
         }
@@ -1472,7 +1472,7 @@ function useStoreValue(
     },
     setProgress: (ref: Ref, pos: number, dur: number) => {
       setLibrary((l) => ({ ...l, progress: { ...l.progress, [ref]: { pos, dur, at: Date.now() } } }))
-      if (clientSync.status === 'connected') {
+      if (!demoActive && clientSync.status === 'connected') {
         void clientSync.syncWatchProgress(String(ref), String(ref), pos, dur)
       }
     },
@@ -1482,7 +1482,7 @@ function useStoreValue(
         delete progress[ref]
         return { ...l, progress }
       })
-      if (clientSync.status === 'connected') {
+      if (!demoActive && clientSync.status === 'connected') {
         void clientSync.removeWatchProgress(String(ref))
       }
     },
@@ -1686,9 +1686,9 @@ function useStoreValue(
       mergeRemoteLibraryIntoLocal(
         library,
         clientSync.library,
-        clientSync.status === 'connected'
+        !demoActive && clientSync.status === 'connected'
       ),
-    [library, clientSync.library, clientSync.status]
+    [demoActive, library, clientSync.library, clientSync.status]
   )
 
   return {

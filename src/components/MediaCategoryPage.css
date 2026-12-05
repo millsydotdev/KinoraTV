@@ -207,7 +207,7 @@
 }
 
 .media-resources-grid.variant-compact {
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
 }
 
 .media-resources-grid.variant-square {

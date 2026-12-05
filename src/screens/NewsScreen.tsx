@@ -8,8 +8,7 @@ export function NewsScreen() {
         <span className="media-hero-kicker">GLOBAL JOURNALISM & WIRE FEEDS</span>
         <h2 className="media-hero-title">News & Current Affairs</h2>
         <p className="media-hero-subtitle">
-          Direct dispatches from international news wire services, public broadcaster bulletins, and independent
-          journalistic reporting across the globe without clickbait or tracking.
+          Browse news organisations, external articles, feeds and broadcaster media. Each source sets its own access and privacy terms.
         </p>
 
         <div className="media-hero-stats">
@@ -18,11 +17,11 @@ export function NewsScreen() {
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="live" size={14} /> <strong>24/7 Live</strong> Video Dispatches
+            <Icon name="live" size={14} /> <strong>Articles &</strong> Video Sources
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Non-Partisan</strong> Verified Reporting
+            <Icon name="check" size={14} /> <strong>Source</strong> Details Shown
           </span>
         </div>
       </div>

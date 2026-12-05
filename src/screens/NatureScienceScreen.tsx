@@ -18,7 +18,7 @@ export function NatureScienceScreen() {
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="live" size={14} /> <strong>Explore.org</strong> Live Wildlife Cams
+            <Icon name="live" size={14} /> <strong>Explore.org</strong> Resources
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">

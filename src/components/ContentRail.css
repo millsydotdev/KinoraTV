@@ -202,6 +202,13 @@
   right: 44px;
 }
 
+.card-wide-primary {
+  position: relative;
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
 .card-wide:hover :is(.card-more-btn, .card-dismiss-btn),
 .card-wide:focus-within :is(.card-more-btn, .card-dismiss-btn),
 .card-wide[data-tv-focused='true'] :is(.card-more-btn, .card-dismiss-btn) {

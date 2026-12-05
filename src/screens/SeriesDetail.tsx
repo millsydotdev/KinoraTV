@@ -310,7 +310,7 @@ function CatalogSeriesDetailView({
                 {deriveMediaBadges({ title: s.title }).map((b) => (
                   <TechnicalBadge key={b} format={b} compact />
                 ))}
-                <AgeRatingBadge rating={s.certificate} system="bbfc" />
+                {s.certificate && <AgeRatingBadge rating={s.certificate} />}
                 {s.trailerUrl && (
                   <button
                     type="button"
@@ -332,7 +332,7 @@ function CatalogSeriesDetailView({
               )}
               <TitleActions title={s} />
               {(store.demoTitles || isSampleProvider) && (
-                <DemoNote>Demo mode: this title and episode details are illustrative.</DemoNote>
+                <DemoNote>Sample series and episode activity is simulated and kept separate from your personal history. No playable source is connected.</DemoNote>
               )}
             </div>
           </div>
@@ -421,6 +421,7 @@ function CatalogSeriesDetailView({
                   runtimeMin={e.runtime}
                   synopsis={e.synopsis}
                   progress={prog}
+                  playable={Boolean(e.streamUrl)}
                   watched={watched}
                   isNext={isNext}
                   itemRef={ref}
@@ -463,6 +464,7 @@ function CatalogSeriesDetailView({
           still: e.still,
         }))}
         currentEpisodeId={selectedEpisodeId || episodes[0]?.id || ''}
+        playable={Boolean(episodes.find((episode) => episode.id === selectedEpisodeId)?.streamUrl)}
         onSelectEpisode={(id) => setSelectedEpisodeId(id)}
         onSelectSeason={(n) => {
           const index = s.seasons.findIndex((season, seasonIndex) => (season[0]?.season ?? seasonIndex + 1) === n)
@@ -804,6 +806,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
                     runtimeMin={runtimeMin}
                     synopsis={episode.plot || undefined}
                     progress={prog}
+                    playable
                     watched={isWatched}
                     itemRef={epRef}
                     onToggleWatched={() => store.setWatched([epRef], !isWatched)}
@@ -855,6 +858,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           artworkKey: e.artworkKey || show.artworkKey || null,
         }))}
         currentEpisodeId={selectedEpisodeId || ''}
+        playable
         onSelectEpisode={(id) => setSelectedEpisodeId(id)}
         onSelectSeason={pickSeason}
       />
@@ -1117,6 +1121,7 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
             still: e.still,
           }))}
           currentEpisodeId={selectedEpisodeId || openEpisodes[0]?.id || ''}
+          playable={Boolean(openEpisodes.find((episode) => episode.id === selectedEpisodeId)?.streamUrl)}
           onSelectEpisode={(id) => setSelectedEpisodeId(id)}
         />
       )}
@@ -1312,6 +1317,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                         runtimeMin={ep.durationMs ? Math.max(1, Math.round(ep.durationMs / 60_000)) : 45}
                         synopsis={ep.overview || ''}
                         progress={prog}
+                        playable
                         watched={watched}
                         itemRef={epRef}
                         onToggleWatched={() => store.setWatched([epRef], !watched)}
@@ -1454,6 +1460,7 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
                   runtimeMin={ep.durationSecs ? Math.max(1, Math.round(ep.durationSecs / 60)) : 45}
                   synopsis={[ep.resolution, ep.container?.toUpperCase()].filter(Boolean).join(' · ') || 'Local episode file'}
                   progress={prog}
+                  playable
                   watched={watched}
                   itemRef={epRef}
                   onToggleWatched={() => store.setWatched([epRef], !watched)}

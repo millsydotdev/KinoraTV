@@ -1896,8 +1896,8 @@ export function LiveTV() {
             itemRef={channelRef(contextChannel.channel.id)}
             title={contextChannel.channel.name}
             kind="channel"
-            playUrl={`/watch/${encodeURIComponent(channelRef(contextChannel.channel.id))}`}
-            onPlayAction={() => { tune(contextChannel.channel); setContextChannel(null) }}
+            playUrl={contextChannel.channel.streamUrl ? `/watch/${encodeURIComponent(channelRef(contextChannel.channel.id))}` : undefined}
+            onPlayAction={contextChannel.channel.streamUrl ? () => { tune(contextChannel.channel); setContextChannel(null) } : undefined}
           />
         )}
 

@@ -792,7 +792,7 @@ export function SeriesBrowse() {
                         key={`pop-${show.id}`}
                         to={`/series/${show.id}`}
                         title={show.title}
-                        sub={`${show.seasons?.length || 0} Season${(show.seasons?.length || 0) > 1 ? 's' : ''} · ${show.certificate}`}
+                        sub={[`${show.seasons?.length || 0} Season${(show.seasons?.length || 0) > 1 ? 's' : ''}`, store.prefs.showMediaRatings ? show.certificate : null].filter(Boolean).join(' · ')}
                         art={show.art}
                         badges={getTechnicalBadges(show)}
                         itemRef={seriesRef(show.id)}
@@ -1087,7 +1087,7 @@ export function SeriesBrowse() {
                         title={s.title}
                         art={s.art}
                         focus={s.focus}
-                        line={watching ? `${up.state === 'resume' ? 'Resume' : 'Up next'} ${episodeCode(up.episode)}` : `${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''} · ${s.certificate}`}
+                        line={watching ? `${up.state === 'resume' ? 'Resume' : 'Up next'} ${episodeCode(up.episode)}` : [`${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''}`, store.prefs.showMediaRatings ? s.certificate : null].filter(Boolean).join(' · ')}
                         flag={watching ? <><Icon name="play" size={10} />Watching</> : undefined}
                       />
                     )

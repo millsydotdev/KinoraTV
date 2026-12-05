@@ -347,7 +347,7 @@ describe('playlist channel links', () => {
     await mount('/live?view=channels', [source])
     for (const name of ['Odd Feed', 'Hash Feed']) {
       await navigate('/live?view=channels')
-      const link = [...document.querySelectorAll<HTMLAnchorElement>('a.channel-card')].find((a) => a.textContent?.includes(name))!
+      const link = [...document.querySelectorAll<HTMLAnchorElement>('a.channel-card-primary')].find((a) => a.textContent?.includes(name))!
       await click(link) // a card opens the guide with that channel selected, which is not yet playing
       const watching = [...document.querySelectorAll('.guide-channel-tune[aria-current="true"]')]
       expect(watching).toHaveLength(1)

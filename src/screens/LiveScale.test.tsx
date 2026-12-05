@@ -97,8 +97,8 @@ describe('Live TV with a large playlist', () => {
 
   it('the channels view shows a page of cards with a button for more', async () => {
     await mount('/live?view=channels')
-    expect(document.querySelectorAll('a.channel-card')).toHaveLength(120)
+    expect(document.querySelectorAll('article.channel-card')).toHaveLength(120)
     await click(button('Show 120 more of 130 channels')!)
-    expect(document.querySelectorAll('a.channel-card')).toHaveLength(240)
+    expect(document.querySelectorAll('article.channel-card')).toHaveLength(240)
   })
 })

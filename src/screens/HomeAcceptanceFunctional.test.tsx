@@ -11,7 +11,7 @@ import { NotificationProvider } from '../components/Notifications'
 import { Home } from './Home'
 
 describe('Home Redesign Functional Acceptance Review', () => {
-  it('verifies featured hero playback and details navigation routes', () => {
+  it('keeps sample featured titles on details routes instead of pretending they can play', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <ProfileProvider>
@@ -28,13 +28,10 @@ describe('Home Redesign Functional Acceptance Review', () => {
       </MemoryRouter>,
     )
 
-    // Verify hero watch button links to real playback route or live stream
-    expect(html).toContain('home-btn-watch')
-    expect(html).toMatch(/href="(\/watch\/[^"]+|\/live\?channel=[^"]+)"/)
+    expect(html).toContain('View title')
+    expect(html).not.toMatch(/class="home-btn-watch"[^>]*href="\/watch\//)
 
-    // Verify hero details button links to item details route
-    expect(html).toContain('home-btn-info')
-    expect(html).toMatch(/href="(\/movies\/[^"]+|\/series\/[^"]+|\/live\?channel=[^"]+)"/)
+    expect(html).toMatch(/class="home-btn-watch" href="(\/movies\/[^"]+|\/series\/[^"]+|\/live\?channel=[^"]+)"/)
 
     // Verify hero bookmark toggle button
     expect(html).toContain('home-btn-bookmark')
@@ -95,7 +92,7 @@ describe('Home Redesign Functional Acceptance Review', () => {
     expect(html).toContain('channel-card-time-left')
   })
 
-  it('verifies Continue Watching cards contain resume route and remaining time', () => {
+  it('labels synthetic progress as sample activity and keeps its cards on details routes', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <ProfileProvider>
@@ -115,8 +112,9 @@ describe('Home Redesign Functional Acceptance Review', () => {
     // Verify continue watching section renders
     expect(html).toContain('id="continue-watching"')
 
-    // Verify resume links exist
-    expect(html).toMatch(/href="\/watch\/[^"]+"/)
+    expect(html).toContain('Sample activity')
+    expect(html).toContain('Simulated progress, separate from your history')
+    expect(html).not.toMatch(/class="card-wide[^"]*"[^>]*href="\/watch\//)
 
     // Verify remaining time indicator exists
     expect(html).toContain('left')

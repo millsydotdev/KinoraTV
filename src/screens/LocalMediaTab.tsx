@@ -148,6 +148,17 @@ export function LocalMediaTab() {
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
         <section className="storage-overview-card" aria-label="System Storage Overview">
+          {storageSummary.totalDiskBytes <= 0 ? (
+            <div className="storage-overview-head">
+              <div className="storage-stat-group">
+                <span className="storage-stat-icon"><Icon name="hardDrive" size={24} /></span>
+                <div>
+                  <h3 className="storage-stat-title">System storage capacity unavailable</h3>
+                  <p className="storage-stat-sub">Capacity is reported by the native app.</p>
+                </div>
+              </div>
+            </div>
+          ) : <>
           <div className="storage-overview-head">
             <div className="storage-stat-group">
               <span className="storage-stat-icon">
@@ -193,6 +204,7 @@ export function LocalMediaTab() {
               </span>
             </div>
           </div>
+          </>}
         </section>
       )}
 

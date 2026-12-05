@@ -39,7 +39,7 @@
       "category": "visual/interaction",
       "evidence": [],
       "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
-      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: \u201cDemo mode: some titles and media specifications are illustrative.\u201d",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
       "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
       "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
     },
@@ -401,6 +401,173 @@
       "correction": "Inventory generator records source paths/selectors and separates integration statuses from raw declaration candidates.",
       "verification": "Generator run and generated register.",
       "limits": "Thousands of declaration candidates still need contextual manual review."
+    },
+    {
+      "findingId": "LOCAL-CARD-PRIMARY-ACTION-SEMANTICS",
+      "status": "corrected",
+      "category": "interaction/accessibility",
+      "evidence": [
+        ".local/frontend-refinement/routes/01-home-1440x900.png"
+      ],
+      "observation": "Wide media cards nested dismiss and options buttons inside a navigation link.",
+      "correction": "WideCard now has a distinct primary link and sibling dismiss/options buttons; channel retry is also independent of the primary link.",
+      "verification": "Tiles structural interaction test and typecheck; representative Home route captured.",
+      "limits": "Touch, gamepad and physical remote operation were not hardware-tested."
+    },
+    {
+      "findingId": "LOCAL-RESOURCE-CARD-ACTION-SEMANTICS",
+      "status": "corrected",
+      "category": "interaction/accessibility",
+      "evidence": [
+        ".local/frontend-refinement/routes/17-radio-390x844.png"
+      ],
+      "observation": "Resource articles simulated a primary action and Enter handling while containing buttons.",
+      "correction": "ResourceCard uses one named primary button with sibling action controls; secondary actions do not invoke details.",
+      "verification": "ResourceCard interaction test and category screen tests.",
+      "limits": "Screen-reader output was not tested with a screen reader."
+    },
+    {
+      "findingId": "LOCAL-CONTENT-RAIL-PRIMARY-FOCUS",
+      "status": "corrected",
+      "category": "interaction/accessibility",
+      "evidence": [
+        ".local/frontend-refinement/routes/01-home-1440x900.png"
+      ],
+      "observation": "Broad rail selectors could move focus to secondary actions and hidden controls.",
+      "correction": "Rails move between explicit primary targets, reject disabled/hidden/inert targets and honor reduced motion for programmatic scroll.",
+      "verification": "ContentRail tests cover secondary-action focus and primary-target navigation.",
+      "limits": "Physical controller/remote operation and all overlay focus-restoration sequences remain open."
+    },
+    {
+      "findingId": "LOCAL-DISCOVERY-FILTER-ARIA",
+      "status": "corrected",
+      "category": "interaction/accessibility",
+      "evidence": [
+        ".local/frontend-refinement/routes/17-radio-1440x390.png"
+      ],
+      "observation": "Subcategory filter buttons used tab-list semantics without tab roles or selected state.",
+      "correction": "Filters now use a labelled group and aria-pressed buttons.",
+      "verification": "Media category test exercises selected state and semantic roles.",
+      "limits": "All segmented controls and tabs across the application were not exhaustively audited."
+    },
+    {
+      "findingId": "LOCAL-CLASSIFICATION-PROVENANCE",
+      "status": "partial",
+      "category": "information integrity",
+      "evidence": [
+        ".local/frontend-refinement/routes/01-home-1440x900.png"
+      ],
+      "observation": "Automatic badge rendering and detail screens treated bare rating strings as specific official classification systems; several local/reference refs also manufactured PG.",
+      "correction": "Official BBFC/MPA assets now require explicit system; ambiguous or unsourced values do not produce official marks. Local/reference refs no longer invent PG, and Movie/Series certificates are optional.",
+      "verification": "AgeRatingBadge and refs regression tests; sample Home capture shows no unsupported official mark.",
+      "limits": "Asset provenance/usage rights were not verified, classification source/country are not yet carried end-to-end, XMLTV system provenance remains absent, and provider/rating preference coverage is partial."
+    },
+    {
+      "findingId": "LOCAL-RATING-PREFERENCE-CONSISTENCY",
+      "status": "corrected",
+      "category": "settings/information integrity",
+      "evidence": [
+        ".local/frontend-refinement/routes/09-movies-1440x900.png"
+      ],
+      "observation": "The Show media ratings preference did not hide AgeRatingBadge marks and several card certificate strings.",
+      "correction": "The existing preference now hides classification marks/facts, and Movie/Series browse captions honor it.",
+      "verification": "Changed the setting in isolated Chromium, confirmed the root data-ratings state changed to hide, then confirmed no document overflow on Movies.",
+      "limits": "Every rating consumer and provider-specific preference combination was not exhaustively exercised."
+    },
+    {
+      "findingId": "LOCAL-DISCOVERY-STATUS-FRESHNESS",
+      "status": "partial",
+      "category": "information integrity",
+      "evidence": [
+        ".local/frontend-refinement/routes/23-news-1440x900.png"
+      ],
+      "observation": "Catalogue statuses from November 2026 could be read as current availability; category copy used operational and verified phrasing.",
+      "correction": "Category hero claims were qualified; status filters/counts now say catalogue-recorded/listed, and details call out the last catalogue check.",
+      "verification": "News and Radio rendered captures, category copy regression tests, repository guard.",
+      "limits": "Underlying curated resource descriptions still contain historical verification assertions; no live availability checks were run."
+    },
+    {
+      "findingId": "LOCAL-CATEGORY-SINGLETON-FEATURE",
+      "status": "corrected",
+      "category": "layout/composition",
+      "evidence": [
+        ".local/frontend-refinement/routes/17-radio-1440x900.png"
+      ],
+      "observation": "One featured item and one remaining item were separated into two sparse sections on a wide Radio page.",
+      "correction": "A featured section now appears only when there are at least two featured and two remaining resources; a singleton stays with the main catalogue.",
+      "verification": "Radio category test and fresh 1440x900 isolated render.",
+      "limits": "This rule was visually verified on Radio; other categories use the same code path and should be reviewed as their catalogues vary."
+    },
+    {
+      "findingId": "LOCAL-DETAIL-MOBILE-HEADER-OVERLAP",
+      "status": "corrected",
+      "category": "responsive/layout",
+      "evidence": [
+        ".local/frontend-refinement/routes/10-movie-detail-390x844.png",
+        ".local/frontend-refinement/routes/12-series-detail-390x844.png"
+      ],
+      "observation": "At compact widths, the overlaid header wrapped to multiple rows but detail content reserved only the desktop header height and overlapped search/utility controls.",
+      "correction": "On compact screens the detail header enters normal flow above the hero content.",
+      "verification": "Fresh movie and series captures at 390x844; browser measurement showed page width 390 and hero content starts exactly at header bottom (179px).",
+      "limits": "Other widths between 640px and 860px, touch interactions, large text and native WebView remain unverified."
+    },
+    {
+      "findingId": "LOCAL-TAURI-FULLSCREEN-STATE",
+      "status": "partial",
+      "category": "native interaction",
+      "evidence": [
+        ".local/frontend-refinement/routes/39-player-1440x900.png"
+      ],
+      "observation": "Player fullscreen depended on browser fullscreen state, which does not represent Tauri native window fullscreen.",
+      "correction": "Player uses the Tauri window fullscreen API in native mode, browser fullscreen in browser mode, observes native resize state, and synchronizes button state. Least-privilege is-fullscreen and set-fullscreen permissions were added.",
+      "verification": "PlayerPlayback test fakes the Tauri window API; typecheck and repo guard pass.",
+      "limits": "Native smoke, Escape/window-manager transitions, subtitle/overlay persistence and actual playback through fullscreen were not verified."
+    },
+    {
+      "findingId": "LOCAL-MOVIES-COMPACT-HERO-OVERFLOW",
+      "status": "corrected",
+      "category": "responsive/layout",
+      "evidence": [
+        ".local/frontend-refinement/movies-320x720.png"
+      ],
+      "observation": "At 320px, fixed-height Movies hero content exceeded its clipped container, hiding the title; provider action buttons also extended beyond the viewport.",
+      "correction": "Compact hero height now follows wrapped content, title sizing scales down, and provider actions wrap within the available width.",
+      "verification": "Settled Playwright captures and document-width checks at 320, 375, 390, 768 and 1280 CSS pixels. No document-level horizontal overflow remained on Movies.",
+      "limits": "Representative Movies route checks only; other routes, heights, tablet orientations, large text and native WebView remain unverified."
+    },
+    {
+      "findingId": "LOCAL-AUDIOBOOK-CATALOGUE-DENSITY",
+      "status": "corrected",
+      "category": "layout/composition",
+      "evidence": [
+        ".local/frontend-refinement/routes/20-audiobooks-1440x900.png",
+        ".local/frontend-refinement/audiobooks-after-1440x900.png",
+        ".local/frontend-refinement/audiobooks-after-320x720.png",
+        ".local/frontend-refinement/audiobooks-after-320-catalogue.png"
+      ],
+      "observation": "Audiobooks used tall generic poster tiles for catalogue directories, split the same source browse task between a featured strip and the catalogue, and clipped long source names at narrow widths.",
+      "correction": "Use a single compact catalogue grid with wider desktop rows, stack at narrow widths, wrap titles to two lines, and replace unsupported blanket playback/access claims with source-dependent wording.",
+      "verification": "Matched 1440x900 before/after Chromium captures in the isolated sample context; fresh 320x720 capture and scrolled catalogue state; 320px document width; MediaCategoryScreens regression test.",
+      "limits": "This refines catalogue discovery only. No external catalogue availability, audiobook playback, physical mobile device or native WebView was tested."
+    },
+    {
+      "findingId": "LOCAL-MUSIC-BOOKS-CATALOGUE-COMPOSITION",
+      "status": "corrected",
+      "category": "layout/composition",
+      "evidence": [
+        ".local/frontend-refinement/routes/18-music-1440x900.png",
+        ".local/frontend-refinement/music-after-1440x900.png",
+        ".local/frontend-refinement/music-after-320x720.png",
+        ".local/frontend-refinement/music-after-320-catalogue.png",
+        ".local/frontend-refinement/routes/25-books-1440x900.png",
+        ".local/frontend-refinement/books-after-1440x900.png",
+        ".local/frontend-refinement/books-after-320x720.png",
+        ".local/frontend-refinement/books-after-320-catalogue.png"
+      ],
+      "observation": "Music and Books presented source directories as tall generic poster cards, split featured sources from the main catalogue, and showed long status-like provider strings in compact rows. Music also wrapped three decorative statistics into narrow columns on mobile; the Books primary action clipped its format-heavy label at 320px.",
+      "correction": "Use one compact catalogue list for remote directories; keep Books local-reading and OPDS actions in its hero; remove Music statistics and provider strings from the compact row; shorten the Books action label.",
+      "verification": "Matched 1440x900 before/after Chromium captures for both routes; fresh 320x720 captures plus scrolled catalogue states; both document widths measured 320px; MediaCategoryScreens regression test.",
+      "limits": "No live catalogue availability, source playback, local-book import, OPDS fetch, physical touch device or native WebView was tested."
     }
   ],
   "openFindings": [
@@ -1055,7 +1222,7 @@
     }
   ],
   "countSummary": {
-    "localCorrectedFindings": 25,
+    "localCorrectedFindings": 32,
     "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
     "functionalFindingsConfirmed": 0,
@@ -1071,7 +1238,12 @@
   "independentOriginal66Findings": {
     "available": false,
     "status": "unclassified",
-    "note": "Original independent finding files were unavailable; see evidence/review-inputs.md. This register is a fresh local evidence register, not a reconciliation of the 66."
+    "note": "The independent review package and its 66 original finding files were unavailable in the supplied attachment, current repository docs, and searched Git history/branches. History contains an older, separate 10-item DEF-001..DEF-010 UI audit (commit 54436d2), which is not the 66-finding source and was not substituted. See evidence/review-inputs.md. Zero of the original 66 are reconciled; this local register does not recreate them.",
+    "searchEvidence": [
+      "Repository documentation and available attachments searched for the independent 66-finding package.",
+      "Git history contains KINORA_UI_FORENSIC_DEFECT_REGISTER.md with DEF-001 through DEF-010 only; different scope and version.",
+      "No recovered finding IDs or descriptions were attributed to the missing independent package."
+    ]
   },
   "stage01bFindings": [
     {
@@ -2029,5 +2201,79 @@
       "stage": "07",
       "disposition": "desktop sidebar owns navigation; TV keeps contextual launcher shortcuts"
     }
-  ]
+  ],
+  "currentFrontendRefinement": {
+    "reviewedAt": "2026-12-05",
+    "branch": "v0.6.2",
+    "version": "0.6.2",
+    "status": "implementation in progress; not accepted",
+    "visualEvidence": ".local/frontend-refinement/index.html",
+    "routeCaptures": 40,
+    "compactCaptures": 8,
+    "sourceReviewed": [
+      "Tiles",
+      "ResourceCard",
+      "ContentRail",
+      "MediaCategoryPage",
+      "AgeRatingBadge",
+      "MovieDetail",
+      "SeriesDetail",
+      "Player",
+      "Movies responsive composition",
+      "MediaStreaming provider prompt",
+      "category hero copy",
+      "discovery status presentation",
+      "Audiobooks catalogue composition",
+      "Music source catalogue composition",
+      "Books source catalogue and primary actions"
+    ],
+    "tests": "Final local quality gate passed: Vitest 198 files / 1,517 tests; timezone schedule suites 23/23 in London, New York and Auckland; Rust 296 passed, 1 ignored; updater verifier fixtures passed; repo guard, Markdown, version/changelog, typecheck and performance budgets passed. Production web build passed. Native smoke skipped because its isolated fixture/runtime was offline.",
+    "coverageLimits": [
+      "No full component/style sweep completed.",
+      "Responsive checks cover the existing 40-route desktop gallery, eight 390px captures, and representative routes at five widths, not every route/viewport combination.",
+      "No screen reader or physical gamepad/remote run.",
+      "No native fullscreen smoke.",
+      "No real playback stream or licensed high-detail media fixture.",
+      "The original independent 66 finding files remain unavailable and unreconciled.",
+      "Setup was observed read-only; Chat 2 retains ownership."
+    ],
+    "additionalResponsiveCaptures": 7,
+    "responsiveSpotChecks": {
+      "viewports": [
+        "320x720",
+        "375x720",
+        "390x720",
+        "768x720",
+        "1280x720"
+      ],
+      "routes": [
+        "/movies",
+        "/movies/low-orbit",
+        "/series/ninth-ward",
+        "/radio"
+      ],
+      "result": "No document-level horizontal overflow after route settle. Movies hero content now determines compact height instead of clipping, and provider actions wrap at narrow widths.",
+      "evidence": ".local/frontend-refinement/movies-320x720.png",
+      "limits": "Representative spot checks only; most routes, other heights, tablet orientations, and input modes were not exhaustively checked."
+    },
+    "responsiveTests": "Playwright spot checks at 320, 375, 390, 768 and 1280 CSS pixels wide found and verified a fix for Movies hero clipping and an overflowing provider prompt at 320px; movie detail, series detail and Radio remained within document width at the representative widths.",
+    "performanceNote": "Final production build: 1,715,024-byte entry (462,590-byte Vite gzip report; 459,290 bytes encoded in one production-preview run). Approximate source-map attribution: discoveredResources.ts 339.9 KiB generated, genreTaxonomy.ts 66.7 KiB, LiveTV.tsx 56.2 KiB, native.ts 50.6 KiB. HLS/DASH/PDF are dynamic chunks (180/241/134 KiB gzip). A fresh localhost /setup run reported DCL 96ms and load 97ms; initial scripts transferred 464,663 bytes and total resources 1,429,944 bytes, including two remote sample posters totalling 824,011 encoded bytes. Route and engine splitting already exists; deferring the shared catalogue affects synchronous store consumers, so no code split or speedup is claimed. Single-run results are not representative device/network benchmarks.",
+    "audiobooksResponsiveCheck": {
+      "viewport": "320x720",
+      "documentWidth": 320,
+      "evidence": ".local/frontend-refinement/audiobooks-after-320x720.png and audiobooks-after-320-catalogue.png",
+      "result": "Fresh mobile context with sidebar closed; catalogue is single-column and long titles wrap across two lines."
+    },
+    "musicBooksResponsiveCheck": {
+      "routes": [
+        "/music",
+        "/books"
+      ],
+      "viewport": "320x720",
+      "documentWidth": 320,
+      "evidence": ".local/frontend-refinement/music-after-320x720.png, music-after-320-catalogue.png, books-after-320x720.png, books-after-320-catalogue.png",
+      "result": "Compact source rows stay within the viewport; Books primary action label fits; document-level horizontal overflow is absent."
+    },
+    "visualEvidenceBundle": ".local/frontend-refinement/Kinora-v0.6.2-frontend-visual-review.zip (5003936 bytes; 66 WebP screenshots; gallery asset references validated)"
+  }
 }

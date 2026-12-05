@@ -80,6 +80,13 @@ describe('AgeRatingBadge', () => {
     expect(host.innerHTML).toBe('')
   })
 
+  it('does not infer an official BBFC mark from an unsourced classification value', async () => {
+    await act(async () => {
+      root.render(<AgeRatingBadge rating="12A" />)
+    })
+    expect(host.innerHTML).toBe('')
+  })
+
   it('omits TV-prefixed strings that are not official TV Parental Guidelines ratings', async () => {
     await act(async () => {
       root.render(<AgeRatingBadge rating="TV-999" />)

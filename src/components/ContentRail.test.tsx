@@ -159,6 +159,43 @@ describe('ContentRail component', () => {
     expect(document.activeElement).toBe(r1c0)
   })
 
+  it('moves between primary targets and leaves secondary controls alone', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ContentRail id="primary-rail-1" title="Rail 1">
+            <article className="card">
+              <button type="button" data-rail-primary id="primary-1">Open item</button>
+              <button type="button" id="secondary-1">Favourite</button>
+            </article>
+          </ContentRail>
+          <ContentRail id="primary-rail-2" title="Rail 2">
+            <article className="card">
+              <button type="button" data-rail-primary id="primary-2">Open next item</button>
+              <button type="button" id="secondary-2">Favourite</button>
+            </article>
+          </ContentRail>
+        </MemoryRouter>,
+      )
+    })
+
+    const primary1 = host.querySelector<HTMLButtonElement>('#primary-1')!
+    const secondary1 = host.querySelector<HTMLButtonElement>('#secondary-1')!
+    const primary2 = host.querySelector<HTMLButtonElement>('#primary-2')!
+
+    secondary1.focus()
+    await act(async () => {
+      secondary1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(secondary1)
+
+    primary1.focus()
+    await act(async () => {
+      primary1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(primary2)
+  })
+
   it('triggers smooth scroll when mouse chevron buttons are clicked', async () => {
     await act(async () => {
       root.render(

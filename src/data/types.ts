@@ -42,7 +42,7 @@ export interface Movie {
   year: number
   runtime: number
   genres: string[]
-  certificate: Certificate
+  certificate?: Certificate
   tagline: string
   synopsis: string
   art: string
@@ -95,7 +95,7 @@ export interface Series {
   title: string
   years: string
   genres: string[]
-  certificate: Certificate
+  certificate?: Certificate
   tagline: string
   synopsis: string
   art: string

@@ -515,7 +515,19 @@
 }
 @media (max-width: 860px) { .detail-body { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
-  .detail-hero { min-height: clamp(360px, calc(100svh - 96px), 520px); }
+  .detail-hero {
+    min-height: clamp(360px, calc(100svh - 96px), 520px);
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0 0 24px;
+  }
+  .detail-hero > .page-header.is-overlay {
+    position: relative;
+    inset: auto;
+    flex: none;
+    padding: 10px 16px;
+  }
+  .detail-hero-content { margin-top: auto; padding: 0 16px; }
   .detail-series .detail-hero-meta-col { gap: 8px; }
   .detail-hero-content,
   .detail-hero-layout,

@@ -9,6 +9,7 @@ import { EpisodeDetailModal } from './EpisodeDetailModal'
 
 const { store } = vi.hoisted(() => ({
   store: {
+    demoTitles: true,
     library: { watched: [] as string[], watchlist: [] as string[] },
     setWatched: () => {},
     toggleWatchlist: () => {},
@@ -60,6 +61,8 @@ describe('EpisodeDetailModal focus lifecycle', () => {
 
     const closeButton = mount.querySelector<HTMLButtonElement>('[aria-label="Close episode details"]')!
     expect(document.activeElement).toBe(closeButton)
+    expect(mount.querySelector('.episode-detail-hero-play')).toBeNull()
+    expect(mount.textContent).toContain('Sample activity is simulated and separate from your personal history.')
 
     await act(async () => {
       closeButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
@@ -78,6 +81,20 @@ describe('EpisodeDetailModal focus lifecycle', () => {
 
     await act(async () => root.render(renderModal(false)))
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('keeps playback actions available for a connected episode source', async () => {
+    await act(async () => root.render(
+      <MemoryRouter>
+        <EpisodeDetailModal
+          open playable onClose={() => {}} seriesId="xt:source:series" seriesTitle="Example Series"
+          seasonNumber={1} episodesInSeason={[{ id: 'episode-1', number: 1, title: 'Pilot' }]}
+          currentEpisodeId="episode-1" onSelectEpisode={() => {}}
+        />
+      </MemoryRouter>,
+    ))
+    expect(mount.querySelector('.episode-detail-hero-play')).not.toBeNull()
+    expect(Array.from(mount.querySelectorAll('a'), (link) => link.textContent).join(' ')).toContain('Watch Now')
   })
 
   it('shows the provider season numbers as supplied', async () => {
