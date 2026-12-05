@@ -33,28 +33,6 @@ interface DisplayEpisode {
   audioUrl: string
 }
 
-function generateEpisodesForPodcast(podcast: MediaResource): DisplayEpisode[] {
-  const topics = [
-    { title: 'Origins and Ancient Crossings', desc: 'An investigative exploration into the earliest documented voyages and trade routes across the Mediterranean and Atlantic horizons.' },
-    { title: 'The Velocity of Ideas: Printing and Propagation', desc: 'How movable type, underground presses, and independent pamphlets ignited philosophical revolutions across Europe.' },
-    { title: 'Signals in the Dark: Radio Astronomy Pioneers', desc: 'The early physicists who pointed crude horn antennas at the stars and accidentally caught the cosmic microwave background.' },
-    { title: 'Shadows of the Industrial Frontier', desc: 'A deep dive into the human and ecological transformations wrought by steam locomotives, textile factories, and rapid urbanization.' },
-    { title: 'The Art of Disobedience: Civic Protests and Law', desc: 'Examining historical movements that challenged entrenched jurisprudence through coordinated nonviolent civil resistance.' },
-    { title: 'Deep Ecology and the Silent Forests', desc: 'Biologists and naturalists discuss the unseen fungal mycorrhizal networks connecting ancient old-growth forests.' },
-    { title: 'Lost Archives of the Mediterranean Basin', desc: 'The rediscovery of forgotten palimpsests, monastic libraries, and maritime scrolls preserved through turbulent centuries.' },
-  ]
-
-  return topics.map((t, idx) => ({
-    id: `${podcast.id}-ep-${idx + 1}`,
-    number: idx + 1,
-    title: `${podcast.name}: ${t.title}`,
-    description: t.desc,
-    duration: `${40 + (idx * 7) % 35} min`,
-    publishedDate: `${(idx + 1) * 3} days ago`,
-    audioUrl: podcast.playbackUrl ?? podcast.url,
-  }))
-}
-
 export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalProps) {
   const store = useStore()
   const profileId = store.activeProfile.id
@@ -69,30 +47,27 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
 
   useEffect(() => {
     if (!isOpen) return
+    let active = true
     setFeedError(null)
     setIsSubscribed(isPodcastSubscribed(podcast.id, profileId) || isPodcastSubscribed(podcast.url, profileId))
 
-    // 1. Check local cache
+    // Use only this feed's saved episodes while its refresh is in flight.
     const cached = getPodcastEpisodes(podcast.id, profileId)
-    if (cached.length > 0) {
-      setRealEpisodes(
-        cached.map((ep, idx) => ({
-          id: ep.id,
-          number: ep.episodeNumber || idx + 1,
-          title: ep.title,
-          description: ep.description,
-          duration: ep.duration,
-          publishedDate: ep.publishedDate || 'Recently published',
-          audioUrl: ep.audioUrl,
-        })),
-      )
-    }
+    setRealEpisodes(cached.map((ep, idx) => ({
+      id: ep.id,
+      number: ep.episodeNumber || idx + 1,
+      title: ep.title,
+      description: ep.description,
+      duration: ep.duration,
+      publishedDate: ep.publishedDate || 'Recently published',
+      audioUrl: ep.audioUrl,
+    })))
 
-    // 2. If it is an active HTTP(S) URL, fetch latest through guarded client
     if (podcast.url.startsWith('http://') || podcast.url.startsWith('https://')) {
       setIsRefreshing(true)
       fetchPodcastFeed(podcast.url)
         .then((result) => {
+          if (!active) return
           if (result.episodes.length > 0) {
             const mapped = result.episodes.map((ep, idx) => ({
               id: ep.id,
@@ -108,23 +83,21 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
             if (isPodcastSubscribed(result.podcast.id, profileId) || isPodcastSubscribed(result.podcast.feedUrl, profileId)) {
               savePodcastSubscription(result.podcast, result.episodes, profileId)
             }
+          } else {
+            setFeedError('This feed returned no episodes.')
           }
         })
         .catch((err) => {
-          setFeedError(err instanceof Error ? err.message : 'Could not load live RSS feed episodes.')
+          if (active) setFeedError(err instanceof Error ? err.message : 'Could not load feed episodes.')
         })
         .finally(() => {
-          setIsRefreshing(false)
+          if (active) setIsRefreshing(false)
         })
     }
+    return () => { active = false }
   }, [isOpen, podcast, profileId])
 
-  const isDemoMode = store.prefs.demoMode || store.channelMode === 'demo'
-  const episodes = useMemo(() => {
-    if (realEpisodes.length > 0) return realEpisodes
-    if (isDemoMode) return generateEpisodesForPodcast(podcast)
-    return []
-  }, [realEpisodes, podcast, isDemoMode])
+  const episodes = realEpisodes
 
   const filteredEpisodes = useMemo(() => {
     let list = [...episodes]
@@ -174,7 +147,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
 
   const handleManualRefresh = async () => {
     if (!podcast.url.startsWith('http://') && !podcast.url.startsWith('https://')) {
-      toast('Demonstration feed refreshed.')
+      setFeedError('This feed address cannot be refreshed. Use an HTTP or HTTPS feed URL.')
       return
     }
 
@@ -190,11 +163,20 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         publishedDate: ep.publishedDate || 'Recently published',
         audioUrl: ep.audioUrl,
       }))
+      if (mapped.length === 0) {
+        setFeedError('This feed returned no episodes.')
+        return
+      }
       setRealEpisodes(mapped)
-      savePodcastSubscription(res.podcast, res.episodes, profileId)
+      setFeedError(null)
+      if (isPodcastSubscribed(res.podcast.id, profileId) || isPodcastSubscribed(res.podcast.feedUrl, profileId)) {
+        savePodcastSubscription(res.podcast, res.episodes, profileId)
+      }
       toast(`Feed refreshed: ${mapped.length} episodes found.`)
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Feed refresh failed.')
+      const message = e instanceof Error ? e.message : 'Feed refresh failed.'
+      setFeedError(message)
+      toast(message)
     } finally {
       setIsRefreshing(false)
     }
@@ -423,7 +405,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
                   <span>·</span>
                   <span>{ep.duration}</span>
                   <span>·</span>
-                  <span>{realEpisodes.length === 0 && isDemoMode ? 'Sample Preview' : 'Audio Enclosure'}</span>
+                  <span>Audio Enclosure</span>
                 </div>
               </article>
               )
@@ -434,6 +416,8 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
                 ? 'Loading podcast feed episodes...'
                 : searchQuery.trim()
                 ? `No episodes found matching "${searchQuery}".`
+                : feedError
+                ? 'No episodes are available. Correct the feed address or retry.'
                 : 'No RSS episodes loaded yet. Click Refresh Feed to fetch the latest episodes from this feed address.'}
             </p>
           )}
