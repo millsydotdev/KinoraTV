@@ -27,3 +27,4 @@ Stage 01 browser evidence and the review gallery are local-only at `.local/stage
 - [Stage 02 validation results](STAGE-02-TEST-RESULTS.md)
 - [Stage 03 report](STAGE-03-REPORT.md), [geometry architecture](GEOMETRY-ARCHITECTURE.md), [token register](GEOMETRY-TOKEN-REGISTER.json), [usage inventory](GEOMETRY-USAGE-INVENTORY.json), [typography](TYPOGRAPHY-STANDARD.md), [spacing](SPACING-STANDARD.md), [iconography](ICONOGRAPHY-STANDARD.md), [motion](MOTION-STANDARD.md), and [focus](FOCUS-ARCHITECTURE.md)
 - [Stage 06B onboarding master blueprint](ONBOARDING-MASTER-BLUEPRINT.md): source-backed current-state assessment and proposed experience architecture. No production redesign is approved by this document.
+- [Stage 06B Phase 2 experience architecture](ONBOARDING-PHASE-2-ARCHITECTURE.md) and [visual direction gallery](ONBOARDING-DIRECTION-GALLERY.md): journeys, dependencies, integrations, screen inventory and three owner-review concepts.
