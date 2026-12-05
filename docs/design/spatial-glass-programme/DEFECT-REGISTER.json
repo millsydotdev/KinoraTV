@@ -568,6 +568,19 @@
       "correction": "Use one compact catalogue list for remote directories; keep Books local-reading and OPDS actions in its hero; remove Music statistics and provider strings from the compact row; shorten the Books action label.",
       "verification": "Matched 1440x900 before/after Chromium captures for both routes; fresh 320x720 captures plus scrolled catalogue states; both document widths measured 320px; MediaCategoryScreens regression test.",
       "limits": "No live catalogue availability, source playback, local-book import, OPDS fetch, physical touch device or native WebView was tested."
+    },
+    {
+      "findingId": "LOCAL-PODCAST-FABRICATED-EPISODES",
+      "status": "corrected",
+      "category": "feed integrity",
+      "evidence": [
+        "src/components/PodcastFeedModal.tsx",
+        "src/components/PodcastFeedModal.test.tsx"
+      ],
+      "observation": "With demo mode enabled, a failed podcast feed could fall back to seven invented episodes and use the feed URL as each episode audio URL. Switching feeds could also retain old episodes or allow an older request to overwrite the selected feed.",
+      "correction": "Removed generated episode fallback, load only the selected feed cache, ignore stale fetch completions, and show feed errors when a refresh fails or returns no episodes.",
+      "verification": "PodcastFeedModal component regression test passes with demo mode enabled and a rejected live feed; TypeScript check and repository guard pass.",
+      "limits": "No live third-party feed or audio enclosure was exercised. Feed parsing and native transport remain covered only by existing controlled tests."
     }
   ],
   "openFindings": [
@@ -1222,11 +1235,11 @@
     }
   ],
   "countSummary": {
-    "localCorrectedFindings": 32,
+    "localCorrectedFindings": 33,
     "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
-    "functionalFindingsConfirmed": 0,
-    "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free.",
+    "functionalFindingsConfirmed": 1,
+    "functionalCoverage": "One concrete podcast feed integrity defect was reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
     "stage01bFindings": 6,
     "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,
@@ -2274,6 +2287,13 @@
       "evidence": ".local/frontend-refinement/music-after-320x720.png, music-after-320-catalogue.png, books-after-320x720.png, books-after-320-catalogue.png",
       "result": "Compact source rows stay within the viewport; Books primary action label fits; document-level horizontal overflow is absent."
     },
-    "visualEvidenceBundle": ".local/frontend-refinement/Kinora-v0.6.2-frontend-visual-review.zip (5003936 bytes; 66 WebP screenshots; gallery asset references validated)"
+    "visualEvidenceBundle": ".local/frontend-refinement/Kinora-v0.6.2-frontend-visual-review.zip (5003936 bytes; 66 WebP screenshots; gallery asset references validated)",
+    "podcastFeedRecovery": {
+      "finding": "LOCAL-PODCAST-FABRICATED-EPISODES",
+      "status": "corrected",
+      "evidence": "src/components/PodcastFeedModal.test.tsx",
+      "verification": "Rejected feed with demo mode enabled displays the error, shows no generated episodes, and exposes no Play action. TypeScript and repo guard pass.",
+      "limitations": "No live feed, native transport, or enclosure playback was tested."
+    }
   }
 }
