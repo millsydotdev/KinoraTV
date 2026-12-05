@@ -2,7 +2,7 @@
 
 **Current owner disposition (2026-12-05): NOT APPROVED.** This is the historical Phase 4 prototype retained for review. The owner has restored the cinematic living-room welcome and Spatial Configuration Studio direction. Preserve Phase 4 behavior as evidence while the isolated prototype is revised. Do not integrate this version into production.
 
-Phase 4 is an interactive, isolated review build for Stage 06B. It exercises the Adaptive Hybrid direction from the [Phase 3 gallery](../ONBOARDING-PHASE-3-GALLERY.md) with live React controls and branch-aware navigation. It is not part of the production route.
+Phase 4 is an interactive, isolated historical review build for Stage 06B. It exercises the earlier Adaptive Hybrid direction from the [Phase 3 gallery](../ONBOARDING-PHASE-3-GALLERY.md) with live React controls and branch-aware navigation. Its earlier interaction checks do not establish visual acceptance. It is not part of the production route.
 
 ## Open the prototype
 
@@ -51,4 +51,4 @@ Interactive responsive and keyboard results are recorded in [design-qa.md](desig
 
 ## Production readiness
 
-The interaction model is ready for owner review and implementation planning. It is not ready to merge into production onboarding: real service ownership, native permission and picker contracts, backup behavior, platform capability verification, localization, screen-reader review, and owner acceptance remain open.
+The interaction model remains useful as research and evidence. The owner did not approve this visual direction. Production onboarding remains unapproved until the restored visual direction, existing service boundaries, native permission and picker contracts, backup behavior, platform capability verification, localization, and screen-reader behavior are reviewed.
