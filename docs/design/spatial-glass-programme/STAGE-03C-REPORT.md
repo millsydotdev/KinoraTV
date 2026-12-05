@@ -35,7 +35,7 @@ The card context menu opens at the card and remains in the viewport. Runtime ins
 
 The route manifest records 62 full-page captures at 1440x900 CSS pixels, DPR 1, and screenshot hashes. The Home route was recaptured after navigating through the SPA's `Kinora home` link, correcting the earlier wrong-route capture. Focused evidence includes matched Home viewport, 375x812 Home, Spatial and Classic views, context menu, no-stream transport and Movie Detail.
 
-`npm run doctor`, `npm run typecheck`, full `npm test` (194 files, 1,489 passed), and `npm run build` passed. Vite reports a primary chunk above its 500kB advisory. Source checks ran before documentation/archive assembly; final guard validation follows the docs changes. Hosted CI run `47437559702` passed all 9 jobs, including macOS x64 DMG, but predates this commit; fresh CI is required after push.
+`npm run doctor`, `npm run typecheck`, full `npm test` (194 files, 1,489 passed), and `npm run build` passed. Vite reports a primary chunk above its 500kB advisory. Source checks ran before documentation/archive assembly; final guard validation follows the docs changes. Hosted CI run `47450118866` passed all nine jobs on pushed head `c786309`, including macOS/Windows native packages, Linux package compilation, Android validation, security scans and the quality gate. The push also triggered container workflow `47450118850`, which was cancelled before registry login or image-push steps; no GHCR images were published.
 
 ## Remaining limits and state
 
