@@ -143,12 +143,12 @@
   }
 }
 
-/* Notification Center Drawer */
+/* Notification Center Floating Panel */
 .ds-notif-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(var(--scrim) / 0.18);
-  padding: max(16px, var(--safe-top, 0px)) max(16px, var(--safe-right, 0px));
+  background: rgb(var(--scrim) / 0.14);
+  padding: calc(max(68px, var(--head-h, 64px) + 8px) + var(--safe-top, 0px)) max(var(--gutter, 24px), var(--safe-right, 0px)) 20px;
   align-items: flex-start;
   z-index: var(--z-notif-drawer, 240);
   display: flex;
@@ -157,65 +157,86 @@
 
 .ds-notif-drawer {
   width: 100%;
-  max-width: 460px;
-  max-height: calc(100dvh - 32px);
-  min-height: min(280px, calc(100dvh - 32px));
-  border-radius: var(--geometry-radius-floating, 16px);
-  background: var(--surface-drawer, var(--surface));
+  max-width: 404px;
+  max-height: min(540px, calc(100dvh - 96px));
+  border-radius: var(--geometry-radius-floating, 18px);
+  background: var(--glass-floating, var(--surface-drawer, var(--surface)));
   color: var(--text);
   display: flex;
   flex-direction: column;
-  box-shadow: var(--shadow-modal);
-  animation: ds-drawer-slide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+  box-shadow: var(--elevation-modal);
+  animation: ds-drawer-slide 0.2s var(--ease);
 }
 
 @keyframes ds-drawer-slide {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .ds-notif-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  gap: 8px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .ds-notif-header-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+.ds-notif-header-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  flex: none;
 }
 .ds-notif-header-title h2 {
-  font-size: 16px;
+  font-size: 0.95rem;
   margin: 0;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .ds-notif-unread-badge {
   font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  background: var(--accent);
-  color: var(--accent-ink, #fff);
+  font-weight: 700;
+  padding: 2px 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
   border-radius: 9999px;
 }
 
 .ds-notif-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+}
+
+.ds-notif-close-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
 }
 
 .ds-notif-text-btn {
   background: none;
   border: none;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
 }
 .ds-notif-text-btn:hover {
   color: var(--text);
@@ -225,36 +246,40 @@
 .ds-notif-filters {
   display: flex;
   gap: 6px;
-  padding: 10px 20px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
+  scrollbar-width: none;
 }
+.ds-notif-filters::-webkit-scrollbar { display: none; }
 
 .ds-notif-filter-chip {
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: transparent;
+  border: 1px solid transparent;
   color: var(--text-2);
   font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 9999px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
 }
 .ds-notif-filter-chip:hover {
-  background: var(--surface-3);
+  background: var(--state-hover);
   color: var(--text);
 }
 .ds-notif-filter-chip.is-active {
-  background: var(--accent-soft);
-  border-color: color-mix(in oklab, var(--accent) 40%, transparent);
-  color: var(--accent-text);
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+  color: var(--text);
   font-weight: 600;
 }
 
 .ds-notif-body {
   flex: 1;
   overflow-y: auto;
-  padding: 12px;
+  padding: 10px 12px 14px;
 }
 
 .ds-notif-empty {
@@ -262,13 +287,18 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 20px;
+  padding: 44px 20px;
   color: var(--text-3);
-  gap: 12px;
+  gap: 8px;
+  text-align: center;
+}
+.ds-notif-empty strong {
+  color: var(--text);
+  font-size: 0.9375rem;
 }
 .ds-notif-empty p {
   margin: 0;
-  font-size: 14px;
+  font-size: 0.8125rem;
 }
 
 .ds-notif-list {
@@ -277,31 +307,38 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .ds-notif-item {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   padding: 12px;
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface-2);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
   border: 1px solid var(--line);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
   position: relative;
 }
 .ds-notif-item:hover {
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
+  border-color: var(--line-strong);
 }
 
 .ds-notif-item.is-unread {
-  background: var(--accent-soft, color-mix(in oklab, var(--accent) 8%, transparent));
-  border-color: color-mix(in oklab, var(--accent) 38%, var(--line));
+  background: color-mix(in srgb, var(--surface-2) 76%, var(--accent-soft) 24%);
+  border-color: color-mix(in oklab, var(--line-strong) 75%, var(--accent) 25%);
 }
 
 .ds-notif-item-icon {
   margin-top: 2px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
 }
 .ds-notif-item-info .ds-notif-item-icon { color: var(--info); }
@@ -319,63 +356,105 @@
 
 .ds-notif-item-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
+.ds-notif-item-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-notif-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
 .ds-notif-item-title {
-  font-size: 13px;
-  color: var(--text, #f0f2f5);
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ds-notif-item-time {
-  font-size: 11px;
-  color: var(--text-faint, #64748b);
+  font-size: 0.72rem;
+  color: var(--text-3);
   flex-shrink: 0;
 }
 
 .ds-notif-item-msg {
-  font-size: 12px;
-  color: var(--text-muted, #94a3b8);
+  font-size: 0.8rem;
+  color: var(--text-2);
   margin: 0;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .ds-notif-item-action {
   align-self: flex-start;
   margin-top: 4px;
-  background: rgb(var(--accent-rgb, 229 9 20) / 0.15);
-  border: 1px solid rgb(var(--accent-rgb, 229 9 20) / 0.25);
-  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
   cursor: pointer;
 }
 .ds-notif-item-action:hover {
-  background: rgb(var(--accent-rgb, 229 9 20) / 0.25);
+  background: color-mix(in oklab, var(--accent) 24%, transparent);
 }
 
 .ds-notif-item-dismiss {
   background: none;
   border: none;
-  color: var(--text-faint, #64748b);
+  color: var(--text-3);
   cursor: pointer;
   padding: 4px;
-  border-radius: 4px;
-  height: 22px;
-  width: 22px;
+  border-radius: 6px;
+  height: 26px;
+  width: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0.6;
+  opacity: 0.75;
+  flex: none;
 }
 .ds-notif-item:hover .ds-notif-item-dismiss {
   opacity: 1;
 }
 .ds-notif-item-dismiss:hover {
-  background: rgb(255 255 255 / 0.1);
-  color: var(--text, #f0f2f5);
+  background: var(--state-hover);
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .ds-notif-backdrop {
+    padding: 0;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .ds-notif-drawer {
+    max-width: 100%;
+    max-height: 82dvh;
+    border-radius: 20px 20px 0 0;
+  }
+  .ds-notif-close-btn,
+  .ds-notif-filter-chip,
+  .ds-notif-item-dismiss {
+    min-height: 44px;
+  }
+  .ds-notif-close-btn,
+  .ds-notif-item-dismiss {
+    min-width: 44px;
+  }
 }

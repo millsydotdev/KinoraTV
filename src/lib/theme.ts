@@ -43,9 +43,9 @@ export const defaultAppearance: AppearanceConfig = {
 }
 
 export const SPATIAL_ENVIRONMENTS = [
-  { name: 'Mineral Smoke', tint: '#a69888', secondary: '#d5bd98' },
-  { name: 'Graphite Silver', tint: '#b6c5e1', secondary: '#8d9bb6' },
-  { name: 'Deep Petrol', tint: '#397f86', secondary: '#71b8ae' },
+  { name: 'Mineral Smoke', tint: '#b59d82', secondary: '#e0c496', description: 'Warm smoked stone and soft champagne highlights' },
+  { name: 'Graphite Silver', tint: '#8ca6cc', secondary: '#c4d4ee', description: 'Cool architectural pewter and crisp silver planes' },
+  { name: 'Deep Petrol', tint: '#288992', secondary: '#72d2c8', description: 'Nocturnal oceanic petrol and sea-glass depth' },
 ] as const
 
 const ROLE_PROFILES: Record<Exclude<AccentDistribution, 'custom'>, Record<AccentRole, number>> = {
@@ -236,11 +236,14 @@ export function resolveAppearance(input: AppearanceInput) {
   const role = (name: AccentRole) => roleInfluence[name] * (['primaryActions', 'progress', 'sliders', 'focus'].includes(name) ? 1 : intensity)
   const effectiveTint = tint ?? (distribution === 'immersive' || distribution === 'custom' ? secondary : null)
   const tintBase = tint
-    ? distribution === 'minimal' ? 0.045 : distribution === 'immersive' ? 0.08 : 0.06
-    : distribution === 'immersive' || distribution === 'custom' ? 0.045 : 0
+    ? distribution === 'minimal' ? 0.12 : distribution === 'immersive' ? 0.28 : 0.22
+    : distribution === 'immersive' || distribution === 'custom' ? 0.08 : 0
   const tintAmount = (name: AccentRole) => tintBase * role(name)
+  const surfaceTintAmount = tint
+    ? (theme === 'light' ? 0.08 : 0.16) * (0.35 + role('supportingSurfaces') * 0.65)
+    : tintAmount('supportingSurfaces')
   const tone = (hex: string, name: AccentRole = 'supportingSurfaces') => effectiveTint && tintAmount(name) > 0
-    ? mixOklch(hex, effectiveTint, tintAmount(name))
+    ? mixOklch(hex, effectiveTint, name === 'supportingSurfaces' ? surfaceTintAmount : tintAmount(name))
     : hex
   // OLED's black canvas changes only for an explicit user tint; automatic Immersive tint stays on surfaces.
   const background = theme === 'oled' && !tint ? env.bg : tone(env.bg, 'environmentBackground')
@@ -267,9 +270,11 @@ export function resolveAppearance(input: AppearanceInput) {
   const focus = readableAccent(focusBase, surface2)
   const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
   const materialTint = effectiveTint ?? secondary
-  const canvasLight = mixOklch(background, tint ?? secondary, theme === 'light' ? 0.16 : 0.40)
-  const canvasFill = mixOklch(background, secondary, theme === 'light' ? 0.08 : 0.17)
-  const effectiveGlassTint = mixOklch(surface2, materialTint, Math.min(0.18, role('glassTint') * intensity * 0.18))
+  const canvasLight = mixOklch(background, tint ?? secondary, theme === 'light' ? 0.24 : 0.48)
+  const canvasMid = mixOklch(background, effectiveTint ?? secondary, theme === 'light' ? 0.15 : 0.30)
+  const canvasFill = mixOklch(background, secondary, theme === 'light' ? 0.12 : 0.24)
+  const canvasSheen = `color-mix(in oklab, ${effectiveTint ?? secondary} ${theme === 'light' ? 12 : 16}%, transparent)`
+  const effectiveGlassTint = mixOklch(surface2, materialTint, Math.min(0.28, (0.06 + role('glassTint') * 0.22) * Math.max(0.45, intensity)))
   const secondaryInk = readableForeground([secondaryFill])
   const darkEnv = ENVIRONMENTS.dark
   const cinemaAccent = mixOklch(accent, darkEnv.surface, 1 - role('playerControls'))
@@ -306,7 +311,7 @@ export function resolveAppearance(input: AppearanceInput) {
     '--specular-top': theme === 'light' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.08)',
     '--header-bg': `color-mix(in srgb, ${surface} 88%, transparent)`,
     '--hero-bg': background, '--overlay-bg': `color-mix(in srgb, ${background} 85%, #000000)`,
-    '--canvas-light': canvasLight, '--canvas-fill': canvasFill,
+    '--canvas-light': canvasLight, '--canvas-mid': canvasMid, '--canvas-fill': canvasFill, '--canvas-sheen': canvasSheen,
     '--accent': accent, '--accent-rgb': rgbTriplet(accent), '--accent-primary': accent,
     '--accent-secondary': secondary, '--accent-ink': ink, '--accent-contrast': ink,
     '--accent-hover-ink': hoverInk, '--accent-pressed-ink': pressInk,

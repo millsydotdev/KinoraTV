@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { getTopOverlay } from '../../lib/overlayFocus'
 import { Icon } from '../Icon'
 import './design-system.css'
 
@@ -46,15 +47,31 @@ export function DropdownSelect({
   const triggerId = externalId || `ds-dropdown-${generatedId}`
   const listboxId = `${triggerId}-listbox`
   const [open, setOpen] = useState(false)
+  const [openAbove, setOpenAbove] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
 
   const selectedIndex = useMemo(
     () => options.findIndex((opt) => opt.value === value),
     [options, value],
   )
   const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : undefined
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return
+    const updateDirection = () => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const spaceBelow = window.innerHeight - rect.bottom
+      const spaceAbove = rect.top
+      setOpenAbove(spaceBelow < 220 && spaceAbove > spaceBelow)
+    }
+    updateDirection()
+    window.addEventListener('resize', updateDirection)
+    return () => window.removeEventListener('resize', updateDirection)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -65,7 +82,10 @@ export function DropdownSelect({
     }
     const onGlobalKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
+        const top = getTopOverlay()
+        if (top && menuRef.current && top !== menuRef.current) return
         e.preventDefault()
+        e.stopPropagation()
         setOpen(false)
         triggerRef.current?.focus()
       }
@@ -183,11 +203,12 @@ export function DropdownSelect({
 
       {open && (
         <div
+          ref={menuRef}
           id={listboxId}
           role="listbox"
           aria-label={effectiveAriaLabel}
           aria-labelledby={ariaLabelledBy}
-          className={`ds-dropdown-menu material-surface is-align-${align}`}
+          className={`ds-dropdown-menu material-surface is-align-${align}${openAbove ? ' is-open-above' : ''}`}
           data-material-surface="menu"
         >
           {options.map((opt, idx) => {

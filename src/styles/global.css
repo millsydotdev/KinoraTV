@@ -603,30 +603,30 @@
 .material-surface {
   --material-opacity-effective: var(--material-opacity-effective-global);
   --material-blur-effective: var(--material-blur-effective-global, var(--material-blur-global, 18px));
-  --material-saturation-effective: var(--material-saturation-global, 1.08);
+  --material-saturation-effective: var(--material-saturation-global, 1.24);
   --material-tint-effective: var(--material-tint-strength, 18%);
-  --material-edge-effective: var(--material-edge-strength, .38);
-  --material-highlight-effective: var(--material-highlight-strength, .22);
-  --material-reflection-effective: var(--material-reflection-effective-global, var(--material-reflection-strength, 12%));
-  --material-shadow-effective: var(--material-shadow-strength, 48%);
-  --material-elevation-effective: var(--material-elevation-strength, .55);
-  --material-depth-effective: var(--material-depth-strength, .5);
-  --material-ambient-effective: var(--material-ambient-strength, .16);
-  --material-local-ambient: color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-ambient-effective) * 12%));
-  --material-local-tint: color-mix(in srgb, color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) var(--material-tint-effective)), var(--material-local-ambient) 8%);
+  --material-edge-effective: var(--material-edge-strength, .42);
+  --material-highlight-effective: var(--material-highlight-strength, .36);
+  --material-reflection-effective: var(--material-reflection-effective-global, var(--material-reflection-strength, 14%));
+  --material-shadow-effective: var(--material-shadow-strength, 52%);
+  --material-elevation-effective: var(--material-elevation-strength, .58);
+  --material-depth-effective: var(--material-depth-strength, .55);
+  --material-ambient-effective: var(--material-ambient-strength, .20);
+  --material-local-ambient: color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-ambient-effective) * 24%));
+  --material-local-tint: color-mix(in srgb, color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-tint-effective) * 1.35)), var(--material-local-ambient) 14%);
   --material-state-fill: var(--material-local-tint);
   background-color: color-mix(in srgb, var(--material-state-fill) var(--material-opacity-effective), transparent) !important;
   backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
   -webkit-backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
   border: var(--material-border-width, 1px) solid;
-  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective) * 32%), var(--line-strong)) !important;
-  box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 12px) calc(16px + var(--material-depth-effective) * 28px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 16%), var(--material-local-ambient)), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
+  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective) * 44%), var(--line-strong)) !important;
+  box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 14px) calc(18px + var(--material-depth-effective) * 32px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 38%), var(--material-local-ambient)), inset 0 0 0 1px color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 10%), transparent), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
 }
-/* Keep optical accents on functional layers; CSS gradients suggest reflection, not refraction. */
-.material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='contextMenu'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub']) {
+/* Keep optical accents on functional layers; CSS gradients suggest directional specular reflection. */
+.material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='search'], [data-material-surface='homeControls'], [data-material-surface='menu'], [data-material-surface='contextMenu'], [data-material-surface='popover'], [data-material-surface='notification'], [data-material-surface='dialog'], [data-material-surface='drawer'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub']) {
   background-image:
-    linear-gradient(132deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-strength, .22) * 10%), transparent), transparent 42%),
-    linear-gradient(318deg, color-mix(in srgb, var(--accent) calc(var(--material-reflection-strength, .12) * 12%), transparent), transparent 48%);
+    linear-gradient(148deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, .36) * 26%), transparent) 0%, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, .36) * 6%), transparent) 22%, transparent 52%),
+    linear-gradient(328deg, color-mix(in srgb, var(--material-tint-color, var(--accent)) calc(var(--material-reflection-effective, 14%) * 1.1), transparent) 0%, transparent 48%);
 }
 :is(.material-surface):is(:hover, [aria-selected='true'], [aria-pressed='true'], [aria-expanded='true'], .is-active) {
   --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 10%);
@@ -1278,8 +1278,11 @@ body {
   transition: background-color 200ms var(--ease);
 }
 [data-material-style='optical'] {
-  --canvas-image: radial-gradient(ellipse at 5% 0%, var(--canvas-light), transparent 54%),
-    radial-gradient(ellipse at 92% 84%, var(--canvas-fill), transparent 45%);
+  --canvas-image:
+    radial-gradient(ellipse 74% 58% at 6% 4%, var(--canvas-light), transparent 62%),
+    radial-gradient(ellipse 62% 54% at 88% 14%, var(--canvas-mid, var(--canvas-fill)), transparent 60%),
+    radial-gradient(ellipse 80% 62% at 62% 94%, var(--canvas-fill), transparent 64%),
+    linear-gradient(152deg, var(--canvas-sheen, transparent) 0%, transparent 48%);
 }
 :root[data-material-style='optical'] body {
   background-color: var(--bg);
@@ -1288,8 +1291,10 @@ body {
   background-attachment: fixed;
 }
 :root[data-material-accessibility-fallback='active'] body { background-image: none; }
-[data-material-style='optical'] .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header'], [data-material-surface='settings'], [data-material-surface='notification']) {
-  background-image: linear-gradient(152deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 30%), transparent), transparent 40%);
+[data-material-style='optical'] .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='settings'], [data-material-surface='notification'], [data-material-surface='contextMenu'], [data-material-surface='menu'], [data-material-surface='popover'], [data-material-surface='dialog'], [data-material-surface='drawer']) {
+  background-image:
+    linear-gradient(148deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 28%), transparent) 0%, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 6%), transparent) 24%, transparent 50%),
+    linear-gradient(330deg, color-mix(in srgb, var(--material-tint-color, var(--accent)) calc(var(--material-reflection-effective, 12%) * 1.1), transparent) 0%, transparent 46%);
 }
 :root[data-material-accessibility-fallback='active'] .material-surface { background-image: none; }
 body[data-modal-open='true'] {

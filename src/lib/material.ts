@@ -1,7 +1,7 @@
 
 export const MATERIAL_PRESETS = {
-  spatial: { label: 'Spatial Glass', opacity: 0.72, blur: 18, saturation: 1.06, tint: 0.12, edge: 0.44, highlight: 0.22, reflection: 0.12, shadow: 0.48, elevation: 0.55, depth: 0.5, ambient: 0.16 },
-  liquid: { label: 'Liquid Glass', opacity: 0.70, blur: 22, saturation: 1.18, tint: 0.12, edge: 0.34, highlight: 0.34, reflection: 0.28, shadow: 0.4, elevation: 0.5, depth: 0.68, ambient: 0.24 },
+  spatial: { label: 'Spatial Glass', opacity: 0.70, blur: 20, saturation: 1.28, tint: 0.12, edge: 0.48, highlight: 0.42, reflection: 0.16, shadow: 0.54, elevation: 0.62, depth: 0.58, ambient: 0.22 },
+  liquid: { label: 'Liquid Glass', opacity: 0.68, blur: 24, saturation: 1.30, tint: 0.14, edge: 0.42, highlight: 0.46, reflection: 0.28, shadow: 0.46, elevation: 0.56, depth: 0.68, ambient: 0.26 },
   frosted: { label: 'Frosted Glass', opacity: 0.90, blur: 26, saturation: 1.04, tint: 0.24, edge: 0.32, highlight: 0.16, reflection: 0.08, shadow: 0.52, elevation: 0.55, depth: 0.42, ambient: 0.10 },
   crystal: { label: 'Crystal Glass', opacity: 0.66, blur: 12, saturation: 1.12, tint: 0.08, edge: 0.58, highlight: 0.4, reflection: 0.34, shadow: 0.5, elevation: 0.64, depth: 0.72, ambient: 0.2 },
   smoked: { label: 'Smoked Glass', opacity: 0.92, blur: 15, saturation: 0.88, tint: 0.36, edge: 0.28, highlight: 0.12, reflection: 0.04, shadow: 0.62, elevation: 0.6, depth: 0.6, ambient: 0.08 },
@@ -77,13 +77,20 @@ export const classicMaterial: MaterialConfig = {
 }
 
 export const defaultSpatialMaterial: MaterialConfig = {
-  ...defaultMaterial,
+  preset: 'spatial',
+  values: { ...materialPresetValues('spatial'), tier: 'full' },
   surfaces: {
-    sidebar: { opacity: 0.47, edge: 0.18, highlight: 0.48, reflection: 0.05 },
-    header: { opacity: 0.47, edge: 0.17, highlight: 0.42, reflection: 0.04 },
-    menu: { opacity: 0.68 }, contextMenu: { opacity: 0.68 },
-    settings: { opacity: 0.87, edge: 0.2, reflection: 0.04 }, content: { opacity: 0.94 },
-    dialog: { opacity: 0.9 }, notification: { opacity: 0.76, edge: 0.22, highlight: 0.4 },
+    sidebar: { opacity: 0.47, blur: 20, saturation: 1.30, edge: 0.42, highlight: 0.58, reflection: 0.14, shadow: 0.56 },
+    header: { opacity: 0.47, blur: 18, saturation: 1.28, edge: 0.38, highlight: 0.54, reflection: 0.12 },
+    search: { opacity: 0.52, blur: 18, saturation: 1.28, edge: 0.42, highlight: 0.52, reflection: 0.12 },
+    homeControls: { opacity: 0.54, blur: 18, saturation: 1.28, edge: 0.46, highlight: 0.58, reflection: 0.14 },
+    menu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.62, reflection: 0.16 },
+    contextMenu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.48, highlight: 0.64, reflection: 0.18 },
+    popover: { opacity: 0.68, blur: 20, saturation: 1.30, edge: 0.46, highlight: 0.58, reflection: 0.14 },
+    settings: { opacity: 0.87, blur: 12, edge: 0.28, highlight: 0.32, reflection: 0.06 },
+    content: { opacity: 0.94, edge: 0.22, highlight: 0.24 },
+    dialog: { opacity: 0.88, blur: 22, saturation: 1.24, edge: 0.44, highlight: 0.52, reflection: 0.12 },
+    notification: { opacity: 0.72, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.60, reflection: 0.16 },
   },
 }
 

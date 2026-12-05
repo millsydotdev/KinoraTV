@@ -87,7 +87,7 @@ export function SaveIndicator({
       {status === 'saving' && (
         <>
           <span className="ds-btn-spinner" aria-hidden="true" />
-          <span>Saving…</span>
+          <span>Saving...</span>
         </>
       )}
       {status === 'saved' && (
@@ -111,6 +111,24 @@ export function SaveIndicator({
   )
 }
 
+export function RefreshStatusPill({
+  label = 'Refreshing',
+  detail,
+  className = '',
+}: {
+  label?: string
+  detail?: string
+  className?: string
+}) {
+  return (
+    <div className={`ds-refresh-pill material-surface ${className}`.trim()} data-material-surface="popover" role="status" aria-live="polite">
+      <span className="ds-btn-spinner" aria-hidden="true" />
+      <span>{label}</span>
+      {detail && <span className="ds-refresh-detail">{detail}</span>}
+    </div>
+  )
+}
+
 export function EmptyState({
   icon = 'info',
   title,
@@ -125,9 +143,9 @@ export function EmptyState({
   className?: string
 }) {
   return (
-    <div className={`ds-empty-state ${className}`}>
+    <div className={`ds-empty-state material-surface ${className}`.trim()} data-material-surface="content">
       <div className="ds-empty-icon" aria-hidden="true">
-        <Icon name={icon} size={36} />
+        <Icon name={icon} size={32} />
       </div>
       <h3 className="ds-empty-title">{title}</h3>
       {description && <p className="ds-empty-desc">{description}</p>}
@@ -136,15 +154,56 @@ export function EmptyState({
   )
 }
 
+export function ErrorState({
+  title = 'Could not load content',
+  description,
+  retryLabel = 'Try again',
+  onRetry,
+  secondaryAction,
+  className = '',
+}: {
+  title?: string
+  description?: string
+  retryLabel?: string
+  onRetry?: () => void
+  secondaryAction?: ReactNode
+  className?: string
+}) {
+  return (
+    <div className={`ds-empty-state ds-error-state material-surface ${className}`.trim()} data-material-surface="content" role="alert">
+      <div className="ds-empty-icon is-error" aria-hidden="true">
+        <Icon name="warning" size={32} />
+      </div>
+      <h3 className="ds-empty-title">{title}</h3>
+      {description && <p className="ds-empty-desc">{description}</p>}
+      {(onRetry || secondaryAction) && (
+        <div className="ds-empty-action ds-error-actions">
+          {onRetry && (
+            <button type="button" className="ds-btn ds-btn-primary ds-btn-medium" onClick={onRetry}>
+              <Icon name="rotateCw" size={15} />
+              <span>{retryLabel}</span>
+            </button>
+          )}
+          {secondaryAction}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function RouteSkeleton({ pathname }: { pathname: string }) {
   const [, family = '', detail] = pathname.split('/')
   const isDetails = Boolean(detail) && ['movies', 'series', 'tv-shows', 'genres'].includes(family)
   const isGrid = ['movies', 'series', 'tv-shows', 'books', 'discover', 'genres'].includes(family)
+  const isAudio = ['radio', 'music', 'podcasts', 'audiobooks'].includes(family)
   const isGuide = family === 'live' || family === 'guide'
+  const isSettings = family === 'settings'
+  const isRows = ['library', 'recordings', 'sources', 'artwork', 'manage'].includes(family)
   const isHero = !family || isDetails || family === 'watch'
-  const layout = isGrid ? 'poster' : 'wide'
+  const layout = isAudio ? 'square' : isGrid ? 'poster' : 'wide'
+
   return (
-    <div className="route-skeleton" role="status">
+    <div className={`route-skeleton route-skeleton-${family || 'home'}`} role="status">
       <span className="sr-only">Loading page</span>
       <div className="route-skeleton-heading ds-skeleton-line" aria-hidden="true" />
       {isHero && <div className="route-skeleton-hero" aria-hidden="true" />}
@@ -154,10 +213,23 @@ export function RouteSkeleton({ pathname }: { pathname: string }) {
             <div key={row}><span /><span /><span /><span /></div>
           ))}
         </div>
-      ) : isGrid || !family || isDetails ? (
+      ) : isSettings ? (
+        <div className="route-skeleton-settings" aria-hidden="true">
+          <div className="route-skeleton-settings-nav">
+            {Array.from({ length: 8 }, (_, i) => <span key={i} />)}
+          </div>
+          <div className="route-skeleton-settings-panel">
+            {Array.from({ length: 4 }, (_, i) => <span key={i} />)}
+          </div>
+        </div>
+      ) : isRows ? (
+        <div className="route-skeleton-list" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, row) => <span key={row} />)}
+        </div>
+      ) : isGrid || isAudio || !family || isDetails ? (
         <>
           <SkeletonRail layout={layout} count={6} />
-          {isGrid && !isDetails && <SkeletonRail layout={layout} count={6} />}
+          {(isGrid || isAudio) && !isDetails && <SkeletonRail layout={layout} count={6} />}
         </>
       ) : (
         <div className="route-skeleton-list" aria-hidden="true">

@@ -452,6 +452,8 @@ function NotificationCenterDrawer({
     error: 'warning',
   }
 
+  const unreadCount = notifications.filter((n) => !n.read).length
+
   return (
     <div className="ds-notif-backdrop" onClick={onClose}>
       <aside
@@ -465,11 +467,13 @@ function NotificationCenterDrawer({
       >
         <div className="ds-notif-header">
           <div className="ds-notif-header-title">
-            <Icon name="bell" size={20} />
+            <span className="ds-notif-header-icon" aria-hidden="true">
+              <Icon name="bell" size={16} />
+            </span>
             <h2>Notifications</h2>
-            {notifications.filter((n) => !n.read).length > 0 && (
-              <span className="ds-notif-unread-badge">
-                {notifications.filter((n) => !n.read).length} new
+            {unreadCount > 0 && (
+              <span className="ds-notif-unread-badge tnum">
+                {unreadCount} new
               </span>
             )}
           </div>
@@ -486,11 +490,11 @@ function NotificationCenterDrawer({
             )}
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn ds-notif-close-btn"
               aria-label="Close notification center"
               onClick={onClose}
             >
-              <Icon name="close" size={18} />
+              <Icon name="close" size={16} />
             </button>
           </div>
         </div>
@@ -502,6 +506,7 @@ function NotificationCenterDrawer({
               key={cat}
               type="button"
               className={`ds-notif-filter-chip ${filter === cat ? 'is-active' : ''}`}
+              aria-pressed={filter === cat}
               onClick={() => setFilter(cat)}
             >
               {cat[0]?.toUpperCase() + cat.slice(1)}
@@ -512,7 +517,8 @@ function NotificationCenterDrawer({
         <div className="ds-notif-body">
           {filtered.length === 0 ? (
             <div className="ds-notif-empty">
-              <Icon name="bell" size={32} />
+              <Icon name="bell" size={28} />
+              <strong>All caught up</strong>
               <p>No notifications in this category.</p>
             </div>
           ) : (
@@ -523,13 +529,16 @@ function NotificationCenterDrawer({
                   className={`ds-notif-item ds-notif-item-${n.level} ${n.read ? 'is-read' : 'is-unread'}`}
                   onClick={() => !n.read && onMarkRead(n.id)}
                 >
-                  <div className="ds-notif-item-icon">
-                    <Icon name={levelIcon[n.level]} size={16} />
+                  <div className="ds-notif-item-icon" aria-hidden="true">
+                    <Icon name={levelIcon[n.level]} size={15} />
                   </div>
                   <div className="ds-notif-item-content">
                     <div className="ds-notif-item-top">
-                      <strong className="ds-notif-item-title">{n.title}</strong>
-                      <span className="ds-notif-item-time">
+                      <span className="ds-notif-item-heading">
+                        {!n.read && <span className="ds-notif-unread-dot" aria-label="Unread" />}
+                        <strong className="ds-notif-item-title">{n.title}</strong>
+                      </span>
+                      <span className="ds-notif-item-time tnum">
                         {new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>

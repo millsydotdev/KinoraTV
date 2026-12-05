@@ -170,67 +170,65 @@
   border-color: #ffffff;
 }
 
-/* Three-dots menu button on wide media cards */
-.card-more-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 3;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-s, 4px);
-  background: rgb(var(--scrim) / 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  color: var(--text-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-  transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
-}
-
-.card-more-btn:hover {
-  background: rgb(var(--scrim) / 0.85);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.35);
-}
-
-@media (pointer: coarse) {
-  .card-more-btn,
-  .card-dismiss-btn {
-    width: 44px;
-    height: 44px;
-  }
-  .card-dismiss-btn {
-    right: 56px;
-  }
-}
-
-/* Card dismiss button on continue watching cards */
+/* Contextual action buttons on wide media cards: revealed on hover, keyboard focus, or coarse touch */
+.card-more-btn,
 .card-dismiss-btn {
   position: absolute;
   top: 8px;
-  right: 40px;
   z-index: 3;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-s, 4px);
-  background: rgb(var(--scrim) / 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  color: var(--text-2);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgb(var(--scrim) / 0.56);
+  backdrop-filter: blur(10px) saturate(1.25);
+  -webkit-backdrop-filter: blur(10px) saturate(1.25);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.88);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease), background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
 }
 
+.card-more-btn {
+  right: 8px;
+}
+
+.card-dismiss-btn {
+  right: 44px;
+}
+
+.card-wide:hover :is(.card-more-btn, .card-dismiss-btn),
+.card-wide:focus-within :is(.card-more-btn, .card-dismiss-btn),
+.card-wide[data-tv-focused='true'] :is(.card-more-btn, .card-dismiss-btn) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.card-more-btn:hover,
 .card-dismiss-btn:hover {
-  background: rgb(var(--scrim) / 0.85);
+  background: rgb(var(--scrim) / 0.84);
   color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.35);
+  border-color: rgba(255, 255, 255, 0.36);
+  transform: scale(1.04);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .card-more-btn {
+    opacity: 0.92;
+    pointer-events: auto;
+    width: 44px;
+    height: 44px;
+    top: 6px;
+    right: 6px;
+  }
+  .card-dismiss-btn {
+    display: none;
+  }
 }
 
 /* Single clean visible focus state for cards within rails (no double border) */
