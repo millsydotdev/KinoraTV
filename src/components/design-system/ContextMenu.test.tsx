@@ -38,4 +38,58 @@ describe('ContextMenu', () => {
     expect(menu?.style.top).toBe('184px')
     getBounds.mockRestore()
   })
+
+  it('keeps focus within a nested submenu and restores focus to its parent', async () => {
+    const items = [{
+      id: 'collections',
+      label: 'Collections',
+      children: [{ id: 'saved', label: 'Saved collection', run: vi.fn() }],
+    }]
+    const onClose = vi.fn()
+    await act(async () => root.render(<><button type="button">Open menu</button></>))
+    const trigger = host.querySelector('button')!
+    trigger.focus()
+    await act(async () => root.render(<>
+      <button type="button">Open menu</button>
+      <ContextMenu open x={20} y={20} items={items} onClose={onClose} />
+    </>))
+
+    const parent = document.body.querySelector<HTMLElement>('[data-menu-item-id="collections"]')!
+    await act(async () => {
+      parent.focus()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    const child = document.body.querySelector<HTMLElement>('.ds-context-submenu [role="menuitem"]')!
+    expect(document.activeElement).toBe(child)
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(parent)
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(onClose).toHaveBeenCalledOnce()
+    await act(async () => root.render(<>
+      <button type="button">Open menu</button>
+      <ContextMenu open={false} x={20} y={20} items={items} onClose={onClose} />
+    </>))
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('keeps a pointer-opened submenu visible after selecting its parent', async () => {
+    const items = [{
+      id: 'collections',
+      label: 'Collections',
+      children: [{ id: 'saved', label: 'Saved collection', run: vi.fn() }],
+    }]
+    await act(async () => root.render(<ContextMenu open x={20} y={20} items={items} onClose={() => {}} />))
+    const parent = document.body.querySelector<HTMLElement>('[data-menu-item-id="collections"]')!
+    await act(async () => {
+      parent.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }))
+    })
+    await act(async () => parent.click())
+    expect(document.body.querySelector('.ds-context-submenu [role="menuitem"]')?.textContent).toBe('Saved collection')
+  })
 })

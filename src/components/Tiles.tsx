@@ -26,6 +26,22 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   const closeMenu = useCallback(() => setMenuPos(null), [])
   const [collectOpen, setCollectOpen] = useState(false)
   const [diagOpen, setDiagOpen] = useState(false)
+  const touchTimerRef = useRef<number | null>(null)
+  const suppressClickTimerRef = useRef<number | null>(null)
+  const suppressClickRef = useRef(false)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+
+  const clearTouchTimer = useCallback(() => {
+    if (touchTimerRef.current !== null) {
+      window.clearTimeout(touchTimerRef.current)
+      touchTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => {
+    clearTouchTimer()
+    if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current)
+  }, [clearTouchTimer])
 
   let ref = itemRef
   if (!ref) {
@@ -49,6 +65,58 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
       y: e.clientY || trigger.bottom,
     })
   }
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) {
+      clearTouchTimer()
+      touchStartRef.current = null
+      return
+    }
+    const touch = e.touches.item(0)
+    if (!touch) return
+    const { clientX, clientY } = touch
+    touchStartRef.current = { x: clientX, y: clientY }
+    clearTouchTimer()
+    touchTimerRef.current = window.setTimeout(() => {
+      setMenuPos({ x: clientX, y: clientY })
+      suppressClickRef.current = true
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressClickRef.current = false
+        suppressClickTimerRef.current = null
+      }, 800)
+      touchTimerRef.current = null
+    }, 480)
+  }
+
+  const onTouchMove = (e: React.TouchEvent) => {
+    const start = touchStartRef.current
+    const touch = e.touches.item(0)
+    if (!start || !touch) return
+    if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
+      clearTouchTimer()
+      touchStartRef.current = null
+    }
+  }
+
+  const onTouchEnd = () => {
+    clearTouchTimer()
+    touchStartRef.current = null
+  }
+
+  useEffect(() => {
+    const blockLongPressReleaseClick = (e: MouseEvent) => {
+      if (!suppressClickRef.current) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      suppressClickRef.current = false
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current)
+        suppressClickTimerRef.current = null
+      }
+    }
+    document.addEventListener('click', blockLongPressReleaseClick, true)
+    return () => document.removeEventListener('click', blockLongPressReleaseClick, true)
+  }, [])
 
   const items: (ContextMenuItem | 'separator')[] = []
 
@@ -107,6 +175,27 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
       label: 'Add to Collection...',
       icon: 'folder',
       run: () => setCollectOpen(true),
+      children: store.library.collections.length > 0 ? [
+        ...store.library.collections.slice(0, 6).map((col) => {
+          const inCol = col.items.includes(ref!)
+          return {
+            id: `collection-${col.id}`,
+            label: inCol ? `In ${col.name}` : `Add to ${col.name}`,
+            icon: (inCol ? 'check' : 'folder') as IconName,
+            run: () => {
+              store.toggleInCollection(col.id, ref!)
+              toast(inCol ? `Removed ${title} from ${col.name}` : `Added ${title} to ${col.name}`)
+            },
+          }
+        }),
+        'separator' as const,
+        {
+          id: 'collection-manage',
+          label: 'Manage Collections...',
+          icon: 'sliders' as IconName,
+          run: () => setCollectOpen(true),
+        },
+      ] : undefined,
     })
 
     if (store.library.progress[ref]) {
@@ -163,6 +252,12 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
 
   return {
     onContextMenu,
+    touchProps: {
+      onTouchStart,
+      onTouchMove,
+      onTouchEnd,
+      onTouchCancel: onTouchEnd,
+    },
     menu: (
       <>
         {menuPos && (
@@ -200,7 +295,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
 export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, line, flag, badges, year, imdbId, itemRef, hideCaption = false }: {
   to: string; title: string; art?: string; posterUrl?: string; artworkKey?: string; focus?: number; line?: string; flag?: ReactNode; badges?: TechnicalFormat[]; year?: number | null; imdbId?: string | null; itemRef?: string; hideCaption?: boolean
 }) {
-  const { onContextMenu, menu } = useCardContextMenu(to, title, itemRef)
+  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isSeries = to.startsWith('/series') || (itemRef && itemRef.startsWith('series:'))
   const artType: ArtworkType = isSeries ? 'series-poster' : 'movie-poster'
   const resolvedId = itemRef || (to.startsWith('/movies/') ? `movie:${to.slice(8)}` : to.startsWith('/series/') ? `series:${to.slice(8)}` : undefined)
@@ -215,7 +310,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
   const effectiveArt = resolved.src || posterUrl || art || ''
   return (
     <>
-      <Link to={to} className="card card-poster" aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu}>
+      <Link to={to} className="card card-poster" aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu} {...touchProps}>
         {flag && <span className="card-flag">{flag}</span>}
         {badges && badges.length > 0 && (
           <span className="card-poster-badges force-dark">
@@ -475,7 +570,7 @@ export function EpisodeCard({
   onOpenDetails,
 }: EpisodeCardProps) {
   const ref = itemRef || `episode:${seriesId}/${episodeId}`
-  const { onContextMenu, menu } = useCardContextMenu(to, episodeTitle, ref)
+  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, episodeTitle, ref)
 
   const resolvedEp = useArtwork({
     contentId: seriesId,
@@ -497,6 +592,7 @@ export function EpisodeCard({
       <div
         className={`card episode-card${watched ? ' is-watched' : ''}${isNext ? ' is-next' : ''}`}
         onContextMenu={onContextMenu}
+        {...touchProps}
       >
         <div className="episode-still-container">
           <Link
@@ -612,10 +708,10 @@ export function EpisodeCard({
  * Landscape card. Text sits over a soft scrim by default; `captionBelow` moves it under the image
  * (series rows); `playable` shows a play affordance on hover/focus (continue watching).
  */
-export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus = 50, progress, flag, captionBelow = false, playable = false, itemRef, onDismiss }: {
-  to: string; title: string; sub?: string; art?: string; backdropUrl?: string; artworkKey?: string; focus?: number; progress?: number | null; flag?: ReactNode; captionBelow?: boolean; playable?: boolean; itemRef?: string; onDismiss?: () => void
+export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus = 50, progress, flag, captionBelow = false, playable = false, eager = false, itemRef, onDismiss }: {
+  to: string; title: string; sub?: string; art?: string; backdropUrl?: string; artworkKey?: string; focus?: number; progress?: number | null; flag?: ReactNode; captionBelow?: boolean; playable?: boolean; eager?: boolean; itemRef?: string; onDismiss?: () => void
 }) {
-  const { onContextMenu, menu } = useCardContextMenu(to, title, itemRef)
+  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isSeries = to.startsWith('/series') || (itemRef && itemRef.startsWith('series:'))
   const artType: ArtworkType = isSeries ? 'series-backdrop' : 'movie-backdrop'
   const resolvedId = itemRef || (to.startsWith('/movies/') ? `movie:${to.slice(8)}` : to.startsWith('/series/') ? `series:${to.slice(8)}` : undefined)
@@ -628,7 +724,7 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
   const effectiveArt = resolved.src || backdropUrl || art || ''
   return (
     <>
-      <Link to={to} className="card card-wide" aria-label={sub ? `${title}, ${sub}` : title} onContextMenu={onContextMenu}>
+      <Link to={to} className="card card-wide" aria-label={sub ? `${title}, ${sub}` : title} onContextMenu={onContextMenu} {...touchProps}>
         {flag && <span className="card-flag">{flag}</span>}
         {onDismiss && (
           <button
@@ -675,6 +771,7 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
             alt={title}
             contentId={itemRef || to}
             focus={focus}
+            eager={eager}
             className={`card-media${captionBelow ? '' : ' card-shade'}`}
             fallbackIcon={isSeries ? 'series' : 'film'}
           >
@@ -715,7 +812,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
   const displayName = cleanChannelTitle(channel.name)
   const isPlayable = Boolean(channel.streamUrl)
   const itemRef = channel.id ? `channel:${channel.id}` : undefined
-  const { onContextMenu, menu } = useCardContextMenu(to, displayName, itemRef)
+  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, displayName, itemRef)
   const remainingMins = now && now.stop > at ? Math.max(1, Math.round((now.stop - at) / 60000)) : undefined
   const isGenericTitle = Boolean(
     now?.title &&
@@ -735,6 +832,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
         className={`card channel-card${selected ? ' is-selected' : ''}`}
         aria-label={`${displayName}: ${now?.title ?? idleLabel(channel)}${failure ? `, stream offline: ${failure.message}` : ''}${next ? `, next at ${clock(next.start, format)}` : ''}${selected ? ', watching' : ''}`}
         onContextMenu={onContextMenu}
+        {...touchProps}
         onClick={() => {
           if (failure && channel.id) {
             store?.clearStreamFailure(channel.id)

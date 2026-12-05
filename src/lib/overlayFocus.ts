@@ -1,7 +1,9 @@
 const overlaySelector = [
-  'dialog[open]', '[role="dialog"]', '[role="menu"]',
+  'dialog[open]', '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]',
   '#header-search-dropdown', '.modal-backdrop', '.ds-command-backdrop',
+  '.ds-notif-drawer', '.header-profile-dropdown', '.ds-drawer-panel', '.ds-bottom-sheet',
   '.player-drawer.is-open', '.epg-drawer.is-open', '.qcd-drawer.is-open',
+  '.home-side-hub:not(.is-collapsed)',
   '.audio-now-playing-overlay', '.ambient-screensaver', '.ambient-screensaver-backdrop',
 ].join(', ')
 

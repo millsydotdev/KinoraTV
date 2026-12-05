@@ -11,7 +11,8 @@ export interface ContextMenuItem {
   shortcut?: string
   destructive?: boolean
   disabled?: boolean
-  run: () => void
+  run?: () => void
+  children?: (ContextMenuItem | 'separator')[]
 }
 
 export function ContextMenu({
@@ -30,7 +31,17 @@ export function ContextMenu({
   header?: ReactNode
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const itemsRef = useRef(items)
+  const onCloseRef = useRef(onClose)
+  const openSubmenuIdRef = useRef<string | null>(null)
+  const focusSubmenuOnOpenRef = useRef(false)
   const [position, setPosition] = useState({ x, y })
+  const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
+  const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  itemsRef.current = items
+  onCloseRef.current = onClose
+  openSubmenuIdRef.current = openSubmenuId
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -47,38 +58,99 @@ export function ContextMenu({
     return () => window.removeEventListener('resize', positionMenu)
   }, [open, x, y])
 
+  useLayoutEffect(() => {
+    if (!openSubmenuId || !menuRef.current || !submenuRef.current) return
+    const parentBtn = menuRef.current.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(openSubmenuId)}"]`)
+    if (!parentBtn) return
+    const anchor = parentBtn.getBoundingClientRect()
+    const subRect = submenuRef.current.getBoundingClientRect()
+    const fitsRight = anchor.right + subRect.width + 10 <= window.innerWidth
+    const nextX = fitsRight ? anchor.right + 4 : Math.max(8, anchor.left - subRect.width - 4)
+    const nextY = Math.min(Math.max(8, anchor.top - 6), Math.max(8, window.innerHeight - subRect.height - 8))
+    setSubmenuPos({ x: nextX, y: nextY })
+    if (focusSubmenuOnOpenRef.current) {
+      focusSubmenuOnOpenRef.current = false
+      submenuRef.current.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
+    }
+  }, [openSubmenuId, position.x, position.y])
+
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setOpenSubmenuId(null)
+      return
+    }
     const trigger = document.activeElement as HTMLElement | null
     const menu = menuRef.current
     menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
     const onDown = (e: PointerEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) onClose()
+      const target = e.target as Node
+      if (!menuRef.current?.contains(target) && !submenuRef.current?.contains(target)) onCloseRef.current()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (!menu || getTopOverlay() !== menu) return
-      if (e.key === 'Escape' || e.key === 'Tab') {
+      const top = getTopOverlay()
+      const activeSubmenu = submenuRef.current
+      const activeRoot = menuRef.current
+      if (!activeRoot || (top !== activeRoot && top !== activeSubmenu)) return
+
+      const inSubmenu = Boolean(activeSubmenu && document.activeElement && activeSubmenu.contains(document.activeElement))
+      if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        if (inSubmenu && openSubmenuIdRef.current) {
+          const parentId = openSubmenuIdRef.current
+          setOpenSubmenuId(null)
+          activeRoot.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(parentId)}"]`)?.focus({ preventScroll: true })
+          return
+        }
+        onCloseRef.current()
         return
       }
-      const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
-      const current = items.indexOf(document.activeElement as HTMLElement)
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        e.stopPropagation()
+        onCloseRef.current()
+        return
+      }
+      if (e.key === 'ArrowRight' && !inSubmenu) {
+        const currentEl = document.activeElement as HTMLElement | null
+        const id = currentEl?.getAttribute('data-menu-item-id')
+        const entry = itemsRef.current.find((it): it is ContextMenuItem => it !== 'separator' && it.id === id)
+        if (entry?.children?.length) {
+          e.preventDefault()
+          e.stopPropagation()
+          focusSubmenuOnOpenRef.current = true
+          setOpenSubmenuId(entry.id)
+          return
+        }
+      }
+      if (e.key === 'ArrowLeft' && inSubmenu && openSubmenuIdRef.current) {
+        e.preventDefault()
+        e.stopPropagation()
+        const parentId = openSubmenuIdRef.current
+        setOpenSubmenuId(null)
+        activeRoot.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(parentId)}"]`)?.focus({ preventScroll: true })
+        return
+      }
+
+      const scope = inSubmenu && activeSubmenu ? activeSubmenu : activeRoot
+      const menuItems = [...scope.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
+      if (menuItems.length === 0) return
+      const current = menuItems.indexOf(document.activeElement as HTMLElement)
       let next: number
       switch (e.key) {
-        case 'ArrowDown': next = (current + 1) % items.length; break
-        case 'ArrowUp': next = (current <= 0 ? items.length : current) - 1; break
+        case 'ArrowDown': next = (current + 1) % menuItems.length; break
+        case 'ArrowUp': next = (current <= 0 ? menuItems.length : current) - 1; break
         case 'Home': next = 0; break
-        case 'End': next = items.length - 1; break
+        case 'End': next = menuItems.length - 1; break
         default: return
       }
       e.preventDefault()
       e.stopPropagation()
-      items[next]?.focus()
+      menuItems[next]?.focus()
     }
     const onScroll = (e: Event) => {
-      if (!(e.target instanceof Node) || !menu?.contains(e.target)) onClose()
+      const target = e.target as Node | null
+      if (!target || (!menu?.contains(target) && !submenuRef.current?.contains(target))) onCloseRef.current()
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
@@ -87,46 +159,104 @@ export function ContextMenu({
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', onScroll, true)
-      if (menu?.contains(document.activeElement) || document.activeElement === document.body) trigger?.focus({ preventScroll: true })
+      if (menu?.contains(document.activeElement) || submenuRef.current?.contains(document.activeElement) || document.activeElement === document.body) {
+        trigger?.focus({ preventScroll: true })
+      }
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 
+  const activeSubmenuItem = openSubmenuId
+    ? items.find((item): item is ContextMenuItem => item !== 'separator' && item.id === openSubmenuId && Boolean(item.children?.length))
+    : undefined
+
   return createPortal((
-    <div
-      ref={menuRef}
-      className="ds-context-menu material-surface"
-      data-material-surface="contextMenu"
-      style={{ left: `${position.x}px`, top: `${position.y}px` }}
-      role="menu"
-      aria-label="Context Menu"
-    >
-      {header && <div className="ds-context-header">{header}</div>}
-      <div className="ds-context-list">
-        {items.map((item, idx) => {
-          if (item === 'separator') {
-            return <div key={`sep-${idx}`} className="ds-context-sep" role="separator" />
-          }
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              className={`ds-context-item ${item.destructive ? 'is-destructive' : ''}`}
-              onClick={() => {
-                item.run()
-                onClose()
-              }}
-            >
-              {item.icon && <Icon name={item.icon} size={16} className="ds-context-icon" />}
-              <span className="ds-context-label">{item.label}</span>
-              {item.shortcut && <span className="ds-context-shortcut">{item.shortcut}</span>}
-            </button>
-          )
-        })}
+    <>
+      <div
+        ref={menuRef}
+        className="ds-context-menu material-surface"
+        data-material-surface="contextMenu"
+        style={{ left: `${position.x}px`, top: `${position.y}px` }}
+        role="menu"
+        aria-label="Context Menu"
+      >
+        {header && <div className="ds-context-header">{header}</div>}
+        <div className="ds-context-list">
+          {items.map((item, idx) => {
+            if (item === 'separator') {
+              return <div key={`sep-${idx}`} className="ds-context-sep" role="separator" />
+            }
+            const hasChildren = Boolean(item.children && item.children.length > 0)
+            const isSubOpen = hasChildren && openSubmenuId === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                data-menu-item-id={item.id}
+                aria-haspopup={hasChildren ? 'menu' : undefined}
+                aria-expanded={hasChildren ? isSubOpen : undefined}
+                disabled={item.disabled}
+                className={`ds-context-item ${item.destructive ? 'is-destructive' : ''} ${isSubOpen ? 'is-submenu-open' : ''}`}
+                onMouseEnter={() => {
+                  if (hasChildren && !item.disabled) setOpenSubmenuId(item.id)
+                  else if (openSubmenuId) setOpenSubmenuId(null)
+                }}
+                onClick={() => {
+                  if (hasChildren) {
+                    setOpenSubmenuId(item.id)
+                    return
+                  }
+                  item.run?.()
+                  onClose()
+                }}
+              >
+                {item.icon && <Icon name={item.icon} size={16} className="ds-context-icon" />}
+                <span className="ds-context-label">{item.label}</span>
+                {item.shortcut && <span className="ds-context-shortcut">{item.shortcut}</span>}
+                {hasChildren && <Icon name="chevronRight" size={14} className="ds-context-chevron" />}
+              </button>
+            )
+          })}
+        </div>
       </div>
-    </div>
+
+      {activeSubmenuItem?.children && (
+        <div
+          ref={submenuRef}
+          className="ds-context-menu ds-context-submenu material-surface"
+          data-material-surface="submenu"
+          style={{ left: `${submenuPos.x}px`, top: `${submenuPos.y}px` }}
+          role="menu"
+          aria-label={`${activeSubmenuItem.label} submenu`}
+        >
+          <div className="ds-context-list">
+            {activeSubmenuItem.children.map((sub, idx) => {
+              if (sub === 'separator') {
+                return <div key={`sub-sep-${idx}`} className="ds-context-sep" role="separator" />
+              }
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="menuitem"
+                  disabled={sub.disabled}
+                  className={`ds-context-item ${sub.destructive ? 'is-destructive' : ''}`}
+                  onClick={() => {
+                    sub.run?.()
+                    onClose()
+                  }}
+                >
+                  {sub.icon && <Icon name={sub.icon} size={15} className="ds-context-icon" />}
+                  <span className="ds-context-label">{sub.label}</span>
+                  {sub.shortcut && <span className="ds-context-shortcut">{sub.shortcut}</span>}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </>
   ), document.body)
 }

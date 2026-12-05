@@ -491,7 +491,7 @@ export function StreamingCard({
   progress?: number | null
   layout?: 'wide' | 'poster' | 'landscape'
 }) {
-  const { onContextMenu, menu } = useCardContextMenu(to, title, itemRef)
+  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isPoster = layout === 'poster'
   const isEpisode = Boolean(episodeBadge) || Boolean(itemRef?.startsWith('episode:'))
   const isSeries = isEpisode || to.startsWith('/series') || Boolean(itemRef?.startsWith('series:'))
@@ -560,6 +560,7 @@ export function StreamingCard({
         to={to}
         className={isPoster ? 'streaming-card-poster' : 'streaming-card-wide'}
         onContextMenu={onContextMenu}
+        {...touchProps}
         aria-label={`${title}${sub ? `, ${sub}` : ''}`}
       >
         {isPoster ? (

@@ -3,21 +3,26 @@
 .ds-context-menu {
   position: fixed;
   z-index: var(--z-toast, 260);
-  min-width: min(200px, calc(100vw - 16px));
-  max-width: min(280px, calc(100vw - 16px));
+  min-width: min(216px, calc(100vw - 16px));
+  max-width: min(292px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
-  background: var(--raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md, 8px);
-  box-shadow: var(--shadow);
+  background: var(--glass-floating, var(--surface-popover, var(--raised)));
+  border: 1px solid var(--glass-edge, var(--line-strong));
+  border-radius: var(--geometry-radius-floating, 14px);
+  box-shadow: var(--glass-shadow, var(--shadow));
   padding: 6px;
-  animation: ds-fade-in 0.12s ease-out;
+  animation: ds-fade-in 0.14s var(--ease, ease-out);
   color: var(--text);
 }
 
+.ds-context-submenu {
+  z-index: calc(var(--z-toast, 260) + 1);
+  min-width: min(192px, calc(100vw - 16px));
+}
+
 .ds-context-header {
-  padding: 8px 10px 6px;
+  padding: 8px 10px 7px;
   border-bottom: 1px solid var(--line);
   font-size: 12px;
   font-weight: 600;
@@ -34,28 +39,38 @@
 .ds-context-sep {
   height: 1px;
   background: var(--line);
-  margin: 4px 0;
+  margin: 4px 2px;
 }
 
 .ds-context-item {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 34px;
   padding: 7px 10px;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--geometry-radius-control, 8px);
   background: none;
-  border: none;
+  border: 1px solid transparent;
   color: var(--text);
   font-family: inherit;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   text-align: left;
-  transition: background-color 0.1s ease;
+  transition: background-color 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
   width: 100%;
 }
 
-.ds-context-item:hover:not(:disabled) {
-  background: var(--surface-2);
+.ds-context-item:hover:not(:disabled),
+.ds-context-item.is-submenu-open {
+  background: var(--state-hover);
+  border-color: var(--line);
+}
+
+.ds-context-item:focus-visible {
+  outline: 2px solid var(--focus, var(--accent-text));
+  outline-offset: -1px;
+  background: var(--accent-soft);
 }
 
 .ds-context-item.is-destructive {
@@ -72,7 +87,7 @@
 }
 
 .ds-context-icon {
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-2);
   flex-shrink: 0;
 }
 .ds-context-item.is-destructive .ds-context-icon {
@@ -84,8 +99,21 @@
 }
 
 .ds-context-shortcut {
-  font-family: monospace;
+  font-family: var(--font-mono, monospace);
   font-size: 11px;
-  color: var(--text-faint, #64748b);
+  color: var(--text-3);
   margin-left: 8px;
+}
+
+.ds-context-chevron {
+  color: var(--text-3);
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .ds-context-item {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
 }
