@@ -1,0 +1,1982 @@
+{
+  "title": "Kinora v0.6.2 Visual Quality Scorecard",
+  "auditDate": "2026-12-05",
+  "ref": "7b1773a93984aeff0549073e80b222277f81e5bc",
+  "result": "audit only; no independent acceptance",
+  "rubric": {
+    "scale": "0-10. 0 means absent or unusable in the captured state; 5 means functional baseline with visible craft gaps; 7 means coherent and polished with limited issues; 9-10 requires exceptional execution across relevant evidence. Scores are design judgments, not accessibility or functional test results.",
+    "scoredDimensions": [
+      "composition",
+      "spatialGlass",
+      "geometry",
+      "spacingAlignment",
+      "typography",
+      "informationArchitecture",
+      "iconography",
+      "interactionDesign",
+      "responsiveComposition",
+      "overallCraftsmanship"
+    ],
+    "unverified": "Use the literal string unverified when required state/device evidence is absent. Do not average or replace it with a numeric value.",
+    "interpretation": "Every score below 7 is explained in SCREEN-BY-SCREEN-VISUAL-AUDIT.md, SPATIAL-GLASS-CRAFTSMANSHIP-REVIEW.md or COMPONENT-CONSISTENCY-AUDIT.md. A captured still supports only the visible composition. Interaction scores apply only where an interactive state was directly captured; otherwise they are unverified."
+  },
+  "summary": {
+    "capturedStates": 45,
+    "directScreenshotsReviewed": 45,
+    "originalCapturesIndividuallyReinspected": 36,
+    "overallCraftsmanship": "4.7/10 mean across 45 captured route and overlay states; this is not an acceptance decision",
+    "limitations": [
+      "Chromium production preview only",
+      "sample fixture except setup baseline",
+      "no active real playback",
+      "no native or physical device validation",
+      "no screen-reader or complete keyboard/remote audit",
+      "responsive evidence limited to Setup at 320px and 375px"
+    ],
+    "componentFamiliesAssessed": 18
+  },
+  "screens": [
+    {
+      "captureId": "SG-01",
+      "route": "/setup",
+      "image": "00-setup-1440-spatial.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 3,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": 4,
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Welcome is centered and readable at 1440 and 375px; the five-step header clips “Finish” at 320px and uses little of the shared glass identity.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "responsiveComposition": "Desktop screenshot cannot verify compact reflow; Setup captures identify the specific width behavior.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-02",
+      "route": "/setup",
+      "image": "00-setup-320-spatial.png",
+      "viewport": [
+        320,
+        568
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 3,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": 2,
+        "overallCraftsmanship": 4
+      },
+      "findings": [
+        "KUI-AUD-005"
+      ],
+      "assessment": "Welcome is centered and readable at 1440 and 375px; the five-step header clips “Finish” at 320px and uses little of the shared glass identity.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "responsiveComposition": "Desktop screenshot cannot verify compact reflow; Setup captures identify the specific width behavior.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-03",
+      "route": "/setup",
+      "image": "00-setup-375-spatial.png",
+      "viewport": [
+        375,
+        812
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 3,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": 5,
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Welcome is centered and readable at 1440 and 375px; the five-step header clips “Finish” at 320px and uses little of the shared glass identity.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "responsiveComposition": "Desktop screenshot cannot verify compact reflow; Setup captures identify the specific width behavior.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-04",
+      "route": "/",
+      "image": "01-home-1440-spatial.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 4,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-001",
+        "KUI-AUD-002"
+      ],
+      "assessment": "Artwork and title establish the hierarchy, but many rails and a large companion panel compete; sample playback/progress actions need truthful states.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-05",
+      "route": "/watch/movie%3Alow-orbit",
+      "image": "02-home-watch-demo-player-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "sample no-stream player",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 3,
+        "geometry": 5,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 4,
+        "iconography": 5,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "The still shows artwork without active playback; stream, recovery and control-overlay states are not evidenced.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-06",
+      "route": "/discover",
+      "image": "03-discover-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "findings": [],
+      "assessment": "The editorial hero is effective; lower content returns to repeated rails and generic tiles.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-07",
+      "route": "/search",
+      "image": "04-search-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Grouped results are scannable, but the initial state is sparse and result pages leave a broad low-information right side.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-08",
+      "route": "/live",
+      "image": "05-live-guide-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 4,
+        "geometry": 7,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": 4,
+        "overallCraftsmanship": 6
+      },
+      "findings": [],
+      "assessment": "Time overview, grid and proportional durations align well; chip overflow and dense opaque menus reduce polish.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "responsiveComposition": "Desktop screenshot cannot verify compact reflow; Setup captures identify the specific width behavior.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-09",
+      "route": "/live?view=channels",
+      "image": "06-live-channels-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Channel marks help recognition; repeated LIVE labels do not clearly distinguish schedule from actual playback.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-10",
+      "route": "/live?tab=catchup",
+      "image": "07-live-catchup-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 5,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Empty-state next step is clear but the remaining page is sparse; real provider capability is unverified.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-11",
+      "route": "/recordings",
+      "image": "08-recordings-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Unavailable storage is communicated, though tabs and status panel dilute the empty-state focus.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-12",
+      "route": "/movies",
+      "image": "09-movies-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "findings": [],
+      "assessment": "Strong feature image, but metadata, actions and sample disclosure compete in the hero region.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-13",
+      "route": "/movies/low-orbit",
+      "image": "10-movie-detail-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 7,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "findings": [],
+      "assessment": "Good artwork-led title hierarchy; source availability and verified/synthetic metadata should be clearer.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-14",
+      "route": "/series",
+      "image": "11-series-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Readable hero and cards, but the hierarchy duplicates Movies rather than emphasizing episode structure.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-15",
+      "route": "/radio",
+      "image": "13-radio-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [
+        "KUI-AUD-004"
+      ],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-16",
+      "route": "/music",
+      "image": "14-music-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-17",
+      "route": "/podcasts",
+      "image": "15-podcasts-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-18",
+      "route": "/audiobooks",
+      "image": "16-audiobooks-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-19",
+      "route": "/books",
+      "image": "17-books-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [
+        "KUI-AUD-011"
+      ],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-20",
+      "route": "/documentaries",
+      "image": "18-documentaries-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-21",
+      "route": "/news",
+      "image": "19-news-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-22",
+      "route": "/sports",
+      "image": "20-sports-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-23",
+      "route": "/education",
+      "image": "21-education-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-24",
+      "route": "/culture",
+      "image": "22-culture-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-25",
+      "route": "/gaming",
+      "image": "23-gaming-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-26",
+      "route": "/language",
+      "image": "24-languages-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-27",
+      "route": "/nature-science",
+      "image": "25-nature-science-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-28",
+      "route": "/archives",
+      "image": "26-archives-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Shared cards offer consistency but flatten distinct media tasks; metadata and actions compress at narrow widths.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-29",
+      "route": "/library",
+      "image": "27-library-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-001",
+        "KUI-AUD-002",
+        "KUI-AUD-014"
+      ],
+      "assessment": "Useful content counts, but tabs/metrics dominate before sample provenance and saved content are clear.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-30",
+      "route": "/sources",
+      "image": "28-sources-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 5,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Empty guidance is clear; Add Source repeats in header and empty state.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-31",
+      "route": "/sources/add",
+      "image": "29-source-add-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Form is grouped, but validation and recovery states were not captured.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-32",
+      "route": "/artwork",
+      "image": "30-artwork-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 4,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Metrics and filters precede a large empty panel without an at-a-glance missing/matched/pending state map.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-33",
+      "route": "/settings",
+      "image": "31-settings-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 4,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Long flat subnavigation and generic dense form rows compete with the user’s current task.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-34",
+      "route": "/settings/appearance",
+      "image": "32-settings-appearance-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-006"
+      ],
+      "assessment": "Preview cards help, but the visible default canvas/panel temperature split remains unresolved against the approved reference.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-35",
+      "route": "/settings/playback",
+      "image": "33-settings-playback-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "findings": [],
+      "assessment": "Settings remain form-heavy and long; capability/disabled states and responsive behavior are not evidenced.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-36",
+      "route": "/series/ninth-ward",
+      "image": "34-series-detail-valid-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "resting route",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-001",
+        "KUI-AUD-002",
+        "KUI-AUD-003"
+      ],
+      "assessment": "Long page repeats episode/card structure; blank art and synthetic progress/action contradiction reduce finish.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-37",
+      "route": "/",
+      "image": "37-home-notifications-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "notification popover",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "This overlay is readable at desktop size; material distinction, focus, viewport collision and narrow placement are unverified.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-38",
+      "route": "/",
+      "image": "38-home-profile-menu-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "profile menu",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "This overlay is readable at desktop size; material distinction, focus, viewport collision and narrow placement are unverified.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-39",
+      "route": "/",
+      "image": "39-command-palette-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "command palette open",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 6,
+        "geometry": 6,
+        "spacingAlignment": 7,
+        "typography": 6,
+        "informationArchitecture": 7,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "findings": [],
+      "assessment": "Compact search/result structure and backdrop focus create one of the more coherent overlays.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-40",
+      "route": "/",
+      "image": "40-live-library-panel-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "Home Live & Library panel open",
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 4,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-008"
+      ],
+      "assessment": "Artwork and title establish the hierarchy, but many rails and a large companion panel compete; sample playback/progress actions need truthful states.",
+      "scoreNotes": {
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-41",
+      "route": "/search",
+      "image": "41-search-results-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "search results for “low”",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [],
+      "assessment": "Grouped results are scannable, but the initial state is sparse and result pages leave a broad low-information right side.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-42",
+      "route": "/",
+      "image": "42-home-context-menu-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "media context menu open",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-002",
+        "KUI-AUD-010"
+      ],
+      "assessment": "This overlay is readable at desktop size; material distinction, focus, viewport collision and narrow placement are unverified.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-43",
+      "route": "/series/ninth-ward",
+      "image": "43-episode-detail-modal-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "episode detail dialog open",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-002"
+      ],
+      "assessment": "Large artwork and title structure help; solid wide panel repeats watched/play controls and shows contradictory sample state.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-44",
+      "route": "/live",
+      "image": "44-guide-tools-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "Guide Tools menu open",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-009",
+        "KUI-AUD-010"
+      ],
+      "assessment": "Tool rows are legible but visually dense and overlap guide context in the captured panel.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    },
+    {
+      "captureId": "SG-45",
+      "route": "/live",
+      "image": "45-guide-filters-open-1440.png",
+      "viewport": [
+        1440,
+        900
+      ],
+      "state": "Guide Filters popover open",
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "findings": [
+        "KUI-AUD-009",
+        "KUI-AUD-010"
+      ],
+      "assessment": "Sort, grouping and genre choices fit in a dense popover while the category rail clips behind it.",
+      "scoreNotes": {
+        "composition": "The route review states the specific hierarchy or negative-space issue.",
+        "spatialGlass": "The captured surface reads mostly opaque or does not establish a distinct optical role; see material review.",
+        "geometry": "The route’s controls/cards do not consistently establish nested corner, inset or boundary relationships.",
+        "spacingAlignment": "The route review identifies compression, competing bands, clipped overflow or uneven density.",
+        "typography": "Secondary metadata or labels compete with title/action hierarchy or use dense line lengths.",
+        "informationArchitecture": "The route review identifies competing actions, unclear sample/source provenance or repeated categories.",
+        "iconography": "Icons are generally consistent but remain secondary to repeated badges/chips; family-specific meaning is not always reinforced.",
+        "interactionDesign": "The shown state does not clearly distinguish capability, selection or active playback; input and state transitions remain unverified where noted.",
+        "overallCraftsmanship": "Combined route-specific issues are described in assessment and the linked audit reports."
+      }
+    }
+  ],
+  "componentFamilies": [
+    {
+      "componentId": "media-context-menu",
+      "componentFamily": "Media context menu",
+      "screenshots": [
+        "SG-42"
+      ],
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 5,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 4,
+        "iconography": 6,
+        "interactionDesign": 4,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "assessment": "Directly captured. Tall, similarly weighted actions obscure the Home rail; sample Watch Now is not source-aware. Keyboard, submenu focus and edge collision remain unverified."
+    },
+    {
+      "componentId": "guide-tools",
+      "componentFamily": "Live TV Tools menu",
+      "screenshots": [
+        "SG-44"
+      ],
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "assessment": "Directly captured. Items are legible but dense and overlap the guide context; keyboard, remote and collision states remain unverified."
+    },
+    {
+      "componentId": "guide-filters",
+      "componentFamily": "Live TV Filters popover",
+      "screenshots": [
+        "SG-45"
+      ],
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "assessment": "Directly captured. Sort, grouping and genre options are tightly stacked; continuation and focus behavior need direct testing."
+    },
+    {
+      "componentId": "notifications",
+      "componentFamily": "Notifications popover",
+      "screenshots": [
+        "SG-37"
+      ],
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 6,
+        "geometry": 6,
+        "spacingAlignment": 7,
+        "typography": 6,
+        "informationArchitecture": 7,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "assessment": "Directly captured at desktop. Compact hierarchy and material response are clear; viewport-edge, keyboard dismissal and focus restoration remain unverified."
+    },
+    {
+      "componentId": "profile-menu",
+      "componentFamily": "Profile menu",
+      "screenshots": [
+        "SG-38"
+      ],
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 5,
+        "geometry": 6,
+        "spacingAlignment": 6,
+        "typography": 6,
+        "informationArchitecture": 6,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "assessment": "Directly captured at desktop. Compact grouping is readable; narrow collision and focus restoration remain unverified."
+    },
+    {
+      "componentId": "command-palette",
+      "componentFamily": "Command palette",
+      "screenshots": [
+        "SG-39"
+      ],
+      "scores": {
+        "composition": 7,
+        "spatialGlass": 6,
+        "geometry": 6,
+        "spacingAlignment": 7,
+        "typography": 6,
+        "informationArchitecture": 7,
+        "iconography": 6,
+        "interactionDesign": 6,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 6
+      },
+      "assessment": "Directly captured. Search and result hierarchy is focused; keyboard, remote and edge states were not exhaustively exercised."
+    },
+    {
+      "componentId": "episode-dialog",
+      "componentFamily": "Episode detail dialog",
+      "screenshots": [
+        "SG-43"
+      ],
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": 5,
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "assessment": "Directly captured. Artwork is clear but wide solid body repeats actions and exposes contradictory sample watched/play state."
+    },
+    {
+      "componentId": "dropdown-select",
+      "componentFamily": "Dropdown selectors",
+      "screenshots": [
+        "SG-45"
+      ],
+      "scores": {
+        "composition": 6,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "assessment": "Resting select is visible inside Filters. Expanded option list, keyboard selection, focus and viewport collision are unverified."
+    },
+    {
+      "componentId": "rating-controls",
+      "componentFamily": "Rating controls",
+      "screenshots": [
+        "SG-13"
+      ],
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 5,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 5,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 5
+      },
+      "assessment": "Static control appearance is visible on movie detail; hover, selection, focus and state persistence were not captured."
+    },
+    {
+      "componentId": "progress",
+      "componentFamily": "Progress indicators",
+      "screenshots": [
+        "SG-36",
+        "SG-40"
+      ],
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 5,
+        "spacingAlignment": 5,
+        "typography": 5,
+        "informationArchitecture": 4,
+        "iconography": 5,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "assessment": "Static progress is visible, but the sample progress is synthetic and the screenshots do not verify its real-data semantics or interaction."
+    },
+    {
+      "componentId": "sliders-toggles",
+      "componentFamily": "Sliders and toggles",
+      "screenshots": [
+        "SG-35"
+      ],
+      "scores": {
+        "composition": 5,
+        "spatialGlass": 4,
+        "geometry": 6,
+        "spacingAlignment": 5,
+        "typography": 6,
+        "informationArchitecture": 5,
+        "iconography": 6,
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": 4
+      },
+      "assessment": "Resting controls appear in Playback & Video. Value communication, drag/keyboard states, disabled capability and large-text behavior are unverified."
+    },
+    {
+      "componentId": "tooltips",
+      "componentFamily": "Standard and rich tooltips",
+      "screenshots": [],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "Not directly captured in a state sufficient for a visual score; retain as unverified."
+    },
+    {
+      "componentId": "scrollbars",
+      "componentFamily": "Scrollbars",
+      "screenshots": [],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "Not directly captured in a state sufficient for a visual score; retain as unverified."
+    },
+    {
+      "componentId": "loading-skeletons",
+      "componentFamily": "Loading skeletons",
+      "screenshots": [],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "Not directly captured in a state sufficient for a visual score; retain as unverified."
+    },
+    {
+      "componentId": "errors-recovery",
+      "componentFamily": "Error and recovery screens",
+      "screenshots": [
+        "SG-05"
+      ],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "A no-stream player view is captured; no complete error, retry, cancellation or recovery transition is captured."
+    },
+    {
+      "componentId": "player-overlays",
+      "componentFamily": "Playback controls and player overlays",
+      "screenshots": [
+        "SG-05"
+      ],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "The still does not capture active playback controls, subtitle choice, recovery, Mini Guide, Broadcast Hub, Player Control Hub or persistent dock collision."
+    },
+    {
+      "componentId": "audio-queue",
+      "componentFamily": "Audio queue and expanded audio player",
+      "screenshots": [],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "Not directly captured in a state sufficient for a visual score; retain as unverified."
+    },
+    {
+      "componentId": "remote-hints",
+      "componentFamily": "Contextual remote-control hints",
+      "screenshots": [],
+      "scores": {
+        "composition": "unverified",
+        "spatialGlass": "unverified",
+        "geometry": "unverified",
+        "spacingAlignment": "unverified",
+        "typography": "unverified",
+        "informationArchitecture": "unverified",
+        "iconography": "unverified",
+        "interactionDesign": "unverified",
+        "responsiveComposition": "unverified",
+        "overallCraftsmanship": "unverified"
+      },
+      "assessment": "Not directly captured in a state sufficient for a visual score; retain as unverified."
+    }
+  ]
+}
