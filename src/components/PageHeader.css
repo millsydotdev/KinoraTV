@@ -129,6 +129,15 @@
 /* Keep action-heavy routes legible: controls may wrap, titles never collapse to glyphs. */
 .page-header-left:not(:empty) { min-width: min(9ch, 100%); }
 .page-header-right > * { flex: none; }
+.header-page-actions,
+.header-system-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.header-page-actions { flex-wrap: wrap; }
+.header-system-controls { flex-wrap: nowrap; }
 
 /* Universal Search Pill & Interactive Search */
 .header-search-container {
