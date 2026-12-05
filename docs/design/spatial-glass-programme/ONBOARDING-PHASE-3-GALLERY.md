@@ -16,7 +16,7 @@ The visual language keeps a distinction between what a user prefers, what the ap
 
 Every screen below has a 1440 × 900 desktop composition, a 1920 × 1080 large-display composition, and a 390 × 844 phone composition. The full setup journey also has paired 1920 × 1080 and 3840 × 2160 TV compositions. Welcome, Advanced Setup, and device-capability screens were the initial TV studies; the remaining TV screens extend focus treatment and viewing-distance scale through the complete journey. Three representative 834 × 1194 tablet layouts cover welcome, Add Media, and server connection.
 
-The editable SVGs and 19 optimized WebP desktop previews are included in this review package. Full-resolution PNG exports are preserved separately in the working tree under `onboarding-phase3/screens/` and are not included in Git because the duplicate raster set is about 149 MB. These are design targets, not evidence that Kinora currently runs on every named device or that a physical remote/gamepad has passed acceptance.
+The editable SVGs and 19 optimized WebP desktop previews are included in this review package. Full-resolution PNG exports are preserved outside Git at `/home/millsy/dev/TVMovie-onboarding-originals-2026-12-05/phase3/screens/` (98 PNGs, 146 MB); SHA-256 comparison against the preserved originals completed with no mismatches. These are design targets, not evidence that Kinora currently runs on every named device or that a physical remote/gamepad has passed acceptance.
 
 ### Primary surfaces
 
@@ -109,7 +109,7 @@ These ten compositions extend the nine primary screens into revisitable settings
 | Device and controller pairing | [Preview](onboarding-phase3/previews/18-device-pairing-1440x900.webp) | [Phone](onboarding-phase3/screens/18-device-pairing-390x844-mobile.svg) · [TV 1920](onboarding-phase3/screens/18-device-pairing-1920x1080-tv.svg) · [TV 3840](onboarding-phase3/screens/18-device-pairing-3840x2160-tv.svg) · [SVG](onboarding-phase3/screens/18-device-pairing-1440x900.svg) |
 | Background preparation and task state patterns | [Preview](onboarding-phase3/previews/19-preparation-states-1440x900.webp) | [Phone](onboarding-phase3/screens/19-preparation-states-390x844-mobile.svg) · [TV 1920](onboarding-phase3/screens/19-preparation-states-1920x1080-tv.svg) · [TV 3840](onboarding-phase3/screens/19-preparation-states-3840x2160-tv.svg) · [SVG](onboarding-phase3/screens/19-preparation-states-1440x900.svg) |
 
-The 98 editable SVGs cover 19 screens × 2 desktop sizes, 19 phone sizes, 3 tablet examples, and 19 screens × 2 television sizes. The matching full-resolution PNG renders remain in the local archive and were not duplicated into the Git review package. No composite contact sheet is a deliverable.
+The 98 editable SVGs cover 19 screens × 2 desktop sizes, 19 phone sizes, 3 tablet examples, and 19 screens × 2 television sizes. Matching full-resolution PNG renders remain in the local archive referenced above and were not duplicated into the Git review package. No composite contact sheet is a deliverable.
 
 ## Journey and navigation model
 

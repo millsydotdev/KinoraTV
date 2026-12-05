@@ -4,7 +4,7 @@
 **State:** isolated visual and interaction prototype for owner review; not approved for production
 **Branch:** `v0.6.2`
 
-The restored prototype is at [`onboarding-phase4-prototype/`](onboarding-phase4-prototype/). The actual desktop, mobile, TV, and studio screenshots are in its [matched comparison gallery](onboarding-phase4-prototype/review-evidence/README.md). The earlier Adaptive Hybrid Phase 4 source remains available in Git history at `a7b1b54`; original Phase 3 concepts remain in [`onboarding-concepts/`](onboarding-concepts/) and [`onboarding-phase3/`](onboarding-phase3/).
+The restored prototype is at [`onboarding-phase4-prototype/`](onboarding-phase4-prototype/). The actual desktop, mobile, TV, and studio screenshots are in its [matched comparison gallery](onboarding-phase4-prototype/review-evidence/README.md). The earlier Adaptive Hybrid Phase 4 source remains available in Git history at `a7b1b54`; original Phase 3 concepts remain in [`onboarding-concepts/`](onboarding-concepts/) and [`onboarding-phase3/`](onboarding-phase3/). The 98 full-resolution Phase 3 PNG exports are preserved outside Git at `/home/millsy/dev/TVMovie-onboarding-originals-2026-12-05/phase3/screens/` (146 MB); their preserved-copy SHA-256 comparison had no mismatches.
 
 The four newly attached mockup images mentioned in the request were not present among the supplied files. The restored implementation follows the written hierarchy and the closest preserved Phase 3 evidence. The owner should review it against the four mockups before approval.
 
