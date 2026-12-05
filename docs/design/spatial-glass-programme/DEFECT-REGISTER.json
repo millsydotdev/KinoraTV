@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
   "publishedCommit": "2351ef08dffecc8b264cec9e2be222a4116ec732",
-  "confirmedVisualDefectCount": 0,
+  "confirmedVisualDefectCount": 1,
   "confirmedFunctionalDefectCount": 0,
   "missingUiCount": null,
   "localFindings": [
@@ -1034,7 +1034,7 @@
   ],
   "countSummary": {
     "localCorrectedFindings": 25,
-    "confirmedVisualOpen": 0,
+    "confirmedVisualOpen": 1,
     "unverifiedSourceRisks": 3,
     "functionalFindingsConfirmed": 0,
     "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free.",
