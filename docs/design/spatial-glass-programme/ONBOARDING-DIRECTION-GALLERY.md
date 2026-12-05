@@ -2,11 +2,13 @@
 
 **Status:** Three owner-review concepts for Stage 06B / Package 01. Not production screens and not owner-approved.
 
+**Current owner direction (2026-12-05):** Restore the premium cinematic direction. The desktop welcome follows the full-window living-room composition in the [Phase 3 welcome study](onboarding-phase3/previews/01-welcome-1440x900.webp). Use the Adaptive Hybrid reference selectively for cinematic imagery treatment and hierarchy, the Spatial Configuration Studio as the Advanced Setup workspace reference, and Cinematic Experience as the television and remote reference. The four mockup image attachments named in the latest brief were not present in the available files for this task; these preserved visual sources are the closest inspectable evidence. This is the chosen direction, not approval of the current Phase 4 prototype or production implementation.
+
 All concepts use the current Kinora identity and the existing dark/warm-neutral Spatial Glass appearance family with its muted teal accent. The concepts do not change global color tokens. The references are generated with the current Setup and Home screenshots attached. Sample artwork and interface copy are illustrative. Keep generated imagery in design evidence only, never copy it into production UI as catalogue content.
 
 ## Direction A: Cinematic Experience
 
-![Cinematic Experience direction: immersive welcome with setup paths](onboarding-concepts/cinematic-experience.png)
+![Cinematic Experience direction: immersive welcome with setup paths](onboarding-concepts/cinematic-experience.webp)
 
 The scene carries the first impression. The setup choices sit in an integrated column over a darkened area, with interest choices below. This direction gives Kinora the clearest immediate entertainment identity and the largest sense of welcome.
 
@@ -16,7 +18,7 @@ The scene carries the first impression. The setup choices sit in an integrated c
 
 ## Direction B: Spatial Configuration Studio
 
-![Spatial Configuration Studio direction: organized setup workspace](onboarding-concepts/spatial-configuration-studio.png)
+![Spatial Configuration Studio direction: organized setup workspace](onboarding-concepts/spatial-configuration-studio.webp)
 
 A stable task workspace uses persistent setup navigation, a central entry choice, and a side preview. This makes the consequences and order of setup visible before the user proceeds.
 
@@ -26,7 +28,7 @@ A stable task workspace uses persistent setup navigation, a central entry choice
 
 ## Direction C: Adaptive Hybrid
 
-![Adaptive Hybrid direction: cinematic welcome followed by practical choices](onboarding-concepts/adaptive-hybrid.png)
+![Adaptive Hybrid direction: cinematic welcome followed by practical choices](onboarding-concepts/adaptive-hybrid.webp)
 
 The upper field introduces Kinora with a cinematic image and concise promise. A separate lower region presents the setup paths as practical choices. The welcome is atmospheric while the interaction surface stays stable.
 
