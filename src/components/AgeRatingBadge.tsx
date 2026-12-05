@@ -22,7 +22,7 @@ function resolveRating(rating: string, system: RatingSystem): ResolvedRating | n
   if (!norm) return null
 
   // UK BBFC official classifications (authoritative vector assets from 2019 guidelines)
-  if (system === 'bbfc' || system === 'auto') {
+  if (system === 'bbfc') {
     if (norm === 'U') {
       return { type: 'bbfc', assetUrl: '/assets/ratings/bbfc/u.svg', alt: 'BBFC U', description: 'BBFC Universal: Suitable for all' }
     }
@@ -44,7 +44,7 @@ function resolveRating(rating: string, system: RatingSystem): ResolvedRating | n
   }
 
   // US MPA official classifications
-  if (system === 'mpa' || (system === 'auto' && !['U', 'PG', '12', '12A', '15', '18'].includes(norm))) {
+  if (system === 'mpa') {
     if (norm === 'G') {
       return { type: 'mpa', assetUrl: '/assets/ratings/mpa/g.svg', alt: 'MPA G', description: 'MPA G: General Audiences' }
     }

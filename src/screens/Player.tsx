@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { nextEpisode } from '../data/catalog'
 import { channelRef, episodeCode, episodeRef, findNextLocalEpisode, findNextMediaServerEpisode, resolve, type NextUpEpisode } from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
@@ -13,6 +14,7 @@ import { playbackText } from '../lib/playback'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
+import { isTauri } from '../lib/native'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
 
 const subtitleColorStorageKey = ['kinora', 'sub_color', 'v1'].join('.')
@@ -402,9 +404,26 @@ export function Player() {
   }, [viewed, record])
 
   useEffect(() => {
-    const on = () => setFullscreen(!!document.fullscreenElement)
-    document.addEventListener('fullscreenchange', on)
-    return () => document.removeEventListener('fullscreenchange', on)
+    let mounted = true
+    let unlisten: (() => void) | undefined
+    const sync = () => {
+      if (isTauri()) void getCurrentWindow().isFullscreen().then((value) => { if (mounted) setFullscreen(value) })
+      else setFullscreen(!!document.fullscreenElement)
+    }
+    document.addEventListener('fullscreenchange', sync)
+    if (isTauri()) {
+      const win = getCurrentWindow()
+      sync()
+      void win.onResized(sync).then((stop) => {
+        if (mounted) unlisten = stop
+        else stop()
+      })
+    }
+    return () => {
+      mounted = false
+      unlisten?.()
+      document.removeEventListener('fullscreenchange', sync)
+    }
   }, [])
 
   const demoMovie = item?.kind === 'movie' && 'runtime' in item.item ? item.item : null
@@ -935,9 +954,26 @@ export function Player() {
     })
   }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset, eqBands])
 
+  const setPlayerFullscreen = async (enabled: boolean) => {
+    try {
+      if (isTauri()) await getCurrentWindow().setFullscreen(enabled)
+      else if (enabled) {
+        const request = document.documentElement?.requestFullscreen?.() ?? shell.current?.requestFullscreen?.()
+        if (!request) throw new Error('Fullscreen unavailable')
+        await request
+      } else if (document.fullscreenElement) await document.exitFullscreen()
+      setFullscreen(enabled)
+    } catch {
+      toast('Full screen is not available in this window')
+    }
+  }
+
   const toggleFullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void (document.documentElement?.requestFullscreen?.() ?? shell.current?.requestFullscreen?.())?.catch(() => toast('Full screen is not available in this browser window'))
+    if (isTauri()) {
+      void getCurrentWindow().isFullscreen().then((active) => setPlayerFullscreen(!active)).catch(() => toast('Full screen is not available in this window'))
+    } else {
+      void setPlayerFullscreen(!document.fullscreenElement)
+    }
   }
 
   useEffect(() => {
@@ -1179,8 +1215,8 @@ export function Player() {
           dispatchOverlay({ type: 'UNWIND' })
           return
         }
-        if (document.fullscreenElement) {
-          void document.exitFullscreen()
+        if (fullscreen) {
+          void setPlayerFullscreen(false)
           return
         }
         leave()
@@ -1395,8 +1431,8 @@ export function Player() {
             dispatchOverlay({ type: 'UNWIND' })
             return
           }
-          if (document.fullscreenElement) {
-            void document.exitFullscreen()
+          if (fullscreen) {
+            void setPlayerFullscreen(false)
             return
           }
           leave()

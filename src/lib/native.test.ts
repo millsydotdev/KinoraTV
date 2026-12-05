@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -61,6 +61,13 @@ describe('native boundary', () => {
     await expect(loadChannelLogo('https://img.example/logo.png', 'tvg:bbcone.uk', 'bbcone.uk')).resolves.toBeNull()
     await expect(loadXtreamArtwork('art-key-1')).resolves.toBeNull()
     await expect(loadProgrammeArtwork('https://img.example/prog.jpg')).resolves.toBeNull()
+  })
+
+  it('does not report fabricated browser-host storage measurements', async () => {
+    await expect(getStorageVolumesInfo()).resolves.toEqual({
+      volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
+      percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
+    })
   })
 
   it('fetches and converts channel logo, xtream artwork and programme artwork to data URLs inside native shell', async () => {

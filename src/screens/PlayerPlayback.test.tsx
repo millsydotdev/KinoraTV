@@ -12,8 +12,11 @@ import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
 import { Player } from './Player'
 
-const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn() }))
+const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false) }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
+const shellWindow = vi.hoisted(() => ({ isFullscreen: vi.fn(), setFullscreen: vi.fn(), onResized: vi.fn() }))
+const windowApi = vi.hoisted(() => ({ getCurrentWindow: vi.fn() }))
+vi.mock('@tauri-apps/api/window', () => windowApi)
 
 /** Stands in for hls.js: records what the player asks of it and lets tests raise its events. */
 const fake = vi.hoisted(() => {
@@ -152,6 +155,16 @@ beforeEach(() => {
   FakeDash.instances = []
   native.openStream.mockReset()
   native.closeStream.mockReset()
+  native.isTauri.mockReset()
+  native.isTauri.mockReturnValue(false)
+  shellWindow.isFullscreen.mockReset()
+  shellWindow.isFullscreen.mockResolvedValue(false)
+  shellWindow.setFullscreen.mockReset()
+  shellWindow.setFullscreen.mockResolvedValue(undefined)
+  shellWindow.onResized.mockReset()
+  shellWindow.onResized.mockResolvedValue(() => {})
+  windowApi.getCurrentWindow.mockReset()
+  windowApi.getCurrentWindow.mockReturnValue(shellWindow)
   native.closeStream.mockResolvedValue(undefined)
   native.openStream.mockResolvedValue(opened(1))
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
@@ -206,6 +219,15 @@ describe('starting playback', () => {
 })
 
 describe('controls', () => {
+  it('uses the Tauri window fullscreen API and reflects its state', async () => {
+    native.isTauri.mockReturnValue(true)
+    await mount(watch(one.id))
+    await click(control('Full screen') as HTMLButtonElement)
+    await settle()
+    expect(shellWindow.setFullscreen).toHaveBeenCalledWith(true)
+    expect(control('Exit full screen')).not.toBeNull()
+  })
+
   it('pause and resume act on the real video element', async () => {
     await mount(watch(one.id))
     await media('playing')

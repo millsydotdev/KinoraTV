@@ -112,15 +112,13 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     expect(storedAfterPlainC.subtitles).toBe(true)
   })
 
-  it('renders movie year and official AgeRatingBadge cleanly inline in the player identity header', async () => {
+  it('renders movie year without inventing a rating authority in the player identity header', async () => {
     await mountPlayer('/watch/movie%3Aharbour-lights')
 
     const headingLine = host.querySelector('.player-heading-line')
     expect(headingLine).not.toBeNull()
     expect(headingLine?.querySelector('.player-heading-year')?.textContent).toBe('2024')
-    const badge = headingLine?.querySelector('img.age-rating-mark')
-    expect(badge).not.toBeNull()
-    expect(badge?.getAttribute('src')).toMatch(/^\/assets\/ratings\/(bbfc|mpa)\//)
+    expect(headingLine?.querySelector('img.age-rating-mark')).toBeNull()
     expect(host.querySelector('[data-testid="vod-dual-timeline"]')).toBeNull()
   })
 

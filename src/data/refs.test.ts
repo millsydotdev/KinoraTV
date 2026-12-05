@@ -35,6 +35,7 @@ describe('refs resolution', () => {
       if ('runtime' in resolved.item) {
         expect(resolved.item.year).toBe(2024)
         expect(resolved.item.runtime).toBe(120)
+        expect(resolved.item.certificate).toBeUndefined()
       }
     }
   })

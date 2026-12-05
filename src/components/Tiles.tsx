@@ -17,6 +17,7 @@ import { artworkEngine, isGenericOrPromoGraphic, type ArtworkType } from '../dat
 import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
 import { useArtwork } from '../lib/useArtwork'
 import { loadMetadataConfig } from '../data/metadataProviders'
+import { resolve } from '../data/refs'
 
 export function useCardContextMenu(to: string, title: string, itemRef?: string) {
   const store = useStore()
@@ -123,11 +124,15 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
 
   const items: (ContextMenuItem | 'separator')[] = []
 
-  const playTarget = to.startsWith('/watch/') || to.startsWith('/live')
-    ? to
-    : (ref?.startsWith('movie:') || ref?.startsWith('episode:') || ref?.startsWith('channel:'))
-      ? `/watch/${encodeURIComponent(ref)}`
-      : null
+  const resolved = ref ? resolve(ref, Date.now(), store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode) : undefined
+  const streamUrl = resolved?.kind === 'channel'
+    ? resolved.item.streamUrl
+    : resolved?.kind === 'recording' || resolved?.kind === 'catchup'
+      ? resolved.streamUrl
+      : resolved && (resolved.kind === 'movie' || resolved.kind === 'episode')
+        ? ('streamUrl' in resolved.item ? resolved.item.streamUrl : null) || resolved.streamUrl
+        : null
+  const playTarget = !store.demoTitles && streamUrl && resolved ? resolved.play : null
 
   if (playTarget) {
     items.push({
@@ -315,7 +320,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
   const effectiveArt = resolved.src || posterUrl || art || ''
   return (
     <>
-      <Link to={to} className="card card-poster" aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu} {...touchProps}>
+      <Link to={to} className="card card-poster" data-rail-primary aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu} {...touchProps}>
         {flag && <span className="card-flag">{flag}</span>}
         {badges && badges.length > 0 && (
           <span className="card-poster-badges force-dark">
@@ -510,7 +515,7 @@ export function LocalMediaArt({
 export function XtreamPosterCard({ to, title, artworkKey, line, year, flag }: { to: string; title: string; artworkKey?: string | null; line?: string; year?: number | null; flag?: ReactNode }) {
   const isSeries = to.startsWith('/series')
   return (
-    <Link to={to} className="card card-poster" aria-label={line ? `${title}, ${line}` : title}>
+    <Link to={to} className="card card-poster" data-rail-primary aria-label={line ? `${title}, ${line}` : title}>
       {flag && <span className="card-flag">{flag}</span>}
       <XtreamArt
         artworkKey={artworkKey}
@@ -542,6 +547,7 @@ export interface EpisodeCardProps {
   airDate?: string | null
   synopsis?: string
   progress?: number | null
+  playable?: boolean
   watched?: boolean
   isNext?: boolean
   itemRef?: string
@@ -568,6 +574,7 @@ export function EpisodeCard({
   airDate,
   synopsis,
   progress,
+  playable = false,
   watched = false,
   isNext = false,
   itemRef,
@@ -600,11 +607,7 @@ export function EpisodeCard({
         {...touchProps}
       >
         <div className="episode-still-container">
-          <Link
-            to={to}
-            className="episode-still"
-            aria-label={`Play ${epCode}, ${episodeTitle}`}
-          >
+          {playable ? <Link to={to} className="episode-still" data-rail-primary aria-label={`Play ${epCode}, ${episodeTitle}`}>
             {artworkKey ? (
               <XtreamArt
                 artworkKey={artworkKey}
@@ -640,7 +643,16 @@ export function EpisodeCard({
             {progress != null && (
               <ProgressBar value={progress} label={`${Math.round(progress * 100)}% watched`} />
             )}
-          </Link>
+          </Link> : <button type="button" className="episode-still" data-rail-primary onClick={onOpenDetails} disabled={!onOpenDetails} aria-label={`View details for ${epCode}, ${episodeTitle}`}>
+            {artworkKey ? (
+              <XtreamArt artworkKey={artworkKey} alt={episodeTitle} className="card-media episode-card-art" fallbackTitle={`Episode ${episodeNumber}`} fallbackIcon="series" />
+            ) : (
+              <Art src={displayStill} alt={episodeTitle} contentId={ref} className="card-media episode-card-art" fallbackIcon="series" />
+            )}
+            <span className="episode-still-badge">{epCode}</span>
+            {isFallback && <span className="episode-fallback-tag" title="Deliberate series artwork fallback">Still unavailable</span>}
+            {progress != null && <ProgressBar value={progress} label={`${Math.round(progress * 100)}% simulated progress`} />}
+          </button>}
         </div>
 
         <div className="episode-card-content">
@@ -671,10 +683,10 @@ export function EpisodeCard({
           {synopsis && <p className="episode-card-plot">{synopsis}</p>}
 
           <div className="episode-card-btn-row">
-            <Link to={to} className="btn btn-primary btn-small episode-btn-play" aria-label={`Play ${episodeTitle}`}>
+            {playable && <Link to={to} className="btn btn-primary btn-small episode-btn-play" aria-label={`Play ${episodeTitle}`}>
               <Icon name="play" size={13} />
               <span>{progress != null ? 'Resume' : 'Play'}</span>
-            </Link>
+            </Link>}
 
             {onOpenDetails && (
               <button
@@ -729,35 +741,9 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
   const effectiveArt = resolved.src || backdropUrl || art || ''
   return (
     <>
-      <Link to={to} className="card card-wide" aria-label={sub ? `${title}, ${sub}` : title} onContextMenu={onContextMenu} {...touchProps}>
+      <article className="card card-wide" onContextMenu={onContextMenu} {...touchProps}>
+        <Link to={to} className="card-wide-primary" data-rail-primary aria-label={sub ? `${title}, ${sub}` : title}>
         {flag && <span className="card-flag">{flag}</span>}
-        {onDismiss && (
-          <button
-            type="button"
-            className="card-dismiss-btn"
-            aria-label={`Remove ${title} from Continue Watching`}
-            title="Remove from Continue Watching"
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              onDismiss()
-            }}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        )}
-        <button
-          type="button"
-          className="card-more-btn"
-          aria-label={`Options for ${title}`}
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            onContextMenu(e)
-          }}
-        >
-          <Icon name="more" size={16} />
-        </button>
         {artworkKey ? (
           <div className={`card-media${captionBelow ? '' : ' card-shade'}`}>
             <XtreamArt artworkKey={artworkKey} alt={title} className="card-media" fallbackTitle={title} />
@@ -796,7 +782,27 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
             {sub && <span title={sub}>{sub}</span>}
           </span>
         )}
-      </Link>
+        </Link>
+        {onDismiss && (
+          <button
+            type="button"
+            className="card-dismiss-btn"
+            aria-label={`Remove ${title} from Continue Watching`}
+            title="Remove from Continue Watching"
+            onClick={onDismiss}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="card-more-btn"
+          aria-label={`Options for ${title}`}
+          onClick={onContextMenu}
+        >
+          <Icon name="more" size={16} />
+        </button>
+      </article>
       {menu}
     </>
   )
@@ -816,6 +822,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
 
   const displayName = cleanChannelTitle(channel.name)
   const isPlayable = Boolean(channel.streamUrl)
+  const isActuallyPlaying = playbackCtx.activeStream?.channel?.id === channel.id && playbackCtx.playbackState.status === 'playing'
   const itemRef = channel.id ? `channel:${channel.id}` : undefined
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, displayName, itemRef)
   const remainingMins = now && now.stop > at ? Math.max(1, Math.round((now.stop - at) / 60000)) : undefined
@@ -832,18 +839,20 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
   const hasValidProgrammeArt = Boolean(store?.prefs.guideArt !== false && (now?.art || (!isPromoIcon && (now?.icon || enrichedArt))))
   return (
     <>
-      <Link
-        to={to}
+      <article
         className={`card channel-card${selected ? ' is-selected' : ''}`}
-        aria-label={`${displayName}: ${now?.title ?? idleLabel(channel)}${failure ? `, stream offline: ${failure.message}` : ''}${next ? `, next at ${clock(next.start, format)}` : ''}${selected ? ', watching' : ''}`}
         onContextMenu={onContextMenu}
         {...touchProps}
-        onClick={() => {
-          if (failure && channel.id) {
-            store?.clearStreamFailure(channel.id)
-          }
-        }}
       >
+        <Link
+          to={to}
+          className="channel-card-primary"
+          data-rail-primary
+          aria-label={`${displayName}: ${now?.title ?? idleLabel(channel)}${failure ? `, stream offline: ${failure.message}` : ''}${next ? `, next at ${clock(next.start, format)}` : ''}${isActuallyPlaying ? ', playing' : selected ? ', selected' : ''}`}
+          onClick={() => {
+            if (failure && channel.id) store?.clearStreamFailure(channel.id)
+          }}
+        >
         <div className="card-media card-shade channel-card-media" style={{ ['--channel-tone' as string]: channel.mark.tone }}>
           {hasValidProgrammeArt ? (
             <ProgrammeArt programme={now} channel={channel} alt={now?.title || ''} backdropOnly className="channel-card-art" />
@@ -869,31 +878,13 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
                 >
                   <Icon name="warning" size={10} />
                   <span>Offline</span>
-                  {failure.canRetry && (
-                    <button
-                      type="button"
-                      className="channel-card-retry-btn"
-                      aria-label={`Retry tuning ${displayName}`}
-                      title="Retry tuning"
-                      onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        if (channel.id) store?.clearStreamFailure(channel.id)
-                        if (selected) {
-                          playbackCtx.retry()
-                        } else {
-                          navigate(to)
-                        }
-                      }}
-                    >
-                      <Icon name="refresh" size={10} />
-                    </button>
-                  )}
                 </span>
+              ) : isActuallyPlaying ? (
+                <span className="badge badge-accent">Playing</span>
               ) : selected ? (
-                <span className="badge badge-accent">Watching</span>
+                <span className="badge">Selected</span>
               ) : now ? (
-                <span className="badge badge-live">Live</span>
+                <span className="badge">Scheduled</span>
               ) : null}
               {!isPlayable && channel.sourceId && !failure && (
                 <span className="badge badge-offline" title="Stream address pending source refresh">Unverified</span>
@@ -915,7 +906,23 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
           </span>
           {now && <ProgressBar value={(at - now.start) / (now.stop - now.start)} label="Programme progress" />}
         </div>
-      </Link>
+        </Link>
+        {failure?.canRetry && (
+          <button
+            type="button"
+            className="channel-card-retry-btn"
+            aria-label={`Retry tuning ${displayName}`}
+            title="Retry tuning"
+            onClick={() => {
+              if (channel.id) store?.clearStreamFailure(channel.id)
+              if (selected) playbackCtx.retry()
+              else navigate(to)
+            }}
+          >
+            <Icon name="refresh" size={12} />
+          </button>
+        )}
+      </article>
       {menu}
     </>
   )

@@ -3021,21 +3021,11 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
 export async function getStorageVolumesInfo(): Promise<StorageVolumesSummary> {
   if (!isTauri()) {
     return {
-      volumes: [
-        {
-          id: 'dev_host',
-          mountPoint: '/',
-          label: 'System Storage',
-          totalBytes: 1024 * 1024 * 1024 * 1024,
-          availableBytes: 620 * 1024 * 1024 * 1024,
-          usedBytes: 404 * 1024 * 1024 * 1024,
-          percentUsed: 39.4,
-        },
-      ],
-      totalDiskBytes: 1024 * 1024 * 1024 * 1024,
-      availableDiskBytes: 620 * 1024 * 1024 * 1024,
-      usedDiskBytes: 404 * 1024 * 1024 * 1024,
-      percentUsed: 39.4,
+      volumes: [],
+      totalDiskBytes: 0,
+      availableDiskBytes: 0,
+      usedDiskBytes: 0,
+      percentUsed: 0,
       mediaIndexedBytes: 0,
       mediaItemCount: 0,
     }

@@ -334,7 +334,7 @@ describe('ChannelCard offline badges and retry actions', () => {
 
     expect(currentStore.getStreamFailure('ch-offline-1')).toBeDefined()
 
-    const cardLink = document.querySelector<HTMLAnchorElement>('.channel-card')
+    const cardLink = document.querySelector<HTMLAnchorElement>('.channel-card-primary')
     expect(cardLink).not.toBeNull()
 
     await act(async () => {
