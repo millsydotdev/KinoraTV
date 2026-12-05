@@ -331,6 +331,22 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(metaFirst.provider).toBe('metadata')
     expect(metaFirst.src).toBe('https://image.tmdb.org/t/p/w500/enriched.jpg')
 
+    saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: 'provider-first' })
+    const providerFirst = resolveArtwork({
+      contentId: 'local-movie:1',
+      title: 'My Home Film',
+      type: 'movie-poster',
+      localArt: 'data:image/jpeg;base64,LOCAL',
+      providerArt: 'https://provider.example/poster.jpg',
+    })
+    expect(providerFirst.provider).toBe('provider')
+    expect(providerFirst.src).toBe('https://provider.example/poster.jpg')
+    expect(providerFirst.candidateSrcs).toEqual([
+      'https://provider.example/poster.jpg',
+      'https://image.tmdb.org/t/p/w500/enriched.jpg',
+      'data:image/jpeg;base64,LOCAL',
+    ])
+
     // 3. User custom artwork ALWAYS wins regardless of preference
     saveCustomArtwork({
       contentId: 'local-movie:1',
@@ -381,6 +397,25 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     const backdrop = resolveArtwork({ contentId: 'media:role-test', title: 'Role Test', type: 'movie-backdrop' })
     expect(backdrop.provider).not.toBe('custom')
     expect(backdrop.src).not.toBe('data:image/png;base64,POSTER_ONLY')
+  })
+
+  it('does not use a custom assignment without an exact media identity', () => {
+    saveCustomArtwork({
+      contentId: 'movie:shared-id',
+      title: 'Shared Title',
+      artworkType: 'movie-poster',
+      aspectRatio: '2:3',
+      dataUrl: 'data:image/png;base64,MOVIE',
+      fileName: 'movie.png',
+      fileSize: 10,
+      width: 400,
+      height: 600,
+      mimeType: 'image/png',
+    })
+    const wrongRole = resolveArtwork({ contentId: 'movie:shared-id', title: 'Shared Title', type: 'movie-backdrop' })
+    const sameTitleDifferentIdentity = resolveArtwork({ contentId: 'series:shared-id', title: 'Shared Title', type: 'movie-poster' })
+    expect(wrongRole.provider).not.toBe('custom')
+    expect(sameTitleDifferentIdentity.provider).not.toBe('custom')
   })
 
   it('tracks playback yielding state in artworkEngine', () => {

@@ -275,6 +275,8 @@ function CatalogSeriesDetailView({
           src={seasonBackdrop}
           alt={s.title}
           contentId={seriesContentId}
+          artworkType="series-backdrop"
+          candidateSrcs={resolvedBackdrop.candidateSrcs}
           focus={s.focus}
           fitMode="backdrop"
           eager
@@ -289,7 +291,9 @@ function CatalogSeriesDetailView({
                 <Art
                   src={effectiveSeriesPoster}
                   alt={`${s.title} poster`}
-                  contentId={`${seriesContentId}:poster`}
+                  contentId={seriesContentId}
+                  artworkType="series-poster"
+                  candidateSrcs={resolvedPoster.candidateSrcs}
                   fitMode="poster"
                   eager
                   fallbackIcon="series"

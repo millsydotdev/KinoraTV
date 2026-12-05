@@ -150,23 +150,24 @@ function persistCustomArtworks(records: Record<string, CustomArtworkRecord>): vo
   }
 }
 
-export function getCustomArtwork(contentId: string, artworkType?: CustomArtworkType): CustomArtworkRecord | undefined {
+export function getCustomArtwork(contentId: string, artworkType: CustomArtworkType): CustomArtworkRecord | undefined {
   if (!contentId) return undefined
   const records = loadCustomArtworks()
-  
+
   // Direct contentId key
   if (records[contentId]) {
-    if (!artworkType || records[contentId].artworkType === artworkType) {
+    if (records[contentId].artworkType === artworkType) {
       return records[contentId]
     }
   }
 
-  // Check normalized keys (e.g. without channel: or tvg: prefix)
-  const normalized = contentId.replace(/^(channel|tvg|movie|series|episode):/, '')
+  // Channel and XMLTV ids are interchangeable; media ids keep their source/type prefix.
+  const normalized = contentId.replace(/^(channel|tvg):/, '')
+  const channelLookup = /^(channel|tvg):/i.test(contentId) || (!contentId.includes(':') && artworkType === 'channel-logo')
   for (const record of Object.values(records)) {
-    const recNorm = record.contentId.replace(/^(channel|tvg|movie|series|episode):/, '')
+    const recNorm = record.contentId.replace(/^(channel|tvg):/, '')
     if (recNorm.toLowerCase() === normalized.toLowerCase()) {
-      if (!artworkType || record.artworkType === artworkType) {
+      if (record.artworkType === artworkType && channelLookup && /^(channel|tvg):/i.test(record.contentId)) {
         return record
       }
     }

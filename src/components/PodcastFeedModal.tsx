@@ -273,7 +273,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         {/* Header Bar */}
         <div className="podcast-feed-header">
           {podcast.artworkUrl ? (
-            <Art src={podcast.artworkUrl} alt={podcast.name} contentId={`podcast:${podcast.id}`} className="podcast-feed-cover" fallbackIcon="podcast" />
+            <Art src={podcast.artworkUrl} alt={podcast.name} contentId={`podcast:${podcast.id}`} artworkType="podcast-artwork" className="podcast-feed-cover" fallbackIcon="podcast" />
           ) : (
             <div className="podcast-feed-cover">
               <Icon name="podcast" size={36} />

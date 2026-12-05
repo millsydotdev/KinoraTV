@@ -37,6 +37,7 @@ export interface ArtworkDiagnostics {
 
 export interface ArtworkResolution {
   src: string | null
+  candidateSrcs?: string[]
   provider: 'custom' | 'local' | 'metadata' | 'provider' | 'bundled' | 'fallback'
   isGenuine: boolean
   aspectRatio: '2:3' | '16:9' | '1:1'
@@ -110,7 +111,7 @@ export function getExpectedAspectRatio(type: ArtworkType): '2:3' | '16:9' | '1:1
   }
 }
 
-function toCustomArtworkType(t: ArtworkType): CustomArtworkType | undefined {
+export function toCustomArtworkType(t: ArtworkType): CustomArtworkType | undefined {
   switch (t) {
     case 'channel-logo':
     case 'movie-poster':
@@ -258,14 +259,10 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
   const preference = config.artworkSourcePreference ?? 'local-first'
 
   // Priority 1: User-selected custom artwork (always wins and survives refreshes)
-  if (contentId || title) {
-    const customType = toCustomArtworkType(type)
-    const custom = customType
-      ? (contentId ? getCustomArtwork(contentId, customType) : undefined) || getCustomArtwork(title, customType)
-      : undefined
-
-    if (custom?.dataUrl) {
-      return {
+  const customType = toCustomArtworkType(type)
+  const custom = customType && contentId ? getCustomArtwork(contentId, customType) : undefined
+  const customResult: ArtworkResolution | null = custom?.dataUrl
+    ? {
         src: custom.dataUrl,
         provider: 'custom',
         isGenuine: true,
@@ -282,8 +279,7 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
           rationale: 'Active user-assigned custom artwork',
         },
       }
-    }
-  }
+    : null
 
   const localResult: ArtworkResolution | null =
     localArt && localArt.trim() && isValidArtForRole(localArt, type, title)
@@ -343,30 +339,15 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
         }
       : null
 
-  // Ordered resolution respecting artworkSourcePreference
-  if (preference === 'local-first') {
-    if (localResult) return localResult
-    if (metadataResult) return metadataResult
-    if (providerResult) return providerResult
-  } else if (preference === 'provider-first') {
-    if (localResult) return localResult
-    if (providerResult) return providerResult
-    if (metadataResult) return metadataResult
-  } else {
-    // metadata-first
-    if (metadataResult) return metadataResult
-    if (localResult) return localResult
-    if (providerResult) return providerResult
-  }
-
   // Verified bundled curated artwork (for Kinora original titles)
   const normTitle = title.toLowerCase().trim()
   const cleanId = (contentId || '').replace(/^(movie:|series:|res:)/, '').trim()
 
+  let bundledResult: ArtworkResolution | null = null
   if (type === 'movie-poster' || type === 'movie-backdrop') {
     const bundled = BUNDLED_MOVIE_MAP.get(cleanId) || BUNDLED_MOVIE_MAP.get(normTitle)
     if (bundled) {
-      return {
+      bundledResult = {
         src: bundled,
         provider: 'bundled',
         isGenuine: true,
@@ -387,7 +368,7 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
   } else if (type === 'series-poster' || type === 'series-backdrop') {
     const bundled = BUNDLED_SERIES_MAP.get(cleanId) || BUNDLED_SERIES_MAP.get(normTitle)
     if (bundled) {
-      return {
+      bundledResult = {
         src: bundled,
         provider: 'bundled',
         isGenuine: true,
@@ -407,9 +388,20 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
     }
   }
 
+  const sourceResults = preference === 'provider-first'
+    ? [providerResult, metadataResult, localResult, bundledResult]
+    : preference === 'metadata-first'
+      ? [metadataResult, localResult, providerResult, bundledResult]
+      : [localResult, metadataResult, providerResult, bundledResult]
+  const orderedResults = [customResult, ...sourceResults].filter((result): result is ArtworkResolution => Boolean(result?.src))
+  const candidateSrcs = [...new Set(orderedResults.map((result) => result.src).filter((src): src is string => Boolean(src)))]
+  const selected = orderedResults[0]
+  if (selected) return { ...selected, candidateSrcs }
+
   // Fallback: deliberate, branded Kinora missing-artwork design
   return {
     src: null,
+    candidateSrcs: [],
     provider: 'fallback',
     isGenuine: false,
     aspectRatio,

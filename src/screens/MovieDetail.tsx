@@ -242,6 +242,8 @@ function MovieDetailView({
           src={effectiveBackdrop}
           alt={movie.title}
           contentId={ref}
+          artworkType="movie-backdrop"
+          candidateSrcs={resolvedBackdrop.candidateSrcs}
           focus={movie.focus}
           fitMode="backdrop"
           eager
@@ -257,7 +259,9 @@ function MovieDetailView({
                 <Art
                   src={effectivePoster}
                   alt={`${movie.title} poster`}
-                  contentId={`${ref}:poster`}
+                  contentId={ref}
+                  artworkType="movie-poster"
+                  candidateSrcs={resolvedPoster.candidateSrcs}
                   fitMode="poster"
                   eager
                   fallbackIcon="film"
