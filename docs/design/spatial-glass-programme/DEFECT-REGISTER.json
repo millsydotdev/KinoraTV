@@ -39,7 +39,7 @@
       "category": "visual/interaction",
       "evidence": [],
       "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
-      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: \u201cDemo mode: some titles and media specifications are illustrative.\u201d",
       "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
       "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
     },
@@ -1710,9 +1710,203 @@
       "manifestRoutes": 62,
       "imagesOpenedDirectly": 62,
       "usableForVisualReview": 61,
-      "invalidCaptures": ["tv-shows-episode-alias"],
+      "invalidCaptures": [
+        "tv-shows-episode-alias"
+      ],
       "invalidReason": "The full-page capture is predominantly black and does not provide a reliable view of the requested episode surface."
     },
     "closeoutFinding": "KUI-HDR-001"
+  },
+  "stage04aSourceObservations": [
+    {
+      "id": "KUI-ART-002",
+      "observation": "Artwork suitability checks lack actual image dimensions",
+      "assignedStage": "16A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-003",
+      "observation": "Custom artwork lookup is not role-specific",
+      "assignedStage": "16A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-004",
+      "observation": "Stripped media prefixes can collide in identity matching",
+      "assignedStage": "16A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-005",
+      "observation": "Fallback timers can trigger offscreen artwork loading",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-006",
+      "observation": "Cached images may remain stale",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-007",
+      "observation": "Cache eviction uses modification time rather than access time",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-008",
+      "observation": "File-count cache pruning may be incomplete",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-009",
+      "observation": "Duplicate cached image bytes may be retained",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-010",
+      "observation": "Artwork registry persistence has limits",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-011",
+      "observation": "Artwork subscriptions may invalidate too broadly",
+      "assignedStage": "16B",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-ART-012",
+      "observation": "Automatic artwork enrichment coverage is limited",
+      "assignedStage": "16A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-001",
+      "observation": "Multiple modal implementations have independent lifecycle ownership",
+      "assignedStage": "05",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-002",
+      "observation": "Shared modal/tab accessibility IDs may collide",
+      "assignedStage": "05",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-003",
+      "observation": "Nested overlay focus and Back-key ownership needs trace",
+      "assignedStage": "05",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-004",
+      "observation": "Downloads retrieval and operation feedback needs verification",
+      "assignedStage": "20A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-005",
+      "observation": "Remote server activation consent needs verification",
+      "assignedStage": "20A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-006",
+      "observation": "Rating Undo restoration needs verification",
+      "assignedStage": "10",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-007",
+      "observation": "Star-rating accessible interaction needs verification",
+      "assignedStage": "10",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-008",
+      "observation": "Reader keyboard handling may intercept unrelated shortcuts",
+      "assignedStage": "14",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-009",
+      "observation": "Settings search coverage needs verification",
+      "assignedStage": "17A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-010",
+      "observation": "Synthetic DVR capacity fallback needs verification",
+      "assignedStage": "09",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    },
+    {
+      "id": "KUI-INT-011",
+      "observation": "Virtual-keyboard clipboard failure feedback needs verification",
+      "assignedStage": "20A",
+      "classification": "source-trace-pending",
+      "evidence": "Independent source report supplied in Stage 04A prompt; no runtime reproduction claimed.",
+      "countsTowardExistingOpenFindings": false
+    }
+  ],
+  "stage04aBenchmark": {
+    "status": "implemented-review-pending",
+    "recommendedDirection": "Mineral Smoke (provisional; owner palette approval pending)",
+    "implemented": [
+      "Shared page-header sizing correction for action-heavy routes",
+      "Spatial Glass header changed from one full-width slab to floating control groups"
+    ],
+    "limits": [
+      "No supported deterministic local moving-video fixture found; video compositing remains unverified",
+      "No independent reviewer acceptance claimed",
+      "Historical 66 source findings remain unavailable; no fabricated observations added"
+    ],
+    "existingOpenFindingsPreserved": 30
   }
 }

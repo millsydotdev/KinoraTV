@@ -102,7 +102,8 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  max-width: max-content;
 }
 
 .page-title {
@@ -110,6 +111,7 @@
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
+  flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -118,10 +120,15 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   min-width: 0;
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
+
+/* Keep action-heavy routes legible: controls may wrap, titles never collapse to glyphs. */
+.page-header-left:not(:empty) { min-width: min(9ch, 100%); }
+.page-header-right > * { flex: none; }
 
 /* Universal Search Pill & Interactive Search */
 .header-search-container {
@@ -497,6 +504,7 @@
   }
   .page-header-right {
     gap: 8px;
+    flex: 0 1 auto;
   }
   .search-pill,
   .search-pill-form {
@@ -517,6 +525,13 @@
   .header-profile-chevron {
     display: none;
   }
+}
+
+@media (max-width: 1360px) {
+  .page-header-left { max-width: min(18vw, 16rem); }
+  .page-header-right { gap: 6px; }
+  .page-header-right .header-view-mode-btn,
+  .page-header-right .header-grid-btn { display: none; }
 }
 
 @media (max-width: 960px) {
@@ -567,6 +582,7 @@
     order: 3;
     flex: 1 0 100%;
     width: 100%;
+    max-width: none;
   }
   .page-header-left:empty {
     display: none;

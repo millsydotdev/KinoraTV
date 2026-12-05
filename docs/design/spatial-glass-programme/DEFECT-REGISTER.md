@@ -25,3 +25,7 @@ Stage 03 was not accepted. The Stage 03B report and coverage register record the
 ## Stage 03C audit update
 
 The Stage 03C report records the 62-route production-preview capture set and implementation evidence. The closeout report records direct review of the route images, invalid evidence, the newly confirmed shared-header title collapse, and the contaminated Harbour Lights original asset. The 13 Stage 03C additions bring the open total to 29; the closeout adds one header row, for 30. The Home screenshot was recaptured by SPA navigation after an earlier route mismatch. The original 66 findings remain unreconciled. No independent acceptance is claimed.
+
+## Stage 04A update
+
+The Stage 04A report records a local correction to shared header sizing and the Spatial Glass header surface. `KUI-HDR-001` remains open because full route, keyboard/focus, mobile/TV and reviewer acceptance are incomplete. The existing open total remains 30. Twenty-two source-reported observations are preserved separately in the JSON `stage04aSourceObservations` array with owning-stage assignments; they await source trace and runtime reproduction and are not asserted as runtime defects. The original historical 66 remain unavailable, with zero reconciled. See `STAGE-04A-REPORT.md` for evidence and limitations.

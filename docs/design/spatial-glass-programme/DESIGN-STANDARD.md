@@ -77,3 +77,17 @@ Use `src/lib/material.ts` and `.material-surface` for integrated structural and 
 - Keep bundled Hanken Grotesk and Outfit. Use role tokens for display, page, section, panel, body, supporting, metadata, caption and control text. Numeric values align with tabular figures.
 - System reduced motion has highest precedence. Focus has its own outline and cannot be represented by selected state or color alone. TV focus must not scale cards.
 - Coarse pointer and TV minimum target rules are accessibility constraints above visual geometry. Check high text scale for reflow and clipping.
+
+## Stage 04A benchmark findings and carry-forward
+
+The Stage 04A benchmark uses existing production routes. It recommends Mineral Smoke provisionally from same-layout environmental comparisons; this is not owner palette approval. Kinora Classic remains independently styled. Shared header sizing now gives page titles bounded space and permits controls to wrap; Spatial Glass no longer paints the entire header as a single slab. This is a benchmark correction, not Stage 06 rollout.
+
+The programme adds Stages 16A (provider integration, media identity, metadata and artwork resolution), 16B (cache lifecycle, image processing, freshness, prefetching and performance), 16C (Library, Sources, Artwork Manager and diagnostics), 17A (Appearance Studio and general Settings), 17B (Audio, Speaker, Video and Display studios), 20A (Control Centre, devices, casting, notifications, downloads and tasks), and 20B (interface sound, branded startup identity, ambient experiences and system feedback). Stage 06B retains onboarding and contextual learning.
+
+Register the full suite of verified audio output/device selection, speakers/headphones/USB/Bluetooth/HDMI, supported AVR/home cinema, layout/multichannel, equaliser/DSP/normalisation/balance/dialogue enhancement/audio delay/calibration and actual output diagnostics; display selection/capability, picture calibration/preview, aspect/scaling/crop/zoom, HDR/output reporting, hardware decode/frame-rate and subtitle preview. Expose only platform-supported capability and label advertised, detected and actual output separately.
+
+Stage 18 is the complete Microphone and Voice Studio: explicit permission and capture, device/gain/test/monitoring, language, supported noise/echo processing, push-to-talk, spoken response, cancellation and disconnected recovery, with listening/interpreting/executing/success/failure HUD states. Stage 19 covers supported assistant workspace, external-agent configuration, permissions, previews, approvals, history and genuine execution feedback. Never fabricate capability.
+
+Stages 13-16 assess proposed media families (music videos, playlists, trailers, extras, podcasts, audiobooks, documents, magazines, comics, photos, personal video, slideshows, sports, education and karaoke) against source, format, playback/reader, identity, metadata, artwork, navigation, controls, permissions and device support. Do not add empty destinations.
+
+Interaction carry-forward observations from the independent review are listed in `DEFECT-REGISTER.json` under `stage04aSourceObservations`. These are source-reported, pending trace/reproduction, and deliberately not counted among the existing 30 open findings. The original historical 66 remain unavailable and unreconciled.

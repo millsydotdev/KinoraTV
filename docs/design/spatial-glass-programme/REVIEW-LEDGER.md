@@ -17,3 +17,7 @@ Only the independent reviewer may mark a stage accepted.
 ## Public README correction
 
 On 2026-12-04, the `v0.6.2` root README was restored from `origin/main` at `2c41bec9` as the public presentation baseline. The displaced draft is retained at `docs/development/README-v0.6.2-draft.md` for fact-checked, selective release preparation; its claims are not approved for publication. The correction does not change application version `0.6.2`. The final release README still requires independent review and explicit owner approval before any merge into `main`, as recorded in `docs/RELEASE-READINESS.md`.
+
+| Stage | Source SHA | Scope | Verification/evidence | Limits | Disposition |
+|---|---|---|---|---|---|
+| 04A | `255bb96d98b002f5680efa34d4015e119d32e8ae` | Bounded shared header sizing fix and Spatial Glass floating header groups; benchmark/programme updates | `STAGE-04A-REPORT.md`; Playwright production-route captures and matched environment alternatives; transferable archive to be hashed at closeout | Player not actively played; contextual overlays/complete interaction-state, reduced-motion/transparency, native/hardware and hosted CI evidence not established. Existing 30 findings and historical 66 remain open/unreconciled. | Implemented benchmark; owner palette and independent visual acceptance pending; 04B blocked |
