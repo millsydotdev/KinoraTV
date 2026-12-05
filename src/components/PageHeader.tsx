@@ -852,51 +852,53 @@ export function PageHeader({
 
       <div className="page-header-right">
         {search && <HeaderSearch placeholder={searchPlaceholder} onOpenQuickSearch={() => setQuickSearchOpen(true)} />}
-        {actions}
-        <BackgroundTaskTrigger />
-        <NotificationsAndReminders />
-        <button
-          type="button"
-          className={`icon-btn header-view-mode-btn ${prefs.viewMode === 'tv' ? 'is-tv-mode' : ''}`}
-          aria-label={prefs.viewMode === 'tv' ? 'Switch to Desktop Mode (Ctrl+Shift+T)' : 'Switch to TV Box Mode (Ctrl+Shift+T)'}
-          title={prefs.viewMode === 'tv' ? 'Switch to Desktop Mode (Ctrl+Shift+T)' : 'Switch to TV Box Mode (Ctrl+Shift+T)'}
-          onClick={() => {
-            const nextMode = prefs.viewMode === 'tv' ? 'desktop' : 'tv'
-            setPref('viewMode', nextMode)
-            setPref('layoutMode', nextMode === 'tv' ? 'tv' : 'standard')
-          }}
-        >
-          <Icon name="desktop" size={18} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn header-grid-btn"
-          aria-label="Command Palette (Ctrl+K)"
-          title="Command Palette (Ctrl+K)"
-          onClick={openPalette}
-        >
-          <Icon name="grid" size={18} />
-        </button>
-        {isDlnaCastingEnabled && (
+        {actions && <div className="header-page-actions">{actions}</div>}
+        <div className="header-system-controls">
+          <BackgroundTaskTrigger />
+          <NotificationsAndReminders />
           <button
             type="button"
-            className={`icon-btn header-cast-btn ${isConnected ? 'is-connected' : ''}`}
-            aria-label={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
-            title={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
-            onClick={() => setCastOpen(true)}
+            className={`icon-btn header-view-mode-btn ${prefs.viewMode === 'tv' ? 'is-tv-mode' : ''}`}
+            aria-label={prefs.viewMode === 'tv' ? 'Switch to Desktop Mode (Ctrl+Shift+T)' : 'Switch to TV Box Mode (Ctrl+Shift+T)'}
+            title={prefs.viewMode === 'tv' ? 'Switch to Desktop Mode (Ctrl+Shift+T)' : 'Switch to TV Box Mode (Ctrl+Shift+T)'}
+            onClick={() => {
+              const nextMode = prefs.viewMode === 'tv' ? 'desktop' : 'tv'
+              setPref('viewMode', nextMode)
+              setPref('layoutMode', nextMode === 'tv' ? 'tv' : 'standard')
+            }}
           >
-            <Icon name="cast" size={18} />
+            <Icon name="desktop" size={18} />
           </button>
-        )}
-        <button
-          type="button"
-          className="icon-btn header-help-btn"
-          aria-label="Keyboard shortcuts (?)"
-          title="Keyboard shortcuts (?)"
-          onClick={openShortcuts}
-        >
-          <Icon name="helpCircle" size={18} />
-        </button>
+          <button
+            type="button"
+            className="icon-btn header-grid-btn"
+            aria-label="Command Palette (Ctrl+K)"
+            title="Command Palette (Ctrl+K)"
+            onClick={openPalette}
+          >
+            <Icon name="grid" size={18} />
+          </button>
+          {isDlnaCastingEnabled && (
+            <button
+              type="button"
+              className={`icon-btn header-cast-btn ${isConnected ? 'is-connected' : ''}`}
+              aria-label={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
+              title={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
+              onClick={() => setCastOpen(true)}
+            >
+              <Icon name="cast" size={18} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn header-help-btn"
+            aria-label="Keyboard shortcuts (?)"
+            title="Keyboard shortcuts (?)"
+            onClick={openShortcuts}
+          >
+            <Icon name="helpCircle" size={18} />
+          </button>
+        </div>
         {/* Profile avatar and household profile switcher */}
         <HeaderProfileMenu />
         <time className="header-clock tnum" dateTime={new Date(now).toISOString()}>{clock(now, prefs.timeFormat)}</time>
