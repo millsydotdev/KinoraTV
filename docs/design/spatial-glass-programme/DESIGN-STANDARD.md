@@ -2,9 +2,9 @@
 
 ## Product direction
 
-Kinora should feel premium, contemporary and purpose-built for entertainment. The long-term direction is modern Spatial Glass with Kinora's own visual identity. It is not an imitation of Apple's window decorations and it is not generic glassmorphism. Preserve the approved mockup and current application structure while each stage redesigns only its assigned surfaces.
+Kinora's intended direction is premium modern macOS Liquid Glass-inspired craftsmanship, adapted to Kinora's identity and media workflows. It is not an imitation of Apple's window decorations and it is not generic glassmorphism. The present slate/teal dashboard appearance is not the accepted visual destination. Spatial Glass remains the first and default complete appearance. Kinora Classic remains second, retaining its black, graphite and red character. Preserve the customisation system. The exact Spatial Glass palette and environmental styling require owner visual approval; glass quality must work independently of any one accent palette. Preserve the approved mockup as a reference where it remains authoritative, while each stage changes only its assigned surfaces.
 
-The programme should deliver configurable environmental color, user-selected accents, global and per-surface material controls, sophisticated geometry, elegant typography, thoughtful navigation, integrated control groups, contextual menus and submenus, responsive composition, purpose-designed media interfaces, voice and assistant integration, and accessible, performant behavior. Stage 01 supplies the semantic color foundation. The full Appearance Studio remains Stage 17; the Stage 01 controls must stay small and serve the current preference model.
+The programme should deliver configurable environmental colour, user-selected accents, global and per-surface material controls, sophisticated geometry, elegant typography, thoughtful navigation, integrated control groups, contextual menus and submenus, responsive composition, purpose-designed media interfaces, voice and assistant integration, and accessible, performant behaviour. Stage 01 supplies the semantic colour foundation. The full Appearance Studio remains Stage 17; the Stage 01 controls must stay small and serve the current preference model.
 
 ## Color ownership
 
@@ -19,6 +19,8 @@ The programme should deliver configurable environmental color, user-selected acc
 - Build material hierarchy from structural, floating, interactive, dense, modal, menu, player, and cinematic roles. Check actual opacity, backdrop, edge, highlight and shadow over bright and dark media.
 - Use material controls only where the surface benefits from them. Preserve fallbacks for reduced transparency and unsupported rendering.
 - Design geometry, grouping, typography and navigation for the task and input mode. A blanket CSS refresh or repeated glass effect is not a redesign.
+- Prefer a beautiful default environmental background and independent floating control groups integrated into the canvas. Avoid a large enclosing header rectangle and prominent outline where the controls can be grouped independently.
+- Require convincing optical glass surfaces with meaningful backdrop response, controlled translucency, directional edge highlights and legibility over bright and dark media. Increasing opacity, blur, gradients, borders or corner rounding alone is not sufficient. A benchmark must improve the production appearance perceptibly, not only change computed CSS values.
 - Keep media controls legible over artwork and preserve the intended dark cinematic context in every application theme.
 
 ## Evidence before judgment
@@ -36,6 +38,14 @@ The programme should deliver configurable environmental color, user-selected acc
 - Test readable text, large text, non-text controls, actual backgrounds, and context-specific focus. Contrast samples alone do not establish WCAG compliance.
 - Do not rely on color alone to communicate a functional status.
 - Responsive composition, accessibility, visual verification and performance apply throughout the programme.
+- Every meaningful action needs truthful, proportionate feedback. Specify applicable pending, loading, connecting, processing, genuine progress, success, failure, warning, retry, cancellation, undo, offline, unavailable capability, permission and recovery states. Do not invent progress or report success before completion; avoid unnecessary notifications.
+
+## Asset and information truth
+
+- Use suitable artwork, metadata and accessible text fallbacks. Trace source priority, matching, caching, refresh, failure and manual override behaviour. Never use a UI mockup as clean production media artwork.
+- Use authentic official rating and brand assets only where permitted. Preserve regional classification authority and accessible text fallback. Rating asset rights remain an explicit distribution-readiness requirement.
+- Identify the source and meaning of technical badges. Distinguish advertised stream format, detected media format and actual device output; unknown values stay unknown.
+- Apply asset and information-truth review across Stages 04, 07, 08, 10 and 13-16. Stage 10 owns film and series artwork; Stage 16 owns shared personal artwork workflows.
 
 ## Product and repository constraints
 
@@ -44,6 +54,16 @@ The programme should deliver configurable environmental color, user-selected acc
 - Do not enable microphone capture without an explicit user action.
 - Preserve the Tauri security boundary, strict CSP, native access policy, profile isolation, playback continuity, and current-version release controls.
 - Stage 01 does not authorize Stage 02 or independent acceptance.
+- Do not display future voice, assistant, agent or device controls as working until the supported capability exists. Preserve explicit permission, action preview and approval boundaries.
+
+## Stage gates
+
+- Stage 04A establishes an owner and independently reviewed premium Liquid Glass production benchmark for the default environment, floating header groups, sidebar, buttons, selection controls, sliders, menus, badges and representative media controls. Stage 04B rolls the approved design through shared components and remains blocked until both approvals are recorded. This closeout does not authorize Stage 04A.
+- Stage 05 covers every mounted context menu and nested submenu, dropdown, popover, standard and rich tooltip, dialog, drawer, bottom sheet, command palette, notification/task panel, player/voice/assistant overlay and device selector. Require anchoring, viewport collision handling, stacking ownership, keyboard/remote navigation, dismissal and focus restoration.
+- Stage 06 preserves and refines the floating sidebar, and groups back/forward, search, mode, microphone, assistant, notifications, casting, device, Control Centre, profile and clock controls without crowding the header. Stage 06B owns first-run and contextual learning, including appearance, viewing mode, sources/EPG, artwork/privacy, optional remote/voice setup, feature introductions, shortcuts, progress, skip/resume and revisitable help.
+- Stage 08 owns adaptive remaining-viewport guide layout, including investigation of the current fixed 144px subtraction. Account for headers, toolbars, safe areas, persistent media and remote hints. Preserve duration mapping and virtualisation, and coordinate transitions with Stages 11 and 12.
+- Stages 11 and 12 cover the entire cinematic viewing experience, including playback, broadcast banner, Mini Guide, programme/channel information, Control Hub and advanced controls. Preserve playback continuity, focus and navigation through panel transitions; design each advanced interface for its purpose.
+- Stage 18 owns discoverable voice; Stage 19 owns assistant/agent entry, command feedback, previews, permission, approval and activity; Stage 20 owns the global Control Centre, devices, casting, notifications, tasks and connection feedback. Stage 21 covers both the Android app and Kinora Remote; Stage 22 covers Smart TV and TV Box Mode. Device-specific interaction and physical-device verification are distinct from browser emulation.
 
 ## Material foundation (Stage 02)
 

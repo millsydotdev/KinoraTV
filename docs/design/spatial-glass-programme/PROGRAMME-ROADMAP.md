@@ -1,42 +1,47 @@
 # Kinora Frontend Programme Roadmap
 
-This is the agreed implementation sequence. Responsive composition, accessibility, visual verification, and performance apply to every stage. Stage completion means implementation evidence is ready for independent review; only the independent reviewer may accept a stage.
+This is the implementation sequence. Responsive composition, accessibility, meaningful action feedback, asset truth, visual verification and performance apply in every stage. Implementation evidence is prepared for independent review; only the independent reviewer may accept a stage. Stage 04A is not authorised by this closeout.
 
 | Stage | Scope | Exit evidence | Status |
 |---|---|---|---|
-| 00 | Baseline and exhaustive UI inventory | Route, surface, state, responsive, accessibility, source-risk, and evidence ledgers with direct evidence distinguished from representative coverage | Engineering baseline conditionally accepted; exhaustive visual audit remains open |
-| 01 | Semantic colour architecture | Central resolution model, migrated consumers, preference migration, contrast tests, color inventory, and production evidence | Engineering foundation conditionally accepted; broad visual review remains open |
-| 02 | Spatial Glass material engine | Configurable materials, environmental response, layered material roles, fallbacks, and compositing evidence | Engineering foundation conditionally accepted through Stage 02B; role verification remains open |
-| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Not accepted; Stage 03B/03C evidence is recorded, independent review pending |
-| 03B | Visual design recovery | Correct the complete appearance defaults, Settings benchmark, shell material presentation, finding IDs and ledgers before later design stages | Implementation recorded; no independent acceptance claimed |
-| 03C | Product design and frontend audit | Capture current routes, verify selected material/rating states, update findings and record evidence limits | Audit evidence recorded; no independent acceptance claimed |
-| 04 | Shared component library | Reusable components with documented variants, states, keyboard behavior, and responsive evidence | Await Stage 03C independent review; not started |
-| 05 | Menus and overlay architecture | Context menus, nested menus, dialogs, sheets, portals, focus restoration, and collision evidence | Planned |
-| 06 | Application shell and sidebar | Responsive shell, navigation organization, headers, collapsed states, and persistent chrome | Planned |
-| 07 | Home and discovery | Home, search, genres, discovery flows, loading and empty states | Planned |
-| 08 | TV Guide and channels | Guide density, channel browsing, schedule states, remote and gamepad focus | Planned |
-| 09 | Catch-up and DVR | Catch-up, recording, reminders, schedule and failure states | Planned |
-| 10 | Movies and series | Catalogue, details, episodes, artwork and collection flows | Planned |
-| 11 | Video player | Playback states, controls, recovery, subtitles, audio tracks, docks and overlays | Planned |
-| 12 | Broadcast Hub and Control Centre | Broadcast navigation, categories, levels, technical controls and focus behavior | Planned |
-| 13 | Audio experiences | Music, radio, podcasts, audiobooks, queue, persistent player and expanded player | Planned |
-| 14 | Reading experiences | Books, reader, PDF, OPDS, typography, navigation and responsive states | Planned |
-| 15 | Specialist content hubs | News, sports, documentaries, education, culture, gaming, language, archives and other specialist destinations | Planned |
-| 16 | Library, sources and artwork | Personal library, collections, history, source management, discovery and artwork workflows | Planned |
-| 17 | Settings and Appearance Studio | Settings organization and a full appearance editor, built on Stage 01 color foundations | Planned |
-| 18 | Microphone and voice | Voice permissions, activation, feedback, cancellation and unavailable-device states | Planned |
-| 19 | Assistant and agent UI | Assistant surfaces, actions, confirmations, capabilities and explicit consent | Planned |
-| 20 | Devices and system UI | Casting, connections, notifications, tasks, diagnostics, native dialogs and device states | Planned |
-| 21 | Android companion | Companion app composition, navigation, pairing, responsive behavior and device evidence | Planned |
-| 22 | Responsive and input refinement | Desktop, tablet, mobile, television, keyboard, touch, remote and gamepad refinements | Planned |
-| 23 | Accessibility and performance | Integrated accessibility, assistive input, contrast, motion, transparency and performance remediation | Planned |
-| 24 | Final independent acceptance | Evidence-backed review of resolved findings, limitations, release readiness and acceptance decision | Planned |
+| 00 | Baseline and exhaustive UI inventory | Route, state, responsive, accessibility, source-risk and evidence ledgers with direct evidence distinguished from representative coverage | Engineering baseline conditionally accepted; exhaustive visual audit remains open |
+| 01 | Semantic colour architecture | Resolver, migrated consumers, preference migration, contrast tests, colour inventory and production evidence | Engineering foundation conditionally accepted; broad visual review remains open |
+| 02 | Spatial Glass material engine | Configurable materials, environmental response, layered roles, fallbacks and compositing evidence | Engineering foundation conditionally accepted through 02B; role verification remains open |
+| 03 | Geometry, typography and motion | Shared geometry, type scale, motion rules, focus and reduced-motion evidence | Not accepted; 03B/03C evidence is recorded, independent review pending |
+| 03B | Visual design recovery | Correct complete appearance defaults, Settings benchmark, shell material presentation and findings | Implementation recorded; no independent acceptance claimed |
+| 03C | Product design audit and closeout | Review valid route evidence, reconcile accessible findings, preserve blocked evidence and update the programme | Bounded closeout recorded; original 66 remain blocked because the source register is unavailable |
+| 04A | Premium Liquid Glass visual benchmark | Owner and independent review of one production-quality environment, floating header groups, sidebar, controls and representative media surfaces; visible design improvement, not computed-style changes alone | Prepared only; not started. Requires owner and independent approval before 04B |
+| 04B | Shared component redesign and production rollout | Approved benchmark translated across shared controls, documented variants/states, interaction and responsive evidence, regression comparison | Blocked until 04A receives owner and independent approval |
+| 05 | Complete overlay architecture | Context menus and nested submenus, dropdowns, popovers, tooltips, rich information tips, dialogs, drawers, bottom sheets, command palette, notifications, tasks, player overlays, voice/assistant overlays and device selector; anchoring, collision, stacking, keyboard/remote input, dismissal and focus restoration evidence | Planned; include every mounted overlay and defer future surfaces until real integration |
+| 06 | Application shell, navigation and header | Preserve/refine floating sidebar; review back/forward, search, mode, microphone, assistant, notifications, casting, device controls, Control Centre, profile and clock as independently grouped controls over the app canvas; avoid an enclosing header rectangle and crowding | Planned |
+| 06B | Onboarding and contextual learning | First run, appearance/viewing mode, sources and EPG, artwork/privacy, optional remote/voice setup, feature introductions, contextual help, shortcuts, progress, skip/resume and revisitable help; feature-specific onboarding stays with its implementation stage | Planned |
+| 07 | Home and discovery | Home hierarchy, search, genres and discovery states; truthful catalogue assets, matching, refresh, failure and manual override flows; recommendation and empty-state evidence | Planned |
+| 08 | TV Guide and channels | Adaptive remaining-viewport guide layout accounting for headers, toolbars, safe areas, persistent players and remote hints; redesign date/time, now marker, timeline, channel identity, programme states, zoom, filters, bouquets, tools, details, browsing, empty/error, recordings and catch-up; retain duration mapping and virtualisation | Planned; inspect the fixed 144px subtraction in `LiveTV.css` during implementation |
+| 09 | Catch-up and DVR | Catch-up, recording, reminders, schedule and failure states with truthful operation feedback | Planned |
+| 10 | Movies and series | Catalogue, details, episodes, artwork, rating authority and collection flows; remove contaminated demo artwork only with approved replacement assets; verify title/art matching and technical metadata provenance | Planned |
+| 11 | Cinematic player | Video identity, playback controls, transport dock, timeline, scrub previews, volume, now/next, compact broadcast banner, fullscreen, transitions, recovery and playback continuity | Planned; active playback remains unverified |
+| 12 | Broadcast Hub and Player Control Hub | Mini Guide grid/list, programme information, channel drawers, calibration, equaliser, subtitles, diagnostics, recovery, expansion/collapse and focus/continuity; each advanced control gets a purposeful interface, not a generic settings list | Planned; coordinate with Stage 08 and active playback evidence |
+| 13 | Audio experiences | Music, radio, podcasts, audiobooks, queue, persistent and expanded players; resource identity and artwork provenance | Planned |
+| 14 | Reading experiences | Books, reader, PDF, OPDS, typography, navigation, licensing cues and responsive states | Planned |
+| 15 | Specialist content hubs | News, sports, documentaries, education, culture, gaming, language, archives and other specialist destinations; asset and metadata truth | Planned |
+| 16 | Library, sources and artwork | Personal library, collections, history, source management/discovery, artwork workflows, source priority, cache/refresh/failure and manual overrides | Planned; current artwork-management header clipping is an open finding |
+| 17 | Settings and Appearance Studio | Settings organization and full appearance editor built on Stage 01; preserve Spatial Glass first/default and Kinora Classic second; exact Spatial Glass palette and environmental styling require owner visual approval | Planned |
+| 18 | Microphone and voice | Discoverable voice entry, activation, explicit permission, command feedback, cancellation and unavailable-device states | Planned; no microphone capture without explicit user action |
+| 19 | Assistant and agent interface | Supported assistant entry, action previews, permissions/approvals, activity, truthful command feedback and external-agent configuration | Planned; do not expose inactive controls as working |
+| 20 | Control Centre, devices and system UI | Global Control Centre, casting, device management, notifications, background tasks, diagnostics, native dialogs and connection feedback | Planned; keep security and consent boundaries |
+| 21 | Android application and Kinora Remote | Both applications, pairing, directional/Back behavior, channel entry, transport, volume, touch, safe areas, orientation and viewing-distance readability; test on actual supported hardware | Planned; physical device evidence distinct from emulation |
+| 22 | Smart TV and TV Box Mode | Complete TV experience with directional focus, Back behavior, channel entry, transport, volume, safe areas and viewing-distance readability; test supported hardware | Planned; physical device evidence distinct from browser emulation |
+| 23 | Accessibility and performance | Integrated assistive input, contrast, motion/transparency, large text, target size, mounted surface review and hardware performance remediation | Planned; these checks also apply in every earlier stage |
+| 24 | Final independent acceptance | Evidence-backed disposition of resolved findings, limitations, release readiness and independent acceptance decision | Planned |
+
+## Required feedback in every stage
+
+For each meaningful action, specify applicable pending, loading, connecting, processing, genuine progress, success, failure, warning, retry, cancellation, undo, offline, unavailable capability, permission and recovery feedback. Use inline status, contextual HUD, toast, notification history or task interface according to operation. Never invent progress or report success before completion; avoid unnecessary notifications.
 
 ## Carry-forward requirements
 
-- Preserve Stage 00 findings, historical limitations, screenshot provenance, and the unresolved independent reviewer's original 66 findings until their source evidence is available. Do not invent their contents.
-- Record actual routes, conditional surfaces, overlays, portals, native-facing interfaces and relevant application states. A source census is not a runtime mount graph.
-- Keep direct captures, representative evidence, and unverified cases distinct. Do not claim a complete audit from representative samples.
-- Keep the established Kinora design direction and approved mockup as the visual source of truth. Later stages may improve composition only within their scope.
-- Preserve profile isolation, Rust/native boundaries, playback continuity, application versioning, and repository release controls.
-- Do not treat this roadmap as authorization to redesign a future stage early. Shared fixes may prepare foundations, but each stage's product work remains scoped to its row.
+- Preserve all pre-existing unresolved findings, including the inaccessible original independent 66, colour declarations, material integration, geometry, typography, iconography, accessibility, playback continuity, performance, security and native verification. Do not fabricate original observations or close findings on architecture alone.
+- Keep direct, representative and unverified evidence distinct. Trace every screen, route family, mounted control, conditional surface, overlay and relevant state to its source and evidence.
+- Preserve the approved mockup where it remains authoritative, the profile/security boundaries, Rust/native boundaries, playback continuity, current application version and release controls.
+- Treat source indexes and catalogues as content requiring provenance. Verify artwork identity/rights, regional rating authority and technical badge source; distinguish advertised, detected and device-output formats.
+- Stage completion prepares evidence for independent review. This roadmap does not authorise implementation of future stages. In particular, Stage 04A must wait for explicit owner authorization.

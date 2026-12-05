@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "baselineCommit": "8db6463d629bb1daf848bfcc224dad1395dba773",
   "publishedCommit": "2351ef08dffecc8b264cec9e2be222a4116ec732",
-  "confirmedVisualDefectCount": 1,
+  "confirmedVisualDefectCount": 3,
   "confirmedFunctionalDefectCount": 0,
   "missingUiCount": null,
   "localFindings": [
@@ -999,19 +999,41 @@
       "id": "KUI-ART-001",
       "category": "artwork presentation",
       "originalObservation": "Artwork may include lettering repeated by adjacent UI titles.",
-      "currentObservation": "Representative cards show title-like image lettering and captions; source assets were not inspected individually.",
-      "severity": "low",
-      "userImpact": "Duplicate lettering may add noise.",
+      "currentObservation": "Direct inspection of public/art/harbour-lights.jpg confirms that the Harbour Lights artwork contains UI mockup elements baked into the image, including a black player bar and red interface geometry. The contamination is visible in the Movie Detail and player contexts.",
+      "severity": "medium",
+      "userImpact": "The hero and player present interface elements as if they were part of the film artwork, reducing media credibility and visual quality.",
       "sourceLocation": "public/art/ and media card consumers",
       "screenshots": [
-        "evidence/current/routes/movies.png"
+        "evidence/current/routes/movie-detail.png",
+        "evidence/current/routes/player-movie.png",
+        "public/art/harbour-lights.jpg"
       ],
-      "implementationStatus": "unverified",
-      "verificationStatus": "representative only",
-      "recommendedCorrection": "Inspect asset originals before any replacement.",
+      "implementationStatus": "open",
+      "verificationStatus": "original asset inspected directly; SHA-256 80de70d04db107ed599ff98030e86161f94d17e9d77bd921c763ff22cfd1fa54",
+      "recommendedCorrection": "Replace only with clean, approved artwork. Do not generate replacement artwork without owner approval.",
       "assignedStage": "10",
       "dependencies": [],
-      "closureCriteria": "Asset-level review confirms intentional text or corrects it using approved art."
+      "closureCriteria": "The contaminated source is replaced by approved clean art or deliberately removed, and the hero, cards and player are checked in the production build."
+    },
+    {
+      "id": "KUI-HDR-001",
+      "category": "application shell and header layout",
+      "originalObservation": "The shared page header should keep its title and controls readable as actions are added.",
+      "currentObservation": "At 1440x900 on Recordings and Artwork, the page title collapses to a few pixels and wraps character by character while search, page actions and global controls retain their widths. Source review confirms .page-header-left uses flex: 1 1 auto with min-width: 0 while .page-header-right uses flex: 0 0 auto.",
+      "severity": "high",
+      "userImpact": "Users cannot scan the current page name, and the crowded header looks broken on action-heavy routes.",
+      "sourceLocation": "src/components/PageHeader.tsx; src/components/PageHeader.css",
+      "screenshots": [
+        "evidence/current/routes/recordings.png",
+        "evidence/current/routes/artwork.png",
+        "evidence/current/routes/manage-artwork-alias.png"
+      ],
+      "implementationStatus": "open",
+      "verificationStatus": "directly observed in current 1440x900 route captures and confirmed in shared flex sizing rules; no source fix made",
+      "recommendedCorrection": "Stage 06 should re-group or adapt header controls so the title has a deliberate minimum width and page actions can reflow, collapse or move without crowding.",
+      "assignedStage": "06",
+      "dependencies": [],
+      "closureCriteria": "Action-heavy and ordinary routes preserve a legible title and usable controls at desktop, narrow desktop, mobile and TV widths, with focus and keyboard/remote navigation verified."
     },
     {
       "id": "KUI-TECH-001",
@@ -1034,7 +1056,7 @@
   ],
   "countSummary": {
     "localCorrectedFindings": 25,
-    "confirmedVisualOpen": 1,
+    "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
     "functionalFindingsConfirmed": 0,
     "functionalCoverage": "No exhaustive functional audit was performed; zero means none confirmed in this review, not defect-free.",
@@ -1042,8 +1064,9 @@
     "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,
     "stage03bCorrectiveFindings": 4,
-    "openFindingsTotal": 29,
-    "stage03cAdditions": 13
+    "openFindingsTotal": 30,
+    "stage03cAdditions": 13,
+    "stage03cCloseoutAdditions": 1
   },
   "independentOriginal66Findings": {
     "available": false,
@@ -1676,12 +1699,20 @@
   ],
   "stage03cStatus": {
     "sourceCommit": "33798cb",
-    "disposition": "audit and implementation evidence only; no independent acceptance",
+    "disposition": "62 route images reviewed directly; one route capture rejected as invalid; closeout findings recorded; no independent acceptance",
     "historical66": {
       "available": false,
       "reconciled": 0,
       "blocked": 66,
       "note": "Supplied contextual archive is not the original audit files."
-    }
+    },
+    "routeReview": {
+      "manifestRoutes": 62,
+      "imagesOpenedDirectly": 62,
+      "usableForVisualReview": 61,
+      "invalidCaptures": ["tv-shows-episode-alias"],
+      "invalidReason": "The full-page capture is predominantly black and does not provide a reliable view of the requested episode surface."
+    },
+    "closeoutFinding": "KUI-HDR-001"
   }
 }
