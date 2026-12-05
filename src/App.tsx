@@ -888,6 +888,7 @@ function Shell() {
       </div>
       {!inPlayer && (
         <AudioPlayerBar
+          profileId={store.activeProfile.id}
           track={mediaLibrary.currentAudio}
           isPlaying={mediaLibrary.isAudioPlaying}
           volume={mediaLibrary.audioVolume}

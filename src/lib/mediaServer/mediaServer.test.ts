@@ -395,6 +395,25 @@ describe('MediaServerManager', () => {
     expect(mediaServerManager.loadServers().length).toBe(0)
   })
 
+  it('reports configuration storage failures instead of reporting a saved server', async () => {
+    const storage = globalThis.localStorage
+    vi.stubGlobal('localStorage', {
+      ...storage,
+      getItem: storage.getItem.bind(storage),
+      setItem: (key: string, value: string) => {
+        if (key === MEDIA_SERVERS_STORAGE_KEY) throw new Error('quota exceeded')
+        storage.setItem(key, value)
+      },
+    })
+
+    try {
+      await expect(mediaServerManager.saveServer(testConfig)).rejects.toThrow('Could not save media server configuration')
+      expect(storage.getItem(MEDIA_SERVERS_STORAGE_KEY)).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('migrates legacy server tokens and tokenized media URLs out of persistent browser storage', async () => {
     const manager = new MediaServerManager()
     localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify([testConfig]))

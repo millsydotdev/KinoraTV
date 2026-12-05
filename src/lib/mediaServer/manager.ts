@@ -89,7 +89,7 @@ export class MediaServerManager {
     try {
       localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
     } catch {
-      // Storage quota safety
+      throw new Error('Could not save media server configuration. Check available device storage and try again.')
     }
   }
 

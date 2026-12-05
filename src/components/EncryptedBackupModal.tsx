@@ -36,6 +36,7 @@ import {
 import { recordBackupHistory } from '../lib/encryptedBackup'
 import { AI_VOICE_CONFIG_STORAGE_KEY, loadAiVoiceConfig } from '../lib/voiceAndAgent'
 import { loadAllBookProgress, readingProgressStorageKey } from '../lib/bookParser'
+import { podcastStorageKey, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from '../lib/podcast/storage'
 import './EncryptedBackupModal.css'
 
 export interface EncryptedBackupModalProps {
@@ -189,12 +190,12 @@ export function EncryptedBackupModal({
       } catch {}
 
       try {
-        const podRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('kinora.podcast.subscriptions.v1') : null
+        const podRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)) : null
         if (podRaw) podcastData = JSON.parse(podRaw)
       } catch {}
 
       try {
-        const podProgRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('kinora.podcast.progress.v1') : null
+        const podProgRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId)) : null
         if (podProgRaw) podcastProgressData = JSON.parse(podProgRaw)
       } catch {}
 

@@ -50,6 +50,7 @@ export function getEqPresetGains(preset: EqualizerPreset): EqGains {
 }
 
 interface AudioPlayerBarProps {
+  profileId?: string
   track: AudioTrackState | null
   isPlaying: boolean
   volume: number
@@ -72,6 +73,7 @@ interface AudioPlayerBarProps {
 }
 
 export function AudioPlayerBar({
+  profileId = 'default',
   track,
   isPlaying,
   volume,
@@ -140,7 +142,7 @@ export function AudioPlayerBar({
       audioRef.current.currentTime = clamped
       setCurrentTime(clamped)
       if (track?.mediaType === 'podcast') {
-        saveEpisodePlaybackProgress(track.id, Math.round(clamped * 1000), false)
+        saveEpisodePlaybackProgress(track.id, Math.round(clamped * 1000), false, profileId)
       }
     }
   }
@@ -230,7 +232,7 @@ export function AudioPlayerBar({
     lastProgressSaveRef.current = 0
     setCurrentTime(0)
     setDuration(0)
-  }, [track?.id])
+  }, [track?.id, profileId])
 
   // Web Audio Equalizer & Analyser DSP Nodes
   const [eqPreset, setEqPreset] = useState<EqualizerPreset>(() => {
@@ -612,7 +614,7 @@ export function AudioPlayerBar({
                 const nowMs = Date.now()
                 if (nowMs - lastProgressSaveRef.current >= 5000) {
                   lastProgressSaveRef.current = nowMs
-                  saveEpisodePlaybackProgress(track.id, Math.round(nowSec * 1000), false)
+                  saveEpisodePlaybackProgress(track.id, Math.round(nowSec * 1000), false, profileId)
                 }
               }
             }
@@ -627,9 +629,10 @@ export function AudioPlayerBar({
               const dur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
               setDuration(dur)
               audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
-              if (track.mediaType === 'podcast' && resumedTrackIdRef.current !== track.id) {
-                resumedTrackIdRef.current = track.id
-                const saved = getEpisodePlaybackProgress(track.id)
+              const resumeKey = `${profileId}:${track.id}`
+              if (track.mediaType === 'podcast' && resumedTrackIdRef.current !== resumeKey) {
+                resumedTrackIdRef.current = resumeKey
+                const saved = getEpisodePlaybackProgress(track.id, profileId)
                 if (saved && !saved.isFinished && saved.positionMs > 2000) {
                   const targetSec = saved.positionMs / 1000
                   if (dur <= 0 || targetSec < dur - 5) {
@@ -648,7 +651,7 @@ export function AudioPlayerBar({
               return
             }
             if (track.mediaType === 'podcast') {
-              saveEpisodePlaybackProgress(track.id, 0, true)
+              saveEpisodePlaybackProgress(track.id, 0, true, profileId)
             }
             if (queue.length > 0 && onPlayNext) {
               onPlayNext()

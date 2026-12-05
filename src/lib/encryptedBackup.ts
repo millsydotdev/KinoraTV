@@ -4,6 +4,8 @@
 // Built strictly on the standard Web Crypto API with zero runtime dependencies.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
+import { podcastStorageKey, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from './podcast/storage'
+
 export interface BackupLocalLibrary {
   id: string
   name: string
@@ -550,8 +552,8 @@ export async function executeTransactionalRestore<
     `kinora.smart_collections.v1.${profileId}`,
     'kinora.custom_artwork.v1',
     'kinora.media_servers.v1',
-    'kinora.podcast.subscriptions.v1',
-    'kinora.podcast.progress.v1',
+    podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId),
+    podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId),
     'kinora.opds.catalogs.v1',
     progressStorageKey,
     'kinora.stalker.portals.v1',
@@ -674,10 +676,10 @@ export async function executeTransactionalRestore<
 
     if (options.restorePodcasts !== false && storage) {
       if (payload.podcastSubscriptions) {
-        storage.setItem('kinora.podcast.subscriptions.v1', JSON.stringify(payload.podcastSubscriptions))
+        storage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify(payload.podcastSubscriptions))
       }
       if (payload.podcastProgress) {
-        storage.setItem('kinora.podcast.progress.v1', JSON.stringify(payload.podcastProgress))
+        storage.setItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId), JSON.stringify(payload.podcastProgress))
       }
     }
 
