@@ -138,7 +138,7 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
         type: isMovie ? 'movie' : 'series',
       })
     }
-  }, [autoEnrich, contentId, title, type, year, imdbId, resolution.provider])
+  }, [autoEnrich, contentId, title, type, year, imdbId, resolution.provider, revision])
 
   return resolution
 }

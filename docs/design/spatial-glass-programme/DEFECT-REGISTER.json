@@ -622,6 +622,20 @@
       "correction": "Casting now requires current playback media; a receiver remains available and no cast session is created until playback can be handed off.",
       "verification": "Manager regression test asserts failed connection, no session, explicit recovery message, and available receiver state.",
       "limits": "No physical receiver or native handoff was exercised."
+    },
+    {
+      "findingId": "LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY",
+      "status": "corrected",
+      "category": "artwork enrichment recovery",
+      "evidence": [
+        "src/data/artworkEngine.ts",
+        "src/lib/useArtwork.ts",
+        "src/lib/useArtwork.test.tsx"
+      ],
+      "observation": "The on-demand artwork queue rejected candidates after reaching 100 entries. Completed failed or empty lookups did not notify mounted artwork hooks, leaving rejected visible candidates without another request until a remount or unrelated state change.",
+      "correction": "Notify artwork subscribers after every completed on-demand lookup and let visible hooks retry on artwork registry revisions. Existing pending and ten-minute attempt deduplication keeps retries bounded.",
+      "verification": "The useArtwork component regression confirms a visible provider-backed item retries after an artwork registry revision; focused test, TypeScript check, repository guard and diff check pass.",
+      "limits": "The 100-item saturation scenario was traced from the queue logic but not stress-tested with 101 live provider requests. No live metadata provider or large-library runtime was exercised."
     }
   ],
   "openFindings": [
@@ -2356,6 +2370,13 @@
       "evidence": "src/lib/dlna.test.ts",
       "verification": "Connecting without current media returns false, reports the requirement, leaves no session, and keeps the receiver available.",
       "limitations": "Native handoff and physical receiver playback remain unverified."
+    },
+    "artworkQueueOverflowRetry": {
+      "finding": "LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY",
+      "status": "corrected",
+      "evidence": "src/lib/useArtwork.test.tsx",
+      "verification": "A mounted provider-backed artwork hook requests enrichment again after the artwork registry revision changes. Focused test, typecheck and repo guard pass.",
+      "limitations": "Queue saturation was not exercised against a live provider or a 101-item stress fixture."
     }
   }
 }

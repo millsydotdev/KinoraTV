@@ -63,3 +63,7 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 ## Cast connection prerequisite correction (2026-12-05)
 
 `LOCAL-CAST-WITHOUT-MEDIA-FALSE-CONNECTION` is corrected. The manager no longer creates a connected receiver session from a delay when no media is available to hand off. It asks the user to start playback, leaves the receiver available, and creates no session. The manager regression test passes. No native handoff or physical receiver was tested.
+
+## Artwork queue recovery (2026-12-05)
+
+`LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY` is corrected. A full 100-item on-demand queue silently rejected later candidates, while failed or empty lookups did not signal mounted artwork hooks to retry. Each completed lookup now notifies subscribers, and visible hooks request again on artwork revisions; pending and recent-attempt deduplication remain in place. The focused hook test, TypeScript check, repository guard, and diff check pass. Queue saturation was traced through the bounded queue but not stress-tested with 101 live provider requests. No external provider or large-library runtime was exercised.

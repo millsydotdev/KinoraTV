@@ -706,6 +706,7 @@ class ContentArtworkEngine {
           this.onDemandRunning--
           this.onDemandPendingIds.delete(attemptKey)
           this.drainOnDemandQueue()
+          this.notifyArtworkSubscribers()
         })
     }
   }

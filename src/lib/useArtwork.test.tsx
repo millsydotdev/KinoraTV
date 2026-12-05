@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { artworkEngine } from '../data/artworkEngine'
 import { useArtwork } from './useArtwork'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -40,4 +41,30 @@ describe('useArtwork local media identity', () => {
     await act(async () => root.render(<Harness mediaId="first" localArt={null} type="movie-backdrop" />))
     expect(current?.src).not.toBe(prior)
   })
+
+  it('retries visible enrichment candidates when the artwork registry changes', async () => {
+    const request = vi.spyOn(artworkEngine, 'requestEnrichment').mockImplementation(() => {})
+    await act(async () => root.render(
+      <ProviderHarness />,
+    ))
+    expect(request).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      artworkEngine.registerArtwork({
+        id: 'unrelated', contentId: 'unrelated', artworkType: 'movie-poster', title: 'Unrelated',
+        sourceUrl: 'https://images.example.com/poster.jpg', sourceProvider: 'tmdb', aspectRatio: '2:3',
+        orientation: 'portrait', retrievalTime: Date.now(), verificationStatus: 'verified', confidence: 1,
+        cacheKey: 'unrelated',
+      })
+    })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
 })
+
+function ProviderHarness() {
+  useArtwork({
+    contentId: 'movie:visible-provider', title: 'Visible Provider', type: 'movie-poster',
+    providerArt: 'https://images.example.com/provider.jpg', autoEnrich: true,
+  })
+  return null
+}
