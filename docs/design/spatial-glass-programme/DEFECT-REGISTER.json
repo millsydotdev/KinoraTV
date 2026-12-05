@@ -609,6 +609,19 @@
       "correction": "Removed browser-side OpenSubtitles HTTP requests, preserve guarded native errors, reject malformed responses, and show provider failures separately from valid empty results. Browser users retain local SRT/VTT loading.",
       "verification": "SubtitleSearchModal, OpenSubtitles client, and native boundary tests pass; typecheck, repo guard, npm audit, cargo audit, and cargo deny pass.",
       "limits": "No live OpenSubtitles account or request, downloaded subtitle, native rendering, or physical playback was exercised."
+    },
+    {
+      "findingId": "LOCAL-CAST-WITHOUT-MEDIA-FALSE-CONNECTION",
+      "status": "corrected",
+      "category": "integration state integrity",
+      "evidence": [
+        "src/lib/casting/manager.ts",
+        "src/lib/dlna.test.ts"
+      ],
+      "observation": "Selecting a cast receiver without current media fell through to a generic delay and created a connected session without a receiver handshake.",
+      "correction": "Casting now requires current playback media; a receiver remains available and no cast session is created until playback can be handed off.",
+      "verification": "Manager regression test asserts failed connection, no session, explicit recovery message, and available receiver state.",
+      "limits": "No physical receiver or native handoff was exercised."
     }
   ],
   "openFindings": [
@@ -1263,11 +1276,11 @@
     }
   ],
   "countSummary": {
-    "localCorrectedFindings": 35,
+    "localCorrectedFindings": 36,
     "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
-    "functionalFindingsConfirmed": 3,
-    "functionalCoverage": "Three concrete integration state defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
+    "functionalFindingsConfirmed": 4,
+    "functionalCoverage": "Four concrete integration state defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
     "stage01bFindings": 6,
     "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,
@@ -2336,6 +2349,13 @@
       "evidence": "src/components/SubtitleSearchModal.test.tsx and src/lib/native.test.ts",
       "verification": "A valid empty provider result remains distinct from rejected transport or invalid response; browser mode makes no direct provider request. Targeted tests, typecheck, repo guard, npm audit, cargo audit, and cargo deny pass.",
       "limitations": "No live OpenSubtitles request, real downloaded subtitle, native rendering, or physical playback was tested."
+    },
+    "castRequiresMedia": {
+      "finding": "LOCAL-CAST-WITHOUT-MEDIA-FALSE-CONNECTION",
+      "status": "corrected",
+      "evidence": "src/lib/dlna.test.ts",
+      "verification": "Connecting without current media returns false, reports the requirement, leaves no session, and keeps the receiver available.",
+      "limitations": "Native handoff and physical receiver playback remain unverified."
     }
   }
 }

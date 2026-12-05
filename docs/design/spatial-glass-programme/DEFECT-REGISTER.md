@@ -59,3 +59,7 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 ## Subtitle transport and failure-state correction (2026-12-05)
 
 `LOCAL-SUBTITLE-FAILURES-HIDDEN` is corrected. OpenSubtitles transport failures and malformed responses no longer appear as a successful empty search, and browser mode no longer sends subtitle requests outside the guarded Rust transport. Browser users can still load local SRT/VTT files. The subtitle UI, client, and native-boundary tests pass; npm audit, cargo audit and cargo deny pass. No live account, subtitle download, native render, or physical playback was tested. `cargo audit` reports the existing allowed warning for unmaintained `chrono` (`RUSTSEC-2026-0543`), with no vulnerability finding.
+
+## Cast connection prerequisite correction (2026-12-05)
+
+`LOCAL-CAST-WITHOUT-MEDIA-FALSE-CONNECTION` is corrected. The manager no longer creates a connected receiver session from a delay when no media is available to hand off. It asks the user to start playback, leaves the receiver available, and creates no session. The manager regression test passes. No native handoff or physical receiver was tested.

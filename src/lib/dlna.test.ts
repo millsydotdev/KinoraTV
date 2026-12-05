@@ -28,6 +28,7 @@ describe('DLNA & UPnP Discovery and Casting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     castingManager.disconnect()
+    castingManager.setDevices([])
   })
 
   it('handles discoverDlnaRenderers gracefully outside native shell', async () => {
@@ -50,6 +51,21 @@ describe('DLNA & UPnP Discovery and Casting', () => {
       'play'
     )
     expect(result).toBe(false)
+  })
+
+  it('does not claim a receiver connection when no media is playing', async () => {
+    castingManager.registerDevice({
+      id: 'test-device-no-media',
+      name: 'Sony Bravia OLED',
+      protocol: 'dlna',
+      status: 'available',
+    })
+    const device = castingManager.getDevices()[0]!
+
+    await expect(castingManager.connect(device)).resolves.toBe(false)
+    expect(castingManager.getSession()).toBeNull()
+    expect(castingManager.getError()).toContain('Start playback in Kinora')
+    expect(castingManager.getDevices()[0]?.status).toBe('available')
   })
 
   it('casting manager does not claim a DLNA connection outside the native shell', async () => {

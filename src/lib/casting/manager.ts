@@ -184,6 +184,12 @@ class CastingManager {
   public async connect(device: CastDevice, media?: CastMedia): Promise<boolean> {
     if (this.castRequests) return false
     this.lastError = null
+    if (!media) {
+      this.lastError = 'Start playback in Kinora before casting to another device.'
+      this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+      this.notify()
+      return false
+    }
     this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'connecting' } : d))
     this.notify()
 
