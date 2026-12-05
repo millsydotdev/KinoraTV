@@ -139,10 +139,12 @@ export function SubtitleSearchModal({
             : 'No subtitle tracks found. Add your OpenSubtitles API key in Settings -> Metadata to authenticate requests.',
         )
       }
-    } catch {
+    } catch (err) {
       if (openRef.current && mediaKeyRef.current === requestedMedia && searchGenerationRef.current === generation) {
         setError(
-          apiKey
+          err instanceof Error
+            ? err.message
+            : apiKey
             ? 'Unable to query subtitle provider. Check network connection.'
             : 'Unable to query OpenSubtitles. Configure an OpenSubtitles API key in Settings -> Metadata.',
         )
@@ -192,8 +194,8 @@ export function SubtitleSearchModal({
       onApplySubtitle(createdUrl, label)
       applied = true
       onClose()
-    } catch {
-      if (isCurrent()) setError('An error occurred while parsing and injecting the subtitle.')
+    } catch (err) {
+      if (isCurrent()) setError(err instanceof Error ? err.message : 'Could not download or apply the subtitle.')
       if (blobUrl && !applied) URL.revokeObjectURL(blobUrl)
     } finally {
       if (isCurrent()) setDownloadingId(null)

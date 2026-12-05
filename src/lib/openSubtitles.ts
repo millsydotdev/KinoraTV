@@ -2,7 +2,7 @@
 // Fetches subtitles through native Rust SSRF-guarded network policy.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
-import { downloadOpensubtitlesFile, fetchSubtitle } from './native'
+import { downloadOpensubtitlesFile, fetchSubtitle, isTauri } from './native'
 
 export interface SubtitleSearchResult {
   id: string
@@ -58,6 +58,7 @@ export async function searchOpenSubtitles(
 ): Promise<SubtitleSearchResult[]> {
   const trimmed = query.trim()
   if (!trimmed) return []
+  if (!isTauri()) throw new Error('OpenSubtitles search requires the Kinora desktop app. Load a local subtitle file in the browser.')
 
   const params = new URLSearchParams()
   params.set('query', trimmed)
@@ -77,55 +78,56 @@ export async function searchOpenSubtitles(
 
   const endpoint = `https://api.opensubtitles.com/api/v1/subtitles?${params.toString()}`
 
-  try {
-    const raw = await fetchSubtitle(endpoint, options.apiKey)
-    if (!raw) return []
+  const raw = await fetchSubtitle(endpoint, options.apiKey)
+  if (!raw) throw new Error('OpenSubtitles did not return a response.')
 
-    const parsed = JSON.parse(raw) as {
-      data?: Array<{
-        id: string
-        attributes?: {
-          language?: string
-          format?: string
-          download_count?: number
-          hearing_impaired?: boolean
-          ratings?: number
-          files?: Array<{ file_id?: number; file_name?: string }>
-          url?: string
-        }
-      }>
-    }
-
-    if (!parsed || !Array.isArray(parsed.data)) return []
-
-    const results: SubtitleSearchResult[] = []
-    for (const item of parsed.data) {
-      const attrs = item.attributes
-      if (!attrs) continue
-
-      const firstFile = attrs.files?.[0]
-      const fileId = typeof firstFile?.file_id === 'number' && firstFile.file_id > 0 ? firstFile.file_id : undefined
-      const fileName = firstFile?.file_name || `${trimmed}.srt`
-      const isVtt = fileName.toLowerCase().endsWith('.vtt')
-      const downloadUrl = `https://dl.opensubtitles.org/subtitles/${fileId || item.id}.${isVtt ? 'vtt' : 'srt'}`
-
-      results.push({
-        id: item.id,
-        ...(fileId !== undefined ? { fileId } : {}),
-        fileName,
-        language: attrs.language || 'en',
-        format: isVtt ? 'vtt' : 'srt',
-        downloadCount: attrs.download_count || 0,
-        hearingImpaired: Boolean(attrs.hearing_impaired),
-        downloadUrl,
-        rating: attrs.ratings,
-      })
-    }
-
-    return results
-  } catch {
-    return []
+  let parsed: {
+    data?: Array<{
+      id: string
+      attributes?: {
+        language?: string
+        format?: string
+        download_count?: number
+        hearing_impaired?: boolean
+        ratings?: number
+        files?: Array<{ file_id?: number; file_name?: string }>
+        url?: string
+      }
+    }>
   }
+  try {
+    parsed = JSON.parse(raw) as typeof parsed
+  } catch {
+    throw new Error('OpenSubtitles returned an unreadable response.')
+  }
+
+  if (!parsed || !Array.isArray(parsed.data)) throw new Error('OpenSubtitles returned an invalid search response.')
+
+  const results: SubtitleSearchResult[] = []
+  for (const item of parsed.data) {
+    const attrs = item.attributes
+    if (!attrs) continue
+
+    const firstFile = attrs.files?.[0]
+    const fileId = typeof firstFile?.file_id === 'number' && firstFile.file_id > 0 ? firstFile.file_id : undefined
+    const fileName = firstFile?.file_name || `${trimmed}.srt`
+    const isVtt = fileName.toLowerCase().endsWith('.vtt')
+    const downloadUrl = `https://dl.opensubtitles.org/subtitles/${fileId || item.id}.${isVtt ? 'vtt' : 'srt'}`
+
+    results.push({
+      id: item.id,
+      ...(fileId !== undefined ? { fileId } : {}),
+      fileName,
+      language: attrs.language || 'en',
+      format: isVtt ? 'vtt' : 'srt',
+      downloadCount: attrs.download_count || 0,
+      hearingImpaired: Boolean(attrs.hearing_impaired),
+      downloadUrl,
+      rating: attrs.ratings,
+    })
+  }
+
+  return results
 }
 
 /**
@@ -143,8 +145,10 @@ export async function downloadSubtitleText(
       ? Number.parseInt(downloadUrlOrTarget.slice('opensubtitles-file://'.length), 10)
       : undefined)
   if (resolvedFileId && Number.isFinite(resolvedFileId) && resolvedFileId > 0) {
+    if (!isTauri()) throw new Error('OpenSubtitles downloads require the Kinora desktop app. Load a local subtitle file in the browser.')
     return await downloadOpensubtitlesFile(resolvedFileId, apiKey)
   }
   if (!downloadUrlOrTarget) return null
+  if (!isTauri()) throw new Error('OpenSubtitles downloads require the Kinora desktop app. Load a local subtitle file in the browser.')
   return await fetchSubtitle(downloadUrlOrTarget, apiKey)
 }

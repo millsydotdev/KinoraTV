@@ -27,6 +27,7 @@ describe('formatSubtitleLanguage', () => {
 describe('searchOpenSubtitles', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
   })
 
   it('returns empty array when query is empty string', async () => {
@@ -88,15 +89,32 @@ describe('searchOpenSubtitles', () => {
     expect(results[1]?.format).toBe('vtt')
   })
 
-  it('handles invalid JSON or error response gracefully', async () => {
+  it('reports an invalid provider response instead of treating it as no matches', async () => {
     vi.mocked(nativeModule.fetchSubtitle).mockResolvedValueOnce('<html>Error</html>')
 
-    const results = await searchOpenSubtitles('Cosmos')
-    expect(results).toEqual([])
+    await expect(searchOpenSubtitles('Cosmos')).rejects.toThrow('OpenSubtitles returned an unreadable response.')
+  })
+
+  it('preserves transport failures and valid empty results as distinct outcomes', async () => {
+    vi.mocked(nativeModule.fetchSubtitle).mockRejectedValueOnce(new Error('OpenSubtitles rate limit reached.'))
+    await expect(searchOpenSubtitles('Cosmos')).rejects.toThrow('OpenSubtitles rate limit reached.')
+
+    vi.mocked(nativeModule.fetchSubtitle).mockResolvedValueOnce(JSON.stringify({ data: [] }))
+    await expect(searchOpenSubtitles('Cosmos')).resolves.toEqual([])
+  })
+
+  it('requires the native guarded transport in browser mode', async () => {
+    vi.mocked(nativeModule.isTauri).mockReturnValue(false)
+    await expect(searchOpenSubtitles('Cosmos')).rejects.toThrow('requires the Kinora desktop app')
+    expect(nativeModule.fetchSubtitle).not.toHaveBeenCalled()
   })
 })
 
 describe('downloadSubtitleText', () => {
+  beforeEach(() => {
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
+  })
+
   it('downloads raw subtitle text via fetchSubtitle', async () => {
     const srtContent = '1\n00:00:01,000 --> 00:00:04,000\nHello World\n'
     vi.mocked(nativeModule.fetchSubtitle).mockResolvedValueOnce(srtContent)

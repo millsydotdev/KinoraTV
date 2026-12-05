@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -20,6 +20,22 @@ beforeEach(() => {
 const valid = { name: 'Kinora', version: '0.1.0', profile: 'release', os: 'linux', arch: 'x86_64', tauriVersion: '2.12.5' }
 
 describe('native boundary', () => {
+  it('does not make direct OpenSubtitles requests outside the native shell', async () => {
+    shell.inside = false
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(fetchSubtitle('https://api.opensubtitles.com/api/v1/subtitles')).resolves.toBeNull()
+    await expect(downloadOpensubtitlesFile(42, 'api-key')).resolves.toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('preserves guarded native subtitle errors for the UI', async () => {
+    shell.inside = true
+    shell.invoke.mockRejectedValueOnce(new Error('OpenSubtitles rate limit reached.'))
+    await expect(fetchSubtitle('https://api.opensubtitles.com/api/v1/subtitles')).rejects.toThrow('OpenSubtitles rate limit reached.')
+  })
+
   it('accepts the shape the Rust app_info command serialises', () => {
     expect(parseAppInfo(valid)).toEqual(valid)
   })

@@ -55,3 +55,7 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 ## Browser casting state correction (2026-12-05)
 
 `LOCAL-BROWSER-DLNA-CAST-FALSE-SUCCESS` is corrected. Browser mode previously marked direct-URL DLNA handoff as playing without sending a renderer command. It now reports that DLNA handoff requires the desktop app and creates no session. The CastModal browser test and TypeScript check pass. Native command delivery and a physical receiver were not tested.
+
+## Subtitle transport and failure-state correction (2026-12-05)
+
+`LOCAL-SUBTITLE-FAILURES-HIDDEN` is corrected. OpenSubtitles transport failures and malformed responses no longer appear as a successful empty search, and browser mode no longer sends subtitle requests outside the guarded Rust transport. Browser users can still load local SRT/VTT files. The subtitle UI, client, and native-boundary tests pass; npm audit, cargo audit and cargo deny pass. No live account, subtitle download, native render, or physical playback was tested. `cargo audit` reports the existing allowed warning for unmaintained `chrono` (`RUSTSEC-2026-0543`), with no vulnerability finding.

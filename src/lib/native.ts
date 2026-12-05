@@ -2446,63 +2446,24 @@ export async function fetchMetadata(url: string, authHeader?: string | null): Pr
 /**
  * Safely fetches subtitle data (JSON query or VTT/SRT text) from an approved subtitle provider.
  * Strictly bounded by Policy::subtitle(), with no URL leaking and direct connections only.
- * Returns null outside the native shell or when request fails.
+ * Returns null outside the native shell; request failures reject with the guarded native error.
  */
 export async function fetchSubtitle(url: string, apiKey?: string | null): Promise<string | null> {
-  if (!isTauri()) {
-    try {
-      const headers: Record<string, string> = { Accept: 'application/json, text/vtt, text/plain, */*' }
-      if (apiKey) headers['Api-Key'] = apiKey
-      const res = await fetch(url, { headers })
-      if (!res.ok) return null
-      return await res.text()
-    } catch {
-      return null
-    }
-  }
-  try {
-    return await invoke('fetch_subtitle', { url, apiKey: apiKey ?? null })
-  } catch {
-    return null
-  }
+  if (!isTauri()) return null
+  return await invoke('fetch_subtitle', { url, apiKey: apiKey ?? null })
 }
 
 /**
  * Downloads an OpenSubtitles REST API v1 subtitle file via two-step guarded POST `/api/v1/download`
- * in Rust (`fetch::download_opensubtitles_file`). Returns null when unavailable or refused.
+ * in Rust (`fetch::download_opensubtitles_file`). Returns null outside the native shell; request failures reject.
  */
 export async function downloadOpensubtitlesFile(fileId: number, apiKey?: string | null): Promise<string | null> {
   if (!Number.isFinite(fileId) || fileId <= 0) return null
-  if (!isTauri()) {
-    if (!apiKey?.trim()) return null
-    try {
-      const res = await fetch('https://api.opensubtitles.com/api/v1/download', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          'Api-Key': apiKey.trim(),
-        },
-        body: JSON.stringify({ file_id: Math.floor(fileId) }),
-      })
-      if (!res.ok) return null
-      const json = (await res.json()) as { link?: unknown }
-      if (typeof json?.link !== 'string' || !json.link.startsWith('https://')) return null
-      const subRes = await fetch(json.link)
-      if (!subRes.ok) return null
-      return await subRes.text()
-    } catch {
-      return null
-    }
-  }
-  try {
-    return await invoke('download_opensubtitles_file', {
-      fileId: Math.floor(fileId),
-      apiKey: apiKey?.trim() || null,
-    })
-  } catch {
-    return null
-  }
+  if (!isTauri()) return null
+  return await invoke('download_opensubtitles_file', {
+    fileId: Math.floor(fileId),
+    apiKey: apiKey?.trim() || null,
+  })
 }
 
 /**

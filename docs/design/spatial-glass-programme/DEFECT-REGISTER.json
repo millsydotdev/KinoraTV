@@ -594,6 +594,21 @@
       "correction": "DLNA handoff now fails with an explicit desktop-app requirement outside Tauri and restores the receiver to available state.",
       "verification": "CastModal component test exercises browser mode, asserts no session is created, and checks the surfaced error; typecheck passes.",
       "limits": "No physical DLNA receiver or native desktop handoff was exercised."
+    },
+    {
+      "findingId": "LOCAL-SUBTITLE-FAILURES-HIDDEN",
+      "status": "corrected",
+      "category": "integration and network boundary",
+      "evidence": [
+        "src/lib/native.ts",
+        "src/lib/openSubtitles.ts",
+        "src/components/SubtitleSearchModal.tsx",
+        "src/components/SubtitleSearchModal.test.tsx"
+      ],
+      "observation": "Subtitle transport errors and malformed provider responses were converted to an empty result list, so users could mistake provider failure for no matching subtitles. Browser builds also issued direct external subtitle requests outside the guarded Rust transport.",
+      "correction": "Removed browser-side OpenSubtitles HTTP requests, preserve guarded native errors, reject malformed responses, and show provider failures separately from valid empty results. Browser users retain local SRT/VTT loading.",
+      "verification": "SubtitleSearchModal, OpenSubtitles client, and native boundary tests pass; typecheck, repo guard, npm audit, cargo audit, and cargo deny pass.",
+      "limits": "No live OpenSubtitles account or request, downloaded subtitle, native rendering, or physical playback was exercised."
     }
   ],
   "openFindings": [
@@ -1248,11 +1263,11 @@
     }
   ],
   "countSummary": {
-    "localCorrectedFindings": 34,
+    "localCorrectedFindings": 35,
     "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
-    "functionalFindingsConfirmed": 2,
-    "functionalCoverage": "Two concrete integration state defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
+    "functionalFindingsConfirmed": 3,
+    "functionalCoverage": "Three concrete integration state defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
     "stage01bFindings": 6,
     "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,
@@ -2314,6 +2329,13 @@
       "evidence": "src/components/CastModal.test.tsx",
       "verification": "Browser-mode DLNA selection now reports the desktop requirement and creates no playback session. Component test and typecheck pass.",
       "limitations": "Native DLNA command delivery and physical receiver playback remain unverified."
+    },
+    "subtitleFailureHandling": {
+      "finding": "LOCAL-SUBTITLE-FAILURES-HIDDEN",
+      "status": "corrected",
+      "evidence": "src/components/SubtitleSearchModal.test.tsx and src/lib/native.test.ts",
+      "verification": "A valid empty provider result remains distinct from rejected transport or invalid response; browser mode makes no direct provider request. Targeted tests, typecheck, repo guard, npm audit, cargo audit, and cargo deny pass.",
+      "limitations": "No live OpenSubtitles request, real downloaded subtitle, native rendering, or physical playback was tested."
     }
   }
 }

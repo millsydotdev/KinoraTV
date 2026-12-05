@@ -67,6 +67,18 @@ describe('SubtitleSearchModal', () => {
     expect(input.value).toBe('Dune Part Two')
   })
 
+  it('shows provider failures separately from a successful empty search', async () => {
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockRejectedValueOnce(new Error('OpenSubtitles rate limit reached.'))
+
+    await act(async () => {
+      root.render(<SubtitleSearchModal open onClose={() => {}} mediaTitle="Dune Part Two" onApplySubtitle={() => {}} />)
+    })
+
+    await act(async () => { await Promise.resolve() })
+    expect(host.textContent).toContain('OpenSubtitles rate limit reached.')
+    expect(host.textContent).not.toContain('No subtitle tracks found for this title and language.')
+  })
+
   it('displays search results and invokes onApplySubtitle when Apply is clicked', async () => {
     vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValueOnce([
       {
