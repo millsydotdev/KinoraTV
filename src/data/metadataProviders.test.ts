@@ -4,6 +4,7 @@ import {
   DEFAULT_METADATA_CONFIG,
   METADATA_ATTRIBUTIONS,
   clearMetadataCredentials,
+  getMetadataCredentialSaveStatus,
   hydrateMetadataCredentialsFromVault,
   loadMetadataConfig,
   saveMetadataConfig,
@@ -80,6 +81,35 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(loaded.tmdbApiKey).toBe('')
     expect(loaded.tmdbEnabled).toBe(false)
     expect(loaded.tvmazeEnabled).toBe(true) // TVmaze requires no credentials
+  })
+
+  it('keeps credentials available in memory and reports a failed native vault write', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'saveMetadataCredentialsVault').mockResolvedValue(false)
+    const config = { ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'session-key' }
+
+    await expect(saveMetadataConfig(config)).resolves.toBe('failed')
+
+    expect(getMetadataCredentialSaveStatus()).toBe('failed')
+    expect(loadMetadataConfig().tmdbApiKey).toBe('session-key')
+    expect(localStorage.getItem('kinora.metadataConfig.v1')).not.toContain('session-key')
+  })
+
+  it('serializes concurrent vault writes and leaves the latest credentials active', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    const saved: string[] = []
+    vi.spyOn(native, 'saveMetadataCredentialsVault').mockImplementation(async (credentials) => {
+      saved.push(credentials.tmdbApiKey)
+      return true
+    })
+    const first = saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbApiKey: 'older-key' })
+    const latest = saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbApiKey: 'latest-key' })
+
+    await Promise.all([first, latest])
+
+    expect(saved).toEqual(['older-key', 'latest-key'])
+    expect(getMetadataCredentialSaveStatus()).toBe('encrypted')
+    expect(loadMetadataConfig().tmdbApiKey).toBe('latest-key')
   })
 
   it('provides mandatory attribution and licensing notices for both providers', () => {

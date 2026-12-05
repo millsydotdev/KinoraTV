@@ -101,6 +101,10 @@ export interface ProviderHealthStatus {
 const STORAGE_KEY = 'kinora.metadataConfig.v1'
 let memoryConfig: MetadataConfig | null = null
 let vaultMemoryCreds: { tmdbApiKey: string; tvdbApiKey: string; tvdbPin: string; opensubtitlesApiKey: string } | null = null
+export type MetadataCredentialSaveStatus = 'unknown' | 'encrypted' | 'session-only' | 'failed'
+let metadataCredentialSaveStatus: MetadataCredentialSaveStatus = 'unknown'
+let metadataCredentialRevision = 0
+let metadataCredentialWriteQueue = Promise.resolve()
 const providerHealth: Record<ExternalProviderId, ProviderHealthStatus> = {
   tmdb: { provider: 'tmdb' },
   tvmaze: { provider: 'tvmaze' },
@@ -114,6 +118,10 @@ export function getProviderHealth(provider: ExternalProviderId): ProviderHealthS
 export function isProviderRateLimited(provider: ExternalProviderId): boolean {
   const until = providerHealth[provider].rateLimitedUntil
   return Boolean(until && Date.now() < until)
+}
+
+export function getMetadataCredentialSaveStatus(): MetadataCredentialSaveStatus {
+  return metadataCredentialSaveStatus
 }
 
 function recordProviderStatus(
@@ -210,7 +218,7 @@ export function loadMetadataConfig(): MetadataConfig {
   return { ...DEFAULT_METADATA_CONFIG }
 }
 
-export function saveMetadataConfig(config: MetadataConfig): void {
+export async function saveMetadataConfig(config: MetadataConfig): Promise<MetadataCredentialSaveStatus> {
   const normalized: MetadataConfig = {
     ...DEFAULT_METADATA_CONFIG,
     ...config,
@@ -221,15 +229,16 @@ export function saveMetadataConfig(config: MetadataConfig): void {
   }
 
   const native = inNativeShell()
-  vaultMemoryCreds = {
+  const credentials = {
     tmdbApiKey: normalized.tmdbApiKey,
     tvdbApiKey: normalized.tvdbApiKey ?? '',
     tvdbPin: normalized.tvdbPin ?? '',
     opensubtitlesApiKey: normalized.opensubtitlesApiKey ?? '',
   }
-  if (native) {
-    void saveMetadataCredentialsVault(vaultMemoryCreds)
-  }
+  const previousCredentials = vaultMemoryCreds
+  const credentialsChanged = !previousCredentials || Object.keys(credentials).some((key) => credentials[key as keyof typeof credentials] !== previousCredentials[key as keyof typeof previousCredentials])
+  vaultMemoryCreds = credentials
+  const revision = credentialsChanged ? ++metadataCredentialRevision : metadataCredentialRevision
 
   try {
     if (typeof localStorage !== 'undefined') {
@@ -245,6 +254,23 @@ export function saveMetadataConfig(config: MetadataConfig): void {
   } catch {
     // Storage full or private mode
   }
+
+  if (!credentialsChanged) return metadataCredentialSaveStatus
+  if (!native) {
+    metadataCredentialSaveStatus = 'session-only'
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
+  } else {
+    const write = metadataCredentialWriteQueue.then(() => saveMetadataCredentialsVault(credentials))
+    metadataCredentialWriteQueue = write.then(() => undefined, () => undefined)
+    const saved = await write
+    if (revision === metadataCredentialRevision) metadataCredentialSaveStatus = saved ? 'encrypted' : 'failed'
+    if (typeof window !== 'undefined' && revision === metadataCredentialRevision) window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
+    return revision === metadataCredentialRevision
+      ? (saved ? 'encrypted' : 'failed')
+      : metadataCredentialSaveStatus
+  }
+  if (revision === metadataCredentialRevision) metadataCredentialSaveStatus = 'session-only'
+  return 'session-only'
 }
 
 /**
@@ -254,16 +280,18 @@ export function saveMetadataConfig(config: MetadataConfig): void {
  */
 export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
   const native = inNativeShell()
+  const initialRevision = metadataCredentialRevision
   if (native) {
     const vault = await loadMetadataCredentialsVault()
-    if (vault) {
+    if (metadataCredentialRevision === initialRevision && vault) {
       vaultMemoryCreds = {
         tmdbApiKey: vault.tmdbApiKey,
         tvdbApiKey: vault.tvdbApiKey,
         tvdbPin: vault.tvdbPin,
         opensubtitlesApiKey: vault.opensubtitlesApiKey ?? '',
       }
-    } else {
+      metadataCredentialSaveStatus = 'encrypted'
+    } else if (metadataCredentialRevision === initialRevision) {
       vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
     }
   }
@@ -278,14 +306,21 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
         const legacyTvdb = typeof parsed.tvdbApiKey === 'string' ? parsed.tvdbApiKey.trim() : ''
         const legacyPin = typeof parsed.tvdbPin === 'string' ? parsed.tvdbPin.trim() : ''
         const legacyOpenSubs = typeof parsed.opensubtitlesApiKey === 'string' ? parsed.opensubtitlesApiKey.trim() : ''
-        if (legacyTmdb || legacyTvdb || legacyPin || legacyOpenSubs) {
+        if ((legacyTmdb || legacyTvdb || legacyPin || legacyOpenSubs) && metadataCredentialRevision === initialRevision) {
           vaultMemoryCreds = {
             tmdbApiKey: vaultMemoryCreds?.tmdbApiKey || legacyTmdb,
             tvdbApiKey: vaultMemoryCreds?.tvdbApiKey || legacyTvdb,
             tvdbPin: vaultMemoryCreds?.tvdbPin || legacyPin,
             opensubtitlesApiKey: vaultMemoryCreds?.opensubtitlesApiKey || legacyOpenSubs,
           }
-          if (native) await saveMetadataCredentialsVault(vaultMemoryCreds)
+          if (native && metadataCredentialRevision === initialRevision) {
+            const write = metadataCredentialWriteQueue.then(() => saveMetadataCredentialsVault(vaultMemoryCreds!))
+            metadataCredentialWriteQueue = write.then(() => undefined, () => undefined)
+            const saved = await write
+            metadataCredentialSaveStatus = saved ? 'encrypted' : 'failed'
+          } else if (!native) {
+            metadataCredentialSaveStatus = 'session-only'
+          }
         }
         // Remove the legacy value first so a failed rewrite cannot leave plaintext credentials behind.
         localStorage.removeItem(STORAGE_KEY)
@@ -312,6 +347,7 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
+    window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
   }
 }
 
@@ -2007,7 +2043,9 @@ export async function clearMetadataCredentials(): Promise<void> {
   await clearMetadataCredentialsVault()
   const current = loadMetadataConfig()
   vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
-  saveMetadataConfig({
+  metadataCredentialSaveStatus = 'unknown'
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
+  await saveMetadataConfig({
     ...current,
     tmdbApiKey: '',
     tmdbEnabled: false,
