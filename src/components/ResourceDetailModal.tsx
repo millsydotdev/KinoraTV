@@ -24,7 +24,7 @@ interface ResourceDetailModalProps {
   onToggleEnabled?: () => void
   onSaveNotes: (notes: string) => void
   onSaveConfig?: (updates: Partial<MediaResource>) => void
-  onVerifyNow?: (resourceId: string) => void
+  onVerifyNow?: (resourceId: string) => void | Promise<void>
   onPlay?: (resource: MediaResource) => void
   isPlaying?: boolean
   onImportPlaylist?: (resource: MediaResource) => void
@@ -61,6 +61,7 @@ export function ResourceDetailModal({
   const [notes, setNotes] = useState(userNotes)
   const [editingNotes, setEditingNotes] = useState(false)
   const [verifying, setVerifying] = useState(false)
+  const [verificationError, setVerificationError] = useState(false)
   const [readerOpen, setReaderOpen] = useState(false)
   const [opdsOpen, setOpdsOpen] = useState(false)
   const [podcastFeedOpen, setPodcastFeedOpen] = useState(false)
@@ -81,9 +82,12 @@ export function ResourceDetailModal({
 
   const handleVerify = () => {
     if (!onVerifyNow) return
+    setVerificationError(false)
     setVerifying(true)
-    onVerifyNow(resource.id)
-    setTimeout(() => setVerifying(false), 2000)
+    void Promise.resolve()
+      .then(() => onVerifyNow(resource.id))
+      .catch(() => setVerificationError(true))
+      .finally(() => setVerifying(false))
   }
 
   const handleNotesSave = () => {
@@ -358,10 +362,13 @@ export function ResourceDetailModal({
         <div className="res-detail-actions-bar">
           <div className="res-detail-left-actions">
             {onVerifyNow && (
-              <button type="button" className="btn btn-secondary btn-small" onClick={handleVerify} disabled={verifying}>
-                <Icon name="refresh" size={14} />
-                {verifying ? 'Checking...' : 'Check Availability'}
-              </button>
+              <>
+                <button type="button" className="btn btn-secondary btn-small" onClick={handleVerify} disabled={verifying}>
+                  <Icon name="refresh" size={14} />
+                  {verifying ? 'Checking...' : 'Check Availability'}
+                </button>
+                {verificationError && <span className="faint" role="alert">Availability check failed. Try again.</span>}
+              </>
             )}
           </div>
 

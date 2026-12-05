@@ -193,6 +193,52 @@ describe('Phase 3: Movies and Series Experience', () => {
     host.remove()
   })
 
+  it('labels demo catalogues and does not offer Watch Now without a stream', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/movies']}>
+          <ToastProvider>
+            <StoreProvider initialDemo>
+              <Routes><Route path="*" element={<Movies />} /></Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    expect(host.querySelector('.demo-note')?.textContent).toContain('media specifications are illustrative')
+    expect(host.querySelector('.streaming-hero-actions')?.textContent).toContain('View details')
+    expect(host.querySelector('.streaming-hero-actions')?.textContent).not.toContain('Watch Now')
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/series']}>
+          <ToastProvider>
+            <StoreProvider initialDemo>
+              <Routes><Route path="*" element={<SeriesBrowse />} /></Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    expect(host.querySelector('.demo-note')?.textContent).toContain('media specifications are illustrative')
+    expect(host.querySelector('.streaming-hero-actions')?.textContent).toContain('View details')
+    expect(host.querySelector('.streaming-hero-actions')?.textContent).not.toContain('Watch Now')
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter key="demo-movie-detail" initialEntries={['/movies/low-orbit']}>
+          <ToastProvider>
+            <StoreProvider initialDemo>
+              <Routes><Route path="/movies/:id" element={<MovieDetail />} /></Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    expect(host.textContent).toContain('No playable source connected')
+    expect(host.querySelector('a[href^="/watch/"]')).toBeNull()
+  })
+
   it('renders movies catalogue with categories, provider attribution, search and sorting', async () => {
     await act(async () => {
       root.render(

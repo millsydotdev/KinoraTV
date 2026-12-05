@@ -16,7 +16,7 @@ import { ChannelCard } from '../components/Tiles'
 import { ChannelMark, ProgressBar, ProgrammeArt, StateBlock } from '../components/ui'
 import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from '../lib/kidsMode'
 import { useUniversalPlayback } from '../state/playbackContext'
-import { clock, dayLabel, useNow } from '../lib/time'
+import { clock, dayLabel, localTimeOnDay, useNow } from '../lib/time'
 import { noListingsText } from '../state/guides'
 import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
 import { LIVE_TV_CATEGORIES, classifyChannelCategory, extractChannelLocation, getCategoryIcon } from '../data/channelCategories'
@@ -224,6 +224,7 @@ export function LiveTV() {
   const reallyPlaying = dockPlaying && ['playing', 'buffering', 'paused'].includes(playbackState.status)
   const [focusId, setFocusId] = useState<string | null>(null)
   const [focusChannelId, setFocusChannelId] = useState<string | null>(null)
+  const [guideFocused, setGuideFocused] = useState(false)
 
   const [filterQuery, setFilterQuery] = useState('')
   const [manageMode, setManageMode] = useState(false)
@@ -232,7 +233,8 @@ export function LiveTV() {
   const prevChannelRef = useRef<Channel | null>(null)
   const lastAutoTunedRef = useRef<string | null>(null)
 
-  const [customJumpHour, setCustomJumpHour] = useState(20)
+  const customJumpHour = prefs.guidePrimeTimeHour
+  const pendingScrollTargetRef = useRef<number | null>(null)
   const [epgSearchOpen, setEpgSearchOpen] = useState(false)
   const [epgSearchQuery, setEpgSearchQuery] = useState('')
   const [epgGenre, setEpgGenre] = useState<string>('All')
@@ -393,7 +395,6 @@ export function LiveTV() {
   // Geometry: the visible window shows `guideZoom` hours across whatever width the guide has.
   const scroller = useRef<HTMLDivElement>(null)
   const scrollRaf = useRef<number | null>(null)
-  const [width, setWidth] = useState(1200)
   const [scrollState, setScrollState] = useState({
     left: 0,
     top: 0,
@@ -444,30 +445,30 @@ export function LiveTV() {
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
-    const ro = new ResizeObserver(([e]) => {
-      if (e) {
-        setWidth(e.contentRect.width)
-        setScrollState((prev) => ({
-          ...prev,
-          left: el.scrollLeft,
-          clientWidth: el.clientWidth || e.contentRect.width || 1200,
-          clientHeight: el.clientHeight || 0,
-        }))
-      }
-    })
+    const measure = () => setScrollState((prev) => ({
+      ...prev,
+      left: el.scrollLeft,
+      clientWidth: el.clientWidth || 1200,
+      clientHeight: el.clientHeight || 0,
+    }))
+    const ro = new ResizeObserver(measure)
+    measure()
     ro.observe(el)
     return () => ro.disconnect()
-  }, [view])
-  const colW = compactCol ? 116 : 248
-  const rawPpm = (width - colW) / (prefs.guideZoom * 60)
-  const ppm = Number.isFinite(rawPpm) && rawPpm > 0 ? Math.max(3, rawPpm) : 3
+  }, [view, channelMode, visible.length])
+  const preferredColW = { narrow: 184, standard: 248, wide: 312 }[prefs.guideColumnWidth]
+  const colW = compactCol ? Math.max(92, Math.min(preferredColW, Math.round((scrollState.clientWidth || 350) * 0.4))) : preferredColW
+  const rawPpm = (scrollState.clientWidth - colW) / (prefs.guideZoom * 60)
+  const ppm = Number.isFinite(rawPpm) && rawPpm > 0 ? rawPpm : 0.1
   const x = (t: number) => {
     const val = ((t - dayStart) / MIN) * ppm
     return Number.isFinite(val) ? val : 0
   }
 
   const scrollToTime = (t: number, smooth = true) => {
-    const targetLeft = Math.max(0, x(t) - 30 * ppm)
+    const el = scroller.current
+    const maxLeft = el ? Math.max(0, el.scrollWidth - el.clientWidth) : Number.POSITIVE_INFINITY
+    const targetLeft = Math.min(maxLeft, Math.max(0, x(t) - 30 * ppm))
     scroller.current?.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' })
     if (!smooth) {
       setScrollState((prev) => (prev.left === targetLeft ? prev : { ...prev, left: targetLeft }))
@@ -476,19 +477,47 @@ export function LiveTV() {
 
   const jumpToNow = () => {
     if (dayOffset !== 0) {
+      pendingScrollTargetRef.current = now
       setDayOffset(0)
-    }
-    window.setTimeout(() => scrollToTime(now, true), 40)
+    } else scrollToTime(now, true)
   }
 
-  // Position once per day/zoom: at now (or start of day) for today, early evening for later days.
+  const jumpToDayTime = (offset: number, hour: number, minute = 0) => {
+    const target = localTimeOnDay(addDays(startOfDay(now), offset), hour, minute)
+    if (dayOffset !== offset) {
+      pendingScrollTargetRef.current = target
+      setDayOffset(offset)
+    } else scrollToTime(target, true)
+  }
+
+  const geometryRef = useRef({ left: scrollState.left, width: scrollState.clientWidth, colW, ppm })
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || el.clientWidth !== scrollState.clientWidth) return
+    const previous = geometryRef.current
+    if (previous.width !== scrollState.clientWidth || previous.colW !== colW || previous.ppm !== ppm) {
+      const previousVisibleWidth = previous.width - previous.colW
+      const centerMinute = (previous.left + previousVisibleWidth / 2) / previous.ppm
+      const nextLeft = centerMinute * ppm - (el.clientWidth - colW) / 2
+      el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, nextLeft))
+      setScrollState((prev) => ({ ...prev, left: el.scrollLeft, clientWidth: el.clientWidth }))
+    }
+    geometryRef.current = { left: el.scrollLeft, width: scrollState.clientWidth, colW, ppm }
+  }, [ppm, colW, scrollState.clientWidth, scrollState.left])
+
+  // Position once per day and presentation, preserving user navigation across filtering and zoom.
   const positioned = useRef('')
-  const positionKey = `${view}:${visible.length}:${dayStart}:${Math.round(ppm)}`
+  const positionKey = `${view}:${dayStart}`
   useEffect(() => {
+    const el = scroller.current
+    if (!el || el.clientWidth === 0 || el.clientWidth !== scrollState.clientWidth || el.scrollWidth <= el.clientWidth) return
     if (positioned.current === positionKey) return
     positioned.current = positionKey
-    if (dayOffset === 0) scrollToTime(prefs.guideStart === 'now' ? now : dayStart + 30 * MIN, false)
-    else scrollToTime(dayStart + 18.5 * 60 * MIN, false)
+    const pendingTarget = pendingScrollTargetRef.current
+    pendingScrollTargetRef.current = null
+    if (pendingTarget !== null) scrollToTime(pendingTarget, false)
+    else if (dayOffset === 0) scrollToTime(prefs.guideStart === 'now' ? now : dayStart + 30 * MIN, false)
+    else scrollToTime(localTimeOnDay(dayStart, 18, 30), false)
   })
 
   const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false) => {
@@ -687,6 +716,9 @@ export function LiveTV() {
   const topPadHeight = isVirtualised ? startRowIdx * rowH : 0
   const bottomPadHeight = isVirtualised ? Math.max(0, (totalRowCount - endRowIdx) * rowH) : 0
   const renderedChannels = isVirtualised ? guideChannels.slice(startRowIdx, endRowIdx) : shown
+  const countSummaryTitle = group === 'All'
+    ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
+    : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
 
   const showMore = (
     !isVirtualised && more > 0 && (
@@ -695,15 +727,6 @@ export function LiveTV() {
       </button>
     )
   )
-  const countSummaryTitle = group === 'All'
-    ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
-    : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
-  const countSummaryPill = visible.length > 0 && (
-    <span className="live-count-summary faint tnum" role="status" title={countSummaryTitle}>
-      {group === 'All' ? `${visible.length} ch` : `${visible.length} in ${group}`}
-    </span>
-  )
-
   const [stalkerEpg, setStalkerEpg] = useState<Record<string, Programme[]>>({})
   const fetchedStalkerEpgRef = useRef<Set<string>>(new Set())
 
@@ -813,9 +836,21 @@ export function LiveTV() {
     }
   }, [focusId, focusChannelId, renderedRows])
 
-  const ticks = Array.from({ length: Math.round((dayEnd - dayStart) / (30 * MIN)) }, (_, i) => dayStart + i * 30 * MIN)
+  const dayMinutes = (dayEnd - dayStart) / MIN
+  const minorTickInterval = [5, 10, 15, 30, 60, 120, 180, 360].find((minutes) => minutes * ppm >= 36) ?? 360
+  const tickInterval = [30, 60, 120, 180, 360].find((minutes) => minutes * ppm >= 108) ?? 360
+  const ticks = Array.from({ length: Math.ceil(dayMinutes / minorTickInterval) + 1 }, (_, i) => Math.min(dayEnd, dayStart + i * minorTickInterval * MIN))
   const innerW = colW + x(dayEnd)
   const showNow = dayOffset === 0
+  const maxScroll = Math.max(0, innerW - scrollState.clientWidth)
+  const visibleTrackLeft = scrollState.left
+  const visibleTrackRight = scrollState.left + scrollState.clientWidth - colW
+  const overviewValue = Math.round((visibleTrackLeft / (ppm * dayMinutes)) * 1000)
+  const overviewStep = Math.max(1, Math.round((15 / dayMinutes) * 1000))
+  const visibleDayMinutes = Math.max(0, (scrollState.clientWidth - colW) / ppm)
+  const overviewWindowWidth = Math.min(100, (visibleDayMinutes / dayMinutes) * 100)
+  const overviewWindowLeft = Math.min(100 - overviewWindowWidth, (visibleTrackLeft / ppm / dayMinutes) * 100)
+  const nowDayPosition = Math.max(0, Math.min(100, ((now - dayStart) / (dayEnd - dayStart)) * 100))
 
   // Horizontal time-window for 2D programme virtualisation: +/- 2.5 hours (150 min) of visible scroll range
   const horizontalOverscanPx = Math.round(2.5 * 60 * ppm)
@@ -827,30 +862,12 @@ export function LiveTV() {
       programme={selected}
       channel={findChannel(selected.channelId)}
       now={now}
-      isPlayingChannel={selected.channelId === playing?.id}
+      hasActiveStreamSession={activeStream?.ref === channelRef(selected.channelId)}
       isSelection
       onTune={(c) => { tune(c); setSelected(null) }}
       onClear={() => setSelected(null)}
       onSelect={select}
     />
-  )
-
-  const setView = (v: 'guide' | 'channels') => {
-    const next = new URLSearchParams(params)
-    if (v === 'guide') next.delete('view')
-    else next.set('view', v)
-    setParams(next, { replace: true })
-  }
-
-  const tabs = (
-    <div className="tabs" role="tablist" aria-label="Live TV views">
-      <button type="button" role="tab" className="tab" aria-selected={view === 'guide' && group !== 'Favourites' && group !== 'Catch-up' && group !== 'Reminders'} onClick={() => { setView('guide'); if (group === 'Favourites' || group === 'Catch-up' || group === 'Reminders') setGroup('All') }}>TV Guide</button>
-      <button type="button" role="tab" className="tab" aria-selected={view === 'channels' && group !== 'Favourites' && group !== 'Catch-up' && group !== 'Reminders'} onClick={() => { setView('channels'); if (group === 'Favourites' || group === 'Catch-up' || group === 'Reminders') setGroup('All') }}>Channels</button>
-      <Link to="/recordings" role="tab" className="tab">Recordings</Link>
-      <button type="button" role="tab" className="tab" aria-selected={group === 'Catch-up'} onClick={() => { setView('channels'); setGroup('Catch-up') }}>Catch Up</button>
-      <button type="button" role="tab" className="tab" aria-selected={group === 'Favourites'} onClick={() => { setView('channels'); setGroup('Favourites') }}>Favourites</button>
-      <button type="button" role="tab" className="tab" aria-selected={group === 'Reminders'} onClick={() => { setView('channels'); setGroup('Reminders') }}>Reminders</button>
-    </div>
   )
 
   const activeFilterCount =
@@ -866,29 +883,33 @@ export function LiveTV() {
     setEpgGenre('All')
   }
 
-  // Row 1 left: compact Date stepper + Now + consolidated Time popover (anchors, custom hour, zoom)
+  const guideDateControls = (
+    <div className="guide-overview-date">
+      <span className="guide-overview-kicker">DAY</span>
+      <button type="button" className="guide-overview-step" onClick={() => setDayOffset((d) => Math.max(-6, d - 1))} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={14} /></button>
+      <DropdownSelect
+        variant="ghost"
+        className="date-select-dropdown"
+        value={String(dayOffset)}
+        onChange={(val) => setDayOffset(Number(val))}
+        ariaLabel="Guide day"
+        options={Array.from({ length: GUIDE_DAYS + 6 }, (_, idx) => {
+          const offset = idx - 6
+          const formatted = new Date(addDays(startOfDay(now), offset)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+          const suffix = offset === 0 ? ' (Today)' : offset === -1 ? ' (Yesterday)' : offset === 1 ? ' (Tomorrow)' : ''
+          return { value: String(offset), label: `${formatted}${suffix}` }
+        })}
+      />
+      <button type="button" className="guide-overview-step" onClick={() => setDayOffset((d) => Math.min(GUIDE_DAYS - 1, d + 1))} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={14} /></button>
+    </div>
+  )
+
+  // Time jumps and zoom live beside search; date selection moves here when the overview is hidden.
   const guideActions = view === 'guide' && (
     <div className="guide-actions material-surface" data-material-surface="guideToolbar">
-      <div className="guide-date-group">
-        <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.max(-6, d - 1))} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={16} /></button>
-        <DropdownSelect
-          variant="ghost"
-          className="date-select-dropdown"
-          value={String(dayOffset)}
-          onChange={(val) => setDayOffset(Number(val))}
-          ariaLabel="Guide day"
-          options={Array.from({ length: GUIDE_DAYS + 6 }, (_, idx) => {
-            const offset = idx - 6
-            const formatted = new Date(addDays(startOfDay(now), offset)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
-            const suffix = offset === 0 ? ' (Today)' : offset === -1 ? ' (Yesterday)' : offset === 1 ? ' (Tomorrow)' : ''
-            return { value: String(offset), label: `${formatted}${suffix}` }
-          })}
-        />
-        <button type="button" className="icon-btn" onClick={() => setDayOffset((d) => Math.min(GUIDE_DAYS - 1, d + 1))} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={16} /></button>
-      </div>
-
+      {!prefs.guideShowOverview && <div className="guide-date-inline">{guideDateControls}</div>}
       <button type="button" className="now-btn" onClick={jumpToNow} aria-label="Jump to current time">
-        <span className="live-dot" aria-hidden="true" />
+        <Icon name="clock" size={14} />
         <span>Now</span>
       </button>
 
@@ -935,17 +956,17 @@ export function LiveTV() {
                   type="button"
                   className="live-popover-chip"
                   onClick={() => {
-                    scrollToTime(dayStart + 20 * 60 * MIN, true)
+                    jumpToDayTime(dayOffset, customJumpHour)
                     setOpenMenu(null)
                   }}
                 >
-                  Prime Time (8 PM)
+                  Prime Time ({String(customJumpHour).padStart(2, '0')}:00)
                 </button>
                 <button
                   type="button"
                   className="live-popover-chip"
                   onClick={() => {
-                    scrollToTime(dayStart + 23 * 60 * MIN, true)
+                    jumpToDayTime(dayOffset, 23)
                     setOpenMenu(null)
                   }}
                 >
@@ -955,12 +976,11 @@ export function LiveTV() {
                   type="button"
                   className="live-popover-chip live-popover-chip-wide"
                   onClick={() => {
-                    if (dayOffset !== 1) setDayOffset(1)
-                    window.setTimeout(() => scrollToTime(dayStart + 24 * 60 * MIN + 20 * 60 * MIN, true), 50)
+                    jumpToDayTime(1, customJumpHour)
                     setOpenMenu(null)
                   }}
                 >
-                  Tomorrow Prime Time (8 PM)
+                  Tomorrow Prime Time ({String(customJumpHour).padStart(2, '0')}:00)
                 </button>
               </div>
             </div>
@@ -972,7 +992,7 @@ export function LiveTV() {
                   id="custom-jump-hour"
                   className="live-filter-select"
                   value={customJumpHour}
-                  onChange={(e) => setCustomJumpHour(Number(e.target.value))}
+                  onChange={(e) => store.setPref('guidePrimeTimeHour', Number(e.target.value))}
                 >
                   {Array.from({ length: 24 }, (_, i) => (
                     <option key={i} value={i}>{String(i).padStart(2, '0')}:00</option>
@@ -982,8 +1002,7 @@ export function LiveTV() {
                   type="button"
                   className="btn btn-primary btn-small"
                   onClick={() => {
-                    const targetTime = dayStart + customJumpHour * 60 * MIN
-                    scrollToTime(targetTime, true)
+                    jumpToDayTime(dayOffset, customJumpHour)
                     setOpenMenu(null)
                     toast(`Jumped to ${String(customJumpHour).padStart(2, '0')}:00`)
                   }}
@@ -1131,7 +1150,10 @@ export function LiveTV() {
 
   return (
     <>
-      <PageHeader title="Live TV" tabs={tabs} search={false} />
+      <PageHeader
+        title={<span className="live-page-title"><span>Live TV</span>{channelMode === 'demo' && <span className="live-sample-label" title="Fictional demonstration channels and schedules">Demo</span>}</span>}
+        search={false}
+      />
       <div className={`page live${reallyPlaying ? ' is-docked-playing' : ''}`}>
         <div className="live-utility-bar" ref={utilityBarRef}>
           <div className="live-utility-left">
@@ -1258,6 +1280,19 @@ export function LiveTV() {
                       </div>
                     </div>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-menu-item"
+                    onClick={() => {
+                      setOpenMenu(null)
+                      setBouquetModalOpen(true)
+                    }}
+                    aria-label="Manage categories and bouquets"
+                  >
+                    <Icon name="edit" size={15} />
+                    <span>Organize categories</span>
+                  </button>
 
                   {activeFilterCount > 0 && (
                     <button type="button" className="btn btn-small btn-ghost live-popover-full-btn" onClick={clearAllFilters}>
@@ -1427,7 +1462,8 @@ export function LiveTV() {
         )}
 
         <div className="live-category-rail">
-          <div className="chips live-chips" role="group" aria-label="Channel category">
+          <div className="live-chips-viewport">
+            <div className="chips live-chips" role="group" aria-label="Channel category">
             <button
               type="button"
               className="chip-action-btn chip-category-drawer"
@@ -1459,21 +1495,43 @@ export function LiveTV() {
                 </button>
               )
             })}
-          </div>
-          <div className="live-category-meta">
-            {countSummaryPill}
-            <button
-              type="button"
-              className="chip-action-btn chip-manage-bouquets"
-              onClick={() => setBouquetModalOpen(true)}
-              title="Manage Categories and Bouquets"
-              aria-label="Manage Categories and Bouquets"
-            >
-              <Icon name="edit" size={14} />
-              <span>Organize</span>
-            </button>
+            </div>
           </div>
         </div>
+
+        {view === 'guide' && prefs.guideShowOverview && (
+          <div className="guide-overview" aria-label="Full-day guide navigation">
+            {guideDateControls}
+            <div className="guide-overview-navigator">
+              <div className="guide-overview-scale" aria-hidden="true">
+                <span>00</span><span>06</span><span>12</span><span>18</span><span>24</span>
+              </div>
+              <div className="guide-overview-track">
+                <span className="guide-overview-current" style={{ left: `${nowDayPosition}%` }} aria-hidden="true" />
+                <span className="guide-overview-window" style={{ left: `${overviewWindowLeft}%`, width: `${overviewWindowWidth}%` }} aria-hidden="true" />
+              <input
+                type="range"
+                min="0"
+                max="1000"
+                step={overviewStep}
+                value={overviewValue}
+                aria-label="Move through the full day"
+                aria-valuetext={`${clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to ${clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}`}
+                onChange={(event) => {
+                  const left = Math.min(maxScroll, (Number(event.currentTarget.value) / 1000) * ppm * dayMinutes)
+                  scroller.current?.scrollTo({ left, behavior: 'auto' })
+                  setScrollState((prev) => ({ ...prev, left }))
+                }}
+              />
+              </div>
+            </div>
+            <div className="guide-overview-readout">
+              <span className="guide-overview-kicker">SHOWING</span>
+              <strong className="tnum">{clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to {clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}</strong>
+              <span className="guide-overview-zone">{Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
+            </div>
+          </div>
+        )}
 
         {view === 'channels' ? (
           <>
@@ -1508,10 +1566,11 @@ export function LiveTV() {
               className="guide-scroll"
               ref={scroller}
               onScroll={onGridScroll}
-              onFocusCapture={() => { gridHasFocusRef.current = true }}
+              onFocusCapture={() => { gridHasFocusRef.current = true; setGuideFocused(true) }}
               onBlurCapture={(e) => {
-                if (e.relatedTarget && !scroller.current?.contains(e.relatedTarget as Node)) {
+                if (!e.relatedTarget || !scroller.current?.contains(e.relatedTarget as Node)) {
                   gridHasFocusRef.current = false
+                  setGuideFocused(false)
                 }
               }}
               style={{ ['--col-w' as string]: `${colW}px`, ['--row-h' as string]: `${ROW_H[prefs.density]}px` }}
@@ -1519,40 +1578,34 @@ export function LiveTV() {
               <div className="guide-inner" style={{ width: innerW }} role="grid" aria-label={`Programme guide, ${dayLabel(dayStart, now)}`} aria-rowcount={(isVirtualised ? visible.length : shown.length) + 1} onKeyDown={onGridKey}>
                 <div className="guide-head" role="row">
                   <div className="guide-corner" role="columnheader">
-                    <DropdownSelect
-                      variant="ghost"
-                      className="corner-select-dropdown"
-                      value={group}
-                      onChange={(val) => setGroup(val)}
-                      ariaLabel="Channel category"
-                      options={allSelectableGroups.map((g) => {
-                        let label = g === 'All' ? 'Channels' : g
-                        if (g.startsWith('bouquet:')) {
-                          const bId = g.replace('bouquet:', '')
-                          label = bouquetConfig.bouquets.find((b) => b.id === bId)?.name ?? 'Bouquet'
-                        }
-                        return { value: g, label }
-                      })}
-                    />
+                    <span className="guide-corner-label" title={store.prefs.demoMode && store.playlists.length === 0 ? 'Fictional demonstration listings' : countSummaryTitle}>
+                      <Icon name="tv" size={14} /><span>Channels</span><span className="guide-corner-count tnum">{visible.length}</span>
+                      <span className="live-count-summary sr-only" role="status">{countSummaryTitle}{store.prefs.demoMode && store.playlists.length === 0 ? '. Fictional demonstration listings.' : ''}</span>
+                    </span>
                   </div>
                   <div className="guide-ticks" role="presentation">
                     {ticks.map((t) => {
-                      const isHour = new Date(t).getMinutes() === 0
+                      const tickDate = new Date(t)
+                      const isHour = tickDate.getMinutes() === 0
+                      const isMajor = isHour && tickDate.getHours() % 6 === 0
+                      const isLabeled = Math.round((t - dayStart) / MIN) % tickInterval === 0
                       const tickX = x(t)
+                      const tickLabelFits = tickX + 8 >= visibleTrackLeft && tickX + 60 <= visibleTrackRight
                       if (isVirtualised && (tickX < minProgX - 120 || tickX > maxProgX + 120)) {
                         return null
                       }
                       return (
                         <span
                           key={t}
-                          className={`tick tnum${isHour ? ' is-hour' : ' is-half'}${showNow && t <= now && now < t + 30 * MIN ? ' is-current' : ''}`}
+                          className={`tick tnum${isHour ? ' is-hour' : ' is-minor'}${isMajor ? ' is-major' : ''}${isLabeled ? ' is-labeled' : ''}`}
                           style={{ left: tickX }}
                         >
                           <span className="tick-mark" aria-hidden="true" />
-                          <span className="tick-label">{clock(t, prefs.timeFormat)}</span>
+                          {isLabeled && tickLabelFits && <span className="tick-label">{clock(t, prefs.timeFormat)}</span>}
                         </span>
                       )
                     })}
+                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-label={`Scheduled time ${clock(now, prefs.timeFormat)}`}>{clock(now, prefs.timeFormat)}</span>}
                   </div>
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
@@ -1560,12 +1613,15 @@ export function LiveTV() {
                   const fav = favIds.includes(c.id)
                   const isActiveInDock = dockPlaying && activeStream?.ref === channelRef(c.id)
                   const isTuned = c.id === playing?.id || isActiveInDock
-                  const isPlaying = reallyPlaying && isActiveInDock
+                  const isPlaying = reallyPlaying && isActiveInDock && playbackState.status === 'playing'
+                  const isBuffering = isActiveInDock && playbackState.status === 'buffering'
+                  const isPaused = isActiveInDock && playbackState.status === 'paused'
+                  const playbackLabel = isPlaying ? 'Playing' : isBuffering ? 'Buffering' : isPaused ? 'Paused' : null
                   const cleanName = c.cleanName || cleanChannelTitle(c.name)
                   const badges = c.badges ?? parseChannelMetadata(c.name).badges
                   const failure = store.getStreamFailure(c.id)
                   return (
-                    <div key={c.id} id={`guide-row-${c.id}`} className={`guide-row${isTuned ? ' is-playing' : ''}`} role="row" aria-rowindex={(isVirtualised ? startRowIdx : 0) + idx + 2}>
+                    <div key={c.id} id={`guide-row-${c.id}`} className={`guide-row${isTuned ? ' is-tuned' : ''}${playbackLabel ? ` is-${playbackLabel.toLowerCase()}` : ''}`} role="row" aria-rowindex={(isVirtualised ? startRowIdx : 0) + idx + 2}>
                       <div
                         className="guide-channel"
                         role="rowheader"
@@ -1606,7 +1662,7 @@ export function LiveTV() {
                             {c.name !== cleanName && <span className="sr-only">{c.name}</span>}
                             {!compactCol && (
                               <span className="guide-channel-subline">
-                                {isPlaying && <span className="watching"><Icon name="play" size={9} />Watching</span>}
+                                {playbackLabel && <span className={`watching is-${playbackLabel.toLowerCase()}`}><Icon name={isPlaying ? 'play' : isBuffering ? 'refresh' : 'pause'} size={9} />{playbackLabel}</span>}
                                 {failure && (
                                   <span
                                     className="guide-channel-tag tag-offline"
@@ -1616,15 +1672,19 @@ export function LiveTV() {
                                     <Icon name="warning" size={9} /> Offline
                                   </span>
                                 )}
-                                {badges.map((b, idx) => (
-                                  <span key={`${b.kind}-${idx}`} className={`guide-channel-tag tag-${b.kind}`}>{b.label}</span>
-                                ))}
-                                {c.tvArchive === 1 && <span className="guide-channel-tag" title="Catch-up TV available">Catch-up</span>}
-                                {(c.streamOptions?.length ?? 0) > 1 && (
-                                  <span className="guide-channel-tag" title="Available stream servers">
-                                    {c.streamOptions?.length} servers
-                                  </span>
-                                )}
+                                {prefs.guideShowMetadata && <>
+                                  {badges.map((b, idx) => (
+                                    <span key={`${b.kind}-${idx}`} className={`guide-channel-tag tag-${b.kind}`} title={`Source label: ${b.label}. This does not confirm detected stream quality or device output.`} aria-label={`Advertised source metadata: ${b.label}`}>
+                                      {b.label}
+                                    </span>
+                                  ))}
+                                  {c.tvArchive === 1 && <span className="guide-channel-tag" title="Catch-up TV available">Catch-up</span>}
+                                  {(c.streamOptions?.length ?? 0) > 1 && (
+                                    <span className="guide-channel-tag" title="Available stream servers">
+                                      {c.streamOptions?.length} servers
+                                    </span>
+                                  )}
+                                </>}
                               </span>
                             )}
                           </span>
@@ -1687,6 +1747,10 @@ export function LiveTV() {
                               const left = x(effStart)
                               const w = x(effStop) - left
                               const isProgVisible = (left + w >= minProgX) && (left <= maxProgX)
+                              const trackLeft = visibleTrackLeft
+                              const trackRight = visibleTrackRight
+                              const labelOffset = Math.min(w, Math.max(0, trackLeft - left))
+                              const labelWidth = Math.max(0, Math.min(w, trackRight - left))
                               if (!isProgVisible && p.id !== effectiveFocus && selected?.id !== p.id) {
                                 cursor = Math.max(cursor, effStop)
                                 continue
@@ -1702,7 +1766,6 @@ export function LiveTV() {
                                 (epgGenre === 'Documentary' && genreClass === 'prog-genre-doc')
                               )
                               const isDimmed = epgGenre !== 'All' && !genreMatches
-                              const labelOffset = Math.min(Math.max(0, w - 80), Math.max(0, scrollState.left - left))
                               elements.push(
                                 <button
                                   key={p.id}
@@ -1719,17 +1782,14 @@ export function LiveTV() {
                                     setFocusChannelId(c.id)
                                   }}
                                   title={`${p.title} (${clock(p.start, prefs.timeFormat)} - ${clock(p.stop, prefs.timeFormat)})`}
-                                  aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', on now' : ''}`}
+                                  aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', scheduled now' : ''}${isPlaying && onNow ? ', currently playing' : ''}`}
                                 >
-                                  <span className="prog-label" style={labelOffset > 0 ? { paddingLeft: `${labelOffset}px` } : undefined}>
+                                  <span className="prog-label" style={{ width: labelWidth, maxWidth: labelWidth, paddingLeft: labelOffset }}>
                                     {prefs.guideArt && p.icon && w >= 180 && (
                                       <ProgrammeArt programme={p} channel={c} alt="" backdropOnly className="prog-thumb-art" />
                                     )}
                                     <span className="prog-title">
-                                      {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" />}
-                                      {onNow && (w >= 100 || p.title.toLowerCase().includes('live')) && (
-                                        <span className="guide-live-status">Live</span>
-                                      )}
+                                      {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" aria-hidden="true" />}
                                       {past && c.tvArchive === 1 && (
                                         <span
                                           title="Catch-up available"
@@ -1784,17 +1844,10 @@ export function LiveTV() {
                   )
                 })}
                 {bottomPadHeight > 0 && <div className="guide-spacer-bottom" style={{ height: bottomPadHeight }} aria-hidden="true" />}
-                {showNow && <div className="now-line" style={{ left: colW + x(now) }} aria-hidden="true" />}
               </div>
             </div>
             {showMore}
-            <p className="guide-hint faint">
-              {channelMode === 'demo'
-                ? 'Arrow keys move through the guide, Enter opens a programme, Page Up and Page Down change channel. Sample mode: channels and schedule are fictional.'
-                : store.guides.length > 0
-                  ? 'Channels come from your imported playlists and programmes from your XMLTV guides, shown in your local time. Whether a stream plays depends on its host. Arrow keys move through the guide; Page Up and Page Down change channel.'
-                  : 'Channels come from your imported playlists. Add an XMLTV guide in Sources to see their programmes. Whether a stream plays depends on its host. Page Up and Page Down change channel.'}
-            </p>
+            {guideFocused && <p className="guide-hint faint" aria-live="polite">Arrow keys move between programmes. Enter opens details. Page Up or Page Down changes channel. Sample mode: channels and schedules are fictional.</p>}
           </section>
         )}
 
@@ -1979,8 +2032,8 @@ export function LiveTV() {
   )
 }
 
-function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelection, onTune, onClear, onSelect }: {
-  programme: Programme; channel?: Channel; now: number; isPlayingChannel: boolean; isSelection: boolean
+function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect }: {
+  programme: Programme; channel?: Channel; now: number; hasActiveStreamSession: boolean; isSelection: boolean
   onTune: (c: Channel) => void; onClear: () => void; onSelect: (p: Programme) => void
 }) {
   const store = useStore()
@@ -2011,13 +2064,15 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
     return null
   }, [p.rating, p.title])
 
-  const panelBadges = deriveChannelBadges(channel, p, { onNow, canCatchup })
+  const panelBadges = deriveChannelBadges(channel, p, { canCatchup })
+  const panelFormats = panelBadges.filter((badge) => badge !== 'Catch-up')
+  const canTune = Boolean(channel?.streamUrl || channel?.xtreamStreamId)
 
   return (
     <div className="panel-inner">
       <div className="panel-head">
         <span className="label">Selected programme</span>
-        {isSelection && <button type="button" className="text-link" onClick={onClear}>Back to now watching</button>}
+        {isSelection && <button type="button" className="text-link" onClick={onClear}>Back to guide</button>}
       </div>
 
       {prefs.guideArt && (
@@ -2040,9 +2095,11 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
         {rating && <AgeRatingBadge rating={rating} />}
         {p.isNew && <span className="pill badge-new">NEW</span>}
         {p.isRepeat && <span className="pill">Repeat</span>}
-        {panelBadges.map((b) => (
-          <TechnicalBadge key={b} format={b} compact />
+        {panelFormats.length > 0 && <span className="panel-badge-provenance">Source labels</span>}
+        {panelFormats.map((b) => (
+          <TechnicalBadge key={b} format={b} compact title={`Advertised source metadata: ${b}. This is not detected stream or device output.`} />
         ))}
+        {panelBadges.includes('Catch-up') && <span className="pill">Catch-up available</span>}
       </div>
 
       <div className="meta">
@@ -2056,7 +2113,7 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
       </div>
 
       {p.stopEstimated && <p className="faint">The guide gives no end time; this is when the next programme starts.</p>}
-      {onNow && <ProgressBar value={(now - p.start) / (p.stop - p.start)} label="Programme progress" />}
+      {onNow && <div className="panel-schedule-progress"><span>Scheduled progress</span><ProgressBar value={(now - p.start) / (p.stop - p.start)} label="Scheduled programme progress" /></div>}
       {p.desc && <p className="panel-desc">{p.desc}</p>}
       {p.credits && p.credits.length > 0 && (
         <p className="faint" style={{ fontSize: '0.82rem', marginTop: 6 }}>
@@ -2098,12 +2155,13 @@ function ProgrammePanel({ programme: p, channel, now, isPlayingChannel, isSelect
       )}
 
       <div className="panel-actions">
-        {onNow && channel && !isPlayingChannel && (
+        {onNow && channel && !hasActiveStreamSession && canTune && (
           <button type="button" className="btn btn-primary" onClick={() => onTune(channel)}>
             <Icon name="play" size={18} />Watch {channel.name}
           </button>
         )}
-        {onNow && isPlayingChannel && channel && (
+        {onNow && channel && !hasActiveStreamSession && !canTune && <span className="faint" role="status">No playable source connected</span>}
+        {onNow && hasActiveStreamSession && channel && (
           <Link to={`/watch/${encodeURIComponent(channelRef(channel.id))}`} className="btn btn-primary">
             <Icon name="play" size={16} />Open player
           </Link>

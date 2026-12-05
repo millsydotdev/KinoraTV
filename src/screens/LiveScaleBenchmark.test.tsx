@@ -182,8 +182,8 @@ describe('Live TV large-catalogue structural smoke checks', () => {
     const tuneLimitMs = process.env.CI ? 3500 : 1500
     expect(tuneDurationMs).toBeLessThan(tuneLimitMs)
 
-    // Player or mini-player opens with tuned channel
-    const activeRow = document.querySelector('.guide-row.is-playing')
+    // Channel tuning is distinct from confirmed media playback.
+    const activeRow = document.querySelector('.guide-row.is-tuned')
     expect(activeRow).toBeTruthy()
   })
 

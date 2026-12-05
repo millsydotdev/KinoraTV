@@ -143,19 +143,18 @@ describe('qualityBadges', () => {
   })
 
   describe('deriveChannelBadges', () => {
-    it('does not force HD when a channel has no HD flag or resolution tag', () => {
+    it('does not infer Live or HD when a channel has no format metadata', () => {
       const sdChannel = makeChannel({ name: 'Local News', hd: false })
-      expect(deriveChannelBadges(sdChannel, null, { onNow: true })).toEqual(['Live'])
+      expect(deriveChannelBadges(sdChannel)).toEqual([])
     })
 
-    it('extracts resolution, HDR, codec, framerate, audio, Live, and Catch-up accurately', () => {
+    it('extracts advertised technical metadata and catch-up without a scheduled Live badge', () => {
       const ch = makeChannel({
         name: 'UK: Sky Sports Main Event 4K HDR 50fps [HEVC] [5.1]',
         hd: true,
         tvArchive: 1,
       })
-      expect(deriveChannelBadges(ch, null, { onNow: true })).toEqual([
-        'Live',
+      expect(deriveChannelBadges(ch)).toEqual([
         '4K',
         'HDR',
         '50fps',
@@ -163,6 +162,7 @@ describe('qualityBadges', () => {
         '5.1',
         'Catch-up',
       ])
+      expect(deriveChannelBadges(ch, null, { canCatchup: true })).toContain('Catch-up')
     })
 
     it('strips technical brackets from cleanTitle while preserving HDR and codec metadata', () => {

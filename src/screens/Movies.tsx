@@ -9,7 +9,7 @@ import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
 import { GenreCard } from '../components/GenreCard'
-import { Art, StateBlock } from '../components/ui'
+import { Art, DemoNote, StateBlock } from '../components/ui'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { useToast } from '../components/Toast'
 import { ShareModal } from '../components/ShareModal'
@@ -378,6 +378,7 @@ export function Movies() {
           ageRating: m.certificate,
           badges: getTechnicalBadges(m),
           playUrl: `/watch/${encodeURIComponent(movieRef(m.id))}`,
+          canPlay: Boolean(m.streamUrl),
           detailUrl: `/movies/${m.id}`,
           itemRef: movieRef(m.id),
           trailerUrl: m.trailerUrl,
@@ -402,6 +403,7 @@ export function Movies() {
           ageRating: m.certificate,
           badges: getTechnicalBadges(m),
           playUrl: `/watch/${encodeURIComponent(movieRef(m.id))}`,
+          canPlay: Boolean(m.streamUrl),
           detailUrl: `/movies/${m.id}`,
           itemRef: movieRef(m.id),
           trailerUrl: m.trailerUrl,
@@ -422,6 +424,7 @@ export function Movies() {
         ageRating: undefined,
         badges: ['ARCHIVE', 'OPEN VOD'],
         playUrl: `/movies/${encodeURIComponent(r.id)}`,
+        canPlay: Boolean(r.playbackUrl),
         detailUrl: `/movies/${encodeURIComponent(r.id)}`,
         itemRef: `res:${r.id}`,
       }))
@@ -576,9 +579,9 @@ export function Movies() {
           <p className="movies-side-synopsis">{activeMovie.synopsis}</p>
 
           <div className="movies-side-actions">
-            <Link to={activeMovie.playUrl} className="movies-side-watch-btn">
-              <Icon name="play" size={16} />
-              <span>Watch Now</span>
+            <Link to={activeMovie.canPlay === false ? activeMovie.detailUrl : activeMovie.playUrl} className="movies-side-watch-btn">
+              <Icon name={activeMovie.canPlay === false ? 'info' : 'play'} size={16} />
+              <span>{activeMovie.canPlay === false ? 'View details' : 'Watch Now'}</span>
             </Link>
             {(() => {
               const targetRef = activeMovie.itemRef || movieRef(activeMovie.id)
@@ -856,6 +859,7 @@ export function Movies() {
                 })
               }
             />
+            {hasDemo && <DemoNote>Demo mode: some titles and media specifications are illustrative.</DemoNote>}
 
             {/* Continue Watching Rail (real watch progress only) */}
             {continueWatchingMovies.length > 0 && (

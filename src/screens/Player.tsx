@@ -481,9 +481,9 @@ export function Player() {
     dismissFallbackNotice,
   } = playbackCtx
 
-  const durationSec = hasRealStream && !channelItem && contextDuration > 0
-    ? Math.floor(contextDuration)
-    : metadataDurationSec
+  const durationSec = hasRealStream && !channelItem
+    ? (contextDuration > 0 ? Math.floor(contextDuration) : metadataDurationSec)
+    : 0
 
   // Media chapters and seekbar markers
   const mediaChapters = useMemo(() => {

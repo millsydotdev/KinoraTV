@@ -21,6 +21,9 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
   const [downloading, setDownloading] = useState(false)
   const ref = title.kind === 'movie' ? movieRef(title.id) : seriesRef(title.id)
   const directStreamUrl = title.kind === 'movie' ? title.streamUrl : undefined
+  const canPlay = title.kind === 'movie'
+    ? Boolean(title.streamUrl)
+    : title.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl)))
 
   const handleDownload = async () => {
     if (!directStreamUrl || downloading) return
@@ -69,11 +72,13 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
   return (
     <div className="title-actions">
       <div className="title-actions-primary">
-        <Link to={`/watch/${encodeURIComponent(playRef)}`} className="btn btn-primary">
-          <Icon name="play" size={18} />
-          <span>{playLabel}</span>
-          {playSub && <span className="btn-sub">{playSub}</span>}
-        </Link>
+        {canPlay ? (
+          <Link to={`/watch/${encodeURIComponent(playRef)}`} className="btn btn-primary">
+            <Icon name="play" size={18} />
+            <span>{playLabel}</span>
+            {playSub && <span className="btn-sub">{playSub}</span>}
+          </Link>
+        ) : <span className="faint" role="status">No playable source connected</span>}
         {infoHref && (
           <Link to={infoHref} className="btn btn-secondary">
             <Icon name="info" size={18} />

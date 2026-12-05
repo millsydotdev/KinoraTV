@@ -145,16 +145,16 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
   }, [activeCategory])
 
   const categories: CategoryDef[] = [
-    { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: `${props.qualityLabel} · ${props.aspectRatio}` },
-    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
+    { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: props.hasRealStream ? `${props.qualityLabel} · ${props.aspectRatio}` : 'No stream' },
+    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: !props.hasRealStream ? 'No stream' : props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
     { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', shortLabel: 'Subtitles', meta: `${props.subStyles.fontSizePercent}%` },
-    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` },
+    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` : 'No stream' },
     { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: props.isLive ? (props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge') : 'VOD' },
-    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'REC Active' : 'Ready' },
+    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'Recording' : props.hasRealStream && props.onToggleRecord ? 'Available' : 'Unavailable' },
     { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', shortLabel: 'Sources', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
     { id: 'display', icon: 'fullscreen', label: 'Display, PiP & Overlay Prefs', shortLabel: 'Display', meta: props.cinemaMode ? 'Cinema' : 'Standard' },
-    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', shortLabel: 'Devices', meta: props.isDlnaCastingEnabled ? 'Cast Ready' : 'System Audio' },
-    { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', shortLabel: 'Tools', meta: props.statsHudOpen ? 'HUD On' : 'Ready' },
+    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', shortLabel: 'Devices', meta: props.isDlnaCastingEnabled ? 'Casting supported' : 'Unavailable' },
+    { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', shortLabel: 'Tools', meta: props.statsHudOpen ? 'HUD on' : 'Tools available' },
     { id: 'a11y', icon: 'keyboard', label: 'Accessibility & Conflict-Free Keys', shortLabel: 'Accessibility', meta: 'Shortcuts' },
   ]
 
@@ -253,11 +253,11 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
               ))}
             </div>
 
-            <div className="pch-group-label">Live Picture Calibration</div>
+            <div className="pch-group-label">Player picture adjustments</div>
             <div className="pch-card-box">
-              <div className="pch-cal-preview" data-testid="pch-cal-preview" aria-label="Live picture calibration tone preview">
+              <div className="pch-cal-preview" data-testid="pch-cal-preview" aria-label="Illustrative tone preview using the selected player adjustments">
                 <div className="pch-cal-swatch" style={{ filter: calFilter }}>
-                  <span className="pch-cal-label">Live Reference</span>
+                  <span className="pch-cal-label">Illustrative preview</span>
                   <div className="pch-cal-steps" aria-hidden="true">
                     <i style={{ background: '#141821' }} />
                     <i style={{ background: '#3b4d6b' }} />
@@ -655,11 +655,11 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             <div className="pch-group-label">Audio Output Routing</div>
             <div className="pch-card-box">
               <div className="pch-row-between">
-                <span>System Default Audio</span>
-                <span className="pch-pill-ok">Active</span>
+                <span>Operating-system audio</span>
+                <span className="pch-pill-neutral">Route unknown</span>
               </div>
               <div className="pch-note" style={{ marginTop: 6 }}>
-                External HDMI / AVR passthrough follows OS audio device selection.
+                The operating system selects the output device. Kinora cannot read the active endpoint in this player.
               </div>
             </div>
 

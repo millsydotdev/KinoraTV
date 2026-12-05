@@ -1699,11 +1699,24 @@ function Section({ id }: { id: string }) {
             <Segmented label="Time format" value={prefs.timeFormat} onChange={(v) => setPref('timeFormat', v)} options={[{ value: '24h', label: '24-hour' }, { value: '12h', label: '12-hour' }]} />
           </Row>
           <Row title="Hours visible" hint="How much of the timeline fits across the guide.">
-            <Segmented label="Hours visible" value={prefs.guideZoom} onChange={(v) => setPref('guideZoom', v)} options={[{ value: 2, label: '2 hours' }, { value: 3, label: '3 hours' }, { value: 4, label: '4 hours' }]} />
+            <Segmented label="Hours visible" value={prefs.guideZoom} onChange={(v) => setPref('guideZoom', v)} options={[{ value: 1, label: '1 hour' }, { value: 2, label: '2 hours' }, { value: 3, label: '3 hours' }, { value: 4, label: '4 hours' }]} />
+          </Row>
+          <Row title="Channel column width" hint="Sets the channel name and identity area in the guide. Narrow screens adapt this width to the available space.">
+            <Segmented label="Channel column width" value={prefs.guideColumnWidth} onChange={(v) => setPref('guideColumnWidth', v)} options={[{ value: 'narrow', label: 'Narrow' }, { value: 'standard', label: 'Standard' }, { value: 'wide', label: 'Wide' }]} />
           </Row>
           <Row title="Open the guide at">
             <Segmented label="Open the guide at" value={prefs.guideStart} onChange={(v) => setPref('guideStart', v)} options={[{ value: 'now', label: 'Now' }, { value: 'day', label: 'Start of day' }]} />
           </Row>
+          <Row title="Prime time jump" hint="Sets the hour used by the guide's Prime Time shortcuts.">
+            <DropdownSelect
+              value={String(prefs.guidePrimeTimeHour)}
+              onChange={(value) => setPref('guidePrimeTimeHour', Number(value))}
+              ariaLabel="Prime time jump hour"
+              options={Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: `${String(hour).padStart(2, '0')}:00` }))}
+            />
+          </Row>
+          {toggle('guideShowOverview', 'Show full-day navigator', 'Show the day overview and draggable viewing-window control above the guide.')}
+          {toggle('guideShowMetadata', 'Show channel metadata', 'Show source quality, country, catch-up, and stream options in the guide channel list.')}
           {toggle('guideArt', 'Show programme artwork', 'Display programme artwork inside the Live TV details sheet when available.')}
           <Row title="Category & Bouquet Manager" hint="Organise, reorder, or hide channel categories, and curate custom channel bouquets.">
             <Link to="/live" className="text-link">Manage in Live TV</Link>

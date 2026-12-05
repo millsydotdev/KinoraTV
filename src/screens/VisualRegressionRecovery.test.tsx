@@ -87,16 +87,16 @@ describe('Phase 1 Visual Regression Recovery Suite', () => {
     expect(channelName).not.toBeNull()
   })
 
-  it('REG-08: Time ruler header and category dropdown corner are structurally separated', async () => {
+  it('REG-08: Channel identity and adaptive time ruler share the guide header', async () => {
     await mount(<LiveTV />, '/live')
     const corner = document.querySelector('.guide-corner')
     const head = document.querySelector('.guide-head')
     expect(corner).not.toBeNull()
     expect(head).not.toBeNull()
 
-    // Guide corner sits at the head and contains the channel filter dropdown
-    const cornerSelect = corner?.querySelector('.corner-select-dropdown [role="combobox"]')
-    expect(cornerSelect).not.toBeNull()
+    expect(corner?.textContent).toContain('Channels')
+    expect(corner?.querySelector('.corner-select-dropdown')).toBeNull()
+    expect(document.querySelector('.page-header .tabs')).toBeNull()
 
     // Time ruler contains hour and half-hour ticks
     const ticks = head?.querySelectorAll('.tick')

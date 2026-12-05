@@ -211,15 +211,14 @@ describe('Gate D9: Vertical and Horizontal EPG Virtualisation', () => {
       )
     })
 
-    const select = host!.querySelector<HTMLButtonElement>('.corner-select-dropdown [role="combobox"]')
-    expect(select).toBeTruthy()
+    const categories = host!.querySelector<HTMLButtonElement>('[aria-label="Open Category Drawer"]')
+    expect(categories).toBeTruthy()
 
-    // Change category to Sports
     await act(async () => {
-      select!.click()
+      categories!.click()
     })
-    const sports = [...host!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
-      .find((option) => option.textContent === 'Sports')
+    const sports = [...host!.querySelectorAll<HTMLButtonElement>('.category-item-btn')]
+      .find((option) => option.querySelector('.cat-name')?.textContent === 'Sports')
     expect(sports).toBeTruthy()
     await act(async () => sports!.click())
 

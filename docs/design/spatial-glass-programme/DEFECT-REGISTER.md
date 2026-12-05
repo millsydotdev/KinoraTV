@@ -29,3 +29,7 @@ The Stage 03C report records the 62-route production-preview capture set and imp
 ## Stage 04A update
 
 The Stage 04A report records a local correction to shared header sizing and the Spatial Glass header surface. `KUI-HDR-001` remains open because full route, keyboard/focus, mobile/TV and reviewer acceptance are incomplete. The existing open total remains 30. Twenty-two source-reported observations are preserved separately in the JSON `stage04aSourceObservations` array with owning-stage assignments; they await source trace and runtime reproduction and are not asserted as runtime defects. The original historical 66 remain unavailable, with zero reconciled. See `STAGE-04A-REPORT.md` for evidence and limitations.
+
+## Package 02 update
+
+The owner rejected the prior TV Guide composition. Package 02 records the production redesign and rendered comparison in `PACKAGE-02-REPORT.md`: duplicate page tabs removed, guide rows consolidated, the local-day navigator and timeline aligned, viewport resize anchoring corrected, and scheduled time separated from actual playback state. The prior open count of 30 and the 22 source observations remain unchanged; the original historical 66 remain unavailable. Package work is implementation evidence only. Native playback, broad assistive-input coverage and independent visual review remain open.

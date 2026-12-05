@@ -102,6 +102,10 @@ export interface Prefs {
   timeFormat: '24h' | '12h'
   guideZoom: 1 | 2 | 3 | 4
   guideArt: boolean
+  guideColumnWidth: 'narrow' | 'standard' | 'wide'
+  guideShowMetadata: boolean
+  guidePrimeTimeHour: number
+  guideShowOverview: boolean
   guideStart: 'now' | 'day'
   /** Fictional sample content, only when the user asks for it and has no real source. */
   demoMode: boolean
@@ -156,7 +160,7 @@ export const defaultPrefs: Prefs = {
   autoplayNext: true, resume: 'resume', quality: 'auto',
   audioLanguage: 'English',
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
-  timeFormat: '24h', guideZoom: 3, guideArt: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
+  timeFormat: '24h', guideZoom: 3, guideArt: true, guideColumnWidth: 'standard', guideShowMetadata: true, guidePrimeTimeHour: 20, guideShowOverview: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
   layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'slate',
   appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
@@ -289,6 +293,13 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     reminderAlerts: p.reminderAlerts !== false,
     recordingAlerts: p.recordingAlerts !== false,
     refreshAlerts: p.refreshAlerts === true,
+    timeFormat: pick('timeFormat', ['12h', '24h']),
+    guideZoom: pick('guideZoom', [1, 2, 3, 4]),
+    guideColumnWidth: pick('guideColumnWidth', ['narrow', 'standard', 'wide']),
+    guideShowMetadata: p.guideShowMetadata !== false,
+    guidePrimeTimeHour: typeof p.guidePrimeTimeHour === 'number' && Number.isFinite(p.guidePrimeTimeHour) ? Math.min(23, Math.max(0, Math.floor(p.guidePrimeTimeHour))) : defaultPrefs.guidePrimeTimeHour,
+    guideShowOverview: p.guideShowOverview !== false,
+    guideStart: pick('guideStart', ['now', 'day']),
   }
 }
 

@@ -823,7 +823,7 @@ function Shell() {
       <OfflineBanner />
       <div className={inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
       {!inPlayer && <Sidebar open={navOpen} onClose={closeNav} />}
-      <main id="main" className="main" tabIndex={-1}>
+      <main id="main" className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
         {!inPlayer && <UpdateNotificationBanner onViewReleaseNotes={() => setWhatsNewOpen(true)} />}
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<RouteSkeleton pathname={pathname} />}>

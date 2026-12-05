@@ -54,7 +54,7 @@ describe('Live TV catalogue', () => {
   it('shows the demonstration catalogue when there are no playlist sources', () => {
     const t = text(render('/live', <LiveTV />, []))
     expect(t).toContain('Northlight One')
-    expect(t).toContain('fictional')
+    expect(render('/live', <LiveTV />, [])).toContain('Fictional demonstration listings')
     expect(t).not.toContain('Toon Time')
   })
 

@@ -130,11 +130,31 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
     }
   })
 
+  it('labels categories honestly when a sample title has no connected stream', async () => {
+    const props = baseProps(null)
+    props.hasRealStream = false
+    await act(async () => root.render(<PlayerControlHub {...props} />))
+    expect(host.querySelector('[data-testid="pch-cat-playback"]')?.getAttribute('aria-label')).toContain('No stream')
+    expect(host.querySelector('[data-testid="pch-cat-audio"]')?.getAttribute('aria-label')).toContain('No stream')
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')?.getAttribute('aria-label')).toContain('Unavailable')
+    expect(host.textContent).not.toContain('Diagnostics available')
+  })
+
   it('renders the interactive 5-band vertical EQ and live SVG response curve in Audio submenu', async () => {
     await act(async () => {
       root.render(<PlayerControlHub {...baseProps('audio')} />)
     })
     expect(host.querySelector('.pch-eq-svg polyline')).not.toBeNull()
     expect(host.querySelectorAll('.pch-eq-faders input[type="range"]').length).toBe(5)
+  })
+
+  it('does not claim an audio output device is active when the endpoint is unknown', async () => {
+    await act(async () => {
+      root.render(<PlayerControlHub {...baseProps('devices')} />)
+    })
+    expect(host.textContent).toContain('Operating-system audio')
+    expect(host.textContent).toContain('Route unknown')
+    expect(host.textContent).not.toContain('System Default Audio')
+    expect(host.textContent).not.toContain('Active')
   })
 })

@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
 import { GenreCard } from '../components/GenreCard'
-import { StateBlock } from '../components/ui'
+import { DemoNote, StateBlock } from '../components/ui'
 import {
   StreamingHero,
   StreamingGenreRow,
@@ -307,6 +307,7 @@ export function SeriesBrowse() {
         ageRating: s.certificate,
         badges: getTechnicalBadges(s),
         playUrl: `/series/${s.id}`,
+        canPlay: s.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl))),
         detailUrl: `/series/${s.id}`,
         itemRef: seriesRef(s.id),
         trailerUrl: s.trailerUrl,
@@ -326,6 +327,7 @@ export function SeriesBrowse() {
         ageRating: s.certificate,
         badges: getTechnicalBadges(s),
         playUrl: `/series/${s.id}`,
+        canPlay: s.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl))),
         detailUrl: `/series/${s.id}`,
         itemRef: seriesRef(s.id),
         trailerUrl: s.trailerUrl,
@@ -345,6 +347,7 @@ export function SeriesBrowse() {
           runtime: 'Broadcast Series',
           badges: ['ARCHIVE', 'EPISODIC'],
           playUrl: `/series/${encodeURIComponent(s.id)}`,
+          canPlay: Boolean(matchingOpen?.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl)))),
           detailUrl: `/series/${encodeURIComponent(s.id)}`,
           itemRef: `res:${s.id}`,
           trailerUrl: s.trailerUrl || matchingOpen?.trailerUrl,
@@ -637,6 +640,7 @@ export function SeriesBrowse() {
               })
             }
           />
+          {hasDemo && <DemoNote>Demo mode: some titles and media specifications are illustrative.</DemoNote>}
 
           <div className="streaming-body">
             {!hasXtream && <StreamingProviderPrompt kind="tv" />}

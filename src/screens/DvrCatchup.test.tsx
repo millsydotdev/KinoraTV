@@ -145,7 +145,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     })
 
     expect(recScreen.host.textContent).toContain('Recordings & DVR')
-    expect(recScreen.host.textContent).toContain('DVR Storage:')
+    expect(recScreen.host.textContent).toContain('Actual disk capacity is unavailable in this browser preview.')
     const grid = recScreen.host.querySelector('[data-testid="recordings-grid"]')
     expect(grid).not.toBeNull()
     expect(grid?.textContent).toContain('completed')
@@ -344,7 +344,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     unmount()
   })
 
-  it('renders DVR storage readout with zero NaN MB formatting errors', async () => {
+  it('does not present mock DVR capacity as real browser disk storage', async () => {
     const { host, unmount } = mount('/recordings')
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50))
@@ -353,7 +353,8 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     const banner = host.querySelector('[data-testid="dvr-storage-banner"]')
     expect(banner).not.toBeNull()
     const text = banner?.textContent || ''
-    expect(text).toContain('DVR Storage:')
+    expect(text).toContain('Actual disk capacity is unavailable in this browser preview.')
+    expect(text).not.toContain('free on disk')
     expect(text).not.toContain('NaN')
     expect(text).not.toContain('NaN MB')
     expect(text).not.toContain('undefined')

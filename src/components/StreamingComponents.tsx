@@ -87,6 +87,7 @@ export interface HeroSlideData {
   ageRating?: string
   badges?: string[]
   playUrl: string
+  canPlay?: boolean
   detailUrl: string
   itemRef: string
   trailerUrl?: string
@@ -195,14 +196,23 @@ export function StreamingHero({
         </div>
 
         <div className="streaming-hero-actions">
-          <Link to={current.playUrl} className="streaming-btn-watch">
-            <Icon name="play" size={18} />
-            <span>Watch Now</span>
-          </Link>
-          <Link to={current.detailUrl} className="streaming-btn-pill">
-            <Icon name="info" size={17} />
-            <span>Details</span>
-          </Link>
+          {current.canPlay === false ? (
+            <Link to={current.detailUrl} className="streaming-btn-watch">
+              <Icon name="info" size={17} />
+              <span>View details</span>
+            </Link>
+          ) : (
+            <>
+              <Link to={current.playUrl} className="streaming-btn-watch">
+                <Icon name="play" size={18} />
+                <span>Watch Now</span>
+              </Link>
+              <Link to={current.detailUrl} className="streaming-btn-pill">
+                <Icon name="info" size={17} />
+                <span>Details</span>
+              </Link>
+            </>
+          )}
           <button
             type="button"
             className="streaming-btn-pill"

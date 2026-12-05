@@ -22,6 +22,7 @@ export function ContextMenu({
   items,
   onClose,
   header,
+  portalContainer,
 }: {
   open: boolean
   x: number
@@ -29,6 +30,7 @@ export function ContextMenu({
   items: (ContextMenuItem | 'separator')[]
   onClose: () => void
   header?: ReactNode
+  portalContainer?: HTMLElement | null
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
@@ -165,7 +167,8 @@ export function ContextMenu({
     }
   }, [open])
 
-  if (!open) return null
+  if (!open || typeof document === 'undefined') return null
+  const portalTarget = portalContainer?.isConnected ? portalContainer : document.body
 
   const activeSubmenuItem = openSubmenuId
     ? items.find((item): item is ContextMenuItem => item !== 'separator' && item.id === openSubmenuId && Boolean(item.children?.length))
@@ -258,5 +261,5 @@ export function ContextMenu({
         </div>
       )}
     </>
-  ), document.body)
+  ), portalTarget)
 }

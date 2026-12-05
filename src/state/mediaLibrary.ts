@@ -443,6 +443,18 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     const res = allResources.find((r) => r.id === resourceId)
     if (!res) return
 
+    if (!isTauri()) {
+      setVerificationOverrides((prev) => ({
+        ...prev,
+        [resourceId]: {
+          status: 'unsupported',
+          lastVerified: 'Not checked',
+          notes: 'Availability checks require Kinora desktop; no browser request was sent.',
+        },
+      }))
+      return
+    }
+
     setVerificationOverrides((prev) => ({
       ...prev,
       [resourceId]: {
@@ -456,7 +468,6 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     let status: VerificationStatus = res.verificationStatus
 
     try {
-      if (isTauri()) {
       const targetUrl = res.playbackUrl ?? res.url
       try {
         const testRes = await testSourceConnection(targetUrl)
@@ -471,36 +482,6 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         ok = false
         status = 'unavailable'
       }
-    } else {
-      try {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 6000)
-
-        try {
-          await fetch(res.playbackUrl ?? res.url, {
-            method: 'HEAD',
-            signal: controller.signal,
-            mode: 'no-cors',
-          })
-          clearTimeout(timer)
-          ok = true
-          status = res.playbackUrl ? 'working' : 'verified'
-        } catch (err) {
-          clearTimeout(timer)
-          if (err instanceof Error && err.name === 'AbortError') {
-            status = 'unavailable'
-            ok = false
-          } else {
-            status = res.playbackUrl ? 'working' : 'verified'
-            ok = true
-          }
-        }
-      } catch {
-        status = 'unavailable'
-        ok = false
-      }
-    }
-
       const today = new Date().toISOString().slice(0, 10)
       setVerificationOverrides((prev) => ({
         ...prev,

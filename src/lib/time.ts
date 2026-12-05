@@ -51,6 +51,13 @@ export function dayLabel(t: number, now = Date.now()) {
   return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
 }
 
+/** Return a local wall-clock time on a calendar day, respecting 23/25-hour DST days. */
+export function localTimeOnDay(dayStart: number, hour: number, minute = 0) {
+  const date = new Date(dayStart)
+  date.setHours(hour, minute, 0, 0)
+  return date.getTime()
+}
+
 export const minutesLeft = (pos: number, dur: number) => Math.max(1, Math.round((dur - pos) / 60))
 
 export function timecode(seconds: number) {

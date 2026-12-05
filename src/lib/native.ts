@@ -1265,17 +1265,9 @@ export async function dvrSaveConfig(config: DvrConfig): Promise<DvrConfig> {
   }
 }
 
-export async function dvrGetStorageInfo(): Promise<StorageInfo> {
+export async function dvrGetStorageInfo(): Promise<StorageInfo | null> {
   if (!isTauri()) {
-    const usedBytes = mockRecordings.reduce((acc, r) => acc + r.fileSizeBytes, 0)
-    return {
-      storagePath: mockDvrConfig.storagePath,
-      totalDiskBytes: 500 * 1024 * 1024 * 1024,
-      availableDiskBytes: 250 * 1024 * 1024 * 1024,
-      usedByRecordingsBytes: usedBytes,
-      recordingCount: mockRecordings.length,
-      isLowDisk: false,
-    }
+    return null
   }
   try {
     const raw = await invoke('dvr_get_storage_info')

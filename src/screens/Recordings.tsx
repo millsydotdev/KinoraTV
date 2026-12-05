@@ -226,13 +226,12 @@ export function Recordings() {
     }
   }
 
-  const rawCap = config?.maxStorageBytes && config.maxStorageBytes > 0
+  const maxCap = config?.maxStorageBytes && Number.isFinite(config.maxStorageBytes) && config.maxStorageBytes > 0
     ? config.maxStorageBytes
-    : storage?.totalDiskBytes ?? (100 * 1024 * 1024 * 1024)
-  const maxCap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : (100 * 1024 * 1024 * 1024)
+    : null
   const rawUsed = storage?.usedByRecordingsBytes ?? 0
   const usedBytes = Number.isFinite(rawUsed) && rawUsed > 0 ? rawUsed : 0
-  const usagePct = Math.min(100, Math.max(0, Math.round((usedBytes / Math.max(1, maxCap)) * 100)))
+  const usagePct = maxCap ? Math.min(100, Math.max(0, Math.round((usedBytes / maxCap) * 100))) : 0
 
   return (
     <>
@@ -259,38 +258,43 @@ export function Recordings() {
       />
 
       <div className="page recordings-screen">
-      {storage && (
-        <div className={`dvr-storage-banner ${storage.isLowDisk ? 'is-low-disk' : ''}`} data-testid="dvr-storage-banner">
+      <div className={`dvr-storage-banner ${storage?.isLowDisk ? 'is-low-disk' : ''}`} data-testid="dvr-storage-banner">
+        {storage ? (
           <div className="dvr-storage-metrics">
             <div className="dvr-storage-row">
               <span>
-                <strong>DVR Storage:</strong> {formatBytes(usedBytes)} used of {formatBytes(maxCap)} limit
+                <strong>DVR quota:</strong> {formatBytes(usedBytes)} used of {maxCap ? formatBytes(maxCap) : 'unavailable'} configured limit
               </span>
               <span>
-                {formatBytes(storage.availableDiskBytes)} free on disk ({storage.recordingCount} recordings)
+                {storage.totalDiskBytes > 0 ? `${formatBytes(storage.availableDiskBytes)} free on disk` : 'Disk capacity unavailable'} ({storage.recordingCount} recordings)
               </span>
             </div>
-            <div className="dvr-storage-bar-track">
+            {maxCap && <div className="dvr-storage-bar-track">
               <div
                 className={`dvr-storage-bar-fill ${storage.isLowDisk || usagePct > 85 ? 'is-warning' : ''}`}
                 style={{ width: `${usedBytes > 0 ? Math.max(2, usagePct) : 0}%` }}
               />
-            </div>
+            </div>}
             {storage.isLowDisk && (
               <div className="recordings-low-disk-note">
                 <Icon name="warning" size={14} /> Low disk space detected. Unprotected recordings will be cleaned up automatically according to retention settings.
               </div>
             )}
           </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-small"
-            onClick={() => navigate('/settings/dvr')}
-          >
-            <Icon name="cog" size={15} /> Storage Settings
-          </button>
-        </div>
-      )}
+        ) : (
+          <div className="dvr-storage-metrics" role="status">
+            <strong>Actual disk capacity is unavailable in this browser preview.</strong>
+            <span>{store.prefs.demoMode ? 'Recording entries are sample data. Open Kinora desktop to inspect local DVR storage.' : 'Open Kinora desktop to inspect local DVR storage.'}</span>
+          </div>
+        )}
+        <button
+          type="button"
+          className="btn btn-ghost btn-small"
+          onClick={() => navigate('/settings/dvr')}
+        >
+          <Icon name="cog" size={15} /> Storage Settings
+        </button>
+      </div>
 
       <div className="recordings-toolbar">
         <div className="recordings-tabs" role="tablist" aria-label="Recording filters">

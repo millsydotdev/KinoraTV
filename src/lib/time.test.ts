@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { clock } from './time'
+import { afterAll, describe, expect, it } from 'vitest'
+import { clock, localTimeOnDay } from './time'
+import { addDays, startOfDay } from '../data/channels'
+
+process.env.TZ = 'Europe/London'
+afterAll(() => { delete process.env.TZ })
 
 const DAY = 86_400_000
 const reference = (t: number, format: '24h' | '12h') =>
@@ -26,5 +30,16 @@ describe('clock', () => {
     for (let i = 0; i < n; i++) clock(i * 60_000)
     const cached = performance.now() - a
     expect(cached).toBeLessThan(perCall / 3)
+  })
+})
+
+describe('localTimeOnDay', () => {
+  it('selects wall-clock hours on 23 and 25 hour calendar days', () => {
+    const spring = startOfDay(new Date(2026, 2, 29, 12).getTime())
+    const autumn = startOfDay(new Date(2026, 9, 25, 12).getTime())
+    expect(new Date(localTimeOnDay(spring, 20)).getHours()).toBe(20)
+    expect(new Date(localTimeOnDay(autumn, 20)).getHours()).toBe(20)
+    expect(addDays(spring, 1) - spring).toBe(23 * 60 * 60 * 1000)
+    expect(addDays(autumn, 1) - autumn).toBe(25 * 60 * 60 * 1000)
   })
 })

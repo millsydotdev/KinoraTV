@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePersonalMediaLibrary, type PersonalMediaLibrary } from './mediaLibrary'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource } from '../data/personalLibrary'
@@ -94,6 +94,21 @@ describe('usePersonalMediaLibrary', () => {
       currentLib.updateResourceNotes(target.id, 'Updated review comments')
     })
     expect(currentLib.getResourceNotes(target.id)).toBe('Updated review comments')
+  })
+
+  it('does not claim an availability check succeeded in browser preview', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const resource = currentLib.allResources[0]!
+
+    await act(async () => {
+      await currentLib.verifyResourceNow(resource.id)
+    })
+
+    const updated = currentLib.allResources.find((item) => item.id === resource.id)!
+    expect(fetch).not.toHaveBeenCalled()
+    expect(updated.verificationStatus).toBe('unsupported')
+    expect(updated.lastVerified).toBe('Not checked')
+    expect(updated.compatibilityNotes).toContain('no browser request was sent')
   })
 
   it('adds a custom resource and integrates it into allResources and mySources', async () => {

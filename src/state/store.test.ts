@@ -4,6 +4,26 @@ import { defaultAppearance } from '../lib/theme'
 import { defaultMaterial } from '../lib/material'
 
 describe('saved preferences', () => {
+  it('fills missing guide preferences from current safe defaults', () => {
+    const partial = sanitizePrefs({ demoMode: true } as any)
+    expect(partial.timeFormat).toBe(defaultPrefs.timeFormat)
+    expect(partial.guideZoom).toBe(defaultPrefs.guideZoom)
+    expect(partial.guideColumnWidth).toBe(defaultPrefs.guideColumnWidth)
+    expect(partial.guideShowMetadata).toBe(defaultPrefs.guideShowMetadata)
+    expect(partial.guidePrimeTimeHour).toBe(defaultPrefs.guidePrimeTimeHour)
+    expect(partial.guideShowOverview).toBe(defaultPrefs.guideShowOverview)
+    expect(partial.guideStart).toBe(defaultPrefs.guideStart)
+  })
+
+  it('sanitizes guide column width and metadata visibility', () => {
+    const partial = sanitizePrefs({ ...defaultPrefs, guideColumnWidth: 'huge', guideShowMetadata: 'yes', guidePrimeTimeHour: 29 } as any)
+    expect(partial.guideColumnWidth).toBe('standard')
+    expect(partial.guideShowMetadata).toBe(true)
+    expect(partial.guidePrimeTimeHour).toBe(23)
+    expect(sanitizePrefs({ ...defaultPrefs, guideShowMetadata: false } as any).guideShowMetadata).toBe(false)
+    expect(sanitizePrefs({ ...defaultPrefs, guideShowOverview: false } as any).guideShowOverview).toBe(false)
+  })
+
   it('defaults new profiles to Spatial Glass and preserves an existing Classic profile', () => {
     expect(defaultPrefs).toMatchObject({ theme: 'slate', themeMode: 'slate', accent: 'teal', material: { preset: 'spatial' } })
     const savedClassic = sanitizePrefs({ ...defaultPrefs, theme: 'dark', themeMode: 'dark', accent: 'red', customAccent: '#e50d24', material: defaultMaterial } as any)

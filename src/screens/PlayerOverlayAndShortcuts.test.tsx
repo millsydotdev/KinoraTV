@@ -121,7 +121,7 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     const badge = headingLine?.querySelector('img.age-rating-mark')
     expect(badge).not.toBeNull()
     expect(badge?.getAttribute('src')).toMatch(/^\/assets\/ratings\/(bbfc|mpa)\//)
-    expect(host.querySelector('[data-testid="vod-dual-timeline"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="vod-dual-timeline"]')).toBeNull()
   })
 
   it('opens the 11-category PlayerControlHub, drills into Audio 5-Band EQ, and unwinds deterministically on Escape', async () => {

@@ -47,6 +47,29 @@ afterEach(async () => {
 })
 
 describe('Live TV with a large playlist', () => {
+  it('shows an accessible full-day navigator and keeps the guide viewport bounded', async () => {
+    await mount('/live')
+    expect(document.querySelector('[aria-label="Move through the full day"]')).toBeTruthy()
+    expect(document.querySelector('.guide-overview-window')).toBeTruthy()
+    expect(document.querySelector('.guide-overview-scale')?.textContent).toContain('24')
+    expect(document.querySelector('.guide-scroll')).toBeTruthy()
+    expect(document.querySelector('.page-header .tabs')).toBeNull()
+  })
+
+  it('keeps date selection available when the optional full-day navigator is hidden', async () => {
+    await mount('/live')
+    await act(async () => (window as any).__kinora_store.setPref('guideShowOverview', false))
+    expect(document.querySelector('[aria-label="Full-day guide navigation"]')).toBeNull()
+    expect(document.querySelector('.guide-date-inline [aria-label="Guide day"]')).toBeTruthy()
+  })
+
+  it('moves Tomorrow Prime Time to tomorrow without a delayed stale-day jump', async () => {
+    await mount('/live')
+    await click(button('Time')!)
+    await click(button('Tomorrow Prime Time')!)
+    expect(document.querySelector('.guide-inner')?.getAttribute('aria-label')).toContain('Tomorrow')
+  })
+
   it('the guide shows a page of rows, outside the grid a button for more, and resets per category', async () => {
     await mount('/live')
     expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
@@ -57,8 +80,8 @@ describe('Live TV with a large playlist', () => {
     await click(button('Show 50 more of 50 channels')!)
     expect(document.querySelectorAll('.guide-row')).toHaveLength(250)
     expect(button('more of')).toBeUndefined()
-    await click(document.querySelector('.corner-select-dropdown [role="combobox"]')!)
-    await click([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent === 'Odd')!)
+    const odd = [...document.querySelectorAll('.live-chips button')].find((item) => item.textContent?.trim() === 'Odd')!
+    await click(odd)
     expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
     expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 1')
   })

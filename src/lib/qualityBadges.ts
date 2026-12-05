@@ -251,10 +251,9 @@ export function parseResolutionFromText(text: string): ResolutionFormat | null {
 export function deriveChannelBadges(
   channel?: Channel | null,
   programme?: Programme | null,
-  opts?: { onNow?: boolean; canCatchup?: boolean },
+  opts?: { canCatchup?: boolean },
 ): TechnicalFormat[] {
   const badges: TechnicalFormat[] = []
-  if (opts?.onNow) pushUnique(badges, 'Live')
 
   const parsed = channel ? parseChannelMetadata(channel.name) : null
   const combinedText = `${channel?.name ?? ''} ${programme?.title ?? ''}`

@@ -3,12 +3,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextMenu } from './ContextMenu'
+import { getTopOverlay } from '../../lib/overlayFocus'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 describe('ContextMenu', () => {
   let root: Root
   let host: HTMLDivElement
+  let dialog: HTMLDialogElement | null = null
 
   beforeEach(() => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 })
@@ -22,6 +24,20 @@ describe('ContextMenu', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     host.remove()
+    dialog?.remove()
+    dialog = null
+  })
+
+  it('portals into its owning dialog so it remains in the native top layer', async () => {
+    dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    await act(async () => root.render(
+      <ContextMenu open x={20} y={20} items={[]} onClose={() => {}} portalContainer={dialog} />,
+    ))
+    const menu = dialog.querySelector<HTMLElement>('[role="menu"]')
+    expect(menu).toBeTruthy()
+    expect(getTopOverlay()).toBe(menu)
   })
 
   it('portals outside transformed surfaces and clamps by its measured size', async () => {

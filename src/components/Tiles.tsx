@@ -30,6 +30,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   const suppressClickTimerRef = useRef<number | null>(null)
   const suppressClickRef = useRef(false)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const menuOwnerRef = useRef<HTMLElement | null>(null)
 
   const clearTouchTimer = useCallback(() => {
     if (touchTimerRef.current !== null) {
@@ -59,6 +60,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
+    menuOwnerRef.current = e.currentTarget as HTMLElement
     const trigger = e.currentTarget.getBoundingClientRect()
     setMenuPos({
       x: e.clientX || trigger.left,
@@ -67,6 +69,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   }
 
   const onTouchStart = (e: React.TouchEvent) => {
+    menuOwnerRef.current = e.currentTarget as HTMLElement
     if (e.touches.length !== 1) {
       clearTouchTimer()
       touchStartRef.current = null
@@ -80,10 +83,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
     touchTimerRef.current = window.setTimeout(() => {
       setMenuPos({ x: clientX, y: clientY })
       suppressClickRef.current = true
-      suppressClickTimerRef.current = window.setTimeout(() => {
-        suppressClickRef.current = false
-        suppressClickTimerRef.current = null
-      }, 800)
+      touchStartRef.current = null
       touchTimerRef.current = null
     }, 480)
   }
@@ -101,22 +101,25 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   const onTouchEnd = () => {
     clearTouchTimer()
     touchStartRef.current = null
+    if (suppressClickRef.current) {
+      if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current)
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressClickRef.current = false
+        suppressClickTimerRef.current = null
+      }, 800)
+    }
   }
 
-  useEffect(() => {
-    const blockLongPressReleaseClick = (e: MouseEvent) => {
-      if (!suppressClickRef.current) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      suppressClickRef.current = false
-      if (suppressClickTimerRef.current !== null) {
-        window.clearTimeout(suppressClickTimerRef.current)
-        suppressClickTimerRef.current = null
-      }
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (!suppressClickRef.current) return
+    e.preventDefault()
+    e.stopPropagation()
+    suppressClickRef.current = false
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current)
+      suppressClickTimerRef.current = null
     }
-    document.addEventListener('click', blockLongPressReleaseClick, true)
-    return () => document.removeEventListener('click', blockLongPressReleaseClick, true)
-  }, [])
+  }
 
   const items: (ContextMenuItem | 'separator')[] = []
 
@@ -257,6 +260,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
       onTouchMove,
       onTouchEnd,
       onTouchCancel: onTouchEnd,
+      onClickCapture,
     },
     menu: (
       <>
@@ -268,6 +272,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
             items={items}
             onClose={closeMenu}
             header={<strong>{title}</strong>}
+            portalContainer={menuOwnerRef.current?.closest('dialog[open]') as HTMLElement | null}
           />
         )}
         {collectOpen && ref && (
