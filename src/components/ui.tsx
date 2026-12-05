@@ -5,6 +5,7 @@ import { inNativeShell, loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork
 import { getCustomArtwork } from '../state/customArtwork'
 import { artworkEngine, isGenericOrPromoGraphic } from '../data/artworkEngine'
 import { clock } from '../lib/time'
+import type { CustomArtworkType } from '../state/customArtwork'
 
 /** Artwork with explicit loading and failed states, so a missing image never leaves a blank hole. */
 export function Art({
@@ -15,6 +16,8 @@ export function Art({
   className = '',
   eager = false,
   contentId,
+  artworkType,
+  candidateSrcs = [],
   fallbackIcon = 'film',
   fallbackYear,
   onLoad: onImageLoad,
@@ -28,6 +31,8 @@ export function Art({
   className?: string
   eager?: boolean
   contentId?: string
+  artworkType?: CustomArtworkType
+  candidateSrcs?: string[]
   fallbackIcon?: IconName
   fallbackYear?: number | null
   onLoad?: (e: React.SyntheticEvent<HTMLImageElement>) => void
@@ -35,11 +40,23 @@ export function Art({
   children?: ReactNode
 }) {
   type ImageState = 'loading' | 'loaded' | 'error'
-  const custom = (contentId || alt) ? getCustomArtwork(contentId || alt) : undefined
-  const effectiveSrc = custom?.dataUrl || src
+  const custom = contentId && artworkType ? getCustomArtwork(contentId, artworkType) : undefined
+  const candidates = [...new Set([custom?.dataUrl || src, ...candidateSrcs].filter((value): value is string => Boolean(value)))]
+  const candidateKey = candidates.join('\u0000')
+  const [failedCandidates, setFailedCandidates] = useState<{ key: string; urls: string[] }>({ key: '', urls: [] })
+  const failedUrls = failedCandidates.key === candidateKey ? failedCandidates.urls : []
+  const effectiveSrc = candidates.find((candidate) => !failedUrls.includes(candidate)) || ''
   const containerRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const lastRequestedSrcRef = useRef<string>('')
+
+  const markCandidateFailed = (url: string) => {
+    setFailedCandidates((current) => ({
+      key: candidateKey,
+      urls: current.key === candidateKey && !current.urls.includes(url) ? [...current.urls, url] : [url],
+    }))
+    setImageState(candidates.some((candidate) => candidate !== url && !failedUrls.includes(candidate)) ? 'loading' : 'error')
+  }
 
   const isRemote = Boolean(effectiveSrc && (effectiveSrc.startsWith('http://') || effectiveSrc.startsWith('https://')))
   const native = inNativeShell()
@@ -124,11 +141,11 @@ export function Art({
           if (dataUri) {
             setResolvedSrc(dataUri)
           } else {
-            setImageState('error')
+            markCandidateFailed(effectiveSrc)
           }
         })
         .catch(() => {
-          if (active) setImageState('error')
+          if (active) markCandidateFailed(effectiveSrc)
         })
     }
 
@@ -222,7 +239,7 @@ export function Art({
             onImageLoad?.(e)
           }}
           onError={(e) => {
-            setImageState('error')
+            markCandidateFailed(effectiveSrc)
             onImageError?.(e)
           }}
         />

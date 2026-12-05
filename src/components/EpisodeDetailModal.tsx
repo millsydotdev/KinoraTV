@@ -188,6 +188,8 @@ export function EpisodeDetailModal({
             <Art
               src={displayStill}
               alt={episode.title}
+              contentId={`episode:${episode.id}`}
+              artworkType="episode-still"
               eager
               fallbackIcon="series"
               className="episode-detail-hero-media"

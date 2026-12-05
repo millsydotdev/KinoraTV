@@ -505,7 +505,7 @@ function ArtworkStep({
   const updateMetaEnrichment = (enabled: boolean) => {
     const updated = { ...metaConfig, autoEnrichEpg: enabled }
     setMetaConfig(updated)
-    saveMetadataConfig(updated)
+    void saveMetadataConfig(updated)
   }
 
   return (

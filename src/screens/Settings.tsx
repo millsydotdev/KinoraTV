@@ -37,12 +37,14 @@ import {
   METADATA_ATTRIBUTIONS,
   METADATA_PROVIDERS_REGISTRY,
   clearMetadataCredentials,
+  getMetadataCredentialSaveStatus,
   getProviderHealth,
   loadMetadataConfig,
   saveMetadataConfig,
   testProviderConnection,
   type ArtworkSourcePreference,
   type MetadataConfig,
+  type MetadataCredentialSaveStatus,
 } from '../data/metadataProviders'
 import { artworkEngine, type EnrichmentCandidate, type EnrichmentProgress } from '../data/artworkEngine'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
@@ -2034,6 +2036,8 @@ function MetadataSection() {
   const { catalogue: localCatalogue } = useLocalMedia()
   const toast = useToast()
   const [config, setConfig] = useState<MetadataConfig>(() => loadMetadataConfig())
+  const [credentialSaveStatus, setCredentialSaveStatus] = useState<MetadataCredentialSaveStatus>(() => getMetadataCredentialSaveStatus())
+  const credentialSaveRequest = useRef(0)
   const [showKey, setShowKey] = useState(false)
   const [showTvdbKey, setShowTvdbKey] = useState(false)
   const [showOpenSubsKey, setShowOpenSubsKey] = useState(false)
@@ -2059,22 +2063,27 @@ function MetadataSection() {
   useEffect(() => {
     refreshCacheStats()
     const onCfgChange = () => setConfig(loadMetadataConfig())
+    const onCredentialStatusChange = () => setCredentialSaveStatus(getMetadataCredentialSaveStatus())
     window.addEventListener('kinora:metadata-config-changed', onCfgChange)
+    window.addEventListener('kinora:metadata-credential-status-changed', onCredentialStatusChange)
     const unsub = artworkEngine.subscribe((nextProgress) => {
       setProgress({ ...nextProgress })
       if (!nextProgress.isRunning) refreshCacheStats()
     })
     return () => {
       window.removeEventListener('kinora:metadata-config-changed', onCfgChange)
+      window.removeEventListener('kinora:metadata-credential-status-changed', onCredentialStatusChange)
       unsub()
     }
   }, [])
 
   const updateConfig = (patch: Partial<MetadataConfig>) => {
-    setConfig((prev) => {
-      const next = { ...prev, ...patch }
-      saveMetadataConfig(next)
-      return next
+    const next = { ...config, ...patch }
+    const credentialChanged = ['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'opensubtitlesApiKey'].some((key) => Object.hasOwn(patch, key))
+    const request = credentialChanged ? ++credentialSaveRequest.current : null
+    setConfig(next)
+    void saveMetadataConfig(next).then((status) => {
+      if (request !== null && request === credentialSaveRequest.current) setCredentialSaveStatus(status)
     })
   }
 
@@ -2100,6 +2109,7 @@ function MetadataSection() {
     try {
       await clearMetadataCredentials()
       setConfig(loadMetadataConfig())
+      setCredentialSaveStatus(getMetadataCredentialSaveStatus())
       setTmdbTestState({ testing: false, result: { ok: true, message: 'Saved metadata credentials revoked and cleared.' } })
       setTvdbTestState({ testing: false })
       toast('Revoked saved metadata API credentials.')
@@ -2246,6 +2256,17 @@ function MetadataSection() {
             )}
           </div>
         </Row>
+        {credentialSaveStatus !== 'unknown' && (
+          <Row title="Credential storage">
+            <span role={credentialSaveStatus === 'failed' ? 'alert' : 'status'}>
+              {credentialSaveStatus === 'encrypted'
+                ? 'Credentials saved in the encrypted native vault.'
+                : credentialSaveStatus === 'session-only'
+                  ? 'Credentials are available in memory for this session only.'
+                  : 'Could not save credentials to the encrypted vault. They remain available until Kinora closes.'}
+            </span>
+          </Row>
+        )}
         {(tmdbTestState.result || tmdbHealth.lastError) && (
           <Row title="TMDB Status">
             <span style={{ fontSize: '0.84rem', color: tmdbTestState.result?.ok ? '#4ade80' : '#f87171' }}>

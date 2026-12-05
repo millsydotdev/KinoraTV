@@ -36,13 +36,13 @@ describe('Personal Artwork Library and Share Dialog', () => {
     expect(saved.id).toBeDefined()
     expect(saved.title).toBe('BBC One HD')
 
-    const retrieved = getCustomArtwork('channel:bbc-one')
+    const retrieved = getCustomArtwork('channel:bbc-one', 'channel-logo')
     expect(retrieved).toBeDefined()
     expect(retrieved?.title).toBe('BBC One HD')
     expect(retrieved?.artworkType).toBe('channel-logo')
 
     // Also retrieves by normalized ID without prefix
-    const norm = getCustomArtwork('bbc-one')
+    const norm = getCustomArtwork('bbc-one', 'channel-logo')
     expect(norm).toBeDefined()
     expect(norm?.title).toBe('BBC One HD')
 
@@ -100,11 +100,11 @@ describe('Personal Artwork Library and Share Dialog', () => {
       mimeType: 'image/png',
     })
 
-    expect(getCustomArtwork('channel:itv1')).toBeDefined()
+    expect(getCustomArtwork('channel:itv1', 'channel-logo')).toBeDefined()
 
     const restored = restoreAutomaticArtwork('channel:itv1')
     expect(restored).toBe(true)
-    expect(getCustomArtwork('channel:itv1')).toBeUndefined()
+    expect(getCustomArtwork('channel:itv1', 'channel-logo')).toBeUndefined()
     expect(listCustomArtworks().length).toBe(0)
   })
 

@@ -152,7 +152,7 @@ export function AudioNowPlayingModal({
               <div className="anp-ambient-glow" aria-hidden="true" />
               <div className="anp-art-tile">
                 {track.artworkUrl ? (
-                  <Art src={track.artworkUrl} alt={track.name} contentId={`audio:${track.id}`} className="anp-art-img" fallbackIcon={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} />
+                  <Art src={track.artworkUrl} alt={track.name} contentId={`audio:${track.id}`} artworkType={track.mediaType === 'podcast' ? 'podcast-artwork' : track.mediaType === 'audiobook' ? 'audiobook-cover' : track.mediaType === 'music' ? 'album-artwork' : undefined} className="anp-art-img" fallbackIcon={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} />
                 ) : (
                   <div className="anp-art-fallback">
                     <Icon

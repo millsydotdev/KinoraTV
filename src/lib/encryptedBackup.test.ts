@@ -299,6 +299,8 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       bouquets: { bouquets: [{ id: 'bq-uk', name: 'UK Freeview' }] },
       readingProgress: { 'pdf:handbook': { chapterIndex: 4, totalChapters: 12, percent: 42 } },
       mediaServers: [{ id: 'jf-1', serverType: 'jellyfin', name: 'Home Jellyfin', url: 'http://192.168.1.50:8096', authToken: '[PROTECTED]' }],
+      podcastSubscriptions: [{ id: 'pod-1', feedUrl: 'https://podcast.example/feed.xml', title: 'Private feed' }],
+      podcastProgress: { 'episode-1': { positionMs: 1200, isFinished: false } },
       nativeSourcesState: { sources: [{ id: 'pl-1', name: 'Freeview' }], guides: [{ id: 'gd-1' }], mappings: [] },
       localLibraries: [{ id: 'lib-1', name: 'Cinema', folders: ['/media/cinema'], mediaType: 'movies' }],
       dvrConfig: { storagePath: '/media/dvr', maxGb: 100 },
@@ -363,6 +365,8 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     expect(freshLocalLibs[0]?.name).toBe('Cinema')
     expect(freshDvrConfig).toEqual({ storagePath: '/media/dvr', maxGb: 100 })
     expect(freshDvrRules).toEqual([{ id: 'rule-1', query: 'Horizon' }])
+    expect(JSON.parse(freshKv.get('kinora.podcast.subscriptions.v1.profile-fresh')!)).toEqual(sourcePayload.podcastSubscriptions)
+    expect(JSON.parse(freshKv.get('kinora.podcast.progress.v1.profile-fresh')!)).toEqual(sourcePayload.podcastProgress)
     expect(JSON.parse(freshKv.get('kinora.bouquet_config.v1.profile-fresh')!)).toEqual({
       bouquets: [{ id: 'bq-uk', name: 'UK Freeview' }],
     })

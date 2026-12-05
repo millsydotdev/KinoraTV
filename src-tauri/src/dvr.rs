@@ -2018,6 +2018,10 @@ mod tests {
     fn test_series_rules_matching_and_tick() {
         let temp = TempDir::new("rules_matching");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.auto_delete_unprotected = false;
+        config.min_free_disk_space_bytes = 0;
+        engine.save_config(config).unwrap();
 
         let rule = SeriesRule {
             id: "rule_news".into(),

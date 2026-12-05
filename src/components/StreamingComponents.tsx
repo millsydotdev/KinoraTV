@@ -9,6 +9,7 @@ import { AgeRatingBadge } from './AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { useArtwork } from '../lib/useArtwork'
+import { toCustomArtworkType } from '../lib/artworkResolver'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import type { ArtworkType } from '../data/artworkEngine'
 import '../screens/MediaStreaming.css'
@@ -148,6 +149,8 @@ export function StreamingHero({
             src={resolvedHero.src || current.backdropUrl || current.art || ''}
             alt={current.title}
             contentId={current.itemRef}
+            artworkType={toCustomArtworkType(heroArtType)}
+            candidateSrcs={resolvedHero.candidateSrcs}
             eager
             className="hero-art"
             fallbackIcon={isTv ? 'series' : 'film'}
@@ -540,6 +543,8 @@ export function StreamingCard({
       src={effectiveArt}
       alt={title}
       contentId={resolvedId || to}
+      artworkType={toCustomArtworkType(cardArtType)}
+      candidateSrcs={resolvedCard.candidateSrcs}
       fitMode={isPoster ? 'poster' : 'cover'}
       className="streaming-card-art"
       fallbackIcon={isSeries ? 'series' : isPoster ? 'film' : 'tv'}

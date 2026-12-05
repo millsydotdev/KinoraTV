@@ -57,6 +57,7 @@ function generateEpisodesForPodcast(podcast: MediaResource): DisplayEpisode[] {
 
 export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalProps) {
   const store = useStore()
+  const profileId = store.activeProfile.id
   const toast = useToast()
   const [searchQuery, setSearchQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest')
@@ -64,14 +65,15 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
   const [progressRev, setProgressRev] = useState(0)
-  const [isSubscribed, setIsSubscribed] = useState(() => isPodcastSubscribed(podcast.id) || isPodcastSubscribed(podcast.url))
+  const [isSubscribed, setIsSubscribed] = useState(() => isPodcastSubscribed(podcast.id, profileId) || isPodcastSubscribed(podcast.url, profileId))
 
   useEffect(() => {
     if (!isOpen) return
     setFeedError(null)
+    setIsSubscribed(isPodcastSubscribed(podcast.id, profileId) || isPodcastSubscribed(podcast.url, profileId))
 
     // 1. Check local cache
-    const cached = getPodcastEpisodes(podcast.id)
+    const cached = getPodcastEpisodes(podcast.id, profileId)
     if (cached.length > 0) {
       setRealEpisodes(
         cached.map((ep, idx) => ({
@@ -103,8 +105,8 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
             }))
             setRealEpisodes(mapped)
             setFeedError(null)
-            if (isSubscribed) {
-              savePodcastSubscription(result.podcast, result.episodes)
+            if (isPodcastSubscribed(result.podcast.id, profileId) || isPodcastSubscribed(result.podcast.feedUrl, profileId)) {
+              savePodcastSubscription(result.podcast, result.episodes, profileId)
             }
           }
         })
@@ -115,7 +117,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
           setIsRefreshing(false)
         })
     }
-  }, [isOpen, podcast, isSubscribed])
+  }, [isOpen, podcast, profileId])
 
   const isDemoMode = store.prefs.demoMode || store.channelMode === 'demo'
   const episodes = useMemo(() => {
@@ -138,8 +140,8 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
 
   const handleToggleSubscribe = () => {
     if (isSubscribed) {
-      removePodcastSubscription(podcast.id)
-      removePodcastSubscription(podcast.url)
+      removePodcastSubscription(podcast.id, profileId)
+      removePodcastSubscription(podcast.url, profileId)
       setIsSubscribed(false)
       toast(`Unsubscribed from ${podcast.name}`)
     } else {
@@ -164,7 +166,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         audioUrl: ep.audioUrl,
         mimeType: 'audio/mpeg',
       }))
-      savePodcastSubscription(feedToSave, rawEpisodes)
+      savePodcastSubscription(feedToSave, rawEpisodes, profileId)
       setIsSubscribed(true)
       toast(`Subscribed to ${podcast.name}`)
     }
@@ -189,7 +191,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         audioUrl: ep.audioUrl,
       }))
       setRealEpisodes(mapped)
-      savePodcastSubscription(res.podcast, res.episodes)
+      savePodcastSubscription(res.podcast, res.episodes, profileId)
       toast(`Feed refreshed: ${mapped.length} episodes found.`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Feed refresh failed.')
@@ -199,9 +201,9 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
   }
 
   const handlePlayEpisode = (ep: DisplayEpisode) => {
-    const prev = getEpisodePlaybackProgress(ep.id)
+    const prev = getEpisodePlaybackProgress(ep.id, profileId)
     if (prev?.isFinished) {
-      saveEpisodePlaybackProgress(ep.id, 0, false)
+      saveEpisodePlaybackProgress(ep.id, 0, false, profileId)
     }
     setProgressRev((n) => n + 1)
     store.mediaLibrary.playAudio({
@@ -217,9 +219,9 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
   }
 
   const handleToggleEpisodeFinished = (ep: DisplayEpisode) => {
-    const prev = getEpisodePlaybackProgress(ep.id)
+    const prev = getEpisodePlaybackProgress(ep.id, profileId)
     const nextFinished = !prev?.isFinished
-    saveEpisodePlaybackProgress(ep.id, nextFinished ? 0 : (prev?.positionMs ?? 0), nextFinished)
+    saveEpisodePlaybackProgress(ep.id, nextFinished ? 0 : (prev?.positionMs ?? 0), nextFinished, profileId)
     setProgressRev((n) => n + 1)
     toast(nextFinished ? `Marked "${ep.title}" as played` : `Marked "${ep.title}" as unplayed`)
   }
@@ -273,7 +275,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         {/* Header Bar */}
         <div className="podcast-feed-header">
           {podcast.artworkUrl ? (
-            <Art src={podcast.artworkUrl} alt={podcast.name} contentId={`podcast:${podcast.id}`} className="podcast-feed-cover" fallbackIcon="podcast" />
+            <Art src={podcast.artworkUrl} alt={podcast.name} contentId={`podcast:${podcast.id}`} artworkType="podcast-artwork" className="podcast-feed-cover" fallbackIcon="podcast" />
           ) : (
             <div className="podcast-feed-cover">
               <Icon name="podcast" size={36} />
@@ -360,7 +362,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         <div className="podcast-episodes-list" role="feed" aria-label="Podcast Episodes" data-progress-rev={progressRev}>
           {filteredEpisodes.length > 0 ? (
             filteredEpisodes.map((ep) => {
-              const epProgress = getEpisodePlaybackProgress(ep.id)
+              const epProgress = getEpisodePlaybackProgress(ep.id, profileId)
               return (
               <article key={ep.id} className="podcast-episode-card" tabIndex={0}>
                 <div className="podcast-episode-top">

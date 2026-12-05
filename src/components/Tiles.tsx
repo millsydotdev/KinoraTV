@@ -16,6 +16,7 @@ import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
 import { artworkEngine, isGenericOrPromoGraphic, type ArtworkType } from '../data/artworkEngine'
 import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
 import { useArtwork } from '../lib/useArtwork'
+import { toCustomArtworkType } from '../lib/artworkResolver'
 import { loadMetadataConfig } from '../data/metadataProviders'
 import { resolve } from '../data/refs'
 
@@ -336,6 +337,8 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
             src={effectiveArt}
             alt={title}
             contentId={resolvedId || to}
+            artworkType={toCustomArtworkType(artType)}
+            candidateSrcs={resolved.candidateSrcs}
             focus={focus}
             fitMode="poster"
             className="card-media"
@@ -439,6 +442,8 @@ export function XtreamArt({
           src={displaySrc}
           alt={alt}
           contentId={contentId || (artworkKey ? `xt:${artworkKey}` : undefined)}
+          artworkType={toCustomArtworkType(resolvedType)}
+          candidateSrcs={enriched.candidateSrcs}
           eager={eager}
           fallbackIcon={fallbackIcon}
           fallbackYear={fallbackYear}
@@ -504,6 +509,8 @@ export function LocalMediaArt({
       src={resolved.src || ''}
       alt={title}
       contentId={`local-${kind}:${mediaId}`}
+      artworkType={toCustomArtworkType(artType)}
+      candidateSrcs={resolved.candidateSrcs}
       eager={eager}
       className={className}
       fallbackIcon={kind === 'series' || kind === 'episode' ? 'series' : 'film'}
@@ -621,6 +628,8 @@ export function EpisodeCard({
                 src={displayStill}
                 alt={episodeTitle}
                 contentId={ref}
+                artworkType="episode-still"
+                candidateSrcs={resolvedEp.candidateSrcs}
                 className="card-media episode-card-art"
                 fallbackIcon="series"
               />
@@ -647,7 +656,7 @@ export function EpisodeCard({
             {artworkKey ? (
               <XtreamArt artworkKey={artworkKey} alt={episodeTitle} className="card-media episode-card-art" fallbackTitle={`Episode ${episodeNumber}`} fallbackIcon="series" />
             ) : (
-              <Art src={displayStill} alt={episodeTitle} contentId={ref} className="card-media episode-card-art" fallbackIcon="series" />
+            <Art src={displayStill} alt={episodeTitle} contentId={ref} artworkType="episode-still" candidateSrcs={resolvedEp.candidateSrcs} className="card-media episode-card-art" fallbackIcon="series" />
             )}
             <span className="episode-still-badge">{epCode}</span>
             {isFallback && <span className="episode-fallback-tag" title="Deliberate series artwork fallback">Still unavailable</span>}
@@ -761,6 +770,8 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
             src={effectiveArt}
             alt={title}
             contentId={itemRef || to}
+            artworkType={toCustomArtworkType(artType)}
+            candidateSrcs={resolved.candidateSrcs}
             focus={focus}
             eager={eager}
             className={`card-media${captionBelow ? '' : ' card-shade'}`}

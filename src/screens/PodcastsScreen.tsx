@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { PodcastFeedModal } from '../components/PodcastFeedModal'
@@ -18,22 +18,28 @@ import type { MediaResource } from '../data/personalLibrary'
 
 export function PodcastsScreen() {
   const store = useStore()
+  const profileId = store.activeProfile.id
   const toast = useToast()
   const opmlInputRef = useRef<HTMLInputElement>(null)
   const [feedUrl, setFeedUrl] = useState('')
   const [subscribing, setSubscribing] = useState(false)
   const [importingOpml, setImportingOpml] = useState(false)
-  const [subscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions())
+  const [subscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions(profileId))
   const [inboxVersion, setInboxVersion] = useState(0)
   const [activeSubResource, setActiveSubResource] = useState<MediaResource | null>(null)
+
+  useEffect(() => {
+    setSubscriptions(getPodcastSubscriptions(profileId))
+    setInboxVersion((version) => version + 1)
+  }, [profileId])
 
   const unplayedInbox = useMemo(() => {
     void inboxVersion
     const items: Array<{ sub: PodcastSubscription; ep: PodcastEpisode; dateMs: number }> = []
     for (const sub of subscriptions) {
-      const eps = getPodcastEpisodes(sub.id)
+      const eps = getPodcastEpisodes(sub.id, profileId)
       for (const ep of eps) {
-        const prog = getEpisodePlaybackProgress(ep.id)
+        const prog = getEpisodePlaybackProgress(ep.id, profileId)
         if (prog?.isFinished) continue
         const parsedMs = ep.publishedDate ? Date.parse(ep.publishedDate) : 0
         items.push({ sub, ep, dateMs: Number.isFinite(parsedMs) ? parsedMs : 0 })
@@ -41,7 +47,7 @@ export function PodcastsScreen() {
     }
     items.sort((a, b) => b.dateMs - a.dateMs)
     return items.slice(0, 12)
-  }, [subscriptions, inboxVersion])
+  }, [subscriptions, inboxVersion, profileId])
 
   const handleSubscribeUrl = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -53,8 +59,8 @@ export function PodcastsScreen() {
     setSubscribing(true)
     try {
       const result = await fetchPodcastFeed(trimmed)
-      savePodcastSubscription(result.podcast, result.episodes)
-      setSubscriptions(getPodcastSubscriptions())
+      savePodcastSubscription(result.podcast, result.episodes, profileId)
+      setSubscriptions(getPodcastSubscriptions(profileId))
       setInboxVersion((v) => v + 1)
       setFeedUrl('')
       toast(`Subscribed to ${result.podcast.title} (${result.episodes.length} episodes)`)
@@ -82,13 +88,13 @@ export function PodcastsScreen() {
       for (const entry of entries) {
         try {
           const result = await fetchPodcastFeed(entry.feedUrl)
-          savePodcastSubscription(result.podcast, result.episodes)
+          savePodcastSubscription(result.podcast, result.episodes, profileId)
           added++
         } catch {
           failed++
         }
       }
-      setSubscriptions(getPodcastSubscriptions())
+      setSubscriptions(getPodcastSubscriptions(profileId))
       setInboxVersion((v) => v + 1)
       toast(
         failed > 0
@@ -227,8 +233,8 @@ export function PodcastsScreen() {
                   className="btn btn-ghost btn-small"
                   aria-label={`Unsubscribe from ${sub.title}`}
                   onClick={() => {
-                    removePodcastSubscription(sub.id)
-                    setSubscriptions(getPodcastSubscriptions())
+                    removePodcastSubscription(sub.id, profileId)
+                    setSubscriptions(getPodcastSubscriptions(profileId))
                     setInboxVersion((v) => v + 1)
                     toast(`Unsubscribed from ${sub.title}`)
                   }}
@@ -268,7 +274,7 @@ export function PodcastsScreen() {
                       className="btn btn-ghost btn-small"
                       aria-label={`Mark ${ep.title} as played`}
                       onClick={() => {
-                        saveEpisodePlaybackProgress(ep.id, 0, true)
+                        saveEpisodePlaybackProgress(ep.id, 0, true, profileId)
                         setInboxVersion((v) => v + 1)
                       }}
                     >
@@ -294,7 +300,7 @@ export function PodcastsScreen() {
           isOpen={true}
           onClose={() => {
             setActiveSubResource(null)
-            setSubscriptions(getPodcastSubscriptions())
+            setSubscriptions(getPodcastSubscriptions(profileId))
             setInboxVersion((v) => v + 1)
           }}
           podcast={activeSubResource}

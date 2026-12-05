@@ -105,13 +105,12 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
       userId: testResult?.userId,
       username: username.trim() || undefined,
       transcodeQuality,
-      lastConnected: new Date().toISOString(),
     }
 
     try {
       await mediaServerManager.saveServer(newConfig)
-    } catch {
-      toast('Could not securely save media server credentials.')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save media server configuration.')
       return
     }
     toast(`Saved ${serverName}`)
@@ -157,8 +156,8 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const handleRemove = async (serverId: string) => {
     try {
       await mediaServerManager.removeServer(serverId)
-    } catch {
-      toast('Could not securely remove media-server credentials.')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not remove media-server configuration.')
       return
     }
     setServers(mediaServerManager.loadServers())
@@ -194,11 +193,11 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                       <span className="ms-badge">{srv.serverType.toUpperCase()}</span>
                     </div>
                     <span className="ms-card-url tnum">{srv.url}</span>
-                    {srv.lastConnected && (
-                      <span className="ms-card-meta muted">
-                        Last synced: {new Date(srv.lastConnected).toLocaleDateString()} · {mediaServerManager.getCachedItems(srv.id).length} items
-                      </span>
-                    )}
+                    <span className="ms-card-meta muted">
+                      {srv.lastConnected
+                        ? `Last synced: ${new Date(srv.lastConnected).toLocaleDateString()} · ${mediaServerManager.getCachedItems(srv.id).length} items`
+                        : 'Configuration saved; libraries have not been synced yet.'}
+                    </span>
                     <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <label className="ms-card-meta muted" htmlFor={`ms-quality-${srv.id}`}>Playback:</label>
                       <select
@@ -214,8 +213,8 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                             setServers(mediaServerManager.loadServers())
                             toast(`Updated playback profile for ${srv.name}`)
                             onServerUpdated?.()
-                          } catch {
-                            toast('Could not save media-server settings securely.')
+                          } catch (error) {
+                            toast(error instanceof Error ? error.message : 'Could not save media-server settings.')
                           }
                         }}
                       >

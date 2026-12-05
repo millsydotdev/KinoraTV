@@ -198,4 +198,19 @@ describe('Podcast Subscription and Progress Store', () => {
     const finishedProg = getEpisodePlaybackProgress('pod-history-test-ep-1')
     expect(finishedProg?.isFinished).toBe(true)
   })
+
+  it('keeps subscriptions, episode caches, and progress within each profile', () => {
+    savePodcastSubscription(testFeed, [testEpisode])
+    saveEpisodePlaybackProgress(testEpisode.id, 12000, false)
+    savePodcastSubscription({ ...testFeed, id: 'profile-podcast', title: 'Private feed' }, [testEpisode], 'profile-a')
+    saveEpisodePlaybackProgress(testEpisode.id, 45000, false, 'profile-a')
+
+    expect(getPodcastSubscriptions().map((subscription) => subscription.id)).toEqual([testFeed.id])
+    expect(getPodcastSubscriptions('profile-a').map((subscription) => subscription.id)).toEqual(['profile-podcast'])
+    expect(getPodcastSubscriptions('profile-b')).toEqual([])
+    expect(getPodcastEpisodes('profile-podcast', 'profile-a')).toEqual([testEpisode])
+    expect(getEpisodePlaybackProgress(testEpisode.id)?.positionMs).toBe(12000)
+    expect(getEpisodePlaybackProgress(testEpisode.id, 'profile-a')?.positionMs).toBe(45000)
+    expect(getEpisodePlaybackProgress(testEpisode.id, 'profile-b')).toBeNull()
+  })
 })
