@@ -135,11 +135,12 @@ afterEach(async () => {
 })
 
 describe('restoring saved sources at start', () => {
-  it('shows nothing until the saved sources are read, so demo channels never flash first', async () => {
+  it('shows startup status until the saved sources are read without flashing sample channels', async () => {
     const pending = deferred<ReturnType<typeof loaded>>()
     native.loadSources.mockReturnValue(pending.promise)
     await mount('/live?view=channels')
-    expect(text()).toBe('')
+    expect(text()).toContain('Restoring your library and sources')
+    expect(cardNames()).toEqual([])
     await act(async () => { pending.resolve(loaded([savedFileSource])) })
     await settle()
     expect(cardNames()).toEqual(['Local Feed'])

@@ -67,10 +67,10 @@ describe('material configuration', () => {
 
   it('keeps Spatial Glass transparent on structural and floating surfaces while dense settings stay legible', () => {
     const resolved = resolveMaterial(defaultSpatialMaterial)
-    expect(resolved.surfaces.sidebar.effective.opacity).toBe(0.62)
-    expect(resolved.surfaces.header.effective.opacity).toBe(0.55)
+    expect(resolved.surfaces.sidebar.effective.opacity).toBe(0.47)
+    expect(resolved.surfaces.header.effective.opacity).toBe(0.47)
     expect(resolved.surfaces.menu.effective.opacity).toBe(0.68)
-    expect(resolved.surfaces.settings.effective.opacity).toBe(0.94)
+    expect(resolved.surfaces.settings.effective.opacity).toBe(0.87)
   })
 
   it('keeps requested global values separate from safe effective values', () => {

@@ -1,3 +1,4 @@
+import { getTopOverlay } from '../../lib/overlayFocus'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from '../Icon'
@@ -34,26 +35,59 @@ export function ContextMenu({
   useLayoutEffect(() => {
     const menu = menuRef.current
     if (!open || !menu) return
-    const { width, height } = menu.getBoundingClientRect()
-    setPosition({
-      x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - width - 8)),
-      y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - height - 8)),
-    })
+    const positionMenu = () => {
+      const { width, height } = menu.getBoundingClientRect()
+      setPosition({
+        x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - width - 8)),
+        y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - height - 8)),
+      })
+    }
+    positionMenu()
+    window.addEventListener('resize', positionMenu)
+    return () => window.removeEventListener('resize', positionMenu)
   }, [open, x, y])
 
   useEffect(() => {
     if (!open) return
-    const onDown = (e: MouseEvent) => {
+    const trigger = document.activeElement as HTMLElement | null
+    const menu = menuRef.current
+    menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
+    const onDown = (e: PointerEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) onClose()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (!menu || getTopOverlay() !== menu) return
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+        return
+      }
+      const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
+      const current = items.indexOf(document.activeElement as HTMLElement)
+      let next: number
+      switch (e.key) {
+        case 'ArrowDown': next = (current + 1) % items.length; break
+        case 'ArrowUp': next = (current <= 0 ? items.length : current) - 1; break
+        case 'Home': next = 0; break
+        case 'End': next = items.length - 1; break
+        default: return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      items[next]?.focus()
     }
-    document.addEventListener('mousedown', onDown)
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node) || !menu?.contains(e.target)) onClose()
+    }
+    document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
-      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
+      if (menu?.contains(document.activeElement) || document.activeElement === document.body) trigger?.focus({ preventScroll: true })
     }
   }, [open, onClose])
 

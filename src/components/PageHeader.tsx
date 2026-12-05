@@ -8,6 +8,7 @@ import { clock, useNow } from '../lib/time'
 import { useStore } from '../state/store'
 import { useProfiles, type UserProfile } from '../state/profiles'
 import { Icon } from './Icon'
+import { Tooltip } from './design-system/Tooltip'
 import { useNotifications } from './Notifications'
 import { BackgroundTaskTrigger } from './BackgroundTaskCenter'
 import { CastModal } from './CastModal'
@@ -138,20 +139,21 @@ function NotificationsAndReminders() {
   const totalBadges = unreadCount + futureReminders.length
 
   return (
-    <button
-      type="button"
-      className="icon-btn header-notif-btn"
-      aria-label={`Notifications and reminders, ${totalBadges} unread`}
-      title="Notifications & reminders"
-      onClick={openCenter}
-    >
-      <Icon name="bell" />
-      {totalBadges > 0 && (
-        <span className="bell-dot" aria-hidden="true">
-          {totalBadges > 9 ? '9+' : totalBadges}
-        </span>
-      )}
-    </button>
+    <Tooltip content="Notifications and reminders" position="bottom">
+      <button
+        type="button"
+        className="icon-btn header-notif-btn"
+        aria-label={`Notifications and reminders, ${totalBadges} unread`}
+        onClick={openCenter}
+      >
+        <Icon name="bell" />
+        {totalBadges > 0 && (
+          <span className="bell-dot" aria-hidden="true">
+            {totalBadges > 9 ? '9+' : totalBadges}
+          </span>
+        )}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -787,6 +789,7 @@ export function PageHeader({
   searchPlaceholder = 'Search Kinora...',
   overlay = false,
   actions,
+  utility,
 }: {
   title?: ReactNode
   tabs?: ReactNode
@@ -794,6 +797,7 @@ export function PageHeader({
   searchPlaceholder?: string
   overlay?: boolean
   actions?: ReactNode
+  utility?: ReactNode
 }) {
   const navigate = useNavigate()
   const now = useNow()
@@ -825,7 +829,7 @@ export function PageHeader({
       <div className="page-header-main-row">
       <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={openNav}><Icon name="menu" /></button>
       
-      <div className="header-history-nav">
+      <div className={`header-history-nav${overlay ? '' : ' material-surface'}`} data-material-surface={overlay ? undefined : 'header'}>
         <button
           type="button"
           className="header-history-btn"
@@ -852,8 +856,8 @@ export function PageHeader({
 
       <div className="page-header-right">
         {search && <HeaderSearch placeholder={searchPlaceholder} onOpenQuickSearch={() => setQuickSearchOpen(true)} />}
-        {actions && <div className="header-page-actions">{actions}</div>}
-        <div className="header-system-controls">
+        {utility}
+        <div className={`header-system-controls${overlay ? '' : ' material-surface'}`} data-material-surface={overlay ? undefined : 'header'}>
           <BackgroundTaskTrigger />
           <NotificationsAndReminders />
           <button
@@ -904,6 +908,7 @@ export function PageHeader({
         <time className="header-clock tnum" dateTime={new Date(now).toISOString()}>{clock(now, prefs.timeFormat)}</time>
       </div>
       </div>
+      {actions && <div className="header-page-actions" role="group" aria-label="Page actions">{actions}</div>}
       {tabs && <div className="page-header-tabs-row">{tabs}</div>}
       {isDlnaCastingEnabled && castOpen && typeof document !== 'undefined' && createPortal(
         <CastModal open={castOpen} onClose={() => setCastOpen(false)} />,

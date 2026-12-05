@@ -2163,4 +2163,42 @@
   }
 }
 
-.home-hero-btns.material-surface { width: fit-content; max-width: 100%; padding: 4px; border-radius: 999px; box-sizing: border-box; }
+/* Keep the picture and action hierarchy continuous with the rails below. */
+.home-hero-cinematic {
+  border: 0;
+  box-shadow: none;
+  padding-inline: clamp(42px, 4.3vw, 68px);
+}
+.home-hero-btns { flex-wrap: wrap; gap: 8px; }
+.home-hero-btns :is(.home-btn-watch, .home-btn-info, .home-btn-bookmark) {
+  border-radius: var(--control-radius, 10px);
+  min-height: 44px;
+}
+.home-hero-inner .home-hero-tag {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+}
+.home-demo-status { color: var(--cinema-text-muted, var(--text-2)); }
+@media (hover: hover) and (pointer: fine) {
+  :root:not([data-mode='tv']) [data-rail-id='continue-watching'] .card:not(:hover, :focus-within, [data-tv-focused='true']) :is(.card-more-btn, .card-dismiss-btn) { opacity: 0; }
+}
+@media (max-width: 600px) {
+  .home-hero-cinematic { padding-inline: 18px; }
+}
+.home-main-flow .content-rail { --gutter: 0px; }
+.home-hero-nav-arrow {
+  top: auto;
+  bottom: 20px;
+  transform: none;
+}
+.home-hero-nav-arrow:hover { transform: none; }
+.home-hero-nav-arrow.prev { left: auto; right: 74px; }
+.home-hero-nav-arrow.next { right: 22px; }
+@media (max-width: 600px) {
+  .home-hero-cinematic { padding-bottom: 62px; }
+  .home-hero-nav-arrow { bottom: 10px; }
+  .home-hero-nav-arrow.prev { right: 52px; }
+  .home-hero-nav-arrow.next { right: 10px; }
+}

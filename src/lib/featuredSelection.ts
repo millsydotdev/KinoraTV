@@ -123,11 +123,11 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
     if (isKidsMode) {
       pool = filterKidSafeTitles([...demoMovies, ...demoSeries], true)
     } else {
-      const harbour = demoMovies.find((m) => m.id === 'harbour-lights')
+      const saltMeridian = demoMovies.find((m) => m.id === 'salt-meridian')
       const ninthWard = demoSeries.find((s) => s.id === 'ninth-ward')
       const lowOrbit = demoMovies.find((m) => m.id === 'low-orbit')
       const fathom = demoSeries.find((s) => s.id === 'fathom')
-      pool = [harbour, ninthWard, lowOrbit, fathom].filter(
+      pool = [lowOrbit, ninthWard, fathom, saltMeridian].filter(
         (item): item is Movie | Series => Boolean(item),
       )
       if (pool.length === 0) {

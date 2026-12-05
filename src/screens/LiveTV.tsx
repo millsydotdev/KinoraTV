@@ -1728,7 +1728,7 @@ export function LiveTV() {
                                     <span className="prog-title">
                                       {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" />}
                                       {onNow && (w >= 100 || p.title.toLowerCase().includes('live')) && (
-                                        <span className="badge-live" style={{ fontSize: '0.625rem', padding: '1px 5px', marginRight: 5, verticalAlign: 'middle' }}>LIVE</span>
+                                        <span className="guide-live-status">Live</span>
                                       )}
                                       {past && c.tvArchive === 1 && (
                                         <span

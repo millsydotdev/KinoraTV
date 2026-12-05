@@ -19,12 +19,22 @@ import { PageHeader } from '../components/PageHeader'
 import { GenreCard, GenreHeroBanner } from '../components/GenreCard'
 import { ContentRail } from '../components/ContentRail'
 import { PosterCard } from '../components/Tiles'
-import { Icon } from '../components/Icon'
+import { Icon, type IconName } from '../components/Icon'
+import { Tabs } from '../components/design-system/Tabs'
+import { EmptyState } from '../components/design-system/Feedback'
 import './Browse.css'
 import './MediaStreaming.css'
 
 const MEDIA_TYPES = ['all', 'movies', 'series', 'live', 'audio', 'books'] as const
 type DiscoverMediaFilter = (typeof MEDIA_TYPES)[number]
+const MEDIA_FILTERS: Record<DiscoverMediaFilter, { label: string; icon: IconName }> = {
+  all: { label: 'All media', icon: 'compass' },
+  movies: { label: 'Movies', icon: 'film' },
+  series: { label: 'TV series', icon: 'series' },
+  live: { label: 'Live TV', icon: 'live' },
+  audio: { label: 'Audio', icon: 'audio' },
+  books: { label: 'Books', icon: 'book' },
+}
 
 function parseMediaTypeParam(raw: string | null): DiscoverMediaFilter {
   if (raw && (MEDIA_TYPES as readonly string[]).includes(raw)) {
@@ -93,59 +103,19 @@ export function DiscoverScreen() {
         searchPlaceholder="Search genres, collections, themes..."
       />
 
-      <div className="streaming-content-container" style={{ padding: '0 24px 48px' }}>
-        {/* Navigation Category Tabs */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, margin: '16px 0 24px' }}>
-          <div className="streaming-nav-tabs" role="tablist" aria-label="Discovery categories">
-            {(['all', 'movies', 'series', 'live', 'audio', 'books'] as const).map((t) => {
-              const isActive = activeMediaType === t
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`streaming-nav-pill ${isActive ? 'is-active' : ''}`}
-                  onClick={() => selectMediaType(t)}
-                >
-                  <Icon
-                    name={
-                      t === 'movies'
-                        ? 'film'
-                        : t === 'series'
-                          ? 'series'
-                          : t === 'live'
-                            ? 'live'
-                            : t === 'audio'
-                              ? 'audio'
-                              : t === 'books'
-                                ? 'book'
-                                : 'compass'
-                    }
-                    size={14}
-                  />
-                  <span>
-                    {t === 'all'
-                      ? 'All Categories'
-                      : t === 'movies'
-                        ? 'Movies'
-                        : t === 'series'
-                          ? 'TV Series'
-                          : t === 'live'
-                            ? 'Live TV'
-                            : t === 'audio'
-                              ? 'Audio & Podcasts'
-                              : 'Books'}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+      <div className="streaming-content-container discover-content">
+        <div className="discover-filter-bar">
+          <Tabs
+            ariaLabel="Discovery categories"
+            items={MEDIA_TYPES.map((id) => ({ id, ...MEDIA_FILTERS[id] }))}
+            activeId={activeMediaType}
+            onChange={(id) => { const type = parseMediaTypeParam(id); selectMediaType(type) }}
+          />
 
           <input
             type="search"
             className="input"
-            style={{ maxWidth: 280, padding: '8px 14px', borderRadius: 9999 }}
+
             placeholder="Filter genres..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -158,7 +128,7 @@ export function DiscoverScreen() {
           <GenreHeroBanner
             genre={heroGenre}
             count={countsByGenre.get(heroGenre.id) || 0}
-            kicker="Featured Genre Collection"
+            kicker="Featured genre"
             to={`/genres/${heroGenre.id}`}
           />
         )}
@@ -168,20 +138,15 @@ export function DiscoverScreen() {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
             <h2 className="streaming-rail-title" style={{ margin: 0 }}>
               <Icon name="tag" size={20} />
-              <span>Explore Canonical Genres</span>
+              <span>Explore genres</span>
             </h2>
             <span className="faint" style={{ fontSize: '0.8125rem' }}>
               {visibleParents.length} {visibleParents.length === 1 ? 'collection' : 'collections'}
             </span>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(clamp(260px, 22vw, 380px), 1fr))',
-              gap: 20,
-            }}
-          >
+          {visibleParents.length === 0 && <EmptyState title="No matching genres" description="Try a different name or choose another media filter." />}
+          <div className="discover-genre-grid">
             {visibleParents.map((genre) => (
               <GenreCard
                 key={genre.id}

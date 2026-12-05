@@ -343,6 +343,33 @@ describe('Kinora Universal Spatial Navigation', () => {
     cleanup()
   })
 
+  it('sends Back to the topmost visible overlay before a lower dialog', () => {
+    const lower = document.createElement('div')
+    lower.setAttribute('role', 'dialog')
+    lower.style.zIndex = '100'
+    const top = document.createElement('div')
+    top.setAttribute('role', 'dialog')
+    top.style.zIndex = '200'
+    const lowerClose = document.createElement('button')
+    const topClose = document.createElement('button')
+    lowerClose.setAttribute('aria-label', 'Close')
+    topClose.setAttribute('aria-label', 'Close')
+    const closeLower = vi.fn()
+    const closeTop = vi.fn()
+    lowerClose.onclick = closeLower
+    topClose.onclick = closeTop
+    lower.append(lowerClose)
+    top.append(topClose)
+    document.body.append(top, lower)
+    const cleanup = initGlobalRemoteNav()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(closeTop).toHaveBeenCalledOnce()
+    expect(closeLower).not.toHaveBeenCalled()
+    cleanup()
+    top.remove()
+    lower.remove()
+  })
+
   it('allows spatial navigation between main content and sidebar inside .shell and blocks Back on ambient screensaver backdrop', () => {
     container.remove()
     const shell = document.createElement('div')

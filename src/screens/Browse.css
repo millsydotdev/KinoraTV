@@ -26,3 +26,18 @@
 @media (max-width: 520px) {
   .grid-posters, .browse .grid-posters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
+
+.discover-screen .discover-content { padding: 0 var(--gutter) 48px; }
+.discover-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin-block: 8px 24px;
+}
+.discover-filter-bar .ds-tabs { min-width: 0; max-width: 100%; overflow: auto; flex-wrap: wrap; }
+.discover-filter-bar input { width: min(100%, 17rem); min-height: 44px; margin-inline-start: auto; }
+.discover-genre-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: clamp(12px, 2vw, 24px); }
+@media (max-width: 760px) {
+  .discover-filter-bar input { width: 100%; margin-inline-start: 0; }
+}

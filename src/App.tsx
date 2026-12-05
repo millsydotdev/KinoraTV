@@ -5,6 +5,7 @@ import { NotificationProvider } from './components/Notifications'
 import { BackgroundTaskProvider } from './components/BackgroundTaskCenter'
 import { NavMenuContext, PageHeader } from './components/PageHeader'
 import { Sidebar } from './components/Sidebar'
+import { RouteSkeleton } from './components/design-system/Feedback'
 import { StateBlock } from './components/ui'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './screens/Home'
@@ -363,6 +364,7 @@ function Shell() {
       )
       const environment = readMaterialEnvironment(prefs.reduceTransparency)
       const material = resolveMaterial(prefs.material, environment)
+      el.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
       el.dataset.materialTier = material.effective.tier
       el.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
       el.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
@@ -806,7 +808,7 @@ function Shell() {
   }, [anyOverlayOpen])
 
   const showRemoteHint =
-    (prefs.viewMode === 'tv' || (inputConfig.showHintsOnGamepad && lastInputSource === 'gamepad')) &&
+    (prefs.viewMode === 'tv' || lastInputSource === 'remote' || (inputConfig.showHintsOnGamepad && lastInputSource === 'gamepad')) &&
     !inPlayer &&
     !anyOverlayOpen
 
@@ -814,12 +816,12 @@ function Shell() {
     <NavMenuContext.Provider value={openNav}>
       <a href="#main" className="skip-link">Skip to content</a>
       <OfflineBanner />
-      <div className={inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}${showRemoteHint ? ' has-remote-hint' : ''}`}>
+      <div className={inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
       {!inPlayer && <Sidebar open={navOpen} onClose={closeNav} />}
       <main id="main" className="main" tabIndex={-1}>
         {!inPlayer && <UpdateNotificationBanner onViewReleaseNotes={() => setWhatsNewOpen(true)} />}
         <ErrorBoundary key={pathname}>
-          <Suspense fallback={<div className="page-loader" aria-label="Loading page..."><span className="spinner" /></div>}>
+          <Suspense fallback={<RouteSkeleton pathname={pathname} />}>
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/discover" element={<DiscoverScreen />} />
@@ -875,7 +877,6 @@ function Shell() {
             back="Back"
             profile={activeInputProfile}
             swapConfirmBack={inputConfig.swapConfirmBack}
-            className={mediaLibrary.currentAudio ? 'remote-hint-with-audio' : ''}
           />
         )}
       </main>

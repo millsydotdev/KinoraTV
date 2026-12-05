@@ -261,18 +261,18 @@ describe('Design System Primitives', () => {
           </Tooltip>,
         )
       })
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
 
       const button = host.querySelector('button')!
       await act(async () => {
         button.focus()
       })
-      expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Helpful information')
+      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe('Helpful information')
 
       await act(async () => {
         button.blur()
       })
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
     })
   })
 })

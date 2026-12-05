@@ -425,11 +425,11 @@ describe('Artwork Screen Integration Across Application Routes', () => {
       <Routes>
         <Route path="/movies/:id" element={<MovieDetail />} />
       </Routes>,
-      '/movies/harbour-lights',
+      '/movies/low-orbit',
     )
     expect(movieDetailHtml).toContain('detail-backdrop')
     expect(movieDetailHtml).toContain('detail-hero-poster-wrap')
-    expect(movieDetailHtml).toContain('/art/harbour-lights.jpg')
+    expect(movieDetailHtml).toContain('/art/low-orbit.jpg')
 
     const seriesDetailHtml = wrap(
       <Routes>
@@ -443,7 +443,7 @@ describe('Artwork Screen Integration Across Application Routes', () => {
 
     const searchHtml = wrap(<Search />, '/search?q=Harbour')
     expect(searchHtml).toContain('Harbour Lights')
-    expect(searchHtml).toContain('/art/harbour-lights.jpg')
+    expect(searchHtml).not.toContain('/art/harbour-lights.jpg')
 
     const libraryHtml = wrap(<Library />, '/library')
     expect(libraryHtml).toContain('Library')

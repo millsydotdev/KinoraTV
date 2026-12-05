@@ -1,3 +1,4 @@
+import { getTopOverlay } from '../lib/overlayFocus'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
@@ -415,6 +416,7 @@ function NotificationCenterDrawer({
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     drawerRef.current?.querySelector<HTMLElement>('button')?.focus()
     const onKey = (e: KeyboardEvent) => {
+      if (getTopOverlay() !== drawerRef.current) return
       if (e.key === 'Escape') {
         e.stopPropagation()
         onClose()
@@ -454,7 +456,7 @@ function NotificationCenterDrawer({
     <div className="ds-notif-backdrop" onClick={onClose}>
       <aside
         className="ds-notif-drawer material-surface"
-        data-material-surface="drawer"
+        data-material-surface="notification"
         ref={drawerRef}
         role="dialog"
         aria-label="Notification Center"

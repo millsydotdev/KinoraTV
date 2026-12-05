@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../Icon'
 import './design-system.css'
 
@@ -27,30 +27,20 @@ export function Modal({
   hideCloseButton = false,
   className = '',
 }: ModalProps) {
+  const id = useId()
   const modalRef = useRef<HTMLDivElement>(null)
   const previousActiveElement = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    if (isOpen) {
-      previousActiveElement.current = document.activeElement as HTMLElement
-      document.body.style.overflow = 'hidden'
-      // Focus modal container or first focusable element
-      window.setTimeout(() => {
-        const focusable = modalRef.current?.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        )
-        if (focusable && focusable.length > 0 && focusable[0]) {
-          focusable[0].focus()
-        } else {
-          modalRef.current?.focus()
-        }
-      }, 50)
-    } else {
-      document.body.style.overflow = ''
-      previousActiveElement.current?.focus()
-    }
+    if (!isOpen) return
+    previousActiveElement.current = document.activeElement as HTMLElement
+    const modal = modalRef.current
+    const first = modal?.querySelector<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled])')
+    ;(first ?? modal)?.focus()
     return () => {
-      document.body.style.overflow = ''
+      if (modal?.contains(document.activeElement) || document.activeElement === document.body) {
+        previousActiveElement.current?.focus({ preventScroll: true })
+      }
     }
   }, [isOpen])
 
@@ -91,8 +81,8 @@ export function Modal({
         ref={modalRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={title ? 'ds-modal-title' : undefined}
-        aria-describedby={description ? 'ds-modal-desc' : undefined}
+        aria-labelledby={title ? `${id}-title` : undefined}
+        aria-describedby={description ? `${id}-description` : undefined}
         tabIndex={-1}
         className={`ds-modal-dialog material-surface ds-modal-${size} ${className}`}
         data-material-surface="dialog"
@@ -103,12 +93,12 @@ export function Modal({
           <div className="ds-modal-header">
             <div className="ds-modal-header-text">
               {title && (
-                <h2 id="ds-modal-title" className="ds-modal-title">
+                <h2 id={`${id}-title`} className="ds-modal-title">
                   {title}
                 </h2>
               )}
               {description && (
-                <p id="ds-modal-desc" className="ds-modal-description">
+                <p id={`${id}-description`} className="ds-modal-description">
                   {description}
                 </p>
               )}

@@ -42,6 +42,12 @@ export const defaultAppearance: AppearanceConfig = {
   accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'automatic', secondaryAccent: null, environmentTint: null, roleOverrides: {},
 }
 
+export const SPATIAL_ENVIRONMENTS = [
+  { name: 'Mineral Smoke', tint: '#a69888', secondary: '#d5bd98' },
+  { name: 'Graphite Silver', tint: '#b6c5e1', secondary: '#8d9bb6' },
+  { name: 'Deep Petrol', tint: '#397f86', secondary: '#71b8ae' },
+] as const
+
 const ROLE_PROFILES: Record<Exclude<AccentDistribution, 'custom'>, Record<AccentRole, number>> = {
   minimal: { navigationSelection: 0.12, navigationIcons: 0.3, primaryActions: 1, secondaryActions: 0.2, contentSelection: 0.12, progress: 1, sliders: 0.9, focus: 1, environmentBackground: 0.04, supportingSurfaces: 0.05, glassTint: 0.08, materialEdges: 0.22, ambientIllumination: 0.02, playerControls: 0.42, menus: 0.08, dialogs: 0.06, notifications: 0.18 },
   balanced: { navigationSelection: 0.35, navigationIcons: 0.5, primaryActions: 1, secondaryActions: 0.42, contentSelection: 0.3, progress: 1, sliders: 0.92, focus: 1, environmentBackground: 0.2, supportingSurfaces: 0.18, glassTint: 0.25, materialEdges: 0.4, ambientIllumination: 0.2, playerControls: 0.65, menus: 0.25, dialogs: 0.2, notifications: 0.35 },
@@ -261,6 +267,8 @@ export function resolveAppearance(input: AppearanceInput) {
   const focus = readableAccent(focusBase, surface2)
   const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
   const materialTint = effectiveTint ?? secondary
+  const canvasLight = mixOklch(background, tint ?? secondary, theme === 'light' ? 0.16 : 0.40)
+  const canvasFill = mixOklch(background, secondary, theme === 'light' ? 0.08 : 0.17)
   const effectiveGlassTint = mixOklch(surface2, materialTint, Math.min(0.18, role('glassTint') * intensity * 0.18))
   const secondaryInk = readableForeground([secondaryFill])
   const darkEnv = ENVIRONMENTS.dark
@@ -298,6 +306,7 @@ export function resolveAppearance(input: AppearanceInput) {
     '--specular-top': theme === 'light' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.08)',
     '--header-bg': `color-mix(in srgb, ${surface} 88%, transparent)`,
     '--hero-bg': background, '--overlay-bg': `color-mix(in srgb, ${background} 85%, #000000)`,
+    '--canvas-light': canvasLight, '--canvas-fill': canvasFill,
     '--accent': accent, '--accent-rgb': rgbTriplet(accent), '--accent-primary': accent,
     '--accent-secondary': secondary, '--accent-ink': ink, '--accent-contrast': ink,
     '--accent-hover-ink': hoverInk, '--accent-pressed-ink': pressInk,

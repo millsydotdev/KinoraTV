@@ -135,3 +135,35 @@ export function EmptyState({
     </div>
   )
 }
+
+export function RouteSkeleton({ pathname }: { pathname: string }) {
+  const [, family = '', detail] = pathname.split('/')
+  const isDetails = Boolean(detail) && ['movies', 'series', 'tv-shows', 'genres'].includes(family)
+  const isGrid = ['movies', 'series', 'tv-shows', 'books', 'discover', 'genres'].includes(family)
+  const isGuide = family === 'live' || family === 'guide'
+  const isHero = !family || isDetails || family === 'watch'
+  const layout = isGrid ? 'poster' : 'wide'
+  return (
+    <div className="route-skeleton" role="status">
+      <span className="sr-only">Loading page</span>
+      <div className="route-skeleton-heading ds-skeleton-line" aria-hidden="true" />
+      {isHero && <div className="route-skeleton-hero" aria-hidden="true" />}
+      {isGuide ? (
+        <div className="route-skeleton-guide" aria-hidden="true">
+          {Array.from({ length: 7 }, (_, row) => (
+            <div key={row}><span /><span /><span /><span /></div>
+          ))}
+        </div>
+      ) : isGrid || !family || isDetails ? (
+        <>
+          <SkeletonRail layout={layout} count={6} />
+          {isGrid && !isDetails && <SkeletonRail layout={layout} count={6} />}
+        </>
+      ) : (
+        <div className="route-skeleton-list" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, row) => <span key={row} />)}
+        </div>
+      )}
+    </div>
+  )
+}

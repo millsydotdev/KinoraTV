@@ -461,15 +461,17 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                           className={`sidebar-root-btn ${isHeaderActive ? 'is-active material-surface' : ''}`}
                           data-material-surface="sidebarSelection"
                           onClick={() => {
-                            if (collapsed || (isCompactViewport && !open)) {
-                              const target = section.to ?? section.children?.[0]?.to ?? '/'
-                              navigate(target)
+                            if (isCompactViewport && !open) {
+                              navigate(section.to ?? section.children?.[0]?.to ?? '/')
+                            } else if (collapsed) {
+                              setExpandedSections((previous) => ({ ...previous, [section.id]: true }))
+                              setCollapsed(false)
                             } else {
                               toggleSection(section.id)
                             }
                           }}
                           title={section.label}
-                          aria-expanded={collapsed ? undefined : isExpanded}
+                          aria-expanded={!collapsed && isExpanded}
                         >
                           <span className="sidebar-icon-box">
                             <Icon name={section.icon} size={20} className="sidebar-icon" />

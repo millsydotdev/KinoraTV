@@ -661,3 +661,6 @@
     display: inline-grid;
   }
 }
+.sidebar.is-collapsed .sidebar-top { border-color: transparent; background: transparent; box-shadow: none; }
+.sidebar.is-collapsed .sidebar-collapse-btn { background: transparent; border-color: transparent; }
+.sidebar.is-collapsed .sidebar-collapse-btn:hover { background: var(--state-hover); color: var(--text); }

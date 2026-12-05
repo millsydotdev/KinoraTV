@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { clock } from '../lib/time'
 import { loadXtreamArtwork } from '../lib/native'
@@ -23,6 +23,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   const toast = useToast()
   const navigate = useNavigate()
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenuPos(null), [])
   const [collectOpen, setCollectOpen] = useState(false)
   const [diagOpen, setDiagOpen] = useState(false)
 
@@ -42,7 +43,11 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setMenuPos({ x: e.clientX, y: e.clientY })
+    const trigger = e.currentTarget.getBoundingClientRect()
+    setMenuPos({
+      x: e.clientX || trigger.left,
+      y: e.clientY || trigger.bottom,
+    })
   }
 
   const items: (ContextMenuItem | 'separator')[] = []
@@ -166,7 +171,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
             x={menuPos.x}
             y={menuPos.y}
             items={items}
-            onClose={() => setMenuPos(null)}
+            onClose={closeMenu}
             header={<strong>{title}</strong>}
           />
         )}

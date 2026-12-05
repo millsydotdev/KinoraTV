@@ -53,8 +53,8 @@ describe('Genre System Screens & UI Acceptance Suite', () => {
     const title = host?.querySelector('.page-header h1')
     expect(title?.textContent).toBe('Discover')
 
-    // Format selector pills
-    const pills = host?.querySelectorAll('.streaming-nav-pill')
+    // Keyboard navigable format selector
+    const pills = host?.querySelectorAll('[role="tablist"][aria-label="Discovery categories"] [role="tab"]')
     expect(pills?.length).toBeGreaterThanOrEqual(5)
 
     // Genre cards in the grid

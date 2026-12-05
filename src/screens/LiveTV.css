@@ -384,14 +384,10 @@
   min-width: 0;
   flex-wrap: nowrap;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
   gap: 6px 8px;
-  padding-bottom: 2px;
-}
-
-.live-chips::-webkit-scrollbar {
-  display: none;
+  padding: 3px;
 }
 
 .live-chips .chip {
@@ -1482,4 +1478,23 @@
     width: 100%;
     justify-content: space-between;
   }
+}
+
+.live-category-rail { flex-wrap: wrap; }
+.live-chips { flex-basis: min(100%, 30rem); }
+.guide-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 5px;
+  color: var(--text-2);
+  font-size: .68rem;
+  font-weight: 650;
+}
+.guide-live-status::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--broadcast-live-bg);
 }

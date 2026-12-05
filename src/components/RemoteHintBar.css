@@ -1,19 +1,11 @@
-/* Remote Hint Bar CSS for 10-foot television remote legends.
-   Bounded strictly to the main content viewport via --content-inset-left so it
-   never overlaps the expanded, collapsed, or drawer sidebar. */
 .remote-hint-bar {
-  position: fixed;
-  left: var(--content-inset-left, var(--side-w, 0px));
-  right: 0;
-  bottom: calc(14px + var(--safe-bottom, 0px) + var(--bottom-chrome-offset, var(--audio-bar-height, 0px)));
-  z-index: 30;
-  padding: 0 var(--gutter, 24px);
+  position: static;
+  padding: 12px var(--gutter, 24px) max(14px, var(--safe-bottom, 0px));
   display: flex;
   align-items: center;
   justify-content: flex-start;
   pointer-events: none;
   box-sizing: border-box;
-  transition: left 220ms cubic-bezier(0.2, 0, 0, 1), bottom 180ms var(--ease, ease-out);
   animation: remoteHintFadeIn 180ms var(--ease, ease-out);
 }
 
@@ -117,14 +109,8 @@
   white-space: nowrap;
 }
 
-.remote-hint-bar.remote-hint-with-audio {
-  bottom: calc(14px + max(var(--audio-bar-height, 0px), 72px));
-}
-
 @media (max-width: 760px) {
   .remote-hint-bar {
-    left: 0;
-    bottom: calc(10px + var(--audio-bar-height, 0px));
     padding: 0 12px;
   }
 
@@ -140,12 +126,11 @@
 
 @media (max-width: 640px) {
   .remote-hint-bar { display: none; }
-  .shell.has-remote-hint .page { padding-bottom: 0; }
 }
 
 @media (min-width: 2400px) {
   .remote-hint-bar {
-    bottom: calc(22px + var(--audio-bar-height, 0px));
+    padding-bottom: 22px;
   }
 
   .remote-hint-container {

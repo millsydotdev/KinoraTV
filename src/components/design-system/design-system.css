@@ -7,10 +7,10 @@
   gap: 8px;
   font-family: inherit;
   font-weight: 500;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--geometry-radius-control, 8px);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  transition: background-color var(--motion-fast, 140ms) var(--ease), border-color var(--motion-fast, 140ms) var(--ease), color var(--motion-fast, 140ms) var(--ease), transform var(--motion-fast, 140ms) var(--ease);
   user-select: none;
   white-space: nowrap;
 }
@@ -263,7 +263,7 @@
   width: 100%;
   background: linear-gradient(90deg, rgb(255 255 255 / 0.04) 25%, rgb(255 255 255 / 0.09) 50%, rgb(255 255 255 / 0.04) 75%);
   background-size: 200% 100%;
-  animation: ds-shimmer 1.8s infinite;
+
   border-radius: var(--radius-sm, 6px);
 }
 .ds-skeleton-wide .ds-skeleton-thumb {
@@ -331,10 +331,10 @@
   color: var(--text-muted, #94a3b8);
 }
 .ds-save-saved {
-  color: #34d399;
+  color: var(--ok);
 }
 .ds-save-error {
-  color: #f87171;
+  color: var(--bad);
 }
 .ds-save-retry-btn {
   background: none;
@@ -1052,4 +1052,27 @@
   left: 100%;
   top: 50%;
   transform: translateY(-50%) translateX(6px);
+}
+
+.route-skeleton { padding: 20px var(--gutter) 48px; display: grid; min-width: 0; gap: 20px; }
+.route-skeleton-heading { width: min(10rem, 40%); height: 24px; }
+.route-skeleton-hero { min-height: clamp(260px, 48vh, 520px); border-radius: var(--geometry-radius-structural, 16px); background: var(--surface-2); }
+.route-skeleton-list, .route-skeleton-guide { display: grid; gap: 5px; }
+.route-skeleton-guide > div { display: grid; grid-template-columns: minmax(20%, 10rem) 2fr 1fr 2fr; gap: 5px; }
+.route-skeleton-list span, .route-skeleton-guide span {
+  min-height: var(--guide-row, 64px);
+  border-radius: var(--geometry-radius-control, 8px);
+  background: var(--surface-2);
+}
+.route-skeleton .ds-skeleton-track > * { flex: 0 0 auto; }
+@media (pointer: coarse) {
+  .ds-btn { min-height: 44px; }
+  .ds-btn.is-icon-only { min-width: 44px; }
+}
+.ds-tooltip-floating {
+  position: relative;
+  z-index: var(--z-popover, 120);
+  max-width: min(18rem, var(--radix-tooltip-content-available-width, 18rem));
+  white-space: normal;
+  text-wrap: pretty;
 }

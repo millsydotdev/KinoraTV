@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon, type IconName } from '../Icon'
 import './design-system.css'
 
@@ -32,6 +32,7 @@ export function Tabs({
   ariaLabel = 'Navigation tabs',
   className = '',
 }: TabsProps) {
+  const id = useId()
   const tabListRef = useRef<HTMLDivElement>(null)
 
   const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
@@ -82,8 +83,7 @@ export function Tabs({
             role="tab"
             type="button"
             data-tab-id={item.id}
-            id={`ds-tab-${item.id}`}
-            aria-controls={`ds-tabpanel-${item.id}`}
+            id={`${id}-${item.id}`}
             aria-selected={isActive}
             tabIndex={isActive ? 0 : -1}
             disabled={item.disabled}

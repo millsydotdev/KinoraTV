@@ -7,7 +7,7 @@ import { PageHeader } from '../components/PageHeader'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
 import { ContentRail } from '../components/ContentRail'
 import { useToast } from '../components/Toast'
-import { ChannelMark, Art, DemoNote } from '../components/ui'
+import { ChannelMark, Art } from '../components/ui'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
 import { deriveChannelBadges, deriveMediaBadges } from '../lib/qualityBadges'
@@ -191,19 +191,16 @@ function HomeHero({
             </div>
           )}
         </div>
-        {store.demoTitles && (
-          <DemoNote>Demo mode: titles, schedules and media details are illustrative.</DemoNote>
-        )}
         <p className="home-hero-desc">
           {currentSlide?.synopsis ??
             'Stream live television, browse guides and discover curated media.'}
         </p>
-        <div className="home-hero-btns material-surface" data-material-surface="homeControls">
+        <div className="home-hero-btns">
           <Link to={currentSlide?.playUrl ?? (previewChannel ? `/live?channel=${previewChannel.id}` : '/live')} className="home-btn-watch">
             <Icon name="play" size={18} />
             <span>{currentSlide?.kind === 'live' || !currentSlide ? 'Watch Live' : 'Watch Now'}</span>
           </Link>
-          <Link to={currentSlide?.to ?? '/live'} className="home-btn-info" title="More Info" aria-label="More Info">
+          <Link to={currentSlide?.to ?? '/live'} className="home-btn-info material-surface" data-material-surface="homeControls" title="More Info" aria-label="More Info">
             <Icon name="info" size={18} />
             <span className="home-btn-info-text">More Info</span>
             <span className="sr-only">View Details</span>
@@ -211,6 +208,7 @@ function HomeHero({
           <button
             type="button"
             className={`home-btn-bookmark${inLibrary ? ' is-active' : ''}`}
+            aria-pressed={inLibrary}
             title={
               currentSlide?.kind === 'live'
                 ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
@@ -236,6 +234,7 @@ function HomeHero({
             <span className="sr-only">{currentSlide?.kind === 'live' ? 'Toggle Favourite' : 'Add to Library'}</span>
           </button>
         </div>
+        {store.demoTitles && <small className="home-demo-status">Sample titles and schedules</small>}
       </div>
 
       {/* Carousel arrow buttons and dots */}
@@ -268,6 +267,7 @@ function HomeHero({
                 className={`home-hero-dot hero-carousel-dot ${i === (carouselIndex % slides.length) ? 'is-active' : ''}`}
                 onClick={() => setCarouselIndex(i)}
                 aria-label={`Slide ${i + 1}`}
+                aria-selected={i === carouselIndex % slides.length}
               />
             ))}
           </div>
@@ -1207,7 +1207,7 @@ export function Home() {
   return (
     <div className="home-smarttv-wrapper">
       <PageHeader
-        actions={
+        utility={
           isTvMode ? undefined : (
             <button
               type="button"

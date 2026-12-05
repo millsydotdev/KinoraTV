@@ -102,18 +102,16 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 0 0 auto;
-  max-width: max-content;
+  flex: 0 1 auto;
+  max-width: min(26vw, 24rem);
 }
 
 .page-title {
   font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.2;
-  white-space: nowrap;
-  flex: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .page-header-right {
@@ -136,7 +134,16 @@
   gap: 6px;
   min-width: 0;
 }
-.header-page-actions { flex-wrap: wrap; }
+.header-page-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  padding-block: 4px;
+}
+.header-page-actions > * { max-width: 100%; }
+.header-page-actions :is(button, a) { min-height: 44px; }
+.header-history-nav,
+.header-system-controls { border-radius: var(--geometry-radius-floating, 16px); padding-inline: 4px; }
+.header-history-nav .header-history-btn { min-height: 40px; min-width: 36px; }
 .header-system-controls { flex-wrap: nowrap; }
 
 /* Universal Search Pill & Interactive Search */
@@ -539,8 +546,6 @@
 @media (max-width: 1360px) {
   .page-header-left { max-width: min(18vw, 16rem); }
   .page-header-right { gap: 6px; }
-  .page-header-right .header-view-mode-btn,
-  .page-header-right .header-grid-btn { display: none; }
 }
 
 @media (max-width: 960px) {
@@ -561,9 +566,9 @@
   .menu-btn {
     display: inline-grid;
     margin-left: 0;
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
     order: 1;
     flex: none;
   }
@@ -575,44 +580,42 @@
   }
   .page-header-right {
     order: 2;
-    flex: 1 1 0%;
+    flex: 1 0 100%;
     min-width: 0;
     margin-left: 0;
     gap: 6px;
     justify-content: flex-end;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
   .page-header-right .icon-btn {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
   }
   .page-header-left {
-    order: 3;
-    flex: 1 0 100%;
-    width: 100%;
+    order: 1;
+    flex: 1 1 0;
     max-width: none;
   }
   .page-header-left:empty {
     display: none;
   }
   .header-history-nav,
-  .header-clock,
-  .header-view-mode-btn,
-  .header-grid-btn {
+  .header-clock {
     display: none;
   }
   .header-search-container {
-    flex: 1 1 0%;
+    flex: 1 0 100%;
     min-width: 0;
-    max-width: none;
+    max-width: 100%;
   }
   .search-pill,
   .search-pill-form {
     width: 100%;
     max-width: none;
     min-width: 0;
-    height: 36px;
+    height: 44px;
     padding: 0 10px;
     gap: 6px;
   }
@@ -683,4 +686,11 @@
     min-width: 0;
     width: 100%;
   }
+}
+
+@media (max-width: 760px) {
+  .page-header-right .header-profile-pill { min-width: 44px; min-height: 44px; }
+  .page-header-right .search-pill-form { width: 100%; min-width: 0; }
+  .page-header .header-help-btn { display: inline-grid; }
+  .page-header-right .header-system-controls { flex: 0 1 auto; flex-wrap: wrap; }
 }

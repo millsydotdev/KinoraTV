@@ -8,7 +8,7 @@ import {
   kinoraTogglePlayback,
   dispatchKinoraCommand,
 } from './commands'
-import { navigateSpatial } from './remoteNav'
+import { handleRemoteBack, navigateSpatial } from './remoteNav'
 import {
   updateRemotePlaybackState,
   type RemoteCommandEvent,
@@ -128,16 +128,7 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
 
     case 'back': {
       if (typeof window !== 'undefined') {
-        const openDialog = document.querySelector('dialog[open], .ds-command-backdrop, .modal-backdrop') as HTMLElement | null
-        if (openDialog) {
-          const closeBtn = openDialog.querySelector<HTMLElement>(
-            'button[aria-label="Close"], button.close-btn, .dialog-close'
-          )
-          if (closeBtn) {
-            closeBtn.click()
-            break
-          }
-        }
+        if (handleRemoteBack()) break
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))
       }
       break

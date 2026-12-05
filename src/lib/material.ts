@@ -72,11 +72,18 @@ export const defaultMaterial: MaterialConfig = {
   values: { ...materialPresetValues('spatial'), tier: 'balanced' },
   surfaces: {},
 }
+export const classicMaterial: MaterialConfig = {
+  preset: 'matte', values: { ...materialPresetValues('matte'), tint: 0, ambient: 0, tier: 'solid' }, surfaces: {},
+}
+
 export const defaultSpatialMaterial: MaterialConfig = {
   ...defaultMaterial,
   surfaces: {
-    sidebar: { opacity: 0.62 }, header: { opacity: 0.55 }, menu: { opacity: 0.68 }, contextMenu: { opacity: 0.68 },
-    settings: { opacity: 0.94 }, content: { opacity: 0.94 }, dialog: { opacity: 0.9 },
+    sidebar: { opacity: 0.47, edge: 0.18, highlight: 0.48, reflection: 0.05 },
+    header: { opacity: 0.47, edge: 0.17, highlight: 0.42, reflection: 0.04 },
+    menu: { opacity: 0.68 }, contextMenu: { opacity: 0.68 },
+    settings: { opacity: 0.87, edge: 0.2, reflection: 0.04 }, content: { opacity: 0.94 },
+    dialog: { opacity: 0.9 }, notification: { opacity: 0.76, edge: 0.22, highlight: 0.4 },
   },
 }
 

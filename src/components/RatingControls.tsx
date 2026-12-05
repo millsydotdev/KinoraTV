@@ -26,6 +26,11 @@ export function RatingControls({
   const [dislikeModalOpen, setDislikeModalOpen] = useState(false)
 
   const currentRating = store.userPreferences?.preferences.ratings[itemRef] ?? null
+  const previousReason = store.userPreferences?.preferences.dislikeFeedback[itemRef]?.reason
+  const restoreRating = () => {
+    if (currentRating === 'dislike' && previousReason) store.userPreferences?.setDislikeFeedback(itemRef, previousReason)
+    else store.userPreferences?.setRating(itemRef, currentRating)
+  }
   const isHidden = store.userPreferences?.isItemHidden(itemRef) ?? false
 
   const handleRate = (value: RatingValue) => {
@@ -41,10 +46,10 @@ export function RatingControls({
     }
 
     store.userPreferences?.setRating(itemRef, value)
-    const label = value === 'strong-like' ? 'Loved' : 'Liked'
-    toast(`${label} "${title}"`, {
+    const message = typeof value === 'number' ? `Rated ${title} ${value} out of 5` : `${value === 'strong-like' ? 'Loved' : 'Liked'} "${title}"`
+    toast(message, {
       label: 'Undo',
-      run: () => store.userPreferences?.setRating(itemRef, null),
+      run: restoreRating,
     })
   }
 
@@ -52,7 +57,7 @@ export function RatingControls({
     store.userPreferences?.setDislikeFeedback(itemRef, reason)
     toast(`Marked "${title}" as not for you`, {
       label: 'Undo',
-      run: () => store.userPreferences?.setRating(itemRef, null),
+      run: restoreRating,
     })
   }
 
@@ -119,12 +124,13 @@ export function RatingControls({
 
       {/* Optional 1-5 Stars */}
       {showStars && (
-        <div className="ds-star-rating" role="radiogroup" aria-label="1 to 5 star rating">
+        <div className="ds-star-rating" role="group" aria-label="1 to 5 star rating">
           {[1, 2, 3, 4, 5].map((star) => (
             <button
               key={star}
               type="button"
               className={`ds-star-btn ${typeof currentRating === 'number' && currentRating >= star ? 'is-active' : ''}`}
+              aria-pressed={currentRating === star}
               aria-label={`${star} star${star > 1 ? 's' : ''}`}
               onClick={() => handleRate(star as RatingValue)}
             >

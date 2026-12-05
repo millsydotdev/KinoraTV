@@ -22,7 +22,9 @@ import {
 import { uniqueImportName } from '../lib/sourceIndex'
 import { readGuideForPreview } from '../state/guides'
 import { addressLabel, readForPreview } from '../state/playlists'
-import { useStore } from '../state/store'
+import { defaultPrefs, useStore } from '../state/store'
+import { classicMaterial, defaultSpatialMaterial } from '../lib/material'
+import { THEME_PRESETS } from '../lib/theme'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
 import './Setup.css'
 
@@ -39,7 +41,11 @@ const STEPS: { id: Step; label: string }[] = [
 export function Setup() {
   const store = useStore()
   const navigate = useNavigate()
-  const [step, setStep] = useState<Step>('welcome')
+  const [step, setActiveStep] = useState<Step>(() => STEPS.find(({ id }) => id === store.setupStep)?.id ?? 'welcome')
+  const setStep = (next: Step) => {
+    setActiveStep(next)
+    store.saveSetupStep(next)
+  }
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const leave = (to: string) => { store.finishSetup(); navigate(to, { replace: true }) }
 
@@ -69,6 +75,35 @@ export function Setup() {
             <p className="muted" style={{ fontSize: '0.8125rem', borderLeft: '2px solid var(--line-strong)', paddingLeft: '10px' }}>
               Playback supports HLS, MPEG-DASH, direct media, and MPEG-TS where the source and device allow it. DRM-protected streams are refused.
             </p>
+            <div className="setup-preferences">
+              <label>
+                Appearance
+                <select className="input" value={store.prefs.material.preset === 'matte' ? 'classic' : 'spatial'} onChange={(event) => {
+                  const preset = THEME_PRESETS.find((item) => item.profile === event.target.value)
+                  if (!preset) return
+                  const spatial = preset.profile === 'spatial'
+                  store.setPref('theme', preset.theme)
+                  store.setPref('themeMode', preset.theme)
+                  store.setPref('accent', preset.accent)
+                  store.setPref('appearance', spatial ? defaultPrefs.appearance : { ...defaultPrefs.appearance, environmentTint: null, secondaryAccentMode: 'inherited' })
+                  store.setPref('material', spatial ? defaultSpatialMaterial : classicMaterial)
+                }}>
+                  <option value="spatial">Spatial Glass</option>
+                  <option value="classic">Kinora Classic</option>
+                </select>
+              </label>
+              <label>
+                Viewing mode
+                <select className="input" value={store.prefs.viewMode} onChange={(event) => {
+                  const tv = event.target.value === 'tv'
+                  store.setPref('viewMode', tv ? 'tv' : 'desktop')
+                  store.setPref('layoutMode', tv ? 'tv' : 'standard')
+                }}>
+                  <option value="desktop">Desktop and touch</option>
+                  <option value="tv">TV Box Mode</option>
+                </select>
+              </label>
+            </div>
             <div className="setup-actions">
               <button type="button" className="btn btn-primary" onClick={() => setStep('channels')}>Add channels<Icon name="right" size={18} /></button>
               <button type="button" className="btn btn-secondary" onClick={() => leave('/sources/add')}>Open full Add Source</button>

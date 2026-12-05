@@ -239,7 +239,7 @@ export function Recordings() {
       <PageHeader
         title="Recordings & DVR"
         actions={
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <div className="rec-header-actions">
             <button
               type="button"
               className="btn btn-primary"

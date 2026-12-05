@@ -55,13 +55,13 @@ describe('featuredSelection', () => {
   })
 
   describe('selectFeaturedSlides in demo / sample mode', () => {
-    it('returns 4 deterministic slides with harbour-lights first', () => {
+    it('returns 4 deterministic slides with Low Orbit first', () => {
       const slides = selectFeaturedSlides({
         now: 1000000,
         demoTitles: true,
       })
       expect(slides.length).toBe(4)
-      expect(slides[0]?.id).toBe('harbour-lights')
+      expect(slides[0]?.id).toBe('low-orbit')
       expect(slides[0]?.kind).toBe('movie')
       expect(slides[0]?.kicker).toBe('FEATURED MOVIE')
       expect(slides[1]?.id).toBe('ninth-ward')

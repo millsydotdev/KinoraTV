@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
@@ -22,8 +22,8 @@ import {
 import { useOptionalUpdater } from '../state/updater'
 import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
-import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { defaultTypography } from '../lib/typography'
@@ -105,7 +105,6 @@ function Row({ title, hint, pending, badge, children, htmlFor, id }: { title: st
 }
 
 type MaterialSetter = <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
-const classicMaterial: MaterialConfig = { preset: 'matte', values: { ...materialPresetValues('matte'), tint: 0, ambient: 0, tier: 'solid' }, surfaces: {} }
 
 function updateMaterialValue(prefs: MaterialConfig, setPref: MaterialSetter, property: MaterialProperty, value: number) {
   setPref('material', { ...prefs, values: { ...prefs.values, [property]: value } })
@@ -604,15 +603,38 @@ function AppearanceSection({
           {THEME_PRESETS.filter((item) => item.profile).map((item) => {
             const active = productPresetActive(item.profile!)
             const spatial = item.profile === 'spatial'
+            const preview = resolveAppearance({
+              theme: item.theme, accent: spatial && prefs.material.preset !== 'matte' ? prefs.accent : item.accent,
+              customAccent: spatial && prefs.material.preset !== 'matte' ? prefs.customAccent : item.accentHex,
+              appearance: spatial ? (prefs.material.preset !== 'matte' ? prefs.appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
+            })
+            const material = resolveMaterial(spatial ? (prefs.material.preset !== 'matte' ? prefs.material : defaultSpatialMaterial) : classicMaterial, readMaterialEnvironment(prefs.reduceTransparency))
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
-              <span className="appearance-preview" aria-hidden="true" style={{ background: `radial-gradient(ellipse at 78% 8%, ${item.secondaryAccentHex}50, transparent 44%), linear-gradient(145deg, ${item.surfaceHex}, ${item.bgHex})` }}>
-                <span className="appearance-preview-nav" style={{ background: item.navHex, borderColor: `${item.secondaryAccentHex}55` }}><i style={{ background: item.accentHex }} /></span>
-                <span className="appearance-preview-content"><i /><i /><b style={{ background: item.accentHex }} /></span>
+              <span className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true" style={{ ...preview.tokens, ...material.tokens } as CSSProperties}>
+                <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
+                  <Icon name="home" size={14} /><Icon name="live" size={14} /><Icon name="film" size={14} />
+                </span>
+                <span className="appearance-preview-content">
+                  <img src="/art/low-orbit.jpg" alt="" />
+                  <span className="appearance-preview-transport material-surface" data-material-surface="playbackControls"><Icon name="play" size={11} /><span /></span>
+                </span>
               </span>
               <span className="appearance-product-copy"><strong>{item.name}</strong><span>{item.description}</span></span>
               <span className="appearance-product-action">{active ? 'Current look' : 'Apply look'}</span>
             </button>
           })}
+        </div>
+        <div className="appearance-environment-row">
+          <label htmlFor="appearance-environment">Spatial environment</label>
+          <select id="appearance-environment" className="input" value={SPATIAL_ENVIRONMENTS.find(({ tint, secondary }) => prefs.appearance.environmentTint === tint && prefs.appearance.secondaryAccent === secondary)?.tint ?? ''} onChange={(event) => {
+            const environment = SPATIAL_ENVIRONMENTS.find(({ tint }) => tint === event.target.value)
+            if (!environment) return
+            setPref('appearance', { ...prefs.appearance, environmentTint: environment.tint, secondaryAccent: environment.secondary, secondaryAccentMode: 'custom' })
+          }}>
+            <option value="" disabled>Custom environment</option>
+            {SPATIAL_ENVIRONMENTS.map(({ name, tint }) => <option key={tint} value={tint}>{name}</option>)}
+          </select>
+          <small className="muted">Applies to translucent materials. Adjust colour and intensity below.</small>
         </div>
       </section>
       <details className="appearance-customize">

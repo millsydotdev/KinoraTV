@@ -108,3 +108,7 @@
   font-size: 0.8125rem;
   color: var(--text-3);
 }
+
+.setup-preferences { display: flex; flex-wrap: wrap; gap: 12px; }
+.setup-preferences label { display: grid; flex: 1 1 10rem; gap: 4px; font-weight: 600; }
+.setup-preferences select { min-height: 44px; min-width: 0; width: 100%; }

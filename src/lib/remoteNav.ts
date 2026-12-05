@@ -1,3 +1,4 @@
+import { getTopOverlay } from './overlayFocus'
 // Reusable universal spatial navigation and remote control manager for Kinora.
 // Supports keyboards, Firestick / Android TV / PC remotes (IR, RF, MCE, CEC, AirMouse),
 // and game controllers (Xbox, PlayStation PS4/PS5, Nintendo Switch, generic HID).
@@ -75,9 +76,7 @@ export function isTypingActive(): boolean {
 /** Finds the active containment boundary (e.g. open modal dialog, drawer, app shell including sidebar, or main window). */
 export function getActiveContainer(): HTMLElement {
   if (typeof document === 'undefined') return {} as HTMLElement
-  const openModal = document.querySelector(
-    'dialog[open], [role="dialog"][aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .player-drawer, .epg-drawer, .qcd-drawer'
-  ) as HTMLElement | null
+  const openModal = getTopOverlay()
 
   if (openModal) {
     return openModal
@@ -336,7 +335,7 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
 function activateFocusedElement(): boolean {
   if (typeof document === 'undefined') return false
   const active = document.activeElement as HTMLElement | null
-  if (active && active !== document.body && typeof active.click === 'function') {
+  if (active && active !== document.body && getActiveContainer().contains(active) && typeof active.click === 'function') {
     active.click()
     return true
   }
@@ -350,21 +349,27 @@ function activateFocusedElement(): boolean {
   return false
 }
 
+let forwardingOverlayEscape = false
+
 export function handleRemoteBack(): boolean {
+  if (forwardingOverlayEscape) return true
   // If an overlay, modal, drawer, screensaver, or search popover is open, dismiss it
   // and never fall through to router back navigation.
-  const openOverlay = document.querySelector(
-    '#header-search-dropdown, dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .audio-now-playing-overlay, .ambient-screensaver, .ambient-screensaver-backdrop'
-  ) as HTMLElement | null
+  const openOverlay = getTopOverlay()
   if (openOverlay) {
-    if (openOverlay.id === 'header-search-dropdown') {
-      return true
-    }
     const closeBtn = openOverlay.querySelector<HTMLElement>(
-      'button[aria-label="Close"], button.close-btn, .dialog-close'
+      'button[aria-label="Close"], button[aria-label^="Close "], button.close-btn, .dialog-close'
     )
-    if (closeBtn) {
-      closeBtn.click()
+    if (closeBtn) closeBtn.click()
+    else if (openOverlay instanceof HTMLDialogElement && typeof openOverlay.requestClose === 'function') openOverlay.requestClose()
+    else {
+      forwardingOverlayEscape = true
+      try {
+        const target = openOverlay.contains(document.activeElement) ? document.activeElement! : openOverlay
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+      } finally {
+        forwardingOverlayEscape = false
+      }
     }
     return true
   }
@@ -391,11 +396,7 @@ function handleRemoteHome() {
 
 function hasOpenOverlayOrDrawer(): boolean {
   if (typeof document === 'undefined') return false
-  return Boolean(
-    document.querySelector(
-      'dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .player-drawer, .epg-drawer, .qcd-drawer'
-    )
-  )
+  return Boolean(getTopOverlay())
 }
 
 /**

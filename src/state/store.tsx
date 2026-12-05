@@ -1,3 +1,4 @@
+import { KPlayMark } from '../components/KPlayMark'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { hydrateMetadataCredentialsFromVault, loadMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
@@ -16,7 +17,7 @@ import {
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
-import { ACCENTS, ACCENT_ROLES, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
+import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
@@ -157,7 +158,7 @@ export const defaultPrefs: Prefs = {
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
   layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'slate',
-  appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'immersive', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: '#d5bd98', environmentTint: '#718091' }, material: defaultSpatialMaterial,
+  appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
   reminderAlerts: true, recordingAlerts: true, refreshAlerts: false,
@@ -471,7 +472,7 @@ function useStoreValue(
       return { profileId, value: clean }
     })
   }, [profileId, initialDemo])
-  const [setup, setSetup] = usePersisted<{ done: boolean }>('kinora.setup.v1', () => ({ done: false }))
+  const [setup, setSetup] = usePersisted<{ done: boolean; step?: string }>('kinora.setup.v1', () => ({ done: false }))
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
   const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }))
 
@@ -1682,6 +1683,8 @@ function useStoreValue(
   return {
     library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions,
     setupDone: setup.done || playlists.length > 0 || guides.length > 0 || xtreamSources.length > 0 || clientSync.status === 'connected',
+    setupStep: setup.step,
+    saveSetupStep: (step: string) => setSetup((current) => current.done ? current : { done: false, step }),
     finishSetup: () => setSetup({ done: true }),
     restartSetup: () => setSetup({ done: false }),
     playlists, ...playlistActions, restored, storageNotice, guides, mappings, ...guideActions, ...guide,
@@ -1764,7 +1767,7 @@ export function StoreProvider({
   // Wait for the saved sources (a local file) so an empty Home never flashes before real channels.
   return (
     <StoreContext.Provider value={store}>
-      {store.restored ? <PlaybackProvider>{children}</PlaybackProvider> : null}
+      {store.restored ? <PlaybackProvider>{children}</PlaybackProvider> : <div className="kinora-startup" role="status"><KPlayMark size={64} /><strong>KINORA</strong><span>Restoring your library and sources</span></div>}
     </StoreContext.Provider>
   )
 }

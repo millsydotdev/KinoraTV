@@ -340,3 +340,9 @@
     flex-wrap: wrap;
   }
 }
+
+.rec-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 400px) {
+  .rec-header-actions { flex-direction: row; }
+  .rec-header-actions .btn { padding-inline: 10px; }
+}

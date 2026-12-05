@@ -11,7 +11,7 @@ export const curatedMovies: Movie[] = [
     genres: ['Thriller', 'Crime'], certificate: '18', focus: 50, added: '2026-10-18',
     tagline: 'Every light in the harbour belongs to somebody.',
     synopsis: 'A disgraced customs officer is pulled back to the docks he once policed when a container arrives carrying a name he buried twenty years ago. Over one rain-soaked night he has to decide who in the city he still trusts.',
-    art: art('harbour-lights'),
+    art: '',
     trailerUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
     audio: ['English 5.1', 'English Audio Description'], subtitles: SUBS,
   },
@@ -343,6 +343,6 @@ export function nextEpisode(s: Series, ep: Episode): Episode | undefined {
 
 export const genresOf = (list: Title[]) => [...new Set(list.flatMap((t) => t.genres))].sort()
 
-export const featured: Title[] = [movieById('harbour-lights'), seriesById('ninth-ward'), movieById('salt-meridian')].filter(
+export const featured: Title[] = [movieById('low-orbit'), seriesById('ninth-ward'), movieById('salt-meridian')].filter(
   (t): t is Title => t !== undefined,
 )
