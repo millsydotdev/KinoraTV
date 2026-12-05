@@ -581,6 +581,19 @@
       "correction": "Removed generated episode fallback, load only the selected feed cache, ignore stale fetch completions, and show feed errors when a refresh fails or returns no episodes.",
       "verification": "PodcastFeedModal component regression test passes with demo mode enabled and a rejected live feed; TypeScript check and repository guard pass.",
       "limits": "No live third-party feed or audio enclosure was exercised. Feed parsing and native transport remain covered only by existing controlled tests."
+    },
+    {
+      "findingId": "LOCAL-BROWSER-DLNA-CAST-FALSE-SUCCESS",
+      "status": "corrected",
+      "category": "integration state integrity",
+      "evidence": [
+        "src/lib/casting/manager.ts",
+        "src/components/CastModal.test.tsx"
+      ],
+      "observation": "In browser mode, selecting a DLNA renderer with a direct HTTP(S) stream returned success and entered a playing session without sending a command to the renderer.",
+      "correction": "DLNA handoff now fails with an explicit desktop-app requirement outside Tauri and restores the receiver to available state.",
+      "verification": "CastModal component test exercises browser mode, asserts no session is created, and checks the surfaced error; typecheck passes.",
+      "limits": "No physical DLNA receiver or native desktop handoff was exercised."
     }
   ],
   "openFindings": [
@@ -1235,11 +1248,11 @@
     }
   ],
   "countSummary": {
-    "localCorrectedFindings": 33,
+    "localCorrectedFindings": 34,
     "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
-    "functionalFindingsConfirmed": 1,
-    "functionalCoverage": "One concrete podcast feed integrity defect was reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
+    "functionalFindingsConfirmed": 2,
+    "functionalCoverage": "Two concrete integration state defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
     "stage01bFindings": 6,
     "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,
@@ -2294,6 +2307,13 @@
       "evidence": "src/components/PodcastFeedModal.test.tsx",
       "verification": "Rejected feed with demo mode enabled displays the error, shows no generated episodes, and exposes no Play action. TypeScript and repo guard pass.",
       "limitations": "No live feed, native transport, or enclosure playback was tested."
+    },
+    "dlnaBrowserState": {
+      "finding": "LOCAL-BROWSER-DLNA-CAST-FALSE-SUCCESS",
+      "status": "corrected",
+      "evidence": "src/components/CastModal.test.tsx",
+      "verification": "Browser-mode DLNA selection now reports the desktop requirement and creates no playback session. Component test and typecheck pass.",
+      "limitations": "Native DLNA command delivery and physical receiver playback remain unverified."
     }
   }
 }

@@ -51,3 +51,7 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 ## Podcast feed integrity correction (2026-12-05)
 
 `LOCAL-PODCAST-FABRICATED-EPISODES` is corrected. Demo mode previously generated fictional podcast episodes when a real RSS request failed, assigning the feed URL as playable audio; changing feeds could also leave stale episodes visible. The modal now uses only the selected profile's saved episodes and the actual feed response, drops stale request completions, and reports empty or failed refreshes. `PodcastFeedModal.test.tsx`, TypeScript and the repository guard pass. No real feed or enclosure playback was tested. This confirms one functional defect, not completion of the wider integration audit.
+
+## Browser casting state correction (2026-12-05)
+
+`LOCAL-BROWSER-DLNA-CAST-FALSE-SUCCESS` is corrected. Browser mode previously marked direct-URL DLNA handoff as playing without sending a renderer command. It now reports that DLNA handoff requires the desktop app and creates no session. The CastModal browser test and TypeScript check pass. Native command delivery and a physical receiver were not tested.

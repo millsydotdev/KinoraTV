@@ -52,7 +52,7 @@ describe('DLNA & UPnP Discovery and Casting', () => {
     expect(result).toBe(false)
   })
 
-  it('casting manager handles connection lifecycle and state transitions', async () => {
+  it('casting manager does not claim a DLNA connection outside the native shell', async () => {
     castingManager.registerDevice({
       id: 'test-device-1',
       name: 'Sony Bravia OLED',
@@ -79,31 +79,10 @@ describe('DLNA & UPnP Discovery and Casting', () => {
       position: 120,
     })
 
-    expect(connected).toBe(true)
-    const session = castingManager.getSession()
-    expect(session).not.toBeNull()
-    expect(session?.state).toBe('playing')
-    expect(session?.media?.title).toBe('BBC One News')
-
-    // Playback state transitions
-    castingManager.play()
-    expect(castingManager.getSession()?.state).toBe('playing')
-
-    castingManager.pause()
-    expect(castingManager.getSession()?.state).toBe('paused')
-
-    // Volume adjustment
-    castingManager.setVolume(65)
-    expect(castingManager.getSession()?.volume).toBe(65)
-    expect(castingManager.getSession()?.isMuted).toBe(false)
-
-    castingManager.setVolume(0)
-    expect(castingManager.getSession()?.volume).toBe(0)
-    expect(castingManager.getSession()?.isMuted).toBe(true)
-
-    // Disconnect cleans up session
-    castingManager.disconnect()
+    expect(connected).toBe(false)
     expect(castingManager.getSession()).toBeNull()
+    expect(castingManager.getError()).toContain('requires the Kinora desktop app')
+    expect(castingManager.getDevices()[0]?.status).toBe('available')
   })
 
   it('invokes backend commands when running inside native shell', async () => {

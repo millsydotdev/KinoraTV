@@ -88,7 +88,7 @@ describe('CastModal component', () => {
     expect(host.textContent).not.toContain('Chromecast')
   })
 
-  it('forwards provided media and shows transport/error states honestly', async () => {
+  it('does not claim browser DLNA playback and shows transport/error states honestly', async () => {
     castingManager.registerDevice({
       id: 'kodi-dlna',
       name: 'Living Room DLNA',
@@ -123,13 +123,12 @@ describe('CastModal component', () => {
       btn!.click()
     })
 
-    const session = castingManager.getSession()
-    expect(session?.media?.streamUrl).toBe('https://cdn.example.org/doc.mp4')
-    expect(host.textContent).toContain('Active Casting Session')
-    expect(host.querySelector('button[aria-label="Pause cast playback"]')).not.toBeNull()
+    expect(castingManager.getSession()).toBeNull()
+    expect(castingManager.getError()).toContain('requires the Kinora desktop app')
+    expect(host.querySelector('.cast-error-banner')?.textContent).toContain('requires the Kinora desktop app')
 
     // Non-HTTP kstream/local streams are rejected honestly when targeting external DLNA renderers
-    castingManager.disconnect()
+    castingManager.clearError()
     await act(async () => {
       await castingManager.connect(
         {

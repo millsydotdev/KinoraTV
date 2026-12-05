@@ -170,16 +170,18 @@ Select any image to inspect it at full resolution.
 
 ## Supported Sources and Integrations
 
+The status below describes implemented product paths, not guaranteed availability of a particular source, provider account, or device. See the [integration capability matrix](docs/INTEGRATION-CAPABILITY-MATRIX.md) for the evidence type and what has not been verified against live services.
+
 | Source / Integration | Status | Notes and Limitations |
 |---|---|---|
-| **M3U / M3U8 Playlists** (URL or local file) | `Complete` | Parsed in Rust (up to 25 MB / 50,000 channels), saved locally, refreshed at startup. HLS over HTTP(S) plays via `kstream`; raw MPEG-TS, RTMP, RTSP, UDP, and DRM streams are refused explicitly. |
-| **XMLTV Guides** (`.xml` / `.xml.gz` URL or file) | `Complete` | Parsed with `quick-xml` (DTD loading and custom entities disabled; 64 MB download / 128 MB decompressed cap). Cached per guide for offline startup. |
-| **User Source Indexes** (GitHub / Markdown / JSON) | `Complete` | Paste any public GitHub repository, Markdown table index, JSON manifest, or playlist/guide list URL in Discovery to browse a private native cache and import entries on demand. Token-bearing URLs stay out of browser-readable storage. Zero hardcoded third-party playlists bundled. |
-| **Xtream Codes API Providers** | `Complete` | Live TV, VOD movies, series, and EPG via guarded native Rust commands; credentials never exposed in URLs or logs. |
-| **Local Media Folders** | `Complete` | Scans local video, audio, and book directories with change detection and bounded Range streaming via `kinora-server`. |
-| **Podcast RSS / Atom &amp; OPDS** | `Complete` | Fetched through Rust's guarded native fetcher with episode progress and book catalogue browsing. |
-| **Jellyfin / Emby / Plex** | `Complete` | Guarded native transport (GET/POST/DELETE), authentication, library discovery, real stream specs, Direct Play and server-side HLS transcoding session control with clean transcode stop, and watch progress sync. |
-| **Stalker / MAG Portals** | `Complete` | Multi-variant portal endpoint auto-discovery (`/portal.php`, `/server/load.php`, `/stalker_portal/server/load.php`), automatic token refresh on expiry, live TV, paginated VOD, short EPG, catch-up link generation, and auto-reconnect. |
+| **M3U / M3U8 Playlists** (URL or local file) | `Implemented` | Parsed in Rust (up to 25 MB / 50,000 channels), saved locally, refreshed at startup. HLS over HTTP(S) plays via `kstream`; raw MPEG-TS, RTMP, RTSP, UDP, and DRM streams are refused explicitly. |
+| **XMLTV Guides** (`.xml` / `.xml.gz` URL or file) | `Implemented` | Parsed with `quick-xml` (DTD loading and custom entities disabled; 64 MB download / 128 MB decompressed cap). Cached per guide for offline startup. |
+| **User Source Indexes** (GitHub / Markdown / JSON) | `Implemented` | Paste any public GitHub repository, Markdown table index, JSON manifest, or playlist/guide list URL in Discovery to browse a private native cache and import entries on demand. Token-bearing URLs stay out of browser-readable storage. Zero hardcoded third-party playlists bundled. |
+| **Xtream Codes API Providers** | `Implemented` | Live TV, VOD movies, series, and EPG via guarded native Rust commands; credentials never exposed in URLs or logs. |
+| **Local Media Folders** | `Implemented` | Scans local video, audio, and book directories with change detection and bounded Range streaming via `kinora-server`. |
+| **Podcast RSS / Atom &amp; OPDS** | `Implemented` | Fetched through Rust's guarded native fetcher with profile-scoped subscriptions and episode progress. Failed feeds do not generate playable sample episodes. |
+| **Jellyfin / Emby / Plex** | `Implemented` | Guarded native transport (GET/POST/DELETE), authentication, library discovery, stream specs, Direct Play and server-side HLS transcoding session control, and watch progress sync. |
+| **Stalker / MAG Portals** | `Implemented` | Multi-variant portal endpoint discovery, token refresh, live TV, paginated VOD, short EPG, catch-up link generation, and reconnect support. |
 
 ---
 

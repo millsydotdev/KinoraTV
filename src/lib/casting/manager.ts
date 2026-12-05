@@ -266,7 +266,10 @@ class CastingManager {
           return false
         }
       } else {
-        nextState = 'playing'
+        this.lastError = 'DLNA casting requires the Kinora desktop app.'
+        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+        this.notify()
+        return false
       }
     } else if (device.protocol === 'airplay') {
       this.lastError = 'AirPlay casting is not supported in this build.'
