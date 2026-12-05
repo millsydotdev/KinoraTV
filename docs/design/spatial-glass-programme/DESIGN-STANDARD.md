@@ -91,3 +91,11 @@ Stage 18 is the complete Microphone and Voice Studio: explicit permission and ca
 Stages 13-16 assess proposed media families (music videos, playlists, trailers, extras, podcasts, audiobooks, documents, magazines, comics, photos, personal video, slideshows, sports, education and karaoke) against source, format, playback/reader, identity, metadata, artwork, navigation, controls, permissions and device support. Do not add empty destinations.
 
 Interaction carry-forward observations from the independent review are listed in `DEFECT-REGISTER.json` under `stage04aSourceObservations`. These are source-reported, pending trace/reproduction, and deliberately not counted among the existing 30 open findings. The original historical 66 remain unavailable and unreconciled.
+
+## Package 01 appearance and shell decisions
+
+- Spatial Glass defaults to Mineral Smoke for new profiles. Graphite Silver and Deep Petrol are selectable environment settings on the same production canvas. Owner acceptance of the palette is pending. Existing custom preferences remain in place.
+- Select optical composition by material configuration. Accent, environment colour, blur capability and accessibility preferences resolve independently. Reuse the role material on the actual painted surface and keep dense reading surfaces comparatively solid. No compositor or refraction claim is made.
+- The header reserves the primary row for navigation, title and system controls. Group page actions directly below it. At compact widths the title and search have independent space, and contextual actions wrap in their toolbar. Keep a visible keyboard focus indicator.
+- Place remote hints in content flow. Every contextual overlay needs a clear owner for focus and dismissal, especially when an action opens a second surface. Startup and route skeletons correspond to real loading work and have no artificial minimum duration.
+- Use true artwork where suitable and available. Remove artwork carrying baked UI from the catalogue. Keep sample content disclosed in the hero without interrupting title and action hierarchy.

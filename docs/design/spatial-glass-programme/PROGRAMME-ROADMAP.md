@@ -1,6 +1,6 @@
 # Kinora Frontend Programme Roadmap
 
-This is the implementation sequence. Responsive composition, accessibility, meaningful action feedback, asset truth, visual verification and performance apply in every stage. Implementation evidence is prepared for independent review; only the independent reviewer may accept a stage. Stage 04A is not authorised by this closeout.
+This is the implementation sequence. Responsive composition, accessibility, meaningful action feedback, asset truth, visual verification and performance apply in every stage. Implementation evidence is prepared for independent review; only the independent reviewer may accept a stage. Package 01 is authorised by the owner. Remaining packages require their own authorisation.
 
 | Stage | Scope | Exit evidence | Status |
 |---|---|---|---|
@@ -11,11 +11,11 @@ This is the implementation sequence. Responsive composition, accessibility, mean
 | 03B | Visual design recovery | Correct complete appearance defaults, Settings benchmark, shell material presentation and findings | Implementation recorded; no independent acceptance claimed |
 | 03C | Product design audit and closeout | Review valid route evidence, reconcile accessible findings, preserve blocked evidence and update the programme | Bounded closeout recorded; original 66 remain blocked because the source register is unavailable |
 | 04A | Premium Liquid Glass visual benchmark | Comparable production route evidence for Home, shell, appearance controls, contextual controls, guide and player; state and responsive captures; verified source and runtime limits | Implemented as a bounded benchmark on v0.6.2; owner palette and independent visual acceptance pending. Active moving video unavailable, so player compositing remains unverified |
-| 04B | Shared component redesign and production rollout | Approved benchmark translated across shared controls, documented variants/states, interaction and responsive evidence, regression comparison | Blocked until owner and independent approval of 04A |
-| 05 | Complete overlay architecture | Context menus and nested submenus, dropdowns, popovers, tooltips, rich information tips, dialogs, drawers, bottom sheets, command palette, notifications, tasks, player overlays, voice/assistant overlays and device selector; anchoring, collision, stacking, keyboard/remote input, dismissal and focus restoration evidence | Planned; include every mounted overlay and defer future surfaces until real integration |
-| 06 | Application shell, navigation and header | Preserve/refine floating sidebar; review back/forward, search, mode, microphone, assistant, notifications, casting, device controls, Control Centre, profile and clock as independently grouped controls over the app canvas; avoid an enclosing header rectangle and crowding | Planned |
-| 06B | Onboarding and contextual learning | First run, appearance/viewing mode, sources and EPG, artwork/privacy, optional remote/voice setup, feature introductions, contextual help, shortcuts, progress, skip/resume and revisitable help; feature-specific onboarding stays with its implementation stage | Planned |
-| 07 | Home and discovery | Home hierarchy, search, genres and discovery states; truthful catalogue assets, matching, refresh, failure and manual override flows; recommendation and empty-state evidence | Planned |
+| 04B | Shared component redesign and production rollout | Approved benchmark translated across shared controls, documented variants/states, interaction and responsive evidence, regression comparison | Package 01 implementation evidence recorded. Remaining coverage and independent review are open. |
+| 05 | Complete overlay architecture | Context menus and nested submenus, dropdowns, popovers, tooltips, rich information tips, dialogs, drawers, bottom sheets, command palette, notifications, tasks, player overlays, voice/assistant overlays and device selector; anchoring, collision, stacking, keyboard/remote input, dismissal and focus restoration evidence | Package 01 implementation evidence recorded. Remaining coverage and independent review are open. |
+| 06 | Application shell, navigation and header | Preserve/refine floating sidebar; review back/forward, search, mode, microphone, assistant, notifications, casting, device controls, Control Centre, profile and clock as independently grouped controls over the app canvas; avoid an enclosing header rectangle and crowding | Package 01 implementation evidence recorded. Remaining coverage and independent review are open. |
+| 06B | Onboarding and contextual learning | First run, appearance/viewing mode, sources and EPG, artwork/privacy, optional remote/voice setup, feature introductions, contextual help, shortcuts, progress, skip/resume and revisitable help; feature-specific onboarding stays with its implementation stage | Package 01 implementation evidence recorded. Remaining coverage and independent review are open. |
+| 07 | Home and discovery | Home hierarchy, search, genres and discovery states; truthful catalogue assets, matching, refresh, failure and manual override flows; recommendation and empty-state evidence | Package 01 implementation evidence recorded. Remaining coverage and independent review are open. |
 | 08 | TV Guide and channels | Adaptive remaining-viewport guide layout accounting for headers, toolbars, safe areas, persistent players and remote hints; redesign date/time, now marker, timeline, channel identity, programme states, zoom, filters, bouquets, tools, details, browsing, empty/error, recordings and catch-up; retain duration mapping and virtualisation | Planned; inspect the fixed 144px subtraction in `LiveTV.css` during implementation |
 | 09 | Catch-up and DVR | Catch-up, recording, reminders, schedule and failure states with truthful operation feedback | Planned |
 | 10 | Movies and series | Catalogue, details, episodes, artwork, rating authority and collection flows; remove contaminated demo artwork only with approved replacement assets; verify title/art matching and technical metadata provenance | Planned |
@@ -41,6 +41,23 @@ This is the implementation sequence. Responsive composition, accessibility, mean
 | 23 | Accessibility and performance | Integrated assistive input, contrast, motion/transparency, large text, target size, mounted surface review and hardware performance remediation | Planned; these checks also apply in every earlier stage |
 | 24 | Final independent acceptance | Evidence-backed disposition of resolved findings, limitations, release readiness and independent acceptance decision | Planned |
 
+## Delivery packages
+
+The stage IDs above remain the engineering and findings references.
+
+| Package | Scope | Stage references |
+|---|---|---|
+| 01 | Visual foundation, shared controls and overlays, shell, startup, onboarding, Home and Discovery | 04A, 04B, 05, 06, 06B, 07 |
+| 02 | Television and cinema, including full guide, catch-up, DVR, movie and series interfaces, cinematic player and Broadcast Hub | 08, 09, 10, 11, 12 |
+| 03 | Audio, reading, specialist hubs and supported expanded media families | 13, 14, 15 |
+| 04 | Providers, identity, metadata, artwork, caches, library and Sources | 16, 16A, 16B, 16C |
+| 05 | Settings, Appearance Studio and supported audio, speaker, video, display and microphone hardware studios | 17, 17A, 17B, 18 |
+| 06 | Assistant, devices, Control Centre, connected services, interface sound, feedback and ambient experiences | 19, 20, 20A, 20B |
+| 07 | Android, Kinora Remote, Smart TV, TV Box Mode, Fire TV and supported device input | 21, 22 |
+| 08 | Final production refinement, accessibility, localisation, performance, security and acceptance | 23, 24 |
+
+See [Package 01 evidence and findings](PACKAGE-01-REPORT.md) for the current implementation and outstanding verification.
+
 ## Required feedback in every stage
 
 For each meaningful action, specify applicable pending, loading, connecting, processing, genuine progress, success, failure, warning, retry, cancellation, undo, offline, unavailable capability, permission and recovery feedback. Use inline status, contextual HUD, toast, notification history or task interface according to operation. Never invent progress or report success before completion; avoid unnecessary notifications.
@@ -59,4 +76,4 @@ Assess supported versus proposed music videos, playlists, trailers, extras, podc
 - Keep direct, representative and unverified evidence distinct. Trace every screen, route family, mounted control, conditional surface, overlay and relevant state to its source and evidence.
 - Preserve the approved mockup where it remains authoritative, the profile/security boundaries, Rust/native boundaries, playback continuity, current application version and release controls.
 - Treat source indexes and catalogues as content requiring provenance. Verify artwork identity/rights, regional rating authority and technical badge source; distinguish advertised, detected and device-output formats.
-- Stage completion prepares evidence for independent review. This roadmap does not authorise implementation of future stages. In particular, Stage 04A must wait for explicit owner authorization.
+- Stage completion prepares evidence for independent review. This roadmap does not authorise implementation of future stages. Package 02 requires separate owner authorisation.

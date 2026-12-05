@@ -1908,5 +1908,126 @@
       "Historical 66 source findings remain unavailable; no fabricated observations added"
     ],
     "existingOpenFindingsPreserved": 30
-  }
+  },
+  "package01VisualReview": [
+    {
+      "reviewId": "KUI-VIS-001",
+      "observation": "Action clipping at mobile widths",
+      "existingFinding": "KUI-HDR-001",
+      "stage": "06",
+      "disposition": "corrected on Recordings in Chromium"
+    },
+    {
+      "reviewId": "KUI-VIS-002",
+      "observation": "Unbalanced desktop header wrap",
+      "existingFinding": "KUI-HDR-001",
+      "stage": "06",
+      "disposition": "corrected on Recordings in Chromium"
+    },
+    {
+      "reviewId": "KUI-VIS-003",
+      "observation": "Structural materials appear opaque",
+      "existingFinding": "KUI-MAT-010",
+      "stage": "04A",
+      "disposition": "improved; all role and platform acceptance remains open"
+    },
+    {
+      "reviewId": "KUI-VIS-004",
+      "observation": "Near-identical environmental alternatives",
+      "existingFinding": null,
+      "stage": "04A",
+      "disposition": "three selectable environments captured on Home; palette approval pending"
+    },
+    {
+      "reviewId": "KUI-VIS-005",
+      "observation": "Fixed remote hints obscure content",
+      "existingFinding": "LOCAL-TV-REMOTE-HINT-OVERLAP",
+      "stage": "06",
+      "disposition": "replaced fixed hint with in-flow layout; physical inputs pending"
+    },
+    {
+      "reviewId": "KUI-VIS-006",
+      "observation": "Inconsistent Home gutters",
+      "existingFinding": null,
+      "stage": "07",
+      "disposition": "aligned hero and Continue Watching in production captures"
+    },
+    {
+      "reviewId": "KUI-VIS-007",
+      "observation": "Nested frame around hero actions",
+      "existingFinding": null,
+      "stage": "07",
+      "disposition": "corrected in Home hero"
+    },
+    {
+      "reviewId": "KUI-VIS-008",
+      "observation": "Sample disclosure interrupts hero hierarchy",
+      "existingFinding": null,
+      "stage": "07",
+      "disposition": "corrected in Home hero"
+    },
+    {
+      "reviewId": "KUI-VIS-009",
+      "observation": "Permanent Continue Watching control clutter",
+      "existingFinding": null,
+      "stage": "07",
+      "disposition": "contextual controls on fine input; touch and TV retain visible actions"
+    },
+    {
+      "reviewId": "KUI-VIS-010",
+      "observation": "Settings labels truncate",
+      "existingFinding": null,
+      "stage": "04B",
+      "disposition": "reflow implemented; full Settings studio remains Package 05"
+    },
+    {
+      "reviewId": "KUI-VIS-011",
+      "observation": "Unrepresentative appearance previews",
+      "existingFinding": null,
+      "stage": "04A",
+      "disposition": "resolved colour and surface samples with bundled artwork; expanded studio remains Package 05"
+    },
+    {
+      "reviewId": "KUI-VIS-012",
+      "observation": "Oversized notification panel with heavy scrim",
+      "existingFinding": null,
+      "stage": "05",
+      "disposition": "floating notification panel and reduced scrim captured; physical input pending"
+    },
+    {
+      "reviewId": "KUI-VIS-013",
+      "observation": "Guide category rail overflow",
+      "existingFinding": null,
+      "stage": "08",
+      "disposition": "wrapped ownership and visible scroll rail; full Guide work remains Package 02"
+    },
+    {
+      "reviewId": "KUI-VIS-014",
+      "observation": "Competing timeline and live markers",
+      "existingFinding": null,
+      "stage": "08",
+      "disposition": "muted repeated Live badges; timeline finding remains open for Package 02"
+    },
+    {
+      "reviewId": "KUI-VIS-015",
+      "observation": "Insufficient 10-foot differentiation",
+      "existingFinding": null,
+      "stage": "22",
+      "disposition": "TV layout sampled; Package 07 owns full composition and physical checks"
+    },
+    {
+      "reviewId": "KUI-VIS-016",
+      "observation": "Collapsed navigation hides nested destinations",
+      "existingFinding": null,
+      "stage": "06",
+      "disposition": "group icons expand the matching group"
+    },
+    {
+      "reviewId": "KUI-VIS-017",
+      "observation": "Duplicate desktop quick navigation",
+      "existingFinding": null,
+      "stage": "07",
+      "disposition": "desktop sidebar owns navigation; TV keeps contextual launcher shortcuts"
+    }
+  ]
 }

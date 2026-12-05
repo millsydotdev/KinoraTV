@@ -67,7 +67,7 @@
       "role": "Structural",
       "label": "Header",
       "consumer": "src/components/PageHeader.tsx",
-      "selector": ".page-header",
+      "selector": ".page-header, .header-history-nav, .header-system-controls",
       "consumerStatus": "fully-integrated-and-runtime-verified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
@@ -115,7 +115,7 @@
       "role": "Floating",
       "label": "Home controls",
       "consumer": "src/screens/Home.tsx",
-      "selector": ".home-hero-btns",
+      "selector": ".home-btn-info",
       "consumerStatus": "integrated-but-runtime-unverified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
@@ -361,7 +361,7 @@
       "role": "Floating",
       "label": "Notification",
       "consumer": "src/components/Notifications.tsx",
-      "selector": ".ds-toast, .toast",
+      "selector": ".ds-toast, .toast, .ds-notif-drawer",
       "consumerStatus": "integrated-but-runtime-unverified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
@@ -458,5 +458,6 @@
     "partial": 4,
     "futureOrUnmounted": 4,
     "broadcastHub": "not runtime verified; no live source or stream used"
-  }
+  },
+  "package01Evidence": "Representative production and native captures in the Package 01 evidence bundle. Other contexts keep their previous verification status."
 }
