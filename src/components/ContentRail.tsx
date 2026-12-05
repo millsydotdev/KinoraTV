@@ -14,6 +14,25 @@ export interface ContentRailProps {
   children: ReactNode
 }
 
+function railTargets(track: HTMLElement): HTMLElement[] {
+  const targets: HTMLElement[] = []
+  for (const child of Array.from(track.children) as HTMLElement[]) {
+    const target = child.matches('[data-rail-primary], a[href], button')
+      ? child
+      : child.querySelector<HTMLElement>('[data-rail-primary], a.card, button.card')
+    if (!target || target.matches(':disabled, [aria-disabled="true"]') || target.closest('[hidden], [inert]')) continue
+    if (target.getAttribute('aria-hidden') === 'true' || target.closest('[aria-hidden="true"]')) continue
+    const style = window.getComputedStyle(target)
+    if (style.display === 'none' || style.visibility === 'hidden') continue
+    targets.push(target)
+  }
+  return targets
+}
+
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+}
+
 /**
  * Reusable horizontal content rail for Netflix-style discovery rows.
  * Features contained scrolling, mouse chevrons, and full arrow-key navigation
@@ -70,23 +89,7 @@ export function ContentRail({
     const el = trackRef.current
     if (!el) return
     const step = Math.max(300, Math.floor(el.clientWidth * 0.72))
-    el.scrollBy({ left: direction * step, behavior: 'smooth' })
-  }
-
-  // Get all focusable card elements in this rail
-  const getNavCards = (): HTMLElement[] => {
-    if (!trackRef.current) return []
-    const cards: HTMLElement[] = []
-    const childrenList = Array.from(trackRef.current.children) as HTMLElement[]
-    for (const child of childrenList) {
-      if (child.matches('.card, .res-card, .resource-card, a, button')) {
-        cards.push(child)
-      } else {
-        const inner = child.querySelector<HTMLElement>('.card, .res-card, .resource-card, a, button')
-        if (inner) cards.push(inner)
-      }
-    }
-    return cards
+    el.scrollBy({ left: direction * step, behavior: scrollBehavior() })
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -95,15 +98,17 @@ export function ContentRail({
       return
     }
 
-    const cards = getNavCards()
+    const track = trackRef.current
+    if (!track) return
+    const cards = railTargets(track)
     if (cards.length === 0) return
 
     const active = document.activeElement as HTMLElement | null
     if (!active) return
-
-    // Find the currently focused card or its containing card
-    const currentIndex = cards.findIndex((c) => c === active || c.contains(active))
+    const currentIndex = cards.indexOf(active)
     if (currentIndex === -1) return
+
+    const behavior = scrollBehavior()
 
     if (e.key === 'ArrowRight') {
       e.preventDefault()
@@ -112,7 +117,7 @@ export function ContentRail({
         const next = cards[currentIndex + 1]
         if (next) {
           next.focus()
-          next.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+          next.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
         }
       }
       // Finite end: stops at last card, does not wrap
@@ -126,7 +131,7 @@ export function ContentRail({
         const prev = cards[currentIndex - 1]
         if (prev) {
           prev.focus()
-          prev.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+          prev.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
         }
       }
       // Finite start: stops at first card, does not wrap
@@ -139,7 +144,7 @@ export function ContentRail({
       const first = cards[0]
       if (first) {
         first.focus()
-        first.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+        first.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
       }
       return
     }
@@ -150,7 +155,7 @@ export function ContentRail({
       const last = cards[cards.length - 1]
       if (last) {
         last.focus()
-        last.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+        last.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
       }
       return
     }
@@ -162,7 +167,7 @@ export function ContentRail({
       if (currentRailIndex !== -1 && currentRailIndex < rails.length - 1) {
         const nextRail = rails[currentRailIndex + 1]
         if (nextRail) {
-          const nextCards = Array.from(nextRail.querySelectorAll<HTMLElement>('.card, .res-card, .resource-card, a[href], button:not([tabindex="-1"])'))
+          const nextCards = railTargets(nextRail)
           const firstNext = nextCards[0]
           if (firstNext) {
             e.preventDefault()
@@ -180,7 +185,7 @@ export function ContentRail({
               }
             }
             bestCard.focus()
-            bestCard.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+            bestCard.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
           }
         }
       }
@@ -193,7 +198,7 @@ export function ContentRail({
       if (currentRailIndex > 0) {
         const prevRail = rails[currentRailIndex - 1]
         if (prevRail) {
-          const prevCards = Array.from(prevRail.querySelectorAll<HTMLElement>('.card, .res-card, .resource-card, a[href], button:not([tabindex="-1"])'))
+          const prevCards = railTargets(prevRail)
           const firstPrev = prevCards[0]
           if (firstPrev) {
             e.preventDefault()
@@ -211,7 +216,7 @@ export function ContentRail({
               }
             }
             bestCard.focus()
-            bestCard.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+            bestCard.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
           }
         }
       } else if (currentRailIndex === 0) {
@@ -221,7 +226,7 @@ export function ContentRail({
           e.preventDefault()
           e.stopPropagation()
           heroAction.focus()
-          heroAction.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          heroAction.scrollIntoView({ behavior, block: 'nearest' })
         }
       }
       return

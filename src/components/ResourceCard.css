@@ -7,8 +7,40 @@
   border-radius: var(--r-m, 8px);
   overflow: hidden;
   position: relative;
-  cursor: pointer;
+  cursor: default;
+  isolation: isolate;
   transition: transform 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.res-card-main {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.res-card > :not(.res-card-main) {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.res-card button {
+  pointer-events: auto;
+}
+
+.res-card-foot,
+.res-compact-actions {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
 }
 
 .res-card:hover {
@@ -17,7 +49,7 @@
   box-shadow: var(--card-shadow, 0 10px 26px rgba(0, 0, 0, 0.6));
 }
 
-.res-card:focus-visible {
+.res-card:focus-within {
   outline: 2px solid var(--focus, #ff6b73);
   outline-offset: 2px;
   border-color: var(--accent);
@@ -469,18 +501,23 @@
 
 .res-compact-header {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .res-compact-title {
+  width: 100%;
+  min-width: 0;
   font-size: 0.96rem;
   font-weight: 700;
   color: var(--text);
   margin: 0;
-  white-space: nowrap;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .res-compact-country {
@@ -499,14 +536,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.res-compact-provider {
-  color: var(--text-2);
-}
-
-.res-compact-separator {
-  color: var(--line);
 }
 
 .res-compact-subcat {
@@ -760,5 +789,20 @@
   .res-compact-play-btn {
     width: 44px;
     height: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .res-card-compact {
+    flex-wrap: wrap;
+  }
+
+  .res-compact-body {
+    flex-basis: calc(100% - 66px);
+  }
+
+  .res-compact-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
   }
 }

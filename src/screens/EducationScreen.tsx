@@ -22,7 +22,7 @@ export function EducationScreen() {
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>100% Free</strong> Public Education
+            <Icon name="check" size={14} /> <strong>Education</strong> Resources
           </span>
         </div>
       </div>

@@ -1377,7 +1377,7 @@ export function Movies() {
                       title={movie.title}
                       art={movie.posterUrl || movie.art}
                       focus={movie.focus}
-                      line={`${movie.year} · ${movie.certificate} · ${runtimeLabel(movie.runtime)}`}
+                      line={[movie.year, prefs.showMediaRatings ? movie.certificate : null, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
                       flag={library.watched.includes(movieRef(movie.id)) ? <><Icon name="check" size={12} />Watched</> : undefined}
                     />
                   ))}

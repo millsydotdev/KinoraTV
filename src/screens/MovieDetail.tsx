@@ -282,7 +282,7 @@ function MovieDetailView({
                 }).map((b) => (
                   <TechnicalBadge key={b} format={b} compact />
                 ))}
-                <AgeRatingBadge rating={movie.certificate} system="bbfc" />
+                {movie.certificate && <AgeRatingBadge rating={movie.certificate} />}
                 {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
                 {(movie as unknown as { trailerUrl?: string }).trailerUrl && (
                   <button
@@ -397,7 +397,7 @@ function MovieDetailView({
             <dl className="detail-facts">
               <div><dt>Genres</dt><dd>{movie.genres.join(', ')}</dd></div>
               <div><dt>Running time</dt><dd>{runtimeLabel(movie.runtime)}</dd></div>
-              <div><dt>Certificate</dt><dd><AgeRatingBadge rating={movie.certificate} system="bbfc" /></dd></div>
+              {movie.certificate && <div className="rating-classification-fact"><dt>Certificate</dt><dd><AgeRatingBadge rating={movie.certificate} /></dd></div>}
               <div><dt>Audio</dt><dd>{movie.audio.join(', ')}</dd></div>
               <div><dt>Subtitles</dt><dd>{movie.subtitles.join(', ')}</dd></div>
             </dl>

@@ -22,7 +22,7 @@ export function DocumentariesScreen() {
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Free Legal Streaming</strong>
+            <Icon name="check" size={14} /> <strong>Catalogue</strong> and Stream Sources
           </span>
         </div>
       </div>

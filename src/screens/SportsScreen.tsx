@@ -14,7 +14,7 @@ export function SportsScreen() {
 
         <div className="media-hero-stats">
           <span className="media-stat-item">
-            <Icon name="play" size={14} /> <strong>Red Bull TV</strong> Live Action Sports
+            <Icon name="play" size={14} /> <strong>Red Bull TV</strong> Resources
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
@@ -22,7 +22,7 @@ export function SportsScreen() {
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Legal Public Feeds</strong>
+            <Icon name="check" size={14} /> <strong>Source</strong> Availability Varies
           </span>
         </div>
       </div>

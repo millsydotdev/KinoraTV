@@ -153,7 +153,7 @@ export function Library() {
       }
     />
     <div className="page library">
-      <p className="page-intro">Everything you have saved, started and sorted, kept on this device.</p>
+      <p className="page-intro">{store.demoTitles ? 'Sample activity is simulated and separate from your personal history.' : 'Everything you have saved, started and sorted, kept on this device.'}</p>
       <div id="lib-panel" role="tabpanel" aria-labelledby={`lib-tab-${tab}`} className="lib-panel">
         {tab === 'overview' && <Overview go={go} onSelectResource={setSelectedResource} />}
         {tab === 'local' && <LocalMediaTab />}
@@ -231,9 +231,9 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   return (
     <div className="stack">
       {/* Viewing Analytics HUD */}
-      <section className="library-analytics-card" aria-label="Viewing Analytics">
+      <section className="library-analytics-card" aria-label={store.demoTitles ? 'Sample viewing analytics' : 'Viewing Analytics'}>
         <div className="section-head" style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <h2 className="section-title"><Icon name="radar" size={18} />Viewing Analytics & Library Metrics</h2>
+          <h2 className="section-title"><Icon name="radar" size={18} />{store.demoTitles ? 'Sample viewing analytics' : 'Viewing Analytics & Library Metrics'}</h2>
           <DropdownSelect
             variant="compact"
             align="right"
@@ -294,9 +294,9 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
       </section>
 
       {resume.length > 0 && (
-        <Section icon="history" title="Continue Watching" grid="grid-cards">
+        <Section icon="history" title={store.demoTitles ? 'Sample activity' : 'Continue Watching'} grid="grid-cards">
           {resume.map((r) => (
-            <WideCard key={r.ref} to={r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} art={r.art} focus={r.focus} progress={r.progress} />
+            <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} art={r.art} focus={r.focus} progress={r.progress} flag={store.demoTitles ? 'Sample' : undefined} playable={!store.demoTitles} />
           ))}
         </Section>
       )}
@@ -354,8 +354,8 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
         </section>
       )}
       {recent.length > 0 && (
-        <Section icon="history" title="Recently Watched" grid="grid-cards">
-          {recent.map((r) => <WideCard key={r.ref} to={r.kind === 'channel' ? r.play : r.href} title={r.title} sub={r.meta} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} />)}
+        <Section icon="history" title={demoTitles ? 'Sample history' : 'Recently Watched'} grid="grid-cards">
+          {recent.map((r) => <WideCard key={r.ref} to={demoTitles ? r.href : r.kind === 'channel' ? r.play : r.href} title={r.title} sub={r.meta} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} />)}
         </Section>
       )}
       {library.collections.length > 0 && (
@@ -950,7 +950,7 @@ function History() {
             <ul>
               {list.map(({ h, r }) => (
                 <li key={h.ref} className="history-row">
-                  <Link to={r.kind === 'channel' ? r.play : r.kind === 'episode' ? r.play : r.href} className="history-link">
+                  <Link to={store.demoTitles ? r.href : r.kind === 'channel' ? r.play : r.kind === 'episode' ? r.play : r.href} className="history-link">
                     {r.kind === 'channel' ? <ChannelMark channel={r.item} size={48} /> : 'artworkKey' in r && r.artworkKey ? <XtreamArt artworkKey={r.artworkKey} alt={r.title} className="history-thumb" /> : <Art src={r.art} focus={r.focus} className="history-thumb" />}
                     <span className="result-text">
                       <strong>{r.title}</strong>

@@ -92,7 +92,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   }, [selectedResourceId, store.mediaLibrary.allResources])
 
   const isFiltering = selectedSubcategory !== 'all' || searchQuery.trim() !== '' || viewFilter !== 'all' || statusFilter !== 'all'
-  const showFeaturedSection = !isFiltering && featuredResources.length > 0 && categoryResources.length > featuredResources.length
+  const showFeaturedSection = !isFiltering && featuredResources.length >= 2 && categoryResources.length - featuredResources.length >= 2
 
   const mainList = useMemo(() => {
     if (showFeaturedSection && featuredIds) {
@@ -144,7 +144,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
                 </span>
                 <span className="media-stat-separator" aria-hidden="true">·</span>
                 <span className="media-stat-item">
-                  <strong>{workingCount}</strong> Directly Operational
+                  <strong>{workingCount}</strong> Listed as working
                 </span>
                 <span className="media-stat-separator" aria-hidden="true">·</span>
                 <span className="media-stat-item">
@@ -183,10 +183,11 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
 
         {/* Subcategories Filter Rail */}
         {categoryDef && categoryDef.subcategories.length > 0 && (
-          <div className="media-subcategories-rail" role="tablist" aria-label="Filter by Subcategory">
+          <div className="media-subcategories-rail" role="group" aria-label="Filter by Subcategory">
             <button
               type="button"
               className={`media-subcat-chip ${selectedSubcategory === 'all' ? 'active' : ''}`}
+              aria-pressed={selectedSubcategory === 'all'}
               onClick={() => setSelectedSubcategory('all')}
             >
               All ({categoryResources.length})
@@ -198,6 +199,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
                   key={sub.id}
                   type="button"
                   className={`media-subcat-chip ${selectedSubcategory === sub.id ? 'active' : ''}`}
+                  aria-pressed={selectedSubcategory === sub.id}
                   onClick={() => setSelectedSubcategory(sub.id)}
                 >
                   {sub.name} {count > 0 && <span className="chip-count">({count})</span>}
@@ -247,11 +249,11 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="media-select"
-              aria-label="Filter by verification status"
+              aria-label="Filter by recorded catalogue status"
             >
-              <option value="all">All Verification Statuses</option>
-              <option value="working">Working Only</option>
-              <option value="verified">Verified Only</option>
+              <option value="all">All recorded statuses</option>
+              <option value="working">Listed as working</option>
+              <option value="verified">Listed as verified</option>
               <option value="partially-working">Partially Working</option>
               <option value="unsupported">External / Unsupported</option>
             </select>
@@ -294,7 +296,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
                   </button>
                 }
               >
-                You have not added any {categoryDef?.shortName ?? 'media'} sources to your personal library yet. Switch to Public Discovery to explore verified open streams and catalogues, and click + on any card to save them to My Sources.
+                You have not added any {categoryDef?.shortName ?? 'media'} sources to your personal library yet. Switch to Public Discovery to explore catalogued streams and public media resources, and click + on any card to save them to My Sources.
               </StateBlock>
             ) : viewFilter === 'favourites' ? (
               <StateBlock

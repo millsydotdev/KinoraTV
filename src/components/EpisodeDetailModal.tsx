@@ -37,6 +37,7 @@ export interface EpisodeDetailModalProps {
   currentEpisodeId: string
   onSelectEpisode: (episodeId: string) => void
   onSelectSeason?: (seasonNumber: number) => void
+  playable?: boolean
 }
 
 export function EpisodeDetailModal({
@@ -54,6 +55,7 @@ export function EpisodeDetailModal({
   currentEpisodeId,
   onSelectEpisode,
   onSelectSeason,
+  playable = false,
 }: EpisodeDetailModalProps) {
   const store = useStore()
   const toast = useToast()
@@ -206,7 +208,7 @@ export function EpisodeDetailModal({
           <span className="episode-detail-code-badge">{epCode}</span>
 
           {/* Centered Large Play Button */}
-          <Link
+          {playable && <Link
             to={playRoute}
             className="episode-detail-hero-play"
             aria-label={`Play ${epCode}: ${episode.title}`}
@@ -217,12 +219,12 @@ export function EpisodeDetailModal({
             <span className="hero-play-label">
               {prog != null ? `Resume (${Math.round(prog * 100)}%)` : 'Watch Episode'}
             </span>
-          </Link>
+          </Link>}
 
           {/* Watch Progress Bar */}
           {prog != null && (
             <div className="episode-detail-progress-bar">
-              <ProgressBar value={prog} label={`${Math.round(prog * 100)}% watched`} />
+            <ProgressBar value={prog} label={`${Math.round(prog * 100)}% ${store.demoTitles ? 'simulated progress' : 'watched'}`} />
             </div>
           )}
         </div>
@@ -233,7 +235,7 @@ export function EpisodeDetailModal({
             <span className="episode-pill-code">{epCode}</span>
             {episode.airDate && <span className="episode-meta-tag">{episode.airDate}</span>}
             {episode.runtime != null && <span className="episode-meta-tag">{episode.runtime} min</span>}
-            {seriesCertificate && <AgeRatingBadge rating={seriesCertificate} system="bbfc" />}
+            {seriesCertificate && <AgeRatingBadge rating={seriesCertificate} />}
             {deriveMediaBadges({ title: episode.title }).map((b) => (
               <TechnicalBadge key={b} format={b} compact />
             ))}
@@ -241,6 +243,7 @@ export function EpisodeDetailModal({
           </div>
 
           <h1 className="episode-detail-title">{episode.title}</h1>
+          {!playable && <p className="faint">{store.demoTitles ? 'Sample activity is simulated and separate from your personal history.' : 'No playable source is connected for this episode.'}</p>}
 
           {seriesGenres && seriesGenres.length > 0 && (
             <p className="episode-detail-genres">{seriesGenres.join(' · ')}</p>
@@ -248,10 +251,10 @@ export function EpisodeDetailModal({
 
           {/* PRIMARY ACTIONS */}
           <div className="episode-detail-actions">
-            <Link to={playRoute} className="btn btn-primary">
+            {playable && <Link to={playRoute} className="btn btn-primary">
               <Icon name="play" size={18} />
               <span>{prog != null ? 'Resume Episode' : 'Watch Now'}</span>
-            </Link>
+            </Link>}
 
             <button
               type="button"

@@ -48,7 +48,7 @@ describe('Home cold-load regression', () => {
     expect(host.textContent).toContain('Movies')
   })
 
-  it('renders official AgeRatingBadge vector marks inside the featured hero when certified titles are active', async () => {
+  it('does not present fictional sample ratings as official classification marks', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: true }))
     await act(async () => {
       root.render(
@@ -67,9 +67,7 @@ describe('Home cold-load regression', () => {
     const hero = host.querySelector('.home-hero-cinematic')
     expect(hero).not.toBeNull()
     expect(host.textContent).toContain('Live TV Right Now')
-    const ratingImg = hero?.querySelector('img.age-rating-mark')
-    expect(ratingImg).not.toBeNull()
-    expect(ratingImg?.getAttribute('src')).toMatch(/^\/assets\/ratings\/(bbfc|mpa)\//)
+    expect(hero?.querySelector('img.age-rating-mark')).toBeNull()
     expect(hero?.querySelector('.badge-tech')).toBeNull()
   })
 })

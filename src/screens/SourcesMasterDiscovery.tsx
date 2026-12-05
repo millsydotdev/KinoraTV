@@ -312,9 +312,9 @@ export function SourcesMasterDiscovery() {
             className="personal-select"
             aria-label="Filter by status"
           >
-            <option value="all">All Statuses</option>
-            <option value="working">Working Only</option>
-            <option value="verified">Verified Only</option>
+            <option value="all">All recorded statuses</option>
+            <option value="working">Listed as working</option>
+            <option value="verified">Listed as verified</option>
             <option value="partially-working">Partially Working</option>
           </select>
         </div>

@@ -47,6 +47,7 @@ function HomeHero({
   const [carouselIndex, setCarouselIndex] = useState(0)
 
   const currentSlide = slides[carouselIndex % Math.max(1, slides.length)]
+  const sampleMode = store.demoTitles
 
   const isLiveMovie = currentSlide?.kind === 'live' && Boolean(
     (currentSlide.genres && currentSlide.genres.some((g) => /movie|film|cinema/i.test(g))) ||
@@ -127,7 +128,7 @@ function HomeHero({
                 {currentSlide.channel && <ChannelMark channel={currentSlide.channel} size={96} />}
                 <div className="home-hero-stage-status">
                   {currentSlide.kind === 'live' && <span className="home-hero-stage-live-dot" />}
-                  <span>{currentSlide.kind === 'live' ? 'LIVE BROADCAST' : 'FEATURED TITLE'}</span>
+                  <span>{currentSlide.kind === 'live' ? 'SCHEDULED PROGRAMME' : 'FEATURED TITLE'}</span>
                 </div>
                 <span className="home-hero-stage-caption">
                   {currentSlide.channel?.name || currentSlide.title || 'Kinora'}
@@ -176,7 +177,7 @@ function HomeHero({
             <AgeRatingBadge rating={currentSlide.certificate} />
           )}
           {currentSlide?.isLive && (
-            <span className="badge-live">LIVE</span>
+            <span className="badge">SCHEDULED</span>
           )}
           {currentSlide && deriveMediaBadges({ title: currentSlide.title }).slice(0, 3).map((b) => (
             <TechnicalBadge key={b} format={b} compact />
@@ -196,15 +197,18 @@ function HomeHero({
             'Stream live television, browse guides and discover curated media.'}
         </p>
         <div className="home-hero-btns">
-          <Link to={currentSlide?.playUrl ?? (previewChannel ? `/live?channel=${previewChannel.id}` : '/live')} className="home-btn-watch">
-            <Icon name="play" size={18} />
-            <span>{currentSlide?.kind === 'live' || !currentSlide ? 'Watch Live' : 'Watch Now'}</span>
+          <Link
+            to={sampleMode ? currentSlide?.to ?? '/live' : currentSlide?.playUrl ?? (previewChannel ? `/live?channel=${previewChannel.id}` : '/live')}
+            className="home-btn-watch"
+          >
+            <Icon name={sampleMode ? currentSlide?.kind === 'live' ? 'calendar' : 'info' : 'play'} size={18} />
+            <span>{sampleMode ? currentSlide?.kind === 'live' ? 'View schedule' : 'View title' : currentSlide?.kind === 'live' || !currentSlide ? 'Watch Live' : 'Watch Now'}</span>
           </Link>
-          <Link to={currentSlide?.to ?? '/live'} className="home-btn-info material-surface" data-material-surface="homeControls" title="More Info" aria-label="More Info">
+          {!sampleMode && <Link to={currentSlide?.to ?? '/live'} className="home-btn-info material-surface" data-material-surface="homeControls" title="More Info" aria-label="More Info">
             <Icon name="info" size={18} />
             <span className="home-btn-info-text">More Info</span>
             <span className="sr-only">View Details</span>
-          </Link>
+          </Link>}
           <button
             type="button"
             className={`home-btn-bookmark${inLibrary ? ' is-active' : ''}`}
@@ -308,6 +312,9 @@ function HomeSideHub({
   const previewProg = previewChannel ? store.programmeAt(previewChannel, now) : undefined
   const isThisActive = playbackCtx.activeStream?.channel?.id === previewChannel?.id
   const isPlaying = isThisActive && playbackCtx.playbackState.status === 'playing'
+  const canTune = Boolean(previewChannel?.streamUrl) && !store.demoTitles
+  const isConnecting = isThisActive && ['loading', 'buffering'].includes(playbackCtx.playbackState.status)
+  const liveStatus = isPlaying ? 'Playing' : isConnecting ? 'Connecting' : previewProg ? 'On schedule' : 'No schedule'
 
   const progProgress = previewProg && previewProg.stop > previewProg.start
     ? Math.min(1, Math.max(0, (now - previewProg.start) / (previewProg.stop - previewProg.start)))
@@ -343,7 +350,7 @@ function HomeSideHub({
 
       <div className="home-mini-live-card">
         <div className="home-mini-live-preview">
-          <span className="home-mini-live-badge">LIVE</span>
+          {isPlaying && <span className="home-mini-live-badge">PLAYING</span>}
           {previewProg?.art ? (
             <Art src={previewProg.art} alt={previewProg.title} className="home-mini-live-video" />
           ) : previewChannel ? (
@@ -361,7 +368,7 @@ function HomeSideHub({
                 <ChannelMark channel={previewChannel} size={54} />
                 <div className="home-mini-live-status-pill">
                   <span className="home-mini-live-dot" />
-                  <span>On Air</span>
+                  <span>{liveStatus}</span>
                 </div>
                 <div className="home-mini-signal-bars" aria-hidden="true">
                   <span className="bar b1" /><span className="bar b2" /><span className="bar b3" /><span className="bar b4" />
@@ -380,12 +387,12 @@ function HomeSideHub({
           )}
 
           <div className="home-mini-live-overlay">
-            {previewChannel && (
+            {previewChannel && (canTune || isPlaying) ? (
               <button
                 type="button"
                 className="home-mini-play-btn"
                 onClick={() => {
-                  if (isPlaying) {
+                    if (isPlaying) {
                     playbackCtx.pause()
                   } else {
                     navigate(`/live?channel=${encodeURIComponent(previewChannel.id)}`)
@@ -395,20 +402,20 @@ function HomeSideHub({
               >
                 <Icon name={isPlaying ? 'pause' : 'play'} size={24} />
               </button>
-            )}
+            ) : <button type="button" className="home-mini-play-btn" onClick={() => navigate('/live')} aria-label="View TV Guide"><Icon name="calendar" size={22} /></button>}
           </div>
         </div>
 
         <div className="home-mini-live-details">
           <div className="home-mini-live-header">
             <span className="home-mini-ch-name">{previewChannel?.name ?? 'Live Television'}</span>
-            <span className="badge badge-accent">ON AIR</span>
+            <span className={`badge ${isPlaying ? 'badge-accent' : ''}`}>{liveStatus}</span>
           </div>
           <p className="home-mini-prog-title">
             {previewProg?.title ?? (previewChannel ? idleLabel(previewChannel) : 'Connect source to stream live TV')}
           </p>
           <p className="home-mini-prog-time">
-            <span>{previewProg ? `${clock(previewProg.start, store.prefs.timeFormat)} - ${clock(previewProg.stop, store.prefs.timeFormat)}` : previewChannel ? 'On air' : 'Connect source'}</span>
+            <span>{previewProg ? `${clock(previewProg.start, store.prefs.timeFormat)} - ${clock(previewProg.stop, store.prefs.timeFormat)} · Scheduled` : previewChannel ? 'Schedule unavailable' : 'Connect source'}</span>
           </p>
           {previewProg && (
             <div className="home-mini-live-progress" title={`${minsLeft} min left`}>
@@ -453,10 +460,10 @@ function HomeSideHub({
                   <div className="home-quick-ch-info">
                     <span className="home-quick-ch-title">{prog?.title ?? c.name}</span>
                     <span className="home-quick-ch-time">
-                      {prog ? `${clock(prog.start, store.prefs.timeFormat)} - ${clock(prog.stop, store.prefs.timeFormat)}` : 'Live broadcast'}
+                      {prog ? `${clock(prog.start, store.prefs.timeFormat)} - ${clock(prog.stop, store.prefs.timeFormat)} · Scheduled` : 'Schedule unavailable'}
                     </span>
                   </div>
-                  {channelsTab === 'now' && <span className="home-quick-live-tag">LIVE</span>}
+                  {channelsTab === 'now' && <span className="home-quick-live-tag">SCHEDULE</span>}
                 </Link>
               )
             })
@@ -524,7 +531,7 @@ interface HomeQuickJumpProps {
 }
 
 const QUICK_JUMP_DESTINATIONS = [
-  { to: '/live', label: 'Live TV', icon: 'live' as const, badge: 'On Air' },
+  { to: '/live', label: 'Live TV', icon: 'live' as const },
   { to: '/movies', label: 'Movies', icon: 'film' as const },
   { to: '/series', label: 'Series', icon: 'series' as const },
   { to: '/recordings', label: 'Recordings', icon: 'record' as const },
@@ -547,7 +554,6 @@ export function HomeQuickJump({ className = '' }: HomeQuickJumpProps) {
               <Icon name={dest.icon} size={18} />
             </span>
             <span className="home-quick-jump-label">{dest.label}</span>
-            {dest.badge && <span className="home-quick-jump-badge">{dest.badge}</span>}
           </Link>
         ))}
       </div>
@@ -758,20 +764,21 @@ export function Home() {
           key="continue-watching"
           id="continue-watching"
           icon="play"
-          title={demoTitles ? 'Continue Watching' : 'Jump Back In'}
-          sub="Pick up where you left off"
+          title={demoTitles ? 'Sample activity' : 'Jump Back In'}
+          sub={demoTitles ? 'Simulated progress, separate from your history' : 'Pick up where you left off'}
           viewAll="/library?tab=history"
           layout="wide"
         >
           {feed.continueWatching.map((r) => (
             <WideCard
               key={r.ref}
-              to={r.play}
+              to={demoTitles ? r.href : r.play}
               title={r.title}
               sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${r.remainingFormatted}`}
               art={r.art}
               focus={r.focus}
               progress={r.progress}
+              flag={demoTitles ? 'Sample' : undefined}
               itemRef={r.ref}
               onDismiss={() => {
                 const saved = library.progress[r.ref]
@@ -786,7 +793,7 @@ export function Home() {
                   },
                 })
               }}
-              playable
+              playable={!demoTitles}
             />
           ))}
         </ContentRail>
@@ -1278,11 +1285,11 @@ export function Home() {
           totalSeries={(demoTitles ? series.length : 0) + xtreamCatalogue.series.length + (localCatalogue?.series?.length || 0)}
           totalChannels={channels.length || (demoTitles ? 45 : 0)}
           storageText={
-            storageSummary
+            storageSummary && storageSummary.totalDiskBytes > 0
               ? storageSummary.availableDiskBytes >= 1024 ** 4
                 ? `${(storageSummary.availableDiskBytes / 1024 ** 4).toFixed(1)} TB Free`
                 : `${Math.round(storageSummary.availableDiskBytes / 1024 ** 3)} GB Free`
-              : '0 B Indexed'
+              : 'Capacity unavailable'
           }
           collapsed={hubCollapsed}
           onToggleCollapse={closeHub}

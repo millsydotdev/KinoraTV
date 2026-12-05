@@ -8,8 +8,10 @@ import { StoreProvider } from '../state/store'
 import { RadioScreen } from './RadioScreen'
 import { MusicScreen } from './MusicScreen'
 import { PodcastsScreen } from './PodcastsScreen'
+import { AudiobooksScreen } from './AudiobooksScreen'
 import { DocumentariesScreen } from './DocumentariesScreen'
 import { BooksScreen } from './BooksScreen'
+import { NewsScreen } from './NewsScreen'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -55,12 +57,17 @@ describe('Media Category Screens', () => {
     if (host) host.remove()
   })
 
-  it('renders Radio screen with hero and verified stations', async () => {
+  it('renders Radio screen with directory resources', async () => {
     await mount(<RadioScreen />)
     const text = document.body.textContent ?? ''
     expect(text).toContain('Radio')
     expect(text).toContain('Internet radio directories')
     expect(document.querySelectorAll('.res-card').length).toBeGreaterThanOrEqual(1)
+    expect(document.querySelector('.featured-sec')).toBeNull()
+    expect(document.querySelector('.media-sec-title')?.textContent).toContain('Public Discovery Catalogue')
+    const hero = document.querySelector('.media-hero-banner')?.textContent ?? ''
+    expect(hero).not.toMatch(/verified direct streams|commercial-free|high-fidelity feeds/i)
+    expect(hero).toContain('availability and supported formats depend on each source')
   })
 
   it('filters Radio directories by search query', async () => {
@@ -75,7 +82,21 @@ describe('Media Category Screens', () => {
     const text = document.body.textContent ?? ''
     expect(text).toContain('Music')
     expect(text).toContain('Independent music platforms')
+    expect(document.querySelectorAll('.res-card-compact').length).toBeGreaterThan(0)
+    expect(document.querySelector('.res-compact-provider')).toBeNull()
+    expect(document.querySelector('.res-card-poster')).toBeNull()
+    expect(document.querySelector('.featured-sec')).toBeNull()
     expect(document.querySelectorAll('.media-subcat-chip').length).toBeGreaterThanOrEqual(2)
+    const filterGroup = document.querySelector('.media-subcategories-rail')
+    expect(filterGroup?.getAttribute('role')).toBe('group')
+    const allFilter = filterGroup?.querySelector<HTMLButtonElement>('button')
+    expect(allFilter?.getAttribute('aria-pressed')).toBe('true')
+    const subcategoryFilter = filterGroup?.querySelectorAll<HTMLButtonElement>('button')[1]
+    expect(subcategoryFilter).toBeDefined()
+    await act(async () => { subcategoryFilter?.click() })
+    expect(allFilter?.getAttribute('aria-pressed')).toBe('false')
+    expect(subcategoryFilter?.getAttribute('aria-pressed')).toBe('true')
+    expect(filterGroup?.querySelector('[role="tab"]')).toBeNull()
   })
 
   it('renders Podcasts screen with play buttons for audio items', async () => {
@@ -85,6 +106,17 @@ describe('Media Category Screens', () => {
     expect(document.querySelectorAll('.res-card').length).toBeGreaterThanOrEqual(1)
   })
 
+  it('presents audiobook catalogues as compact source rows', async () => {
+    await mount(<AudiobooksScreen />)
+    expect(document.querySelectorAll('.res-card-compact').length).toBeGreaterThanOrEqual(2)
+    expect(document.querySelector('.res-compact-provider')).toBeNull()
+    expect(document.querySelector('.res-card-poster')).toBeNull()
+    expect(document.body.textContent).toContain('Public Discovery Catalogue')
+    const hero = document.querySelector('.media-hero-banner')?.textContent ?? ''
+    expect(hero).toContain('access terms and playback options vary by source')
+    expect(hero).not.toMatch(/Direct MP3|Powered by/i)
+  })
+
   it('renders Documentaries screen with status and filter pills', async () => {
     await mount(<DocumentariesScreen />)
     const text = document.body.textContent ?? ''
@@ -92,8 +124,21 @@ describe('Media Category Screens', () => {
     expect(text).toContain('Science documentaries')
   })
 
+  it('does not turn stored source claims into current guarantees in category heroes', async () => {
+    await mount(<NewsScreen />)
+    const newsHero = document.querySelector('.media-hero-banner')?.textContent ?? ''
+    expect(newsHero).not.toMatch(/24\/7|non-partisan|verified reporting/i)
+    expect(newsHero).toContain('Each source sets its own access and privacy terms')
+
+  })
+
   it('renders Books screen and handles no results state', async () => {
     await mount(<BooksScreen />)
+    expect(document.body.textContent).toContain('Open a local book')
+    expect(document.querySelectorAll('.res-card-compact').length).toBeGreaterThan(0)
+    expect(document.querySelector('.res-compact-provider')).toBeNull()
+    expect(document.querySelector('.res-card-poster')).toBeNull()
+    expect(document.querySelector('.featured-sec')).toBeNull()
     await typeInto('.media-search-input', 'NonexistentBookResourceXYZ12345')
     const text = document.body.textContent ?? ''
     expect(text).toContain('No resources match your filters')

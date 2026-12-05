@@ -122,7 +122,7 @@ export function ResourceDetailModal({
             </span>
             <span className="res-status-pill" style={{ '--pill-color': statusMeta.tone } as React.CSSProperties}>
               <span className="res-status-dot" aria-hidden="true" />
-              {statusMeta.label}
+              Catalogue status: {statusMeta.label}
             </span>
             {checkStatus && checkStatus !== 'unchecked' && (
               <span className={`res-status-pill res-pill-check res-check-${checkStatus}`}>
@@ -193,7 +193,7 @@ export function ResourceDetailModal({
           </div>
 
           <div className="res-detail-prop">
-            <span className="res-detail-prop-label">Last Verified</span>
+            <span className="res-detail-prop-label">Last catalogue check</span>
             <span className="res-detail-prop-val">{resource.lastVerified}</span>
           </div>
 
