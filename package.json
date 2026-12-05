@@ -20,7 +20,7 @@
     "tauri:dev:staging": "node scripts/tauri-command.mjs dev:staging",
     "tauri:build:staging": "node scripts/tauri-command.mjs build:staging",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "lint:markdown": "markdownlint-cli2 \"**/*.md\" \"#node_modules/**\" \"#.local/**\" \"#.playwright-mcp/**\" \"#**/target/**\" \"#CHANGELOG.md\"",
+    "lint:markdown": "markdownlint-cli2 \"**/*.md\" \"#node_modules/**\" \"#**/node_modules/**\" \"#.local/**\" \"#.playwright-mcp/**\" \"#**/target/**\" \"#CHANGELOG.md\"",
     "test:perf-budget": "node --test scripts/native-smoke/performance-budget.test.mjs",
     "prepare": "node scripts/install-hooks.cjs",
     "hooks:install": "node scripts/install-hooks.cjs",
