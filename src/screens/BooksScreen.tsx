@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { BookReaderModal } from '../components/BookReaderModal'
@@ -6,7 +7,7 @@ import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
 import { useProfiles } from '../state/profiles'
 import { fetchOpdsCatalogue, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
-import { getOpdsCatalogs, removeOpdsCatalog, saveOpdsCatalog } from '../state/opdsCatalogs'
+import { getOpdsCatalogs, markOpdsCatalogValidated, removeOpdsCatalog, saveOpdsCatalog } from '../state/opdsCatalogs'
 import {
   cacheBookFile,
   loadBookshelf,
@@ -17,11 +18,20 @@ import {
 } from '../state/bookshelf'
 import { loadAllBookProgress, parseLocalBookFile, extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
 import { fetchMetadata, inNativeShell, startDownload } from '../lib/native'
+import { useStore } from '../state/store'
 
 export function BooksScreen() {
   const toast = useToast()
+  const store = useStore()
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
+  const [searchParams] = useSearchParams()
+  const fromOnboarding = searchParams.get('onboarding') === 'books'
+  const activeProfileIdRef = useRef(profileId)
+  const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
+  const mountedRef = useRef(true)
+  activeProfileIdRef.current = profileId
+  setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep }
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
@@ -41,6 +51,18 @@ export function BooksScreen() {
   const [bookshelf, setBookshelf] = useState<BookshelfEntry[]>(() => loadBookshelf(profileId))
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  const completeOnboardingStep = (requestProfileId: string) => {
+    const current = setupProgressRef.current
+    if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'books') {
+      store.saveSetupStep('done', { completed: 'books' })
+    }
+  }
+
+  useEffect(() => {
     setBookshelf(loadBookshelf(profileId))
   }, [profileId])
 
@@ -52,28 +74,33 @@ export function BooksScreen() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
+    const requestProfileId = profileId
     try {
       const parsed = await parseLocalBookFile(file)
-      const cached = await cacheBookFile(parsed.id, file)
+      if (activeProfileIdRef.current !== requestProfileId) return
+      const cached = await cacheBookFile(parsed.id, file, requestProfileId)
       const now = new Date().toISOString()
-      setBookshelf(
-        saveBookshelfEntry(
-          {
-            id: parsed.id,
-            title: parsed.title,
-            author: parsed.author,
-            format: parsed.format,
-            addedAt: now,
-            lastOpenedAt: now,
-            fileName: file.name,
-            hasCachedFile: cached,
-          },
-          profileId,
-        ),
-      )
+      saveBookshelfEntry({
+        id: parsed.id,
+        title: parsed.title,
+        author: parsed.author,
+        format: parsed.format,
+        addedAt: now,
+        lastOpenedAt: now,
+        fileName: file.name,
+        hasCachedFile: cached,
+      }, requestProfileId)
+      const persisted = loadBookshelf(requestProfileId).some((entry) => entry.id === parsed.id)
+      if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
+      setBookshelf(loadBookshelf(requestProfileId))
       setActiveBook(parsed)
       setReaderOpen(true)
-      toast(`Opened "${parsed.title}"`)
+      if (persisted) {
+        completeOnboardingStep(requestProfileId)
+        toast(`Opened "${parsed.title}"`)
+      } else {
+        toast(`Opened "${parsed.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to open book file.')
     }
@@ -81,7 +108,7 @@ export function BooksScreen() {
 
   const handleReopenBookshelfItem = async (entry: BookshelfEntry) => {
     if (entry.hasCachedFile) {
-      const cachedFile = await loadCachedBookFile(entry.id)
+      const cachedFile = await loadCachedBookFile(entry.id, profileId)
       if (cachedFile) {
         try {
           const parsed = await parseLocalBookFile(cachedFile)
@@ -98,9 +125,9 @@ export function BooksScreen() {
     fileInputRef.current?.click()
   }
 
-  const handleBrowseOpds = async (catalog?: OpdsCatalogConfig) => {
+  const handleBrowseOpds = async (catalog?: OpdsCatalogConfig): Promise<boolean> => {
     const target = catalog ?? catalogs.find((c) => c.id === selectedCatalogId) ?? catalogs[0]
-    if (!target) return
+    if (!target) return false
     setSelectedCatalogId(target.id)
     setOpdsOpen(true)
     setOpdsLoading(true)
@@ -112,9 +139,18 @@ export function BooksScreen() {
       if (feed.entries.length === 0) {
         setOpdsError('Catalogue loaded, but no book entries were found at this feed level.')
       }
+      if (!target.isDefault) {
+        if (!markOpdsCatalogValidated(target.id)) {
+          setOpdsError('Catalogue loaded, but Kinora could not save its verified status. Check available storage and try again.')
+          return false
+        }
+        completeOnboardingStep(profileId)
+      }
+      return true
     } catch (err) {
       setOpdsBooks([])
       setOpdsError(err instanceof Error ? err.message : 'Could not fetch OPDS catalogue.')
+      return false
     } finally {
       setOpdsLoading(false)
     }
@@ -135,12 +171,16 @@ export function BooksScreen() {
       icon: 'book',
       isDefault: false,
     }
-    saveOpdsCatalog(created)
+    if (!saveOpdsCatalog(created)) {
+      toast('Kinora could not save this OPDS catalogue. Check available storage and try again.')
+      return
+    }
     setCatalogs(getOpdsCatalogs())
     setNewCatalogName('')
     setNewCatalogUrl('')
-    toast(`Added OPDS catalogue: ${name}`)
-    void handleBrowseOpds(created)
+    void handleBrowseOpds(created).then((connected) => {
+      toast(connected ? `Added and connected OPDS catalogue: ${name}` : `Saved OPDS catalogue: ${name}. Connection could not be confirmed yet.`)
+    })
   }
 
   const customHero = (
@@ -153,11 +193,13 @@ export function BooksScreen() {
         onChange={handleOpenLocalBook}
       />
       <div className="media-hero-content">
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('books') ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">DIGITAL LIBRARIES &amp; LITERATURE</span>
         <h2 className="media-hero-title">Books, Ebooks &amp; Reading</h2>
         <p className="media-hero-subtitle">
           Read local EPUB, PDF, text, and HTML books with saved progress and bookmarks, or browse open OPDS catalogues through Kinora's guarded feed fetcher.
         </p>
+        {!inNativeShell() && <p className="muted" role="note">Browser preview cannot fetch OPDS catalogue addresses. Catalogue browsing is available in the Kinora desktop app.</p>}
 
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
           <button
@@ -385,6 +427,7 @@ export function BooksScreen() {
       />
       <OpdsCatalogModal
         open={opdsModalOpen}
+        onCatalogConnected={() => completeOnboardingStep(profileId)}
         onClose={() => {
           setOpdsModalOpen(false)
           setCatalogs(getOpdsCatalogs())

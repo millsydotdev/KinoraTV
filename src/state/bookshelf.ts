@@ -24,6 +24,10 @@ export function getBookshelfStorageKey(profileId = 'default'): string {
   return `kinora.bookshelf.v1.${profileId}`
 }
 
+export function bookCacheKey(id: string, profileId = 'default'): string {
+  return profileId === 'default' ? id : `${profileId}:${id}`
+}
+
 export function loadBookshelf(profileId = 'default'): BookshelfEntry[] {
   try {
     const raw = localStorage.getItem(getBookshelfStorageKey(profileId))
@@ -54,7 +58,7 @@ export function removeBookshelfEntry(id: string, profileId = 'default'): Bookshe
   } catch {
     // Storage safety
   }
-  void deleteCachedBookFile(id)
+  void deleteCachedBookFile(id, profileId)
   return next
 }
 
@@ -77,18 +81,13 @@ function openBlobDb(): Promise<IDBDatabase | null> {
   })
 }
 
-export async function cacheBookFile(id: string, file: File): Promise<boolean> {
+export async function cacheBookFile(id: string, file: File, profileId = 'default'): Promise<boolean> {
   if (file.size <= 0 || file.size > MAX_CACHED_BOOK_BYTES) return false
   const db = await openBlobDb()
   if (!db) return false
   try {
     const buffer = await file.arrayBuffer()
-    return await new Promise<boolean>((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite')
-      tx.objectStore(STORE_NAME).put({ name: file.name, type: file.type, buffer }, id)
-      tx.oncomplete = () => resolve(true)
-      tx.onerror = () => resolve(false)
-    })
+    return await putBookFile(db, bookCacheKey(id, profileId), { name: file.name, type: file.type, buffer })
   } catch {
     return false
   } finally {
@@ -96,16 +95,15 @@ export async function cacheBookFile(id: string, file: File): Promise<boolean> {
   }
 }
 
-export async function loadCachedBookFile(id: string): Promise<File | null> {
+export async function loadCachedBookFile(id: string, profileId = 'default'): Promise<File | null> {
   const db = await openBlobDb()
   if (!db) return null
   try {
-    const rec = await new Promise<{ name: string; type: string; buffer: ArrayBuffer } | null>((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readonly')
-      const req = tx.objectStore(STORE_NAME).get(id)
-      req.onsuccess = () => resolve((req.result as { name: string; type: string; buffer: ArrayBuffer } | undefined) ?? null)
-      req.onerror = () => resolve(null)
-    })
+    let rec = await readBookFile(db, bookCacheKey(id, profileId))
+    if (!rec && profileId !== 'default' && canMigrateLegacyBookCache(id, profileId)) {
+      rec = await readBookFile(db, id)
+      if (rec) await putBookFile(db, bookCacheKey(id, profileId), rec)
+    }
     if (!rec?.buffer) return null
     return new File([rec.buffer], rec.name, { type: rec.type || 'application/octet-stream' })
   } catch {
@@ -115,13 +113,13 @@ export async function loadCachedBookFile(id: string): Promise<File | null> {
   }
 }
 
-export async function deleteCachedBookFile(id: string): Promise<void> {
+export async function deleteCachedBookFile(id: string, profileId = 'default'): Promise<void> {
   const db = await openBlobDb()
   if (!db) return
   try {
     await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
-      tx.objectStore(STORE_NAME).delete(id)
+      tx.objectStore(STORE_NAME).delete(bookCacheKey(id, profileId))
       tx.oncomplete = () => resolve()
       tx.onerror = () => resolve()
     })
@@ -130,4 +128,40 @@ export async function deleteCachedBookFile(id: string): Promise<void> {
   } finally {
     db.close()
   }
+}
+
+export function canMigrateLegacyBookCache(id: string, profileId: string): boolean {
+  if (typeof localStorage === 'undefined') return false
+  let owner: string | null = null
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (!key?.startsWith('kinora.bookshelf.v1.')) continue
+      const entries: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+      if (!Array.isArray(entries) || !entries.some((entry) => entry?.id === id)) continue
+      if (owner && owner !== key) return false
+      owner = key
+    }
+  } catch {
+    return false
+  }
+  return owner === getBookshelfStorageKey(profileId)
+}
+
+function readBookFile(db: IDBDatabase, key: string): Promise<{ name: string; type: string; buffer: ArrayBuffer } | null> {
+  return new Promise((resolve) => {
+    const tx = db.transaction(STORE_NAME, 'readonly')
+    const req = tx.objectStore(STORE_NAME).get(key)
+    req.onsuccess = () => resolve((req.result as { name: string; type: string; buffer: ArrayBuffer } | undefined) ?? null)
+    req.onerror = () => resolve(null)
+  })
+}
+
+function putBookFile(db: IDBDatabase, key: string, value: { name: string; type: string; buffer: ArrayBuffer }): Promise<boolean> {
+  return new Promise((resolve) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite')
+    tx.objectStore(STORE_NAME).put(value, key)
+    tx.oncomplete = () => resolve(true)
+    tx.onerror = () => resolve(false)
+  })
 }

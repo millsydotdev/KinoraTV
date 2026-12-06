@@ -9,6 +9,7 @@ import { StoreProvider } from '../state/store'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
 import { PodcastsScreen } from './PodcastsScreen'
+import { BooksScreen } from './BooksScreen'
 import { Setup } from './Setup'
 
 const native = vi.hoisted(() => ({
@@ -22,8 +23,10 @@ const native = vi.hoisted(() => ({
   closeStream: vi.fn(),
 }))
 const podcast = vi.hoisted(() => ({ fetchPodcastFeed: vi.fn() }))
+const opds = vi.hoisted(() => ({ fetchOpdsCatalogue: vi.fn() }))
 vi.mock('../lib/native', async (original) => ({ ...(await original<typeof import('../lib/native')>()), ...native }))
 vi.mock('../lib/podcast', async (original) => ({ ...(await original<typeof import('../lib/podcast')>()), ...podcast }))
+vi.mock('../lib/opds', async (original) => ({ ...(await original<typeof import('../lib/opds')>()), ...opds }))
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 const sampleIndex: SourceIndexReport = {
@@ -89,6 +92,7 @@ async function mount(path: string) {
           <Route path="/" element={<Home />} />
           <Route path="/live" element={<LiveTV />} />
           <Route path="/podcasts" element={<PodcastsScreen />} />
+          <Route path="/books" element={<BooksScreen />} />
         </Routes></ToastProvider></StoreProvider>
       </MemoryRouter>,
     )
@@ -122,6 +126,8 @@ beforeEach(() => {
   native.fetchPlaylist.mockResolvedValue(report)
   native.fetchGuide.mockResolvedValue({ programmes: 1200, channels: 25, start: 0, stop: 0 })
   podcast.fetchPodcastFeed.mockReset()
+  opds.fetchOpdsCatalogue.mockReset()
+  opds.fetchOpdsCatalogue.mockResolvedValue({ title: 'Example books', entries: [], navigation: [] })
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -193,6 +199,58 @@ describe('a new user', () => {
     expect(text()).toContain('1 of 2 complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('aria-label')).toContain('Podcasts: Done')
+  })
+
+  it('returns from Books and completes after an OPDS catalogue is saved and connected', async () => {
+    await mount('/setup')
+    await click('Books')
+    await click('Easy Setup')
+    await click('Open Books')
+    expect(text()).toContain('Return to setup')
+    await click('Browse OPDS Catalogues')
+    await setInput('input[placeholder="https://example.com/opds"]', 'https://books.example.test/opds')
+    await click('Load Feed')
+
+    expect(opds.fetchOpdsCatalogue).toHaveBeenCalledWith('https://books.example.test/opds')
+    expect(JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1') ?? '[]')).toEqual(expect.arrayContaining([expect.objectContaining({ url: 'https://books.example.test/opds', lastValidatedAt: expect.any(Number) })]))
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['books'] })
+    await click('Return to setup review')
+    expect(text()).toContain('Setup review')
+  })
+
+  it('does not complete Books when the saved OPDS catalogue cannot connect', async () => {
+    opds.fetchOpdsCatalogue.mockRejectedValue(new Error('Catalogue unavailable.'))
+    await mount('/setup')
+    await click('Books')
+    await click('Easy Setup')
+    await click('Open Books')
+    await click('Browse OPDS Catalogues')
+    await setInput('input[placeholder="https://example.com/opds"]', 'https://books.example.test/opds')
+    await click('Load Feed')
+
+    const catalogs = JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1') ?? '[]') as Array<Record<string, unknown>>
+    expect(catalogs).toEqual(expect.arrayContaining([expect.objectContaining({ url: 'https://books.example.test/opds' })]))
+    expect(catalogs.find((catalog) => catalog.url === 'https://books.example.test/opds')?.lastValidatedAt).toBeUndefined()
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'books' })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps ?? []).not.toContain('books')
+  })
+
+  it('completes Books after a local file opens and its bookshelf record persists for the profile', async () => {
+    await mount('/setup')
+    await click('Books')
+    await click('Easy Setup')
+    await click('Open Books')
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')
+    expect(input).not.toBeNull()
+    Object.defineProperty(input!, 'files', { configurable: true, value: [new File(['Chapter 1\nSample text.'], 'sample.txt', { type: 'text/plain' })] })
+    await act(async () => {
+      input!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+
+    expect(JSON.parse(localStorage.getItem('kinora.bookshelf.v1.default') ?? '[]')).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['books'] })
+    expect(text()).toContain('Return to setup review')
   })
 
   it('adds a direct playlist URL and a custom XMLTV guide URL without hardcoded providers', async () => {

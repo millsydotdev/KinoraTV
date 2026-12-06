@@ -40,8 +40,8 @@ export function getOpdsCatalogs(): OpdsCatalogConfig[] {
   }
 }
 
-export function saveOpdsCatalog(catalog: OpdsCatalogConfig): void {
-  const current = getOpdsCatalogs()
+export function saveOpdsCatalog(catalog: OpdsCatalogConfig): boolean {
+  const current = [...getOpdsCatalogs()]
   const idx = current.findIndex((c) => c.id === catalog.id || c.url === catalog.url)
   if (idx >= 0) {
     current[idx] = catalog
@@ -50,9 +50,16 @@ export function saveOpdsCatalog(catalog: OpdsCatalogConfig): void {
   }
   try {
     localStorage.setItem(OPDS_CATALOGS_STORAGE_KEY, JSON.stringify(current))
+    return true
   } catch {
-    // Storage safety
+    return false
   }
+}
+
+export function markOpdsCatalogValidated(catalogId: string, validatedAt = Date.now()): boolean {
+  const catalog = getOpdsCatalogs().find((item) => item.id === catalogId)
+  if (!catalog || catalog.isDefault) return false
+  return saveOpdsCatalog({ ...catalog, lastValidatedAt: validatedAt })
 }
 
 export function removeOpdsCatalog(catalogId: string): void {

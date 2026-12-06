@@ -18,7 +18,7 @@ import {
   type OpdsEntry,
   type OpdsFeedResult,
 } from '../lib/opds'
-import { getOpdsCatalogs, saveOpdsCatalog } from '../state/opdsCatalogs'
+import { getOpdsCatalogs, markOpdsCatalogValidated, saveOpdsCatalog } from '../state/opdsCatalogs'
 import { fetchMetadata, inNativeShell, startDownload } from '../lib/native'
 import { extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
 import './OpdsCatalogModal.css'
@@ -26,11 +26,12 @@ import './OpdsCatalogModal.css'
 export interface OpdsCatalogModalProps {
   open: boolean
   onClose: () => void
+  onCatalogConnected?: () => void
   initialCatalogUrl?: string
   onOpenBook?: (book: ParsedBook) => void
 }
 
-export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook }: OpdsCatalogModalProps) {
+export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook }: OpdsCatalogModalProps) {
   const toast = useToast()
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [currentUrl, setCurrentUrl] = useState<string>(
@@ -42,7 +43,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook 
   const [searchQuery, setSearchQuery] = useState('')
   const [customUrlInput, setCustomUrlInput] = useState('')
 
-  const loadFeed = async (url: string, pushHistory = true) => {
+  const loadFeed = async (url: string, pushHistory = true, catalogId?: string): Promise<boolean> => {
     setIsLoading(true)
     try {
       const res = await fetchOpdsCatalogue(url)
@@ -51,8 +52,17 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook 
       }
       setCurrentUrl(url)
       setFeedResult(res)
+      if (catalogId) {
+        const catalog = getOpdsCatalogs().find((item) => item.id === catalogId)
+        if (catalog && !catalog.isDefault) {
+          if (!markOpdsCatalogValidated(catalogId)) throw new Error('Catalogue loaded, but Kinora could not save its verified status.')
+          onCatalogConnected?.()
+        }
+      }
+      return true
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not load OPDS catalogue.')
+      return false
     } finally {
       setIsLoading(false)
     }
@@ -83,7 +93,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook 
     loadFeed(searchUrl)
   }
 
-  const handleAddCustomCatalog = (e: React.FormEvent) => {
+  const handleAddCustomCatalog = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!customUrlInput.trim()) return
 
@@ -92,11 +102,15 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook 
       name: `Custom Catalogue (${new URL(customUrlInput).hostname})`,
       url: customUrlInput.trim(),
     }
-    saveOpdsCatalog(newCat)
+    if (!saveOpdsCatalog(newCat)) {
+      toast('Kinora could not save this catalogue. Check available storage and try again.')
+      return
+    }
     setCatalogs(getOpdsCatalogs())
     setCustomUrlInput('')
-    loadFeed(newCat.url)
-    toast('Added custom OPDS catalogue.')
+    if (await loadFeed(newCat.url, true, newCat.id)) {
+      toast('Added and connected custom OPDS catalogue.')
+    }
   }
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
@@ -205,7 +219,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onOpenBook 
                   key={c.id}
                   type="button"
                   className={`opds-chip ${currentUrl === c.url ? 'active' : ''}`}
-                  onClick={() => loadFeed(c.url)}
+                  onClick={() => loadFeed(c.url, true, c.id)}
                 >
                   <Icon name="book" size={12} />
                   <span>{c.name}</span>

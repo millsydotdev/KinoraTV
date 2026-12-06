@@ -27,6 +27,8 @@ import { useStore } from '../state/store'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
 import { getOnboardingWorkflowSteps, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { getOpdsCatalogs } from '../state/opdsCatalogs'
+import { loadBookshelf } from '../state/bookshelf'
 import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
@@ -42,9 +44,10 @@ export function Setup() {
       ...(store.playlists.length > 0 ? ['channels'] : []),
       ...(store.guides.length > 0 ? ['guide'] : []),
       ...(getPodcastSubscriptions(store.activeProfile.id).length > 0 ? ['podcasts'] : []),
+      ...(loadBookshelf(store.activeProfile.id).length > 0 || getOpdsCatalogs().some((catalog) => Boolean(catalog.lastValidatedAt)) ? ['books'] : []),
     ],
   })
-  const workflow = useMemo(() => getWorkflow(store.setupPath ?? 'advanced'), [store.setupPath, store.setupInterests, store.setupCompletedSteps, store.playlists.length, store.guides.length])
+  const workflow = useMemo(() => getWorkflow(store.setupPath ?? 'advanced'), [store.activeProfile.id, store.setupPath, store.setupInterests, store.setupCompletedSteps, store.playlists.length, store.guides.length])
   const isKnownStep = (value: string): value is Step => value === 'welcome' || value === 'advanced' || workflow.some(({ id }) => id === value)
   const [step, setActiveStep] = useState<Step>(() => isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
   const setStep = (next: Step, outcome?: { completed?: string; deferred?: string }) => {

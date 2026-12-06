@@ -32,7 +32,7 @@ const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
   music: { id: 'music', title: 'Music', description: 'Explore the music catalogue and its available sources. Playback and source support depend on each item.', destinations: [{ label: 'Open Music', to: '/music' }] },
   radio: { id: 'radio', title: 'Radio', description: 'Browse station directories or try a custom stream. A listing is not proof that playback will work.', destinations: [{ label: 'Open Radio', to: '/radio' }] },
   podcasts: { id: 'podcasts', title: 'Podcasts', description: 'Add an RSS or Atom feed, or import OPML. Kinora validates the feed before saving the subscription to this profile.', destinations: [{ label: 'Open Podcasts', to: '/podcasts?onboarding=podcasts' }] },
-  books: { id: 'books', title: 'Books', description: 'Open local books or add an OPDS catalogue in the Books screen.', destinations: [{ label: 'Open Books', to: '/books' }] },
+  books: { id: 'books', title: 'Books', description: 'Open a local book or connect an OPDS catalogue. Kinora saves your bookshelf and reading progress to this profile.', destinations: [{ label: 'Open Books', to: '/books?onboarding=books' }] },
   audiobooks: { id: 'audiobooks', title: 'Audiobooks', description: 'Review the audiobook area. Audiobook sources and playback depend on supported content already available in Kinora.', destinations: [{ label: 'Open Audiobooks', to: '/audiobooks' }] },
 }
 

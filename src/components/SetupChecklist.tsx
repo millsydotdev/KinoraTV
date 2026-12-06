@@ -1,6 +1,8 @@
 import { Icon } from './Icon'
 import { getOnboardingWorkflowSteps } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { getOpdsCatalogs } from '../state/opdsCatalogs'
+import { loadBookshelf } from '../state/bookshelf'
 import { useStore } from '../state/store'
 import './SetupChecklist.css'
 
@@ -19,6 +21,7 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
       ...(store.playlists.length > 0 ? ['channels'] : []),
       ...(store.guides.length > 0 ? ['guide'] : []),
       ...(getPodcastSubscriptions(store.activeProfile.id).length > 0 ? ['podcasts'] : []),
+      ...(loadBookshelf(store.activeProfile.id).length > 0 || getOpdsCatalogs().some((catalog) => Boolean(catalog.lastValidatedAt)) ? ['books'] : []),
     ],
   })
   const completed = steps.filter((step) => step.completed).length

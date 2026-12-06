@@ -79,3 +79,17 @@ The selected Podcasts setup step now opens the production Podcasts screen throug
 | Podcasts | 375×812 | [Onboarding destination](setup-podcasts-destination-375x812.png) | The return link, explanation, form and OPML action fit the mobile viewport width. |
 
 The focused source/workflow suites pass (43 tests). Native fetch, native file selection, and real feed authorization were not exercised; the fetch client uses a mocked Rust bridge in tests.
+
+## Books source step (2026-12-06)
+
+The selected Books workflow now opens the real Books screen with a return link. Opening a local file completes the setup step only after its profile bookshelf record persists. A custom OPDS catalogue completes the step after the guarded native fetch succeeds and its verification timestamp persists. Browser preview explains that OPDS fetching requires the desktop native service, and the OPDS client no longer uses browser `fetch`.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Easy Setup | 1440×900 | [Books step](setup-books-handoff-1440x900.png) | The selected Books step links to the existing reader and catalogue flow. |
+| Easy Setup | 375×812 | [Books step](setup-books-handoff-375x812.png) | Handoff and return controls fit the narrow layout. |
+| Easy Setup, light theme | 1024×768 | [Books step](setup-books-handoff-1024x768-light.png) | Compact layout and light theme checked without horizontal overflow. |
+| Books | 1440×900 | [Onboarding destination](setup-books-destination-1440x900.png) | Return link and browser-preview network limitation are visible. |
+| Books | 375×812 | [Onboarding destination](setup-books-destination-375x812.png) | The Books screen fits the mobile viewport width. |
+
+The Bookshelf and reading progress remain profile-scoped. Existing unscoped cached files migrate only when exactly one profile bookshelf owns the matching book id. OPDS catalogue configuration and its validation timestamp remain device-wide, and authenticated OPDS feeds are explicitly unsupported. Tests use a mocked native bridge; native OPDS requests, real file persistence/quota failure, ambiguous legacy cache recovery, screen reader, remote and native GUI behavior remain unverified.

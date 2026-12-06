@@ -2,8 +2,7 @@
  * OPDS Catalogue Client for Kinora.
  *
  * Downloads and parses remote OPDS catalogues, with search and pagination support.
- * Routes through Rust's guarded native HTTP client inside Tauri (CSP-safe, anti-SSRF)
- * and falls back to browser fetch in web preview and unit tests.
+ * Routes through Rust's guarded native HTTP client inside Tauri (CSP-safe, anti-SSRF).
  * Strictly adheres to the zero em-dash typography standard.
  */
 
@@ -18,28 +17,16 @@ export async function fetchOpdsCatalogue(url: string, authToken?: string): Promi
   if (!trimmed) {
     throw new Error('Please enter a valid OPDS catalogue address.')
   }
+  if (authToken) throw new Error('Authenticated OPDS catalogues are not supported in this build.')
+  if (!inNativeShell()) throw new Error('OPDS catalogue browsing requires Kinora\'s guarded native feed service.')
 
   let text: string
   try {
-    if (inNativeShell() && !authToken) {
-      const nativeText = await fetchFeedXml(trimmed, OPDS_ACCEPT)
-      if (nativeText === null) {
-        throw new Error('Native catalogue fetcher returned an empty response.')
-      }
-      text = nativeText
-    } else {
-      const headers: Record<string, string> = {
-        Accept: OPDS_ACCEPT,
-      }
-      if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`
-      }
-      const res = await fetch(trimmed, { headers })
-      if (!res.ok) {
-        throw new Error(`Catalogue server returned HTTP ${res.status} status.`)
-      }
-      text = await res.text()
+    const nativeText = await fetchFeedXml(trimmed, OPDS_ACCEPT)
+    if (nativeText === null) {
+      throw new Error('Native catalogue fetcher returned an empty response.')
     }
+    text = nativeText
   } catch (e) {
     throw new Error(`Could not reach OPDS catalogue: ${e instanceof Error ? e.message : 'Network error'}`)
   }

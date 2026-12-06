@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   parseOpdsCatalog,
   classifyEbookFormat,
@@ -7,6 +7,7 @@ import {
 import { buildOpdsSearchUrl } from './client'
 import {
   getOpdsCatalogs,
+  markOpdsCatalogValidated,
   saveOpdsCatalog,
   removeOpdsCatalog,
 } from '../../state/opdsCatalogs'
@@ -159,6 +160,7 @@ describe('OPDS Catalogue Configuration Store', () => {
   })
 
   it('saves and removes custom OPDS catalogues', () => {
+    const defaultCatalogIds = getOpdsCatalogs().map((catalog) => catalog.id)
     const custom = {
       id: 'opds-open-library',
       name: 'Open Library OPDS',
@@ -166,11 +168,25 @@ describe('OPDS Catalogue Configuration Store', () => {
       isDefault: false,
     }
 
-    saveOpdsCatalog(custom)
+    expect(saveOpdsCatalog(custom)).toBe(true)
     const updated = getOpdsCatalogs()
     expect(updated.some((c) => c.id === 'opds-open-library')).toBe(true)
+    expect(defaultCatalogIds).not.toContain('opds-open-library')
+    expect(markOpdsCatalogValidated('opds-open-library', 123)).toBe(true)
+    expect(getOpdsCatalogs().find((c) => c.id === 'opds-open-library')?.lastValidatedAt).toBe(123)
 
     removeOpdsCatalog('opds-open-library')
     expect(getOpdsCatalogs().some((c) => c.id === 'opds-open-library')).toBe(false)
+  })
+
+  it('reports when a custom catalogue cannot be persisted', () => {
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    expect(saveOpdsCatalog({ id: 'opds-failed', name: 'Failed', url: 'https://books.example.test/opds' })).toBe(false)
+    write.mockRestore()
+    expect(getOpdsCatalogs().some((catalog) => catalog.id === 'opds-failed')).toBe(false)
+  })
+
+  it('does not mark built-in catalogues as user-configured', () => {
+    expect(markOpdsCatalogValidated('opds-gutenberg', 123)).toBe(false)
   })
 })

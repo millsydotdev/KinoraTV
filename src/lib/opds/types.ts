@@ -49,6 +49,7 @@ export interface OpdsCatalogConfig {
   isDefault?: boolean
   authToken?: string
   requiresAuth?: boolean
+  lastValidatedAt?: number
 }
 
 export interface OpdsFeedResult {
