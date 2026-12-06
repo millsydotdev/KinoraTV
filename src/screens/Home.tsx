@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import type { Channel } from '../data/types'
 import { Icon } from '../components/Icon'
+import { Card } from '../components/design-system/Card'
 import { PageHeader } from '../components/PageHeader'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
@@ -624,7 +625,7 @@ function HomeAudioCard({
 function HomeLiveTvSetupBanner({ onLookAround }: { onLookAround?: () => void }) {
   return (
     <section className="home-setup-banner" aria-label="Connect Live Television">
-      <div className="home-setup-banner-card">
+      <Card className="home-setup-banner-card" variant="surface" padding="none">
         <div className="home-setup-banner-content">
           <span className="badge badge-accent">
             <Icon name="live" size={12} />
@@ -657,7 +658,7 @@ function HomeLiveTvSetupBanner({ onLookAround }: { onLookAround?: () => void }) 
             <div className="wireframe-row"><span className="wireframe-ch" /><span className="wireframe-prog w-50" /><span className="wireframe-prog w-50" /></div>
           </div>
         </div>
-      </div>
+      </Card>
     </section>
   )
 }

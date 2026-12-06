@@ -37,6 +37,26 @@ describe('Home Redesign Functional Acceptance Review', () => {
     expect(html).toContain('home-btn-bookmark')
   })
 
+  it('uses the shared material Card for the empty Live TV setup banner', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <ProfileProvider>
+          <StoreProvider>
+            <LocalMediaProvider>
+              <NotificationProvider>
+                <ToastProvider>
+                  <Home />
+                </ToastProvider>
+              </NotificationProvider>
+            </LocalMediaProvider>
+          </StoreProvider>
+        </ProfileProvider>
+      </MemoryRouter>,
+    )
+
+    expect(html).toMatch(/<div class="ds-card ds-card-surface ds-card-pad-none material-surface[^\"]*home-setup-banner-card[^\"]*"[^>]*data-material-surface="content">/)
+  })
+
   it('verifies movie cards and series cards render with correct navigation links', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>

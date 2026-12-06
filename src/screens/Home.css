@@ -487,16 +487,16 @@
 
 .home-setup-banner-card {
   position: relative;
+  border-radius: var(--geometry-radius-floating, 16px);
+  overflow: hidden;
+}
+
+.home-setup-banner-card > .ds-card-body {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 32px;
   padding: 28px 36px;
-  background: var(--surface, #0e1015);
-  border: 1px solid rgba(var(--accent-rgb, 229, 9, 20), 0.28);
-  border-radius: 16px;
-  box-shadow: var(--shadow-md, 0 8px 32px rgba(0, 0, 0, 0.25));
-  overflow: hidden;
 }
 
 .home-setup-banner-card::before {
