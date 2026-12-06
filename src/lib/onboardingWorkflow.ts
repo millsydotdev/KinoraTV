@@ -26,8 +26,8 @@ const televisionSteps: OnboardingWorkflowStep[] = [
 const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
   films: {
     id: 'films', title: 'Films and series',
-    description: 'Connect a supported media server or review local media library settings. Opening a destination does not mark a library as configured.',
-    destinations: [{ label: 'Sources and media servers', to: '/sources' }, { label: 'Local media library', to: '/settings/storage' }],
+    description: 'Connect a local folder to complete this step automatically, or configure a media server in Sources and use Back to confirm it.',
+    destinations: [{ label: 'Connect a local media folder', to: '/library?tab=local&onboarding=films' }, { label: 'Connect a media server', to: '/sources' }],
   },
   music: { id: 'music', title: 'Music', description: 'Explore the music catalogue and its available sources. Playback and source support depend on each item.', destinations: [{ label: 'Open Music', to: '/music' }] },
   radio: { id: 'radio', title: 'Radio', description: 'Browse station directories or try a custom stream. A listing is not proof that playback will work.', destinations: [{ label: 'Open Radio', to: '/radio' }] },

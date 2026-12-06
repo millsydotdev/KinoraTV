@@ -93,3 +93,16 @@ The selected Books workflow now opens the real Books screen with a return link. 
 | Books | 375×812 | [Onboarding destination](setup-books-destination-375x812.png) | The Books screen fits the mobile viewport width. |
 
 The Bookshelf, reading progress and onboarding completion remain profile-scoped. Existing unscoped cached files migrate only when exactly one profile bookshelf owns the matching book id. OPDS catalogue configuration and its validation timestamp remain device-wide, but the shared timestamp does not count as another profile's setup completion. Authenticated OPDS feeds are explicitly unsupported. Tests use a mocked native bridge; native OPDS requests, real file persistence/quota failure, ambiguous legacy cache recovery, screen reader, remote and native GUI behavior remain unverified.
+
+## Films and series source step (2026-12-06)
+
+The selected Films and series step now opens the Local Media tab through `/library?tab=local&onboarding=films`. Saving a local folder in Kinora's native service marks the step complete for the same profile and paused setup checkpoint; a failed save does not. The existing media-server screen remains an explicit alternate path; browser Back returns to setup for manual confirmation. Browser preview states that local folder setup requires the desktop app. The local folder header now wraps its action on narrow screens.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Easy Setup | 1440×900 | [Films and series step](setup-films-handoff-1440x900.png) | Local folder and media-server paths are distinct; opening a path alone does not complete the step. |
+| Local Media | 1440×900 | [Onboarding destination](setup-films-destination-1440x900.png) | Return link, native requirement, and empty local-folder state. |
+| Local Media | 1024×768 | [Compact light-theme destination](setup-films-destination-1024x768.png) | Light theme checked; document width remains 1024 px. |
+| Local Media | 375×812 | [Mobile destination](setup-films-destination-375x812.png) | Folder action wraps below its heading; document width remains 375 px. |
+
+Two component tests cover persisted-save completion and failed-save handling; workflow tests cover the destination route. The browser error console was empty and no horizontal document overflow was observed at 375 or 1024 px. Native folder selection, path validation and real scan outcomes were not exercised in this browser session; screen reader, remote, and physical device behavior remain unverified.

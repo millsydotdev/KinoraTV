@@ -1,0 +1,112 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ToastProvider } from '../components/Toast'
+import type { LocalLibrary } from '../lib/native'
+import { StoreProvider } from '../state/store'
+import { LocalMediaTab } from './LocalMediaTab'
+import { Setup } from './Setup'
+
+const media = vi.hoisted(() => ({
+  addLibrary: vi.fn(),
+  chooseFolder: vi.fn(),
+  removeLibrary: vi.fn(),
+  scanLibrary: vi.fn(),
+  refreshStorage: vi.fn(),
+  refreshCatalogue: vi.fn(),
+}))
+const native = vi.hoisted(() => ({ inNativeShell: vi.fn(), loadSources: vi.fn(), saveSources: vi.fn() }))
+vi.mock('../state/localMedia', async (load) => ({ ...(await load<typeof import('../state/localMedia')>()), useLocalMedia: () => ({
+  libraries: [], catalogue: { movies: [], series: [], totalMediaBytes: 0 }, storageSummary: null,
+  scanning: {}, lastScanResult: null, loading: false, ...media,
+}) }))
+vi.mock('../lib/native', async (load) => ({ ...(await load<typeof import('../lib/native')>()), ...native }))
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+let root: Root
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().pathname}{useLocation().search}</output>
+}
+
+async function mount() {
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root.render(<MemoryRouter initialEntries={['/library?tab=local&onboarding=films']}>
+      <StoreProvider><ToastProvider><LocationProbe /><Routes>
+        <Route path="/library" element={<LocalMediaTab />} />
+        <Route path="/setup" element={<Setup />} />
+      </Routes></ToastProvider></StoreProvider>
+    </MemoryRouter>)
+  })
+  for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() })
+}
+
+const text = () => document.body.textContent ?? ''
+const click = async (label: string) => {
+  const el = [...document.querySelectorAll<HTMLElement>('button, a')].find((item) => item.textContent?.includes(label))
+  if (!el) throw new Error(`no ${label} in: ${text().slice(0, 240)}`)
+  await act(async () => { el.click() })
+  for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() })
+}
+const setInput = async (selector: string, value: string) => {
+  const el = document.querySelector<HTMLInputElement>(selector)
+  if (!el) throw new Error(`no input matching ${selector}`)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  native.inNativeShell.mockReturnValue(false)
+  native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
+  native.saveSources.mockResolvedValue(undefined)
+  for (const fn of Object.values(media)) fn.mockReset()
+  media.addLibrary.mockResolvedValue({ id: 'lib-movies', name: 'Films', mediaType: 'movies', folders: ['/media/films'], lastScannedAt: null, autoScan: true, scanIntervalHours: 6 } satisfies LocalLibrary)
+})
+afterEach(async () => {
+  if (root) await act(async () => root.unmount())
+  document.body.replaceChildren()
+})
+
+describe('local media onboarding', () => {
+  it('returns to setup and completes only after a local library is saved', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'paused', path: 'easy', step: 'films', interests: ['films'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount()
+
+    expect(text()).toContain('Return to setup')
+    expect(text()).toContain('Connecting a local folder requires the Kinora desktop app.')
+    await click('Connect Folder')
+    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await click('Connect & Scan')
+
+    expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['films'] })
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local&onboarding=films')
+    await click('Return to setup review')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/setup')
+  })
+
+  it('does not complete when saving the local library fails', async () => {
+    media.addLibrary.mockResolvedValue(null)
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'paused', path: 'easy', step: 'films', interests: ['films'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount()
+    await click('Connect Folder')
+    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await click('Connect & Scan')
+
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'films' })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps ?? []).not.toContain('films')
+  })
+})

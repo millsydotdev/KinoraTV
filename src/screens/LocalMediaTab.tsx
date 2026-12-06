@@ -1,12 +1,13 @@
-import { useState, useId } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState, useId } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useLocalMedia } from '../state/localMedia'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
 import { LocalMediaArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
-import type { LocalLibrary } from '../lib/native'
+import { inNativeShell, type LocalLibrary } from '../lib/native'
+import { useStore } from '../state/store'
 
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -28,6 +29,14 @@ function timeAgo(timestamp: number | null): string {
 }
 
 export function LocalMediaTab() {
+  const store = useStore()
+  const [searchParams] = useSearchParams()
+  const fromOnboarding = searchParams.get('onboarding') === 'films'
+  const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
+  const activeProfileIdRef = useRef(store.activeProfile.id)
+  const mountedRef = useRef(true)
+  setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep }
+  activeProfileIdRef.current = store.activeProfile.id
   const {
     libraries,
     catalogue,
@@ -55,6 +64,18 @@ export function LocalMediaTab() {
   const nameId = useId()
   const pathId = useId()
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  const completeOnboardingStep = (requestProfileId: string) => {
+    const current = setupProgressRef.current
+    if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'films') {
+      store.saveSetupStep('done', { completed: 'films' })
+    }
+  }
+
   const handleBrowseFolder = async () => {
     try {
       const selected = await chooseFolder(addPath || undefined)
@@ -78,10 +99,12 @@ export function LocalMediaTab() {
       return
     }
     const finalName = addName.trim() || (addType === 'movies' ? 'Movies' : 'TV Shows')
+    const requestProfileId = store.activeProfile.id
     setAdding(true)
     try {
       const created = await addLibrary(finalName, addType, addPath.trim())
       if (created) {
+        if (activeProfileIdRef.current === requestProfileId && mountedRef.current) completeOnboardingStep(requestProfileId)
         toast(`Added library "${finalName}". Scanning started.`)
         setAddModalOpen(false)
         setAddName('')
@@ -145,6 +168,8 @@ export function LocalMediaTab() {
 
   return (
     <div className="local-media-tab">
+      {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('films') ? 'Return to setup review' : 'Return to setup'}</Link>}
+      {fromOnboarding && !inNativeShell() && <p className="muted" role="note">Connecting a local folder requires the Kinora desktop app.</p>}
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
         <section className="storage-overview-card" aria-label="System Storage Overview">
@@ -210,7 +235,7 @@ export function LocalMediaTab() {
 
       {/* LIBRARIES CONTROLS */}
       <section className="local-libraries-section">
-        <div className="section-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <div className="section-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16, marginBottom: 16 }}>
           <div>
             <h2 className="section-title">
               <Icon name="folder" size={20} />
