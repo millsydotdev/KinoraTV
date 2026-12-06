@@ -2,6 +2,8 @@
 
 This combines a source census and a capture ledger. It is not an exhaustive runtime mount graph.
 
+The development-only `/dev/material-lab` route is intentionally excluded from production route and capture counts. Its initial current-run evidence and remaining component coverage are recorded in `MATERIAL-LAB-REPORT.md` and `material-lab-evidence/`.
+
 - 41 declared route entries, 35 screen TSX files, 96 component TSX files, 90 stylesheets, and 16 Android/native Kotlin files were counted at source level.
 - 137 source/interface records are retained in `UI-INVENTORY.json`; route imports are traced, but conditional component mounts, permissions and all production states are not proven by file presence.
 - The evidence manifest has 203 captured state records, 62 route capture entries, 19 settings-section captures, 221 accessibility-tree snapshots and 74 computed-style records.

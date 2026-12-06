@@ -1,0 +1,65 @@
+.material-lab-page { display: grid; gap: 24px; padding-bottom: 52px; }
+.material-lab-intro, .material-lab-controls { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.material-lab-intro { padding: 10px 0; }
+.material-lab-intro > div { max-width: 720px; }
+.material-lab-intro h2 { margin: 4px 0 8px; font-size: clamp(26px, 3vw, 38px); line-height: 1.1; text-wrap: balance; }
+.material-lab-intro p { color: var(--text-muted); margin: 0; }
+.material-lab-kicker { color: var(--accent) !important; font-size: 11px; font-weight: 750; letter-spacing: .12em; }
+.material-lab-controls { justify-content: flex-start; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-1); }
+.material-lab-controls .ds-field-wrapper { min-width: 200px; }
+.material-lab-select { display: grid; gap: 6px; min-width: 170px; color: var(--text-muted); font-size: 12px; font-weight: 650; }
+.material-lab-select select { min-height: 42px; padding: 0 34px 0 12px; color: var(--text); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--radius-md); font: inherit; }
+.material-lab-import { display: grid; gap: 6px; align-content: center; color: var(--text-muted); font-size: 12px; }
+.material-lab-import input { max-width: 210px; color: var(--text); font: inherit; }
+.material-lab-message { margin: -14px 0 0; color: var(--text-muted); font-size: 12px; }
+.material-lab-environment { position: relative; overflow: hidden; isolation: isolate; padding: 26px; min-height: 365px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--bg); }
+.material-lab-backdrop { position: absolute; z-index: -1; inset: -20%; opacity: .94; background: radial-gradient(ellipse at 18% 24%, color-mix(in srgb, var(--accent) 66%, transparent), transparent 34%), radial-gradient(ellipse at 78% 70%, color-mix(in srgb, var(--surface-3) 82%, transparent), transparent 42%), linear-gradient(135deg, var(--bg), var(--surface-2) 48%, var(--bg)); }
+.material-lab-environment.is-moving .material-lab-backdrop { animation: material-lab-light-drift 18s ease-in-out infinite alternate; }
+.material-lab-environment.is-mineral .material-lab-backdrop { background: radial-gradient(ellipse at 22% 18%, color-mix(in srgb, var(--text-muted) 40%, transparent), transparent 34%), linear-gradient(128deg, var(--surface-2), var(--bg) 55%, var(--surface-3)); }
+.material-lab-environment.is-warm .material-lab-backdrop { background: radial-gradient(ellipse at 82% 15%, color-mix(in srgb, var(--accent) 70%, transparent), transparent 30%), linear-gradient(140deg, var(--bg), var(--surface-3), var(--surface-1)); }
+.material-lab-environment.is-cool .material-lab-backdrop { background: radial-gradient(ellipse at 78% 22%, color-mix(in srgb, var(--accent) 40%, var(--surface-3)), transparent 36%), linear-gradient(130deg, var(--surface-1), var(--bg), var(--surface-3)); }
+.material-lab-environment.is-light .material-lab-backdrop { background: radial-gradient(ellipse at 68% 20%, var(--surface-1), transparent 44%), linear-gradient(140deg, var(--text-muted), var(--surface-1) 54%, var(--surface-2)); }
+.material-lab-environment.is-oled .material-lab-backdrop { background: radial-gradient(ellipse at 74% 35%, var(--surface-2), transparent 42%), var(--bg); }
+.material-lab-environment.is-detail .material-lab-backdrop { background: repeating-linear-gradient(28deg, transparent 0 16px, color-mix(in srgb, var(--accent) 14%, transparent) 17px 18px), radial-gradient(ellipse at 68% 42%, var(--surface-3), var(--bg) 68%); }
+.material-lab-environment.is-texture .material-lab-backdrop { background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 7%, transparent) 0 1px, transparent 1px 5px), repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 6%, transparent) 0 1px, transparent 1px 7px), var(--surface-2); }
+.material-lab-environment.is-highlights .material-lab-backdrop { background: radial-gradient(ellipse at 17% 25%, var(--text), transparent 17%), radial-gradient(ellipse at 82% 74%, var(--text-muted), transparent 18%), linear-gradient(135deg, var(--bg), var(--surface-2)); }
+.material-lab-environment.is-gradient .material-lab-backdrop { background: linear-gradient(112deg, var(--bg), var(--surface-1) 45%, var(--bg)); }
+.material-lab-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+.material-lab-sample { position: relative; min-width: 0; overflow: hidden; padding: 12px !important; display: flex; flex-direction: column; gap: 10px; }
+.material-lab-sample.is-selected { outline: 2px solid var(--accent); outline-offset: 2px; }
+.material-lab-empty { grid-column: 1 / -1; margin: 0; color: var(--text-muted); }
+.material-lab-sample-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.material-lab-index { color: var(--text-muted); font-size: 10px; font-weight: 550; text-transform: uppercase; }
+.material-lab-art { position: relative; min-height: 102px; overflow: hidden; border-radius: var(--radius-md); background: linear-gradient(165deg, color-mix(in srgb, var(--accent) 58%, var(--surface-3)), var(--surface-2) 48%, var(--bg)); }
+.material-lab-art-light { position: absolute; inset: 8% 14% 15%; border-radius: 48% 52% 35% 42%; background: radial-gradient(ellipse at 66% 25%, var(--text) 0 3%, color-mix(in srgb, var(--accent) 46%, transparent) 4% 18%, transparent 50%); }
+.material-lab-art-horizon { position: absolute; inset: 52% -15% -28%; transform: rotate(-8deg); border-radius: 50%; border-top: 1px solid color-mix(in srgb, var(--text) 58%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, transparent), transparent); }
+.material-lab-caption { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--radius-md); font-size: 11px; }
+.material-lab-caption span { color: var(--text-muted); }
+.material-lab-controls-row { display: flex; gap: 8px; align-items: center; }
+.material-lab-lower-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(280px, .7fr); gap: 18px; align-items: start; }
+.material-lab-inspector h2, .material-lab-component-sample h2 { margin: 0 0 5px; font-size: 18px; }
+.material-lab-inspector .ds-card-header p, .material-lab-component-sample .ds-card-header p { margin: 0; color: var(--text-muted); font-size: 12px; }
+.material-lab-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; }
+.material-lab-range { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; align-items: center; color: var(--text-muted); font-size: 11px; }
+.material-lab-range input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.material-lab-range output { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.material-lab-capability, .material-lab-note, .material-lab-disclaimer { color: var(--text-muted); font-size: 12px; line-height: 1.55; }
+.material-lab-constraints { color: var(--text-muted); padding-left: 18px; font-size: 12px; }
+.material-lab-component-surface { display: grid; gap: 16px; padding: 18px; border-radius: var(--radius-lg); }
+.material-lab-component-surface .ds-checkbox-wrapper { align-items: center; }
+.material-lab-component-surface > .ds-btn { justify-self: start; }
+.material-lab-disclaimer { margin: 0; }
+@keyframes material-lab-light-drift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 1%, 0) scale(1.04); } }
+@media (max-width: 900px) { .material-lab-lower-grid { grid-template-columns: 1fr; } }
+@media (max-width: 620px) {
+  .material-lab-intro, .material-lab-controls { align-items: stretch; flex-direction: column; }
+  .material-lab-environment { padding: 14px; }
+  .material-lab-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .material-lab-values { grid-template-columns: 1fr; }
+}
+@media (max-width: 390px) { .material-lab-card-grid { grid-template-columns: 1fr; } }
+@media (pointer: coarse) {
+  .material-lab-select select, .material-lab-import input, .material-lab-range input { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .material-lab-environment.is-moving .material-lab-backdrop { animation: none; } }
+:root[data-motion='reduce'] .material-lab-environment.is-moving .material-lab-backdrop { animation: none; }

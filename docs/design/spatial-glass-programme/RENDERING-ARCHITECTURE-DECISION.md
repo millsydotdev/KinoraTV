@@ -1,0 +1,55 @@
+# Spatial Glass rendering architecture decision
+
+Date: 2026-12-06
+
+Baseline: `538dbb3acc1d068479cf7ae76d81e30e1e4fdbc0` (`v0.6.2`)
+Status: provisional engineering decision; production visual acceptance remains with the owner.
+
+## Decision
+
+Keep application surfaces as semantic DOM and keep CSS as the production material compositor. Improve the existing resolver and composition in measured, bounded steps. Do not place a continuously rendered WebGL/WebGPU canvas behind or over ordinary application surfaces. Do not read back pixels from the application, protected video, or arbitrary remote artwork.
+
+Use CSS `backdrop-filter` only on explicitly registered focal and floating surfaces. Use surface-local CSS layers for tint, directional highlights, edge definition, contact shadow and state response. These are controlled visual cues, not claims of physically correct refraction. SVG may be evaluated for static, bounded edge masks in the Material Lab, but it is not part of the production decision until it demonstrates a visible advantage without clipping, focus, contrast or compositing regressions.
+
+The existing preference model remains authoritative: preset, global values, role values, surface overrides, environmental constraints, then effective values. Preserve requested/effective diagnostics and high-contrast, forced-colour, reduced-transparency and unsupported-filter fallbacks. Keep components responsible for geometry, content and interaction, with one shared composition contract responsible for material paint.
+
+## Evidence and trade-offs
+
+| Approach | Useful capability | Constraint in Kinora | Disposition |
+|---|---|---|---|
+| CSS optical composition | Samples pixels painted behind a DOM surface, retains real semantic controls, composes with current theme and native WebView | Backdrop roots and stacking contexts can change what is sampled. Large or nested filters need real frame-time and memory measurements. | Production base; constrain to focal roles and verify in the Lab. |
+| CSS gradients and borders | Cheap directional highlight, rim, tint and state cues without a new renderer | A gradient is illustrative lighting, not measured refraction. Excess layers can appear decorative. | Use sparingly as bounded surface layers. |
+| SVG filters and masks | Can describe static edge and shape effects | Filter regions, masks and clipping complicate focus outlines, nested surfaces and portability; no Kinora-specific performance evidence yet. | Lab candidate only. |
+| WebGL/WebGPU canvas | Supports custom shader rendering and GPU textures where available | A canvas does not automatically sample arbitrary DOM. WebGPU import rules and origin-clean restrictions apply; video texture import is a separate explicit path, not permission to inspect protected/native surfaces. Another canvas also adds context, lifecycle, fallback and compositing work. | No app-wide renderer. Evaluate only as an isolated candidate if CSS misses a specific proven requirement. |
+| Hybrid DOM + GPU | Could render a bounded decorative effect alongside real controls | Requires a clearly isolated input and output, synchronization, context-loss handling and performance budget. It cannot silently become an app-screen capture mechanism. | Not justified by current evidence. |
+| Native platform materials | Can use platform-specific compositor capabilities | Kinora ships through multiple WebViews; no common implementation or measured portability evidence has been established. | Keep optional platform work out of the shared renderer. |
+| Opaque / reduced effects | Predictable contrast and broad fallback support | Less translucency and optical depth | Required fallback tier and user preference. |
+
+The CSS Working Group's [Filter Effects Level 2](https://www.w3.org/TR/filter-effects-2/) draft describes `backdrop-filter` as sampling a Backdrop Root Image, with opacity, filters, masks, clipping, and other effects able to bound the sampled content. The First Public Working Draft itself states the Backdrop Root definition has not reached Working Group consensus. Treat that model as an implementation risk to test across actual engines, not a portability guarantee. This makes DOM ancestry and overlay placement part of material correctness, not just styling. See also [MDN: backdrop-filter](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/backdrop-filter) and [MDN: stacking contexts](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Positioned_layout/Stacking_context).
+
+The WebGPU specification restricts cross-origin image access to origin-clean sources and describes external video textures as explicit imported frame snapshots. HTML canvas pixel-reading APIs likewise reject non-origin-clean sources. WebGL's specification warns that preserving the drawing buffer can significantly reduce performance, and WebGL 2 `readPixels` blocks for preceding GPU work. These constraints argue against a generic shader layer that samples the application or media surface. See [WebGPU origin restrictions](https://gpuweb.github.io/gpuweb/#origin-restrictions), [HTML canvas security](https://html.spec.whatwg.org/multipage/canvas.html#security-with-canvas-elements), [WebGL 1 drawing-buffer guidance](https://registry.khronos.org/webgl/specs/latest/1.0/), and [WebGL 2 pixel readback](https://registry.khronos.org/webgl/specs/latest/2.0/#5.14.12).
+
+## Repository fit
+
+- `src/lib/theme.ts` owns semantic color tokens.
+- `src/lib/material.ts` owns preference sanitization, role/surface resolution, capability constraints and requested/effective diagnostics.
+- `src/App.tsx` applies resolved CSS variables and capability state at the document root.
+- `src/styles/global.css` owns shared optical composition for `.material-surface`.
+- Components own shape, geometry, content and interaction; production components opt into named material roles.
+- Tauri video remains a native media element surface. No material code may capture, sample or read protected video pixels.
+
+The repository already has a role-aware resolver, surface tokens, fallback tiers and 34 registered surfaces. Keep those useful foundations. A development-only `/dev/material-lab` now compares the 11 existing presets on a shared synthetic environment using production design-system cards, buttons, fields and checkboxes. It is not available as a production route. Existing presets describe optical parameter sets; the new laboratory starts comparative, reproducible browser evidence but does not yet cover every requested surface or platform.
+
+## Required evidence before replacing the compositor
+
+The Material Lab must compare identical geometry, content, theme accent and backgrounds. Capture standard and high-frequency patterns, light and dark artwork, overlapping surfaces, motion and video coexistence. Record the requested and effective values, browser/WebView, viewport, device pixel ratio, render tier, screenshots, console output and available frame-time/memory measurements. No native, 4K or television performance claim is valid until measured on that target.
+
+Do not promote an SVG or GPU candidate to the application based on one static browser screenshot. A candidate must improve visible edge or depth cues across the scenario matrix, retain semantic controls and focus visibility, degrade cleanly, and meet a measured budget on target platforms.
+
+## Open evidence gaps
+
+- No comparative CPU, GPU, memory, frame-time or dropped-frame measurements exist yet.
+- The current test environment is Chromium; WebKitGTK, WebView2, macOS WebKit, Android WebView and television-class hardware need their own measurements.
+- Static CSS can suggest direction and thickness but cannot establish physically accurate refraction.
+- The allowed video/media boundary and current Tauri backend must be verified per device before describing a material effect as visible over video.
+- This is an engineering direction, not acceptance of the current visual quality or the Phase 01 work.

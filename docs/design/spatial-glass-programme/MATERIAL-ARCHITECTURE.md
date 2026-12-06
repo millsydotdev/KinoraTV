@@ -23,3 +23,5 @@ Interaction state remains component-owned. The shared material rule composes sta
 ## Verification scope
 
 Resolver tests cover preset/tier constraints, per-surface values, legibility limits and effective tokens. Production Chromium computed styles are recorded in the Stage 02B evidence. Native WebKitGTK, WebView2, macOS WebKit, Android WebView and television hardware are not claimed as verified in that report.
+
+The development-only [Material Lab report](MATERIAL-LAB-REPORT.md) records the initial `/dev/material-lab` comparison, its current component coverage and its explicit evidence gaps. The [rendering architecture decision](RENDERING-ARCHITECTURE-DECISION.md) keeps CSS and semantic DOM as the production path while alternatives await comparative evidence.

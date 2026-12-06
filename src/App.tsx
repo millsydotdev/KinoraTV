@@ -19,6 +19,9 @@ const Player = lazy(() => import('./screens/Player').then((m) => ({ default: m.P
 const Search = lazy(() => import('./screens/Search').then((m) => ({ default: m.Search })))
 const Setup = lazy(() => import('./screens/Setup').then((m) => ({ default: m.Setup })))
 const HelpCentre = lazy(() => import('./screens/HelpCentre').then((m) => ({ default: m.HelpCentre })))
+const MaterialLab = import.meta.env.DEV
+  ? lazy(() => import('./screens/MaterialLab').then((m) => ({ default: m.MaterialLab })))
+  : null
 const DiscoverScreen = lazy(() => import('./screens/DiscoverScreen').then((m) => ({ default: m.DiscoverScreen })))
 const GenreBrowseScreen = lazy(() => import('./screens/GenreBrowseScreen').then((m) => ({ default: m.GenreBrowseScreen })))
 const ArtworkLibraryScreen = lazy(() => import('./screens/ArtworkLibraryScreen').then((m) => ({ default: m.ArtworkLibraryScreen })))
@@ -875,6 +878,7 @@ function Shell() {
               <Route path="/watch/:ref" element={<Player />} />
               <Route path="/setup" element={<Setup />} />
               <Route path="/help" element={<HelpCentre />} />
+              {import.meta.env.DEV && MaterialLab && <Route path="/dev/material-lab" element={<MaterialLab />} />}
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
