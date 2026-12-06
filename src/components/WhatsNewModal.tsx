@@ -18,6 +18,19 @@ const PROFILE_STORAGE_PREFIX = 'kinora.whats_new_seen.v2.'
 
 interface WhatsNewSeenState { versions: string[]; features: string[] }
 
+function featureKey(featureId: string, version: string): string {
+  return `${version}:${featureId}`
+}
+
+function qualifyLegacyFeatures(features: string[]): string[] {
+  const releases = getAllReleases()
+  return features.map((featureId) => {
+    if (featureId.includes(':')) return featureId
+    const matches = releases.filter((release) => release.entries.some((entry) => entry.id === featureId))
+    return matches.length === 1 && matches[0] ? featureKey(featureId, matches[0].version) : featureId
+  })
+}
+
 function storageKey(profileId: string): string {
   return `${PROFILE_STORAGE_PREFIX}${/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'}`
 }
@@ -29,7 +42,7 @@ function readSeenState(profileId = 'default'): WhatsNewSeenState {
       const value = JSON.parse(raw) as Partial<WhatsNewSeenState>
       return {
         versions: Array.isArray(value.versions) ? value.versions.filter((item): item is string => typeof item === 'string') : [],
-        features: Array.isArray(value.features) ? value.features.filter((item): item is string => typeof item === 'string') : [],
+        features: qualifyLegacyFeatures(Array.isArray(value.features) ? value.features.filter((item): item is string => typeof item === 'string') : []),
       }
     }
     if (profileId === 'default') {
@@ -74,17 +87,15 @@ export function hasSeenWhatsNew(version: string = CURRENT_RELEASE_VERSION, profi
 }
 
 export function hasSeenFeature(featureId: string, version: string, profileId = 'default'): boolean {
-  void version
-  const seen = readSeenState(profileId)
-  return seen.features.includes(featureId)
+  return readSeenState(profileId).features.includes(featureKey(featureId, version))
 }
 
-export function markFeatureSeen(featureId: string, profileId = 'default'): void {
+export function markFeatureSeen(featureId: string, version: string, profileId = 'default'): void {
   try {
     const seen = readSeenState(profileId)
     localStorage.setItem(storageKey(profileId), JSON.stringify({
       versions: seen.versions,
-      features: [...new Set([...seen.features, featureId])],
+      features: [...new Set([...seen.features, featureKey(featureId, version)])],
     }))
   } catch {
     // Ignore storage errors.
@@ -152,10 +163,11 @@ export function WhatsNewModal({
     }
   }, [open, version, initialRelease.version, profileId])
 
-  const acknowledgeFeature = (featureId: string) => {
-    if (seenFeatures.has(featureId)) return
-    markFeatureSeen(featureId, profileId)
-    setSeenFeatures((seen) => new Set([...seen, featureId]))
+  const acknowledgeFeature = (featureId: string, featureVersion: string) => {
+    const key = featureKey(featureId, featureVersion)
+    if (seenFeatures.has(key)) return
+    markFeatureSeen(featureId, featureVersion, profileId)
+    setSeenFeatures((seen) => new Set([...seen, key]))
   }
 
   useEffect(() => {
@@ -191,14 +203,15 @@ export function WhatsNewModal({
       for (const item of items) {
         if (!item.isIntersecting) continue
         const featureId = (item.target as HTMLElement).dataset.featureId
-        if (!featureId || seenFeatures.has(featureId)) continue
-        markFeatureSeen(featureId, profileId)
-        setSeenFeatures((seen) => new Set([...seen, featureId]))
+        const key = featureId ? featureKey(featureId, activeRelease.version) : null
+        if (!featureId || !key || seenFeatures.has(key)) continue
+        markFeatureSeen(featureId, activeRelease.version, profileId)
+        setSeenFeatures((seen) => new Set([...seen, key]))
       }
     }, { root: listRef.current.closest('.whats-new-content'), threshold: 0.25 })
     listRef.current.querySelectorAll('[data-feature-id]').forEach((item) => observer.observe(item))
     return () => observer.disconnect()
-  }, [open, entries, profileId, seenFeatures])
+  }, [open, entries, activeRelease.version, profileId, seenFeatures])
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -314,13 +327,13 @@ export function WhatsNewModal({
               const tone = categoryBadgeTone(item.category)
               const isExpanded = Boolean(expandedIds[item.id])
               return (
-                <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={() => acknowledgeFeature(item.id)}>
+                <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={() => acknowledgeFeature(item.id, activeRelease.version)}>
                   <span className={`whats-new-tag tag-${tone}`}>
                     {item.category}
                   </span>
                   <div className="whats-new-item-body">
                     <h4 className="whats-new-item-title">{item.title}</h4>
-                    {!seenFeatures.has(item.id) && <span className="whats-new-new-label">New for this profile</span>}
+                    {!seenFeatures.has(featureKey(item.id, activeRelease.version)) && <span className="whats-new-new-label">New for this profile</span>}
                     <p className="whats-new-item-desc">{item.description}</p>
                     {item.details && (
                       <div className="whats-new-details-wrap">
