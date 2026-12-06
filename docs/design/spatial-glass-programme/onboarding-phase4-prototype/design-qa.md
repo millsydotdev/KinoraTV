@@ -1,39 +1,43 @@
 # Restored onboarding direction: design QA
 
-**Disposition: review build.** The current screenshots record the restored cinematic welcome, configuration studio, and TV treatment. They do not represent owner approval or production readiness.
+**Disposition: review build, owner approval pending.** The selected welcome, original Studio, and television references are preserved beside fresh screenshots in [the comparison gallery](review-evidence/README.md). The prototype is not production onboarding.
 
-## Browser review
+## Visual review
 
-| View | Result |
+| Surface | Result |
 |---|---|
-| Desktop 1440×900 | Welcome fills the window with a separate environment background. Selected interest tiles feed the same conditional Easy Setup state. No horizontal overflow. |
-| Mobile 390×844 | Welcome stacks over the room image with a darker lower scrim and two-column interest tiles. No horizontal overflow. Some low-priority links continue below the first viewport. |
-| Narrow mobile 320×640 | No horizontal overflow. Welcome continues vertically and remains scrollable. |
-| TV 1920×1080 | TV mode uses larger type, four-column interest tiles, full-width vertical primary action rows, and fits the viewport. Arrow-key focus behavior remains browser-only. |
-| Advanced Studio 1440×900 | Complete grouped navigation, central task groups, and a live session summary render without horizontal overflow. The task list continues below the viewport. |
-| Advanced Studio mobile 390×844 | Navigation becomes a horizontally scrollable row; the workspace and context summary stack. No horizontal page overflow. |
+| Desktop welcome, 1440 by 900 and 1920 by 1080 | Full-window room artwork, left-aligned copy, five grouped interest tiles, teal glass treatment, prominent Easy Setup, and quieter alternatives fit. The television composition of the room artwork differs from the selected reference: the prototype image puts the TV farther right and crops it at the viewport edge. |
+| Compact mobile, 320 by 640; mobile, 390 by 844 | Welcome copy, interests, and their selection fit the narrow width. Interest selection appears before the main setup actions. The page scrolls vertically for secondary actions. |
+| Tablet portrait, 834 by 1112; landscape, 1112 by 834 | Desktop composition reflows without horizontal page overflow. |
+| TV, 1920 by 1080 and 3840 by 2160 | TV mode uses astronaut artwork, a reading-distance headline, five large vertical actions, then optional interests. The 4K layout scales up and remains inside the viewport. |
+| Spatial Configuration Studio, 1440 by 900 | Grouped left navigation, central setup and section content, and a right context panel use teal selection. |
+| Studio appearance, 390 by 844 | Navigation and context panel stack; document width remains equal to the viewport. |
+| Guided Live TV, invalid address, fixture retry, and review | Each state is captured. Non-reserved hosts are rejected before preview; a reserved `.example` address leads to an explicitly labelled local fixture result. |
 
-Desktop, mobile, TV, and studio images are in [the screenshot comparison gallery](review-evidence/README.md). Visual browser checks were performed on the page served from Vite. They did not exercise a native Tauri window or physical remote.
+The gallery also contains the Studio integrations and backup views. All image links use browser captures from the current prototype source, not synthetic re-creations of the UI.
 
 ## Interaction and isolation review
 
-- Interest tiles are buttons with `aria-pressed` and update the existing Easy Setup branch state.
-- Selecting Live TV and films then starting Easy Setup exposes only those source steps in the existing sorted branch order.
-- TV arrow keys move focus between visible controls. This is a browser simulation; it does not establish native gamepad or remote support.
-- Address examples reject non-`.example` hosts, user info, query strings, and fragments before the fixture response.
+- Interest tiles expose `aria-pressed` and update the same state used by conditional Easy Setup.
+- Live TV and film selections branch into the existing ordered source steps. An empty selection goes to review; users can edit it there.
+- Setup progress distinguishes not started, in progress, paused, deferred, completed, and cancelled states. Forms remain available when navigating back and resuming.
+- TV arrow keys move focus between visible controls in the browser simulation.
+- Invalid address and retry outcomes are local fixtures. Address checks require a reserved `.example` host.
 - Restore, profile, source, integration, media-server, permission, device, and sample outcomes remain session-only fixtures.
 - No real provider, source, folder, file, device, backup, permission prompt, credential, or network request is used.
 
 ## Automated checks
 
-From this folder, after running the build (required by the Sites worker artifact assertion):
+From this folder, build first because the Sites worker assertion reads generated files:
 
-- `npm run build`: passed. Emitted `dist/client/index.html`, `dist/server/index.js`, and `dist/.openai/hosting.json`. Vite reports the existing large JavaScript chunk warning.
-- `npm test`: 7 passed.
-- `npm run test:sites`: 4 passed.
+```sh
+npm run build
+npm test
+npm run test:sites
+```
+
+The latest run passed the prototype build, 9 prototype tests, and 4 Sites worker tests. Vite reports its existing large JavaScript chunk warning.
 
 ## Limits
 
-The four new reference image attachments named in the request were not present in the supplied attachment directory. The comparison uses the preserved Phase 3 welcome composition and concept exports, plus the owner's written visual hierarchy. Ask the owner to provide the four image mockups before claiming a pixel-faithful match.
-
-Browser checks do not verify Tauri commands, filesystem pickers, network services, native permissions, hardware, TV remotes, screen readers, localization, or theme variants. Production services and reported dependencies are listed in [the restoration handoff](../ONBOARDING-RESTORATION-HANDOVER.md).
+The desktop welcome has a known art-composition difference against the selected mockup. It remains for owner review; no new artwork was generated. The Studio and TV screenshots differ in content density from their supplied mockups while retaining the requested layout, grouping, preview, and interaction treatment. Browser checks do not verify Tauri commands, filesystem pickers, network services, native permissions, hardware, physical TV remotes, screen readers, localization, or theme variants. Production dependencies are listed in the [restoration handoff](../ONBOARDING-RESTORATION-HANDOVER.md).

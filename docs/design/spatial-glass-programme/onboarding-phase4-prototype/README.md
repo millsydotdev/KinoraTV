@@ -1,12 +1,12 @@
 # Kinora onboarding prototype
 
-**Owner disposition: visual direction under review.** This isolated prototype restores the cinematic living-room welcome, Spatial Configuration Studio, and 10-foot TV composition. It is review evidence, not production onboarding. Keep it separate from Kinora routes and services until the owner reviews the screenshots and Chat 1 closes the production dependencies.
+**Owner disposition: visual review pending.** This isolated prototype implements the selected cinematic welcome, Spatial Configuration Studio, and distinct TV composition. It is review evidence, not production onboarding. Keep it separate from Kinora routes and services until the owner accepts the screenshots and Chat 1 closes the production dependencies.
 
-The owner-selected desktop welcome reference is [preserved here](review-evidence/approved-welcome-reference.webp). It is a 1487 × 1058 WebP at 116 KB. The original PNG remains in the Codex attachment store. The source image is not used as app artwork.
+The selected desktop welcome and recovered Studio and TV references are in the [side-by-side gallery](review-evidence/README.md). They remain references only; the prototype uses live controls over clean environment artwork.
 
 ## Review evidence
 
-- [Matched visual comparison and screenshots](review-evidence/README.md)
+- [Reference comparison and fresh viewport gallery](review-evidence/README.md)
 - [Placeholder and fixture inventory](../ONBOARDING-RESTORATION-HANDOVER.md#prototype-placeholders-and-fixtures)
 - [Production service dependencies for Chat 1](../ONBOARDING-RESTORATION-HANDOVER.md#production-service-dependencies-for-chat-1)
 - [Earlier preferred design concepts](../onboarding-concepts/)
@@ -19,6 +19,7 @@ The owner-selected desktop welcome reference is [preserved here](review-evidence
 - Responsive and TV styles: [`src/styles.css`](src/styles.css)
 - Interaction and worker checks: [`tests/`](tests/)
 - Clean environment artwork: [`public/welcome-room.webp`](public/welcome-room.webp)
+- TV astronaut artwork: [`public/low-orbit.jpg`](public/low-orbit.jpg)
 - Kinora mark: [`public/kinora-mark.svg`](public/kinora-mark.svg)
 
 The previous Phase 4 Adaptive Hybrid implementation remains in Git history at commit `a7b1b54`. Its responsive screenshots are retained in this folder under `review-evidence/11` to `13`. The restore work begins after that published checkpoint and does not rewrite the original commits.
@@ -42,7 +43,7 @@ npm test
 npm run test:sites
 ```
 
-Latest source result: `npm run build` passed with the existing Vite chunk-size warning; prototype tests passed (9); Sites worker tests passed (4). Browser interaction review covered the no-interest branch, editing interests, and resuming a cancelled source step at the available 1102 × 900 viewport. The responsive CSS was adjusted from the approved desktop reference but 320/375/390px, tablet, 1920/3840 TV, large-text, and reduced-transparency screenshots have not been recaptured for this revision. Browser checks are not native TV or remote verification.
+Latest source checks passed on the prototype lockfile with Vite 6.4.6: build, 9 prototype tests, 4 Sites worker tests, and `npm audit --package-lock-only` (0 advisories). Vite reports the existing large JavaScript chunk warning. Latest browser review covered welcome at 1440×900, 1920×1080, 320×640, 390×844, tablet portrait at 834×1112, tablet landscape at 1112×834, TV at 1920×1080 and 3840×2160, guided setup, the Studio and representative section views, invalid source validation, fixture retry, and review. No horizontal overflow appeared at those viewport widths. `design-qa.md` records the known desktop artwork composition difference. Browser checks are not native TV or remote verification.
 
 ## Owner decisions before production work
 

@@ -1,65 +1,69 @@
 # Onboarding visual comparison
 
-The comparison preserves three records: earlier concepts, Phase 3 compositions, and Phase 4 prototype captures. The saved Phase 4 screenshots predate the latest source changes and are historical review evidence, not visual approval.
+These comparisons put the three recovered references beside fresh browser captures of the isolated Phase 4 prototype. They record implementation evidence, not owner approval or production readiness.
 
-## Owner-approved welcome reference
+## Selected desktop welcome
 
-The owner selected this welcome composition on 2026-12-05. The image is preserved as an optimized reference; the prototype uses real controls over the clean room asset rather than embedding this mockup as a background.
+The selected reference is the owner's desktop welcome. It defines the room mood, left-aligned copy, five grouped interests, teal glass controls, one primary setup action, and quieter restore, sample, and defer actions.
 
-![Owner-approved Kinora welcome reference](approved-welcome-reference.webp)
+![Selected welcome reference beside current Phase 4 at 1440 by 900](comparisons/approved-welcome-side-by-side.webp)
 
-The reference sets the desktop welcome hierarchy, five interest groups, teal interaction accent, glass tile treatment, and action emphasis. It does not define the TV welcome or Spatial Configuration Studio. Those original references and the selected Image 2 visual qualities have not been supplied in this workspace.
+The prototype matches the control order and hierarchy. The largest remaining difference is the room image composition: its television sits farther right and is cropped by the viewport, while the selected reference shows the television fully within the right side. The prototype also retains a narrow app toolbar with a preview disclosure so the synthetic interactions remain clear.
 
-## Earlier direction
+The preserved reference sources are:
 
-The concept board retains the three original routes. The owner’s restored direction combines the cinematic living-room entry with the Spatial Configuration Studio and a television-first layout.
+- Selected welcome: `approved-welcome-reference.webp`, source PNG `/home/millsy/.codex/generated_images/01a247a1-309e-7b30-8cea-24019790f7b9/exec-420e3c1e-3603-468e-bc4f-c73ce48c85c4.png`.
+- Welcome style sample: `references/desktop-welcome-style-sample.webp`, source PNG `/home/millsy/.codex/generated_images/01a247a1-309e-7b30-8cea-24019790f7b9/exec-b42368c2-90be-4643-a805-0a3f33cdf33e.png`.
+- Studio: `references/spatial-configuration-studio.webp`, source PNG `/home/millsy/.codex/generated_images/01a247a1-309e-7b30-8cea-24019790f7b9/exec-26111069-4b88-4d92-b220-9de01b9f3ce1.png`.
+- TV: `references/television-welcome.webp`, source PNG `/home/millsy/.codex/generated_images/01a247a1-309e-7b30-8cea-24019790f7b9/exec-61293de5-099f-4945-b495-20c5392593e0.png`.
 
-![Earlier Adaptive Hybrid concept](../../onboarding-concepts/adaptive-hybrid.webp)
+## Spatial Configuration Studio
 
-![Earlier Cinematic Experience concept](../../onboarding-concepts/cinematic-experience.webp)
+![Studio reference beside current Phase 4 at 1440 by 900](comparisons/studio-side-by-side.webp)
 
-![Earlier Spatial Configuration Studio concept](../../onboarding-concepts/spatial-configuration-studio.webp)
+The prototype keeps the three-column relationship: grouped navigation, central setup choices, and a contextual preview. It expands the compact reference navigation into the complete configuration sections, uses a single illustrative catalogue item rather than three preview rows, and makes the selected setup path explicit. The selected state uses the same teal accent as the welcome. Individual views are captured for [appearance](33-studio-appearance-1440x900.webp), [Live TV sources](34-studio-live-tv-sources-1440x900.webp), [integrations](35-studio-integrations-1440x900.webp), and [backup and restoration](36-studio-backup-restoration-1440x900.webp).
 
-The Phase 3 gallery documents the intended hierarchy and all screen compositions: [Phase 3 gallery](../../ONBOARDING-PHASE-3-GALLERY.md). Its welcome composition is the closest single-screen comparison:
+## Television welcome
 
-![Phase 3 cinematic welcome composition](../../onboarding-phase3/previews/01-welcome-1440x900.webp)
+![TV reference beside current Phase 4 at 1920 by 1080](comparisons/tv-side-by-side.webp)
 
-## Phase 3 composition and prior Phase 4 prototype
+The TV mode now uses the supplied astronaut artwork, a TV-specific headline, five large vertical setup actions, optional interests after those actions, and restrained teal selection. The TV composition differs from the desktop view instead of scaling the desktop card layout. At 3840 by 2160 the content scales up and remains within the viewport.
 
-Phase 3 uses the full-bleed room, visible interest selection, a prominent Easy Setup action, and lower-emphasis restore/sample/defer actions. The previous Phase 4 welcome instead placed the room inside a framed panel beneath a dark header and had no interest tiles on its welcome screen.
+## Earlier direction and Phase 3
 
-![Previous Phase 4 welcome at desktop size](01-welcome-desktop.png)
+The earlier routes are preserved in the [concept gallery](../../onboarding-concepts/). Phase 3 screen compositions and editable previews remain in the [Phase 3 gallery](../../ONBOARDING-PHASE-3-GALLERY.md). The closest Phase 3 welcome comparison is [the cinematic 1440 by 900 composition](../../onboarding-phase3/previews/01-welcome-1440x900.webp). The first Phase 4 Adaptive Hybrid capture remains available as [historical desktop evidence](01-welcome-desktop.png); its source remains in Git history at `a7b1b54`.
 
-Responsive captures of the published Phase 4 state are numbered [11](11-current-phase4-welcome-desktop.png), [12](12-current-phase4-welcome-mobile.png), and [13](13-current-phase4-welcome-tv.png). Phase 4’s full source is in Git history before the restoration change.
+## Fresh capture set
 
-## Restored interactive prototype before the latest welcome refinement
+All captures below are from the current prototype served from its own Vite root on 2026-12-06. PNG originals at the same pixel dimensions are preserved outside the repository in `/home/millsy/.codex/generated_images/Kinora-onboarding-review-2026-12-06/`.
 
-The following saved captures document the earlier restoration checkpoint. The owner-approved teal welcome changes are newer; these images are not screenshots of the current source.
+| Surface | Capture |
+|---|---|
+| Desktop welcome, 1440 by 900 | [20](20-welcome-1440x900.webp) |
+| Desktop welcome, 1920 by 1080 | [21](21-welcome-1920x1080.webp) |
+| Compact mobile, 320 by 640 | [22](22-welcome-320x640.webp) |
+| Mobile, 390 by 844 | [23](23-welcome-390x844.webp) |
+| Tablet portrait, 834 by 1112 | [24](24-welcome-tablet-portrait-834x1112.webp) |
+| Tablet landscape, 1112 by 834 | [25](25-welcome-tablet-landscape-1112x834.webp) |
+| TV welcome, 1920 by 1080 | [26](26-tv-welcome-1920x1080.webp) |
+| TV welcome, 3840 by 2160 | [27](27-tv-welcome-3840x2160.webp) |
+| Configuration Studio, 1440 by 900 | [28](28-studio-1440x900.webp) |
+| Guided Live TV setup, 1440 by 900 | [29](29-guided-setup-live-tv-1440x900.webp) |
+| Invalid source address, 1440 by 900 | [30](30-source-invalid-address-1440x900.webp) |
+| Valid fixture retry, 1440 by 900 | [31](31-source-retry-success-1440x900.webp) |
+| Guided review, 1440 by 900 | [32](32-guided-setup-review-1440x900.webp) |
+| Studio appearance, 1440 by 900 | [33](33-studio-appearance-1440x900.webp) |
+| Studio Live TV sources, 1440 by 900 | [34](34-studio-live-tv-sources-1440x900.webp) |
+| Studio integrations, 1440 by 900 | [35](35-studio-integrations-1440x900.webp) |
+| Studio backup and restoration, 1440 by 900 | [36](36-studio-backup-restoration-1440x900.webp) |
+| Studio appearance, 390 by 844 | [37](37-studio-appearance-390x844.webp) |
 
-### Desktop, 1440 × 900
+Earlier Phase 4 screenshots numbered 01 to 19 are historical; they do not show this revision. The restored Adaptive Hybrid source and Phase 3 evidence remain preserved.
 
-![Restored welcome on desktop](14-restored-welcome-desktop-1440x900.png)
+## Checks and limits
 
-### Mobile, 390 × 844
-
-![Restored welcome on mobile](15-restored-welcome-mobile-390x844.png)
-
-### Television, 1920 × 1080
-
-![Restored welcome in television mode](16-restored-welcome-tv-1920x1080.png)
-
-### Spatial Configuration Studio, 1440 × 900
-
-![Restored Spatial Configuration Studio](17-restored-studio-desktop-1440x900.png)
-
-## Observed differences
-
-- The previous Phase 4 treated the welcome as a framed content panel. The restored version uses the room as a full-bleed scene and aligns the welcome copy and actions to its left side.
-- The previous Phase 4 started interest selection after the welcome. The restored version puts selectable interests on welcome and passes them into the Easy Setup branch selection.
-- The restored Studio uses a left section list, grouped central tasks, and a right-hand session summary. The prior Phase 4 showed more placeholder rows without this clear working context.
-- Television mode uses larger type, wider targets, and a simpler vertical action group. The 1920 × 1080 screenshot fits the viewport; keyboard arrows are prototype navigation, not hardware remote validation.
-- The mobile version reflows interests into two columns and stacks the two setup actions. Restore, sample, and defer links continue below the first viewport.
-
-## Limits
-
-Only the owner-approved welcome reference was supplied in this turn. The original studio and TV references, and Image 2, remain unavailable. Phase 3 high-resolution PNG exports remain separately preserved locally and were not duplicated into Git; committed WebP previews and SVG source remain available. No physical television, remote, or production service was used for the saved captures.
+- Prototype build, unit tests, and Sites worker tests are run from the prototype directory and recorded in `design-qa.md`.
+- Browser viewport checks found no horizontal overflow at any listed desktop, mobile, tablet, or TV size. The mobile welcome is vertically scrollable by design.
+- Address rejection and fixture retry use only reserved example hosts. No provider, file, media server, device, account, backup, or network connection is contacted.
+- Browser captures do not verify the native Tauri shell, real remote hardware, assistive technology, localization, or production integrations.
+- Visual approval remains with the owner. The desktop room artwork composition difference is still visible in the direct comparison.
