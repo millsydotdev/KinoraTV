@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { PodcastFeedModal } from '../components/PodcastFeedModal'
 import { useToast } from '../components/Toast'
 import { useStore } from '../state/store'
+import { inNativeShell } from '../lib/native'
 import { fetchPodcastFeed, type PodcastEpisode, type PodcastSubscription } from '../lib/podcast'
 import { exportOpmlFeeds, parseOpmlFeeds } from '../lib/opml'
 import {
@@ -19,6 +21,12 @@ import type { MediaResource } from '../data/personalLibrary'
 export function PodcastsScreen() {
   const store = useStore()
   const profileId = store.activeProfile.id
+  const [searchParams] = useSearchParams()
+  const fromOnboarding = searchParams.get('onboarding') === 'podcasts'
+  const nativeFeedAvailable = inNativeShell()
+  const setupProgressRef = useRef({ profileId, status: store.setupStatus, step: store.setupStep })
+  const mountedRef = useRef(true)
+  setupProgressRef.current = { profileId, status: store.setupStatus, step: store.setupStep }
   const toast = useToast()
   const opmlInputRef = useRef<HTMLInputElement>(null)
   const [feedUrl, setFeedUrl] = useState('')
@@ -27,6 +35,18 @@ export function PodcastsScreen() {
   const [subscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions(profileId))
   const [inboxVersion, setInboxVersion] = useState(0)
   const [activeSubResource, setActiveSubResource] = useState<MediaResource | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  const completeOnboardingStep = (requestProfileId: string) => {
+    const current = setupProgressRef.current
+    if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'podcasts') {
+      store.saveSetupStep('done', { completed: 'podcasts' })
+    }
+  }
 
   useEffect(() => {
     setSubscriptions(getPodcastSubscriptions(profileId))
@@ -59,7 +79,8 @@ export function PodcastsScreen() {
     setSubscribing(true)
     try {
       const result = await fetchPodcastFeed(trimmed)
-      savePodcastSubscription(result.podcast, result.episodes, profileId)
+      if (!savePodcastSubscription(result.podcast, result.episodes, profileId)) throw new Error('Podcast subscription could not be saved. Check available storage and try again.')
+      completeOnboardingStep(profileId)
       setSubscriptions(getPodcastSubscriptions(profileId))
       setInboxVersion((v) => v + 1)
       setFeedUrl('')
@@ -88,14 +109,15 @@ export function PodcastsScreen() {
       for (const entry of entries) {
         try {
           const result = await fetchPodcastFeed(entry.feedUrl)
-          savePodcastSubscription(result.podcast, result.episodes, profileId)
-          added++
+          if (savePodcastSubscription(result.podcast, result.episodes, profileId)) added++
+          else failed++
         } catch {
           failed++
         }
       }
       setSubscriptions(getPodcastSubscriptions(profileId))
       setInboxVersion((v) => v + 1)
+      if (added > 0) completeOnboardingStep(profileId)
       toast(
         failed > 0
           ? `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} (${failed} could not be fetched).`
@@ -179,11 +201,13 @@ export function PodcastsScreen() {
         onChange={handleImportOpml}
       />
       <div className="media-hero-content">
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('podcasts') ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">SPOKEN AUDIO &amp; FEEDS</span>
         <h2 className="media-hero-title">Podcasts &amp; Audio Series</h2>
         <p className="media-hero-subtitle">
           Subscribe to standard RSS and Atom podcast feeds directly through Kinora's guarded feed fetcher, import/export OPML, track played episodes, and queue audio across sessions.
         </p>
+        {!nativeFeedAvailable && <p className="muted" role="note">External podcast feeds can be fetched in the Kinora desktop app. Browser preview cannot connect to feed addresses.</p>}
 
         <form onSubmit={handleSubscribeUrl} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '14px', maxWidth: '680px' }}>
           <input

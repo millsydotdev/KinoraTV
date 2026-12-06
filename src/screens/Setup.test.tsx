@@ -8,6 +8,7 @@ import type { PlaylistReport, SourceIndexReport } from '../lib/native'
 import { StoreProvider } from '../state/store'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
+import { PodcastsScreen } from './PodcastsScreen'
 import { Setup } from './Setup'
 
 const native = vi.hoisted(() => ({
@@ -20,7 +21,9 @@ const native = vi.hoisted(() => ({
   openStream: vi.fn(),
   closeStream: vi.fn(),
 }))
+const podcast = vi.hoisted(() => ({ fetchPodcastFeed: vi.fn() }))
 vi.mock('../lib/native', async (original) => ({ ...(await original<typeof import('../lib/native')>()), ...native }))
+vi.mock('../lib/podcast', async (original) => ({ ...(await original<typeof import('../lib/podcast')>()), ...podcast }))
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 const sampleIndex: SourceIndexReport = {
@@ -85,6 +88,7 @@ async function mount(path: string) {
           <Route path="/setup" element={<Setup />} />
           <Route path="/" element={<Home />} />
           <Route path="/live" element={<LiveTV />} />
+          <Route path="/podcasts" element={<PodcastsScreen />} />
         </Routes></ToastProvider></StoreProvider>
       </MemoryRouter>,
     )
@@ -117,6 +121,7 @@ beforeEach(() => {
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   native.fetchPlaylist.mockResolvedValue(report)
   native.fetchGuide.mockResolvedValue({ programmes: 1200, channels: 25, start: 0, stop: 0 })
+  podcast.fetchPodcastFeed.mockReset()
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -155,6 +160,39 @@ describe('a new user', () => {
     await click('Open Live TV')
     expect(text()).toContain('Real One')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
+  })
+
+  it('returns from podcast setup and completes only after a feed is persisted', async () => {
+    podcast.fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: 'show-1', feedUrl: 'https://feeds.example.test/show.xml', title: 'Example Show', description: '', categories: [], episodesCount: 1 },
+      episodes: [{ id: 'episode-1', podcastId: 'show-1', guid: 'ep-1', title: 'First episode', description: '', publishedDate: '', duration: '', audioUrl: 'https://audio.example.test/first.mp3', mimeType: 'audio/mpeg' }],
+    })
+    await mount('/setup')
+    await click('Podcasts')
+    await click('Easy Setup')
+    await click('Open Podcasts')
+    expect(text()).toContain('Return to setup')
+    await setInput('input[aria-label="Podcast RSS feed URL"]', 'https://feeds.example.test/show.xml')
+    await click('Subscribe Feed')
+    expect(podcast.fetchPodcastFeed).toHaveBeenCalledWith('https://feeds.example.test/show.xml')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['podcasts'] })
+    expect(JSON.parse(localStorage.getItem('kinora.podcast.subscriptions.v1') ?? '[]')).toHaveLength(1)
+    await click('Return to setup review')
+    expect(text()).toContain('Setup review')
+  })
+
+  it('recognizes an existing profile podcast subscription as configured', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'easy', step: 'podcasts', interests: ['podcasts'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    localStorage.setItem('kinora.podcast.subscriptions.v1', JSON.stringify([{ id: 'show-1', title: 'Existing show', feedUrl: 'https://feeds.example.test/show.xml' }]))
+
+    await mount('/setup')
+
+    expect(text()).toContain('1 of 2 complete')
+    expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('complete')
+    expect(document.querySelector('.setup-checklist-item')?.getAttribute('aria-label')).toContain('Podcasts: Done')
   })
 
   it('adds a direct playlist URL and a custom XMLTV guide URL without hardcoded providers', async () => {

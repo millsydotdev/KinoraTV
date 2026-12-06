@@ -26,6 +26,7 @@ import { addressLabel, readForPreview } from '../state/playlists'
 import { useStore } from '../state/store'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
 import { getOnboardingWorkflowSteps, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
+import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
@@ -40,6 +41,7 @@ export function Setup() {
     configuredSteps: [
       ...(store.playlists.length > 0 ? ['channels'] : []),
       ...(store.guides.length > 0 ? ['guide'] : []),
+      ...(getPodcastSubscriptions(store.activeProfile.id).length > 0 ? ['podcasts'] : []),
     ],
   })
   const workflow = useMemo(() => getWorkflow(store.setupPath ?? 'advanced'), [store.setupPath, store.setupInterests, store.setupCompletedSteps, store.playlists.length, store.guides.length])

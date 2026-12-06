@@ -38,8 +38,24 @@ export function isPodcastSubscribed(feedUrlOrId: string, profileId = 'default'):
   return subs.some((s) => s.id === feedUrlOrId || s.feedUrl === feedUrlOrId)
 }
 
-export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpisode[], profileId = 'default'): void {
-  const subs = getPodcastSubscriptions(profileId)
+export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpisode[], profileId = 'default'): boolean {
+  const subscriptionsKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)
+  const episodesKey = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId)
+  let previousSubscriptions: string | null = null
+  let previousEpisodes: string | null = null
+  let subs: PodcastSubscription[]
+  let episodeMap: Record<string, PodcastEpisode[]>
+  try {
+    previousSubscriptions = localStorage.getItem(subscriptionsKey)
+    previousEpisodes = localStorage.getItem(episodesKey)
+    const parsedSubscriptions = previousSubscriptions ? JSON.parse(previousSubscriptions) : []
+    const parsedEpisodes = previousEpisodes ? JSON.parse(previousEpisodes) : {}
+    if (!Array.isArray(parsedSubscriptions) || !parsedEpisodes || typeof parsedEpisodes !== 'object' || Array.isArray(parsedEpisodes)) return false
+    subs = parsedSubscriptions
+    episodeMap = parsedEpisodes
+  } catch {
+    return false
+  }
   const now = new Date().toISOString()
 
   const existingIdx = subs.findIndex((s) => s.id === feed.id || s.feedUrl === feed.feedUrl)
@@ -59,12 +75,20 @@ export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpis
   } else {
     subs.push(subData)
   }
+  episodeMap[feed.id] = episodes
 
   try {
-    localStorage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify(subs))
-    cachePodcastEpisodes(feed.id, episodes, profileId)
+    localStorage.setItem(subscriptionsKey, JSON.stringify(subs))
+    localStorage.setItem(episodesKey, JSON.stringify(episodeMap))
+    return true
   } catch {
-    // Storage quota protection
+    for (const [key, previous] of [[subscriptionsKey, previousSubscriptions], [episodesKey, previousEpisodes]] as const) {
+      try {
+        if (previous === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, previous)
+      } catch { /* Keep the original failure result if storage cannot roll back. */ }
+    }
+    return false
   }
 }
 
@@ -86,18 +110,6 @@ export function getPodcastEpisodes(podcastId: string, profileId = 'default'): Po
     return map[podcastId] || []
   } catch {
     return []
-  }
-}
-
-function cachePodcastEpisodes(podcastId: string, episodes: PodcastEpisode[], profileId: string): void {
-  try {
-    const key = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId)
-    const raw = localStorage.getItem(key)
-    const map: Record<string, PodcastEpisode[]> = raw ? JSON.parse(raw) : {}
-    map[podcastId] = episodes
-    localStorage.setItem(key, JSON.stringify(map))
-  } catch {
-    // Storage safety
   }
 }
 

@@ -103,6 +103,7 @@ describe('Media Category Screens', () => {
     await mount(<PodcastsScreen />)
     const text = document.body.textContent ?? ''
     expect(text).toContain('Podcasts')
+    expect(text).toContain('Browser preview cannot connect to feed addresses')
     expect(document.querySelectorAll('.res-card').length).toBeGreaterThanOrEqual(1)
   })
 

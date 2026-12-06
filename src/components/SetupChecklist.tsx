@@ -1,5 +1,6 @@
 import { Icon } from './Icon'
 import { getOnboardingWorkflowSteps } from '../lib/onboardingWorkflow'
+import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { useStore } from '../state/store'
 import './SetupChecklist.css'
 
@@ -17,6 +18,7 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
     configuredSteps: [
       ...(store.playlists.length > 0 ? ['channels'] : []),
       ...(store.guides.length > 0 ? ['guide'] : []),
+      ...(getPodcastSubscriptions(store.activeProfile.id).length > 0 ? ['podcasts'] : []),
     ],
   })
   const completed = steps.filter((step) => step.completed).length

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   parsePodcastXml,
   parsePodcastDuration,
@@ -183,6 +183,28 @@ describe('Podcast Subscription and Progress Store', () => {
     removePodcastSubscription('pod-history-test')
     expect(getPodcastSubscriptions().length).toBe(0)
     expect(getPodcastEpisodes('pod-history-test').length).toBe(0)
+  })
+
+  it('reports when a subscription could not be persisted', () => {
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('quota') })
+    expect(savePodcastSubscription(testFeed, [testEpisode])).toBe(false)
+    write.mockRestore()
+    expect(getPodcastSubscriptions()).toEqual([])
+  })
+
+  it('rolls back subscription metadata if the episode cache write fails', () => {
+    const originalWrite = localStorage.setItem.bind(localStorage)
+    let writes = 0
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      writes++
+      if (writes === 2) throw new Error('quota')
+      originalWrite(key, value)
+    })
+
+    expect(savePodcastSubscription(testFeed, [testEpisode])).toBe(false)
+    write.mockRestore()
+    expect(getPodcastSubscriptions()).toEqual([])
+    expect(getPodcastEpisodes('pod-history-test')).toEqual([])
   })
 
   it('saves and retrieves episode playback progress', () => {

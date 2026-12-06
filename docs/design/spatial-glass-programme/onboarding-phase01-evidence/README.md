@@ -66,3 +66,16 @@ The optional Setup review action starts a resumable tour from Home. The tour exp
 | First-run tour | 375×812 | [Explore Live TV](first-run-tour-live-375x812.png) | Clicking the highlighted link changes route and advances to the Live TV heading. |
 
 The focused tour, onboarding-learning and Setup suites pass (27 tests). Playwright confirmed the mobile menu-to-Live TV route transition and no browser console errors. Physical remote, assistive technology and native behavior still require their own verification.
+
+## Podcasts source step (2026-12-06)
+
+The selected Podcasts setup step now opens the production Podcasts screen through a named onboarding route and offers a direct return to the exact paused step. Successful RSS/Atom subscription or at least one successfully persisted OPML feed completes the step; opening the page alone does not. Existing profile subscriptions count as configured. Browser preview cannot access external feeds, so the screen states that limit and uses no direct browser network request.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Easy Setup | 1440×900 | [Podcasts step](setup-podcasts-handoff-1440x900.png) | The checkpoint and optional skip are visible before opening the existing source screen. |
+| Easy Setup | 375×812 | [Podcasts step](setup-podcasts-handoff-375x812.png) | The checklist, source handoff and return controls reflow with no horizontal overflow. |
+| Podcasts | 1440×900 | [Onboarding destination](setup-podcasts-destination-1440x900.png) | Return link and browser-preview native requirement are visible above RSS/Atom and OPML controls. |
+| Podcasts | 375×812 | [Onboarding destination](setup-podcasts-destination-375x812.png) | The return link, explanation, form and OPML action fit the mobile viewport width. |
+
+The focused source/workflow suites pass (43 tests). Native fetch, native file selection, and real feed authorization were not exercised; the fetch client uses a mocked Rust bridge in tests.

@@ -2,8 +2,7 @@
  * Podcast Feed Client for Kinora.
  *
  * Fetches and parses remote RSS and Atom feeds.
- * Routes through Rust's guarded native HTTP client inside Tauri (CSP-safe, anti-SSRF)
- * and falls back to browser fetch in web preview and unit tests.
+ * Routes through Rust's guarded native HTTP client inside Tauri (CSP-safe, anti-SSRF).
  * Strictly adheres to the zero em-dash typography standard.
  */
 
@@ -19,25 +18,15 @@ export async function fetchPodcastFeed(feedUrl: string): Promise<PodcastParseRes
     throw new Error('Please enter a valid podcast RSS feed address.')
   }
 
+  if (!inNativeShell()) throw new Error('Podcast feed subscriptions require Kinora\'s guarded native feed service.')
+
   let text: string
   try {
-    if (inNativeShell()) {
-      const nativeText = await fetchFeedXml(trimmed, PODCAST_ACCEPT)
-      if (nativeText === null) {
-        throw new Error('Native feed fetcher returned an empty response.')
-      }
-      text = nativeText
-    } else {
-      const res = await fetch(trimmed, {
-        headers: {
-          Accept: PODCAST_ACCEPT,
-        },
-      })
-      if (!res.ok) {
-        throw new Error(`Feed server returned HTTP ${res.status} status.`)
-      }
-      text = await res.text()
+    const nativeText = await fetchFeedXml(trimmed, PODCAST_ACCEPT)
+    if (nativeText === null) {
+      throw new Error('Native feed fetcher returned an empty response.')
     }
+    text = nativeText
   } catch (e) {
     throw new Error(`Could not download podcast feed: ${e instanceof Error ? e.message : 'Network error'}`)
   }
