@@ -2,7 +2,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
+import * as native from './native'
 import { useArtwork } from './useArtwork'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -27,6 +29,7 @@ describe('useArtwork local media identity', () => {
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
+    vi.restoreAllMocks()
   })
 
   it('does not show a prior media item or artwork variant while the next one loads', async () => {
@@ -59,11 +62,29 @@ describe('useArtwork local media identity', () => {
     })
     expect(request).toHaveBeenCalledTimes(2)
   })
+
+  it('retries a visible candidate dropped by a full 100-item queue', async () => {
+    let fakeTime = Date.now() + 60_000
+    vi.spyOn(Date, 'now').mockImplementation(() => {
+      fakeTime += 250
+      return fakeTime
+    })
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'controlled-test-key' })
+    const fetch = vi.spyOn(native, 'fetchMetadata').mockResolvedValue('{"results":[]}')
+
+    for (let index = 0; index < 102; index++) {
+      artworkEngine.requestEnrichment({ id: `queue-item-${index}`, title: `Queue item ${index}`, type: 'movie' })
+    }
+
+    await act(async () => root.render(<ProviderHarness title="Queue Overflow Target" />))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(103))
+    expect(fetch.mock.calls.some(([url]) => url.includes('Queue%20Overflow%20Target'))).toBe(true)
+  })
 })
 
-function ProviderHarness() {
+function ProviderHarness({ title = 'Visible Provider' }: { title?: string }) {
   useArtwork({
-    contentId: 'movie:visible-provider', title: 'Visible Provider', type: 'movie-poster',
+    contentId: `movie:${title.toLowerCase().replaceAll(' ', '-')}`, title, type: 'movie-poster',
     providerArt: 'https://images.example.com/provider.jpg', autoEnrich: true,
   })
   return null

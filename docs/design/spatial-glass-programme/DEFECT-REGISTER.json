@@ -634,8 +634,8 @@
       ],
       "observation": "The on-demand artwork queue rejected candidates after reaching 100 entries. Completed failed or empty lookups did not notify mounted artwork hooks, leaving rejected visible candidates without another request until a remount or unrelated state change.",
       "correction": "Notify artwork subscribers after every completed on-demand lookup and let visible hooks retry on artwork registry revisions. Existing pending and ten-minute attempt deduplication keeps retries bounded.",
-      "verification": "The useArtwork component regression confirms a visible provider-backed item retries after an artwork registry revision; focused test, TypeScript check, repository guard and diff check pass.",
-      "limits": "The 100-item saturation scenario was traced from the queue logic but not stress-tested with 101 live provider requests. No live metadata provider or large-library runtime was exercised."
+      "verification": "The useArtwork component test fills 100 queued slots, mounts a 103rd visible candidate, and confirms the rejected candidate reaches the mocked metadata provider after a slot opens. Focused test, TypeScript check, repository guard and diff check pass.",
+      "limits": "The provider is mocked; no live metadata service or large-library runtime was exercised."
     },
     {
       "findingId": "LOCAL-RADIOLAB-FEED-AND-ARTWORK-STALE",
@@ -2402,8 +2402,8 @@
       "finding": "LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY",
       "status": "corrected",
       "evidence": "src/lib/useArtwork.test.tsx",
-      "verification": "A mounted provider-backed artwork hook requests enrichment again after the artwork registry revision changes. Focused test, typecheck and repo guard pass.",
-      "limitations": "Queue saturation was not exercised against a live provider or a 101-item stress fixture."
+      "verification": "A mounted provider-backed hook retries after registry changes; a separate fixture fills 100 waiting slots and confirms the overflow candidate is eventually requested. Focused tests, typecheck and repo guard pass.",
+      "limitations": "The provider is mocked; no live metadata service or large-library runtime was exercised."
     },
     "radiolabFeedAndArtwork": {
       "finding": "LOCAL-RADIOLAB-FEED-AND-ARTWORK-STALE",

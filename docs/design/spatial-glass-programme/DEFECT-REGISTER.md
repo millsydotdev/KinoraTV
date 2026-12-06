@@ -66,7 +66,7 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 
 ## Artwork queue recovery (2026-12-05)
 
-`LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY` is corrected. A full 100-item on-demand queue silently rejected later candidates, while failed or empty lookups did not signal mounted artwork hooks to retry. Each completed lookup now notifies subscribers, and visible hooks request again on artwork revisions; pending and recent-attempt deduplication remain in place. The focused hook test, TypeScript check, repository guard, and diff check pass. Queue saturation was traced through the bounded queue but not stress-tested with 101 live provider requests. No external provider or large-library runtime was exercised.
+`LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY` is corrected. A full 100-item on-demand queue silently rejected later candidates, while failed or empty lookups did not signal mounted artwork hooks to retry. Each completed lookup now notifies subscribers, and visible hooks request again on artwork revisions; pending and recent-attempt deduplication remain in place. The hook test fills all 100 waiting slots, mounts an overflow candidate, and confirms that it reaches the mocked provider once a slot opens. TypeScript, repository guard, and diff checks pass. No live provider or large-library runtime was exercised.
 
 ## Radiolab podcast source recovery (2026-12-05)
 
