@@ -23,6 +23,9 @@ const native = vi.hoisted(() => ({
   fetchGuide: vi.fn(),
   openStream: vi.fn(),
   closeStream: vi.fn(),
+  loadPodcastProfileVault: vi.fn(),
+  savePodcastProfileVault: vi.fn(),
+  clearPodcastProfileVault: vi.fn(),
 }))
 const podcast = vi.hoisted(() => ({ fetchPodcastFeed: vi.fn() }))
 const opds = vi.hoisted(() => ({ fetchOpdsCatalogue: vi.fn() }))
@@ -126,6 +129,9 @@ beforeEach(() => {
   native.inNativeShell.mockReturnValue(true)
   native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
   native.saveSources.mockResolvedValue(undefined)
+  native.loadPodcastProfileVault.mockResolvedValue(null)
+  native.savePodcastProfileVault.mockResolvedValue(true)
+  native.clearPodcastProfileVault.mockResolvedValue(true)
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   native.fetchPlaylist.mockResolvedValue(report)
   native.fetchGuide.mockResolvedValue({ programmes: 1200, channels: 25, start: 0, stop: 0 })
@@ -186,7 +192,7 @@ describe('a new user', () => {
     await click('Subscribe Feed')
     expect(podcast.fetchPodcastFeed).toHaveBeenCalledWith('https://feeds.example.test/show.xml')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['podcasts'] })
-    expect(JSON.parse(localStorage.getItem('kinora.podcast.subscriptions.v1') ?? '[]')).toHaveLength(1)
+    expect(native.savePodcastProfileVault).toHaveBeenCalledWith('default', expect.stringContaining('https://feeds.example.test/show.xml'))
     await click('Return to setup review')
     expect(text()).toContain('Setup review')
   })

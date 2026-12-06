@@ -3,6 +3,7 @@ import { isTauri, testSourceConnection } from '../lib/native'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource, PersonalMediaLibraryState, PersonalResourceItem, VerificationStatus } from '../data/personalLibrary'
 import { initialPersonalLibraryState } from '../data/personalLibrary'
+import { getPodcastQueue, savePodcastQueue } from './podcastSubscriptions'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
 
@@ -46,9 +47,12 @@ function getRecentStationsStorageKey(profileId: string): string {
 function loadAudioQueue(profileId: string): AudioTrackState[] {
   try {
     const raw = localStorage.getItem(getQueueStorageKey(profileId))
-    if (raw) return JSON.parse(raw) as AudioTrackState[]
+    if (raw) {
+      const parsed = JSON.parse(raw) as AudioTrackState[]
+      return [...parsed.filter((track) => track.mediaType !== 'podcast'), ...getPodcastQueue(profileId)]
+    }
   } catch {}
-  return []
+  return getPodcastQueue(profileId)
 }
 
 function loadRecentStations(profileId: string): AudioTrackState[] {
@@ -103,7 +107,8 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   useEffect(() => {
     try {
-      localStorage.setItem(getQueueStorageKey(profileId), JSON.stringify(audioQueue))
+      localStorage.setItem(getQueueStorageKey(profileId), JSON.stringify(audioQueue.filter((track) => track.mediaType !== 'podcast')))
+      void savePodcastQueue(audioQueue, profileId)
     } catch {}
   }, [audioQueue, profileId])
 

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { IconName } from '../components/Icon'
 import { clearTraktTokens } from '../lib/trakt'
+import { clearPodcastProfile } from './podcastSubscriptions'
 import {
   hashPin,
   verifyPin,
@@ -333,6 +334,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     }
     try {
       await clearTraktTokens(id)
+      if (!await clearPodcastProfile(id)) throw new Error('Podcast data could not be cleared.')
       localStorage.removeItem(`kinora.trakt_config.v2.${id}`)
     } catch {
       try { for (const [key, value] of scopedEntries) localStorage.setItem(key, value) } catch { /* Best-effort rollback after secure cleanup failure. */ }

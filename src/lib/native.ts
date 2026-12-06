@@ -1539,6 +1539,38 @@ export interface MetadataCredentials {
   traktProfiles?: Record<string, TraktVaultCredentials>
 }
 
+export async function loadPodcastProfileVault(profileId: string): Promise<string | null> {
+  if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return null
+  try {
+    const raw = await invoke<unknown>('load_podcast_profile', { profileId })
+    if (raw === null) return null
+    if (typeof raw === 'string' && raw.length <= 16 * 1024 * 1024) return raw
+    throw new Error('Unexpected podcast data shape.')
+  } catch {
+    throw new Error('Saved podcast data could not be read safely.')
+  }
+}
+
+export async function savePodcastProfileVault(profileId: string, data: string): Promise<boolean> {
+  if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) || data.length > 16 * 1024 * 1024) return false
+  try {
+    await invoke('save_podcast_profile', { profileId, data })
+    return await loadPodcastProfileVault(profileId) === data
+  } catch {
+    return false
+  }
+}
+
+export async function clearPodcastProfileVault(profileId: string): Promise<boolean> {
+  if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return false
+  try {
+    await invoke('clear_podcast_profile', { profileId })
+    return await loadPodcastProfileVault(profileId) === null
+  } catch {
+    return false
+  }
+}
+
 export interface TraktVaultCredentials {
   clientSecret: string
   accessToken: string

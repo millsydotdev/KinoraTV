@@ -5,6 +5,10 @@
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 import { podcastStorageKey, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from './podcast/storage'
+import { clearPodcastProfileVault, inNativeShell, loadPodcastProfileVault, savePodcastProfileVault } from './native'
+import { reloadPodcastProfile } from '../state/podcastSubscriptions'
+
+const hasNativeShell = () => typeof inNativeShell === 'function' && inNativeShell()
 
 export interface BackupLocalLibrary {
   id: string
@@ -395,7 +399,10 @@ export function inspectBackupPayload(
   const dvrRules = Array.isArray(payload.dvrRules) ? payload.dvrRules.length : 0
   const localLibraries = Array.isArray(payload.localLibraries) ? payload.localLibraries.length : 0
   const mediaServers = Array.isArray(payload.mediaServers) ? payload.mediaServers.length : 0
-  const podcastSubscriptions = Array.isArray(payload.podcastSubscriptions) ? payload.podcastSubscriptions.length : 0
+  const podcastData = payload.podcastSubscriptions as { subscriptions?: unknown } | null
+  const podcastSubscriptions = Array.isArray(payload.podcastSubscriptions)
+    ? payload.podcastSubscriptions.length
+    : Array.isArray(podcastData?.subscriptions) ? podcastData.subscriptions.length : 0
   const opdsCatalogs = Array.isArray(payload.opdsCatalogs) ? payload.opdsCatalogs.length : 0
   const readingBooks =
     payload.readingProgress && typeof payload.readingProgress === 'object'
@@ -573,6 +580,7 @@ export async function executeTransactionalRestore<
       prevStorage.set(k, storage.getItem(k))
     }
   }
+  const prevNativePodcastData = hasNativeShell() ? await loadPodcastProfileVault(profileId) : null
 
   const willTouchSources = Boolean(options.restoreSources && payload.nativeSourcesState && typeof payload.nativeSourcesState === 'object')
   const willTouchLocalLibs = Boolean(options.restoreSources && Array.isArray(payload.localLibraries) && payload.localLibraries.length > 0)
@@ -591,6 +599,7 @@ export async function executeTransactionalRestore<
   let dvrConfigMutated = false
   const mutatedDvrRuleIds = new Set<string>()
   let personalMediaMutated = false
+  let podcastVaultMutated = false
 
   try {
     if (options.restorePrefs && payload.prefs && typeof payload.prefs === 'object') {
@@ -676,7 +685,16 @@ export async function executeTransactionalRestore<
 
     if (options.restorePodcasts !== false && storage) {
       if (payload.podcastSubscriptions) {
-        storage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify(payload.podcastSubscriptions))
+        if (hasNativeShell()) {
+          const value = Array.isArray(payload.podcastSubscriptions)
+            ? { subscriptions: payload.podcastSubscriptions, episodes: {}, queue: [] }
+            : payload.podcastSubscriptions
+          podcastVaultMutated = true
+          if (!await savePodcastProfileVault(profileId, JSON.stringify(value))) throw new Error('Podcast data could not be restored to secure storage.')
+          if (!await reloadPodcastProfile(profileId)) throw new Error('Restored podcast data could not be loaded safely.')
+        } else {
+          storage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify(payload.podcastSubscriptions))
+        }
       }
       if (payload.podcastProgress) {
         storage.setItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId), JSON.stringify(payload.podcastProgress))
@@ -743,6 +761,12 @@ export async function executeTransactionalRestore<
 
       if (sourcesMutated && prevNativeSources) {
         await adapters.saveSources(prevNativeSources).catch(() => {})
+      }
+
+      if (podcastVaultMutated) {
+        if (prevNativePodcastData === null) await clearPodcastProfileVault(profileId)
+        else await savePodcastProfileVault(profileId, prevNativePodcastData)
+        await reloadPodcastProfile(profileId)
       }
 
       if (personalMediaMutated && prevPersonalMedia !== undefined && adapters.importPersonalMedia) {

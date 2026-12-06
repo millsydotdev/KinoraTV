@@ -79,7 +79,7 @@ export function PodcastsScreen() {
     setSubscribing(true)
     try {
       const result = await fetchPodcastFeed(trimmed)
-      if (!savePodcastSubscription(result.podcast, result.episodes, profileId)) throw new Error('Podcast subscription could not be saved. Check available storage and try again.')
+      if (!await savePodcastSubscription(result.podcast, result.episodes, profileId)) throw new Error('Podcast subscription could not be saved. Check available storage and try again.')
       completeOnboardingStep(profileId)
       setSubscriptions(getPodcastSubscriptions(profileId))
       setInboxVersion((v) => v + 1)
@@ -109,7 +109,7 @@ export function PodcastsScreen() {
       for (const entry of entries) {
         try {
           const result = await fetchPodcastFeed(entry.feedUrl)
-          if (savePodcastSubscription(result.podcast, result.episodes, profileId)) added++
+          if (await savePodcastSubscription(result.podcast, result.episodes, profileId)) added++
           else failed++
         } catch {
           failed++
@@ -256,8 +256,11 @@ export function PodcastsScreen() {
                   type="button"
                   className="btn btn-ghost btn-small"
                   aria-label={`Unsubscribe from ${sub.title}`}
-                  onClick={() => {
-                    removePodcastSubscription(sub.id, profileId)
+                  onClick={async () => {
+                    if (!await removePodcastSubscription(sub.id, profileId)) {
+                      toast('Podcast subscription could not be removed. Check available storage and try again.')
+                      return
+                    }
                     setSubscriptions(getPodcastSubscriptions(profileId))
                     setInboxVersion((v) => v + 1)
                     toast(`Unsubscribed from ${sub.title}`)

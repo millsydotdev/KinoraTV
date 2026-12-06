@@ -66,7 +66,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     if (podcast.url.startsWith('http://') || podcast.url.startsWith('https://')) {
       setIsRefreshing(true)
       fetchPodcastFeed(podcast.url)
-        .then((result) => {
+        .then(async (result) => {
           if (!active) return
           if (result.episodes.length > 0) {
             const mapped = result.episodes.map((ep, idx) => ({
@@ -81,7 +81,9 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
             setRealEpisodes(mapped)
             setFeedError(null)
             if (isPodcastSubscribed(result.podcast.id, profileId) || isPodcastSubscribed(result.podcast.feedUrl, profileId)) {
-              savePodcastSubscription(result.podcast, result.episodes, profileId)
+              if (!await savePodcastSubscription(result.podcast, result.episodes, profileId)) {
+                setFeedError('Podcast cache could not be saved securely. Existing saved data was preserved.')
+              }
             }
           } else {
             setFeedError('This feed returned no episodes.')
@@ -111,10 +113,12 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     return list
   }, [episodes, searchQuery, sortOrder])
 
-  const handleToggleSubscribe = () => {
+  const handleToggleSubscribe = async () => {
     if (isSubscribed) {
-      removePodcastSubscription(podcast.id, profileId)
-      removePodcastSubscription(podcast.url, profileId)
+      if (!await removePodcastSubscription(podcast.id, profileId)) {
+        toast('Podcast subscription could not be removed. Check available storage and try again.')
+        return
+      }
       setIsSubscribed(false)
       toast(`Unsubscribed from ${podcast.name}`)
     } else {
@@ -139,7 +143,10 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         audioUrl: ep.audioUrl,
         mimeType: 'audio/mpeg',
       }))
-      savePodcastSubscription(feedToSave, rawEpisodes, profileId)
+      if (!await savePodcastSubscription(feedToSave, rawEpisodes, profileId)) {
+        toast('Podcast subscription could not be saved. Check available storage and try again.')
+        return
+      }
       setIsSubscribed(true)
       toast(`Subscribed to ${podcast.name}`)
     }
@@ -170,7 +177,9 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
       setRealEpisodes(mapped)
       setFeedError(null)
       if (isPodcastSubscribed(res.podcast.id, profileId) || isPodcastSubscribed(res.podcast.feedUrl, profileId)) {
-        savePodcastSubscription(res.podcast, res.episodes, profileId)
+        if (!await savePodcastSubscription(res.podcast, res.episodes, profileId)) {
+          throw new Error('Podcast cache could not be saved securely. Existing saved data was preserved.')
+        }
       }
       toast(`Feed refreshed: ${mapped.length} episodes found.`)
     } catch (e) {

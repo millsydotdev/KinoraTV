@@ -22,6 +22,7 @@ const VAULT_FILE: &str = ".metadata.vault";
 const SALT_FILE: &str = ".metadata.salt";
 const VAULT_VERSION: u32 = 1;
 const VAULT_ITERATIONS: usize = 100_000;
+const MAX_VAULT_PLAINTEXT_BYTES: usize = 64 * 1024 * 1024;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const AAD_BYTES: &[u8] = b"kinora-metadata-credentials-v1";
@@ -42,6 +43,14 @@ pub struct MetadataCredentials {
     pub media_server_tokens: BTreeMap<String, String>,
     #[serde(default)]
     pub trakt_profiles: BTreeMap<String, TraktProfileCredentials>,
+    #[serde(default)]
+    podcast_profiles: BTreeMap<String, String>,
+}
+
+impl MetadataCredentials {
+    pub fn clear_podcast_profiles(&mut self) {
+        self.podcast_profiles.clear();
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -306,7 +315,9 @@ impl MetadataVault {
             Err(_) => return Err(damaged()),
         };
         let payload = serde_json::from_str::<VaultPayload>(&raw).map_err(|_| damaged())?;
-        if payload.version != VAULT_VERSION {
+        if payload.version != VAULT_VERSION
+            || payload.ciphertext.len() > MAX_VAULT_PLAINTEXT_BYTES * 2
+        {
             return Err(damaged());
         }
         let key = derive_key(dir).map_err(|_| damaged())?;
@@ -341,6 +352,7 @@ impl MetadataVault {
         let existing = self.load_unlocked()?;
         creds.media_server_tokens = existing.media_server_tokens;
         creds.trakt_profiles = existing.trakt_profiles;
+        creds.podcast_profiles = existing.podcast_profiles;
         self.save_unlocked(creds)
     }
 
@@ -360,6 +372,7 @@ impl MetadataVault {
                 })
                 .collect(),
             trakt_profiles: validate_trakt_profiles(creds.trakt_profiles)?,
+            podcast_profiles: validate_podcast_profiles(creds.podcast_profiles)?,
         };
         if let Some(ref dir) = self.dir {
             let _ = fs::create_dir_all(dir);
@@ -376,6 +389,12 @@ impl MetadataVault {
                     "Metadata credential encoding failed.",
                 )
             })?;
+            if plaintext.len() > MAX_VAULT_PLAINTEXT_BYTES {
+                return Err(IngestError::new(
+                    ErrorCode::Storage,
+                    "Saved data exceeds the encrypted vault limit.",
+                ));
+            }
             let mut tag = [0u8; TAG_LEN];
             let ciphertext = encrypt_aead(
                 Cipher::aes_256_gcm(),
@@ -489,6 +508,57 @@ impl MetadataVault {
         credentials.trakt_profiles.remove(profile_id);
         self.save_unlocked(credentials)
     }
+
+    pub fn load_podcast_profile(&self, profile_id: &str) -> Result<Option<String>, IngestError> {
+        if !valid_profile_id(profile_id) {
+            return Ok(None);
+        }
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self
+            .load_unlocked()?
+            .podcast_profiles
+            .get(profile_id)
+            .cloned())
+    }
+
+    pub fn save_podcast_profile(&self, profile_id: &str, data: String) -> Result<(), IngestError> {
+        if !valid_profile_id(profile_id)
+            || data.len() > 16 * 1024 * 1024
+            || serde_json::from_str::<serde_json::Value>(&data).is_err()
+        {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Podcast data was not in an accepted format.",
+            ));
+        }
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        let mut credentials = self.load_unlocked()?;
+        if credentials.podcast_profiles.len() >= 128
+            && !credentials.podcast_profiles.contains_key(profile_id)
+        {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Podcast data was not in an accepted format.",
+            ));
+        }
+        credentials
+            .podcast_profiles
+            .insert(profile_id.to_string(), data);
+        self.save_unlocked(credentials)
+    }
+
+    pub fn clear_podcast_profile(&self, profile_id: &str) -> Result<(), IngestError> {
+        if !valid_profile_id(profile_id) {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Podcast data was not in an accepted format.",
+            ));
+        }
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        let mut credentials = self.load_unlocked()?;
+        credentials.podcast_profiles.remove(profile_id);
+        self.save_unlocked(credentials)
+    }
 }
 
 fn valid_profile_id(profile_id: &str) -> bool {
@@ -546,6 +616,24 @@ fn validate_trakt_profiles(
             Ok((id, validate_trakt_profile(credentials)?))
         })
         .collect()
+}
+
+fn validate_podcast_profiles(
+    profiles: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, IngestError> {
+    if profiles.len() > 128
+        || profiles.iter().any(|(id, data)| {
+            !valid_profile_id(id)
+                || data.len() > 16 * 1024 * 1024
+                || serde_json::from_str::<serde_json::Value>(data).is_err()
+        })
+    {
+        return Err(IngestError::new(
+            ErrorCode::Storage,
+            "Podcast data was not in an accepted format.",
+        ));
+    }
+    Ok(profiles)
 }
 
 #[cfg(test)]
@@ -714,6 +802,41 @@ mod tests {
             "second-profile-token"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn podcast_data_is_encrypted_profile_scoped_and_hidden_from_metadata_reads() {
+        let dir = temp_dir("podcasts");
+        let vault = MetadataVault::new(Some(dir.clone()));
+        let private_data = r#"{"feedUrl":"https://private.example/feed?token=secret","audioUrl":"https://private.example/episode.mp3"}"#.to_string();
+        vault
+            .save_podcast_profile("profile-a", private_data.clone())
+            .unwrap();
+        assert_eq!(
+            vault.load_podcast_profile("profile-a").unwrap(),
+            Some(private_data)
+        );
+        assert_eq!(vault.load_podcast_profile("profile-b").unwrap(), None);
+
+        let raw = fs::read_to_string(dir.join("sources").join(VAULT_FILE)).unwrap();
+        assert!(!raw.contains("private.example"));
+        assert!(!raw.contains("token=secret"));
+
+        let mut credentials = MetadataVault::new(Some(dir.clone()))
+            .load_checked()
+            .unwrap();
+        credentials.clear_podcast_profiles();
+        assert!(credentials.podcast_profiles.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn podcast_data_rejects_invalid_profile_ids_and_non_json() {
+        let vault = MetadataVault::new(None);
+        assert!(vault.save_podcast_profile("../bad", "{}".into()).is_err());
+        assert!(vault
+            .save_podcast_profile("default", "not-json".into())
+            .is_err());
     }
 
     #[test]

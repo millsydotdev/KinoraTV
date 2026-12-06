@@ -27,6 +27,8 @@ import {
   dvrSaveRule,
   getLocalLibraries,
   loadSources,
+  inNativeShell,
+  loadPodcastProfileVault,
   saveLocalLibrary,
   saveSources,
   type DvrConfig,
@@ -190,8 +192,13 @@ export function EncryptedBackupModal({
       } catch {}
 
       try {
-        const podRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)) : null
-        if (podRaw) podcastData = JSON.parse(podRaw)
+        if (inNativeShell()) {
+          const podRaw = await loadPodcastProfileVault(profileId)
+          if (podRaw) podcastData = JSON.parse(podRaw)
+        } else {
+          const podRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)) : null
+          if (podRaw) podcastData = JSON.parse(podRaw)
+        }
       } catch {}
 
       try {

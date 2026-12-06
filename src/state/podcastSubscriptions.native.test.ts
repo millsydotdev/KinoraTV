@@ -1,0 +1,70 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const vault = vi.hoisted(() => ({ value: null as string | null, failWrites: false }))
+vi.mock('../lib/native', async (load) => ({
+  ...(await load<typeof import('../lib/native')>()),
+  inNativeShell: () => true,
+  loadPodcastProfileVault: async () => vault.value,
+  savePodcastProfileVault: async (_profileId: string, value: string) => {
+    if (vault.failWrites) return false
+    vault.value = value
+    return true
+  },
+  clearPodcastProfileVault: async () => { vault.value = null; return true },
+}))
+
+import {
+  getPodcastEpisodes,
+  getPodcastQueue,
+  getPodcastSubscriptions,
+  initializePodcastStorage,
+  savePodcastQueue,
+  savePodcastSubscription,
+} from './podcastSubscriptions'
+
+describe('native podcast storage migration', () => {
+  const feed = { id: 'show', feedUrl: 'https://feed.example/rss?token=private', title: 'Show', episodesCount: 1, subscribedAt: 'now', lastRefreshedAt: 'now' }
+  const episode = { id: 'episode', podcastId: 'show', guid: 'one', title: 'Episode', description: '', publishedDate: '', duration: '', audioUrl: 'https://media.example/audio.mp3?token=private', mimeType: 'audio/mpeg' }
+  const track = { id: 'episode', name: 'Episode', provider: 'Show', streamUrl: episode.audioUrl, mediaType: 'podcast' as const }
+
+  beforeEach(() => {
+    localStorage.clear()
+    vault.value = null
+    vault.failWrites = false
+  })
+
+  it('encrypts migrated feed, episode, and queue data before clearing plaintext', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'default' }]))
+    localStorage.setItem('kinora.podcast.subscriptions.v1', JSON.stringify([feed]))
+    localStorage.setItem('kinora.podcast.episodes.v1', JSON.stringify({ show: [episode] }))
+    localStorage.setItem('kinora.audio_queue.v1', JSON.stringify([track]))
+
+    await initializePodcastStorage()
+
+    expect(vault.value).toContain('feed.example/rss?token=private')
+    expect(getPodcastSubscriptions()).toEqual([feed])
+    expect(getPodcastEpisodes('show')).toEqual([episode])
+    expect(getPodcastQueue()).toEqual([track])
+    expect(localStorage.getItem('kinora.podcast.subscriptions.v1')).toBeNull()
+    expect(localStorage.getItem('kinora.podcast.episodes.v1')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('kinora.audio_queue.v1') ?? '[]')).toEqual([])
+  })
+
+  it('leaves legacy plaintext intact when encrypted migration fails', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'failed-profile' }]))
+    vault.failWrites = true
+    localStorage.setItem('kinora.podcast.subscriptions.v1.failed-profile', JSON.stringify([feed]))
+    await initializePodcastStorage()
+    expect(localStorage.getItem('kinora.podcast.subscriptions.v1.failed-profile')).not.toBeNull()
+  })
+
+  it('persists queue updates through encrypted profile storage', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'queue-profile' }]))
+    await initializePodcastStorage()
+    await savePodcastSubscription({ id: 'show', feedUrl: feed.feedUrl, title: 'Show', description: '', categories: [], episodesCount: 1 }, [episode], 'queue-profile')
+    await savePodcastQueue([track], 'queue-profile')
+    expect(getPodcastQueue('queue-profile')).toEqual([track])
+    expect(JSON.parse(vault.value ?? '{}').queue).toEqual([track])
+  })
+})

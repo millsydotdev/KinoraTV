@@ -267,7 +267,34 @@ mod desktop {
     fn load_metadata_credentials(
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
     ) -> Result<metadata_vault::MetadataCredentials, ingest::IngestError> {
-        vault.load_checked()
+        let mut credentials = vault.load_checked()?;
+        credentials.clear_podcast_profiles();
+        Ok(credentials)
+    }
+
+    #[tauri::command]
+    fn load_podcast_profile(
+        profile_id: String,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<Option<String>, ingest::IngestError> {
+        vault.load_podcast_profile(&profile_id)
+    }
+
+    #[tauri::command]
+    fn save_podcast_profile(
+        profile_id: String,
+        data: String,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<(), ingest::IngestError> {
+        vault.save_podcast_profile(&profile_id, data)
+    }
+
+    #[tauri::command]
+    fn clear_podcast_profile(
+        profile_id: String,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<(), ingest::IngestError> {
+        vault.clear_podcast_profile(&profile_id)
     }
 
     #[tauri::command]
@@ -2054,6 +2081,9 @@ mod desktop {
                 post_metadata,
                 save_metadata_credentials,
                 load_metadata_credentials,
+                load_podcast_profile,
+                save_podcast_profile,
+                clear_podcast_profile,
                 load_media_server_tokens,
                 save_media_server_tokens,
                 clear_metadata_credentials,
