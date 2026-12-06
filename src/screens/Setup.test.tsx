@@ -98,11 +98,6 @@ const click = async (label: string) => {
   await act(async () => { el.click() })
   await settle()
 }
-async function finishPersonalSetup() {
-  await click('I have finished this step')
-  await click('I have finished this step')
-  await click('I have finished this step')
-}
 const setInput = async (selector: string, value: string) => {
   const el = document.querySelector<HTMLInputElement>(selector)
   if (!el) throw new Error(`no input matching ${selector}`)
@@ -155,7 +150,6 @@ describe('a new user', () => {
     await click('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
-    await finishPersonalSetup()
     expect(text()).toContain('Setup review')
     expect(text()).toContain('does not confirm playback')
     await click('Open Live TV')
@@ -178,7 +172,6 @@ describe('a new user', () => {
     expect(native.fetchGuide).toHaveBeenCalledWith(expect.any(String), 'https://epg.example.com/guide.xml.gz')
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
-    await finishPersonalSetup()
     expect(text()).toContain('Setup review')
     expect(text()).toContain('EPG Guides')
   })
@@ -192,9 +185,6 @@ describe('a new user', () => {
     await click('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
-    await click('Continue without configuring')
-    await click('Continue without configuring')
-    await click('Continue without configuring')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('open this setup again from Settings')
     await click('Go to Home')
@@ -221,6 +211,31 @@ describe('a new user', () => {
     await settle()
     expect(text()).toContain('Open Appearance settings')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
+  })
+
+  it('rebuilds the workflow when changing from Advanced to Easy Setup', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'paused', path: 'advanced', step: 'welcome', interests: ['tv'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    await click('Easy Setup')
+
+    const record = JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')
+    expect(record).toMatchObject({ path: 'easy', step: 'channels' })
+    expect(document.querySelector('.setup-checklist')?.textContent).not.toContain('Appearance and accessibility')
+    expect(document.querySelector('.setup-checklist')?.textContent).not.toContain('Devices and controls')
+  })
+
+  it('takes the Studio Finish navigation to configuration review', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    await click('Finish')
+    expect(text()).toContain('Setup review')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('in_progress')
   })
 
   it('saves the Studio checkpoint before leaving for Home', async () => {

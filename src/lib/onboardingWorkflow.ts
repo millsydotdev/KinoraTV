@@ -1,4 +1,13 @@
-import type { OnboardingInterest } from './onboarding'
+import type { OnboardingInterest, OnboardingPath } from './onboarding'
+
+type WorkflowPath = Exclude<OnboardingPath, null>
+
+interface OnboardingWorkflowContext {
+  path: WorkflowPath
+  interests: OnboardingInterest[]
+  completedSteps?: string[]
+  configuredSteps?: string[]
+}
 
 export interface OnboardingWorkflowStep {
   id: string
@@ -33,16 +42,14 @@ const generalSteps: OnboardingWorkflowStep[] = [
   { id: 'devices', title: 'Devices and controls', description: 'Review supported casting, display, remote, and controller settings. Kinora does not discover devices until you start it from the relevant screen.', destinations: [{ label: 'Open Casting settings', to: '/settings/casting' }, { label: 'Open Remote and controller settings', to: '/settings/shortcuts' }] },
 ]
 
-export function getOnboardingWorkflowSteps(
-  interests: OnboardingInterest[],
-  completedSteps: string[] = [],
-): OnboardingWorkflowStep[] {
+export function getOnboardingWorkflowSteps({ path, interests, completedSteps = [], configuredSteps = [] }: OnboardingWorkflowContext): OnboardingWorkflowStep[] {
   const selectedAreas = [...new Set(interests)].flatMap((interest) => areaSteps[interest] ? [areaSteps[interest]!] : [])
   const candidates = [
     ...(interests.includes('tv') ? televisionSteps : []),
     ...selectedAreas,
-    ...generalSteps,
+    ...(path === 'advanced' || interests.length === 0 ? generalSteps : []),
     { id: 'done', title: 'Review and finish', description: 'Review what was configured and what remains optional.' },
   ]
-  return candidates.map((step) => ({ ...step, completed: completedSteps.includes(step.id) }))
+  const completed = new Set([...completedSteps, ...configuredSteps])
+  return candidates.map((step) => ({ ...step, completed: completed.has(step.id) }))
 }

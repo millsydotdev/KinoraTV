@@ -10,7 +10,15 @@ interface SetupChecklistProps {
 
 export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistProps) {
   const store = useStore()
-  const steps = getOnboardingWorkflowSteps(store.setupInterests, store.setupCompletedSteps)
+  const steps = getOnboardingWorkflowSteps({
+    path: store.setupPath ?? 'advanced',
+    interests: store.setupInterests,
+    completedSteps: store.setupCompletedSteps,
+    configuredSteps: [
+      ...(store.playlists.length > 0 ? ['channels'] : []),
+      ...(store.guides.length > 0 ? ['guide'] : []),
+    ],
+  })
   const completed = steps.filter((step) => step.completed).length
   const skipped = steps.filter((step) => store.setupUnresolvedRequirements.includes(step.id)).length
 
