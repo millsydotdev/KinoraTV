@@ -68,6 +68,7 @@ describe('Media Category Screens', () => {
     const hero = document.querySelector('.media-hero-banner')?.textContent ?? ''
     expect(hero).not.toMatch(/verified direct streams|commercial-free|high-fidelity feeds/i)
     expect(hero).toContain('availability and supported formats depend on each source')
+    expect([...document.querySelectorAll('a')].some((item) => item.textContent?.includes('Return to setup'))).toBe(false)
   })
 
   it('filters Radio directories by search query', async () => {
@@ -75,6 +76,13 @@ describe('Media Category Screens', () => {
     await typeInto('.media-search-input', 'Radio Browser')
     const text = document.body.textContent ?? ''
     expect(text).toContain('Radio Browser')
+  })
+
+  it('offers a direct return to setup only on the Radio onboarding route', async () => {
+    await mount(<RadioScreen />, '/radio?onboarding=radio')
+    const link = [...document.querySelectorAll<HTMLAnchorElement>('a')].find((item) => item.textContent?.includes('Return to setup'))
+    expect(link?.getAttribute('href')).toBe('/setup')
+    expect(document.body.textContent).toContain('Tune Custom Radio URL')
   })
 
   it('renders Music screen with subcategory rail', async () => {

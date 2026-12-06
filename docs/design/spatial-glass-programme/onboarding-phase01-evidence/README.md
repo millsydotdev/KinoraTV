@@ -118,6 +118,19 @@ The Music step now opens the existing Music Discovery & Archives screen and prov
 
 The focused workflow and media-screen tests cover navigation, return, and manual confirmation. Browser preview found a cross-origin Musopen logo request blocked by the remote server; this is catalogue artwork, not a Kinora app exception. No live source connection, native import, music playback, provider account, profile-switch race, screen reader, remote, or native-shell behavior was verified.
 
+## Radio station step (2026-12-06)
+
+The selected Radio step opens the existing Radio station directory at `/radio?onboarding=radio` and shows a direct return to the paused setup checkpoint. The existing screen supports station discovery and a custom stream URL. A listing or playback attempt does not complete setup; the user returns and confirms manually. No source check, URL persistence, or successful audio playback is inferred by onboarding.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Easy Setup | 1440×900 | [Radio handoff](setup-radio-step-1440x900.png) | Music is marked complete; Radio is the active step, with manual confirmation and its station-directory route. |
+| Easy Setup | 375×812 | [Mobile Radio handoff](setup-radio-step-375x812.png) | Checklist and workflow controls fit the narrow layout. |
+| Radio | 1440×900 | [Onboarding destination](setup-radio-destination-1440x900.png) | Existing directory and a return link above the station catalogue. |
+| Radio | 375×812 | [Mobile destination](setup-radio-destination-375x812.png) | Return link and hero controls fit within 375 px; category filters scroll horizontally. |
+
+The isolated browser flow opened Radio and returned to the same setup step. At 375 px, document width matched the viewport; no browser console errors were reported. This pass did not exercise a real stream or the native guarded proxy. Custom radio playback remains available in session memory, but its URL is excluded from persisted recent-station history; legacy custom-radio history entries are filtered on load. Security follow-up remains for podcast queue entries: the existing audio queue serializes `AudioTrackState.streamUrl` to profile-scoped localStorage, so signed or credential-bearing enclosure URLs are not protected by the Trakt metadata vault policy.
+
 ## Films and series source step (2026-12-06)
 
 The selected Films and series step now opens the Local Media tab through `/library?tab=local&onboarding=films`. Saving a local folder in Kinora's native service marks the step complete for the same profile and paused setup checkpoint; a failed save does not. The existing media-server screen remains an explicit alternate path; browser Back returns to setup for manual confirmation. Browser preview states that local folder setup requires the desktop app. The local folder header now wraps its action on narrow screens.

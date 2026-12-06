@@ -11,6 +11,7 @@ import { LiveTV } from './LiveTV'
 import { PodcastsScreen } from './PodcastsScreen'
 import { BooksScreen } from './BooksScreen'
 import { MusicScreen } from './MusicScreen'
+import { RadioScreen } from './RadioScreen'
 import { Setup } from './Setup'
 
 const native = vi.hoisted(() => ({
@@ -95,6 +96,7 @@ async function mount(path: string) {
           <Route path="/podcasts" element={<PodcastsScreen />} />
           <Route path="/books" element={<BooksScreen />} />
           <Route path="/music" element={<MusicScreen />} />
+          <Route path="/radio" element={<RadioScreen />} />
         </Routes></ToastProvider></StoreProvider>
       </MemoryRouter>,
     )
@@ -449,6 +451,13 @@ describe('a new user', () => {
     expect(text()).toContain('I have finished this step')
     await click('I have finished this step')
     expect(text()).toContain('Radio')
+    await click('Browse radio stations')
+    expect(text()).toContain('Internet Radio & Broadcasters')
+    expect(text()).toContain('Return to setup')
+    await click('Return to setup')
+    expect(text()).toContain('I have finished this step')
+    await click('I have finished this step')
+    expect(text()).toContain('Review and finish')
   })
 
   it('cancels the current journey without recording successful completion', async () => {

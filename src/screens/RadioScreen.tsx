@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useStore } from '../state/store'
@@ -6,7 +7,10 @@ import { useToast } from '../components/Toast'
 import { AudioVisualizer } from '../components/AudioVisualizer'
 
 export function RadioScreen() {
-  const { mediaLibrary } = useStore()
+  const store = useStore()
+  const { mediaLibrary } = store
+  const [searchParams] = useSearchParams()
+  const fromOnboarding = searchParams.get('onboarding') === 'radio'
   const toast = useToast()
   const { currentAudio, isAudioPlaying, recentlyPlayedStations, playAudio } = mediaLibrary
   const isRadioPlaying = Boolean(isAudioPlaying && currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
@@ -39,6 +43,7 @@ export function RadioScreen() {
   const customHero = (
     <div className="media-hero-banner radio-hero">
       <div className="media-hero-content">
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('radio') ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">LIVE AUDIO & BROADCAST</span>
         <h2 className="media-hero-title">Internet Radio & Broadcasters</h2>
         <p className="media-hero-subtitle">

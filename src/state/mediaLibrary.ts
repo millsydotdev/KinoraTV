@@ -54,7 +54,12 @@ function loadAudioQueue(profileId: string): AudioTrackState[] {
 function loadRecentStations(profileId: string): AudioTrackState[] {
   try {
     const raw = localStorage.getItem(getRecentStationsStorageKey(profileId))
-    if (raw) return JSON.parse(raw) as AudioTrackState[]
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        return parsed.filter((track): track is AudioTrackState => Boolean(track && typeof track === 'object' && track.provider !== 'Custom Radio Stream'))
+      }
+    }
   } catch {}
   return []
 }
@@ -104,7 +109,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   useEffect(() => {
     try {
-      localStorage.setItem(getRecentStationsStorageKey(profileId), JSON.stringify(recentlyPlayedStations))
+      localStorage.setItem(getRecentStationsStorageKey(profileId), JSON.stringify(recentlyPlayedStations.filter((track) => track.provider !== 'Custom Radio Stream')))
     } catch {}
   }, [recentlyPlayedStations, profileId])
   const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(null)

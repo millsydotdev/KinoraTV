@@ -89,3 +89,13 @@ The selected Music setup step now opens `/music?onboarding=music`; Music shows a
 - Phase 01 remains active. See the 01E row in `ONBOARDING-PHASE-01-LEDGER.md` for the remaining supported source journeys and verification gaps.
 - The repository `npm run test:gate` passed: repo guard, version/changelog, typecheck, performance checks, 210 frontend files / 1,607 tests, London/New York/Auckland timezone checks, and Rust tests (302 passed, 1 ignored). Native smoke was skipped because its fixture runtime was offline. `npm audit --audit-level=moderate` reported 0 vulnerabilities. The printed release-verifier failures were expected negative-fixture assertions within the passing suite.
 - Before checkpointing, local `HEAD` and independently queried `origin/v0.6.2` were both `630f1e54bea245966b74aa120483c34b4ac75847`; no remote movement was observed.
+
+## Radio onboarding continuation (2026-12-06)
+
+Radio now opens from the selected Easy Setup step at `/radio?onboarding=radio`; the existing station directory shows a direct return link to `/setup`. The setup copy makes clear that browsing or attempting playback does not verify that a station works, and the user returns to confirm manually. The Radio feature itself was not redesigned.
+
+Custom radio URLs were previously included in persisted recent-station records. They now remain available in session memory but are excluded from `kinora.recently_played_stations.v1`; legacy custom-radio records are filtered when history is loaded, after which the persistence effect writes the cleaned list. Tests cover both new playback and legacy cleanup. The existing audio queue still persists podcast enclosure `streamUrl` values to profile-scoped localStorage; signed or credential-bearing enclosure handling needs a separate storage-policy decision and remains open under 01H.
+
+The browser flow used a new isolated Playwright context. It returned to the same Radio setup step; desktop and 375×812 evidence is indexed in the gallery. At 375 px, document width matched the viewport and no console errors were reported. No actual radio stream or native guarded playback was exercised.
+
+Focused workflow, screen, and media-library tests passed (48 tests), and TypeScript passed. `npm run test:gate` passed with 210 frontend files / 1,610 tests, 23 timezone tests each in London, New York and Auckland, 302 Rust tests plus one ignored, and three updater-verifier tests; native smoke was skipped because the isolated fixture runtime was offline. `npm audit --audit-level=low` found zero vulnerabilities; `cargo audit` reported only the previously allowed unmaintained `chrono` advisory (`RUSTSEC-2026-0543`), and `cargo deny` passed. The work remains Phase 01 and app version 0.6.2.

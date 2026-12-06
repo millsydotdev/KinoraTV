@@ -201,6 +201,38 @@ describe('usePersonalMediaLibrary', () => {
     expect(currentLib.isAudioPlaying).toBe(false)
   })
 
+  it('keeps custom radio URLs in memory but out of persisted station history', async () => {
+    const customStation = {
+      id: 'custom-radio-test',
+      name: 'Private test station',
+      provider: 'Custom Radio Stream',
+      streamUrl: 'https://radio.example/live?token=private-value',
+      mediaType: 'radio' as const,
+    }
+
+    await act(async () => {
+      currentLib.playAudio(customStation)
+    })
+
+    expect(currentLib.currentAudio?.streamUrl).toBe(customStation.streamUrl)
+    expect(currentLib.recentlyPlayedStations[0]?.streamUrl).toBe(customStation.streamUrl)
+    expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('private-value')
+  })
+
+  it('removes legacy custom radio URLs when restoring persisted station history', async () => {
+    await act(async () => root.unmount())
+    localStorage.setItem('kinora.recently_played_stations.v1', JSON.stringify([
+      { id: 'custom-radio-old', name: 'Old custom station', provider: 'Custom Radio Stream', streamUrl: 'https://radio.example/live?token=legacy-secret' },
+      { id: 'public-station', name: 'Public station', provider: 'Example Radio', streamUrl: 'https://radio.example/public.mp3' },
+    ]))
+
+    root = createRoot(host)
+    await act(async () => root.render(<TestHookComponent />))
+
+    expect(currentLib.recentlyPlayedStations.map((station) => station.id)).toEqual(['public-station'])
+    expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('legacy-secret')
+  })
+
   it('isolates personal library data across different profiles', async () => {
     let lib1!: PersonalMediaLibrary
     let lib2!: PersonalMediaLibrary
