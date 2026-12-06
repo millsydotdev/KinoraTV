@@ -154,3 +154,9 @@ The Films step now opens the existing Local Media tab through `/library?tab=loca
 `LocalMediaOnboarding.test.tsx` verifies persisted-save and failed-save outcomes, and `onboardingWorkflow.test.ts` covers the target route. Browser renders at 1440×900, 1024×768, and 375×812 are indexed in the [evidence gallery](onboarding-phase01-evidence/README.md). At 375 px, the Connect Folder action initially clipped beside its heading; the heading row now wraps, and the corrected capture shows the full action. Browser document width matches the viewport at 375 and 1024 px; console errors were zero.
 
 Native folder picker, actual filesystem validation, scan results, media-server auth, screen reader, remote and device behavior remain unverified. For the current published branch tip and checkpoint hashes, inspect `git log` and the remote `v0.6.2` ref.
+
+## Guided tour coachmark refinement (2026-12-06)
+
+Option 2 was applied to the existing guided tour: the highlighted target gets a brief two-pulse cue, and a compact coachmark sits beside it with a pointer aligned to the target. The mobile callout offset is computed from the real target and callout bounds, so it points to the menu button even when the coachmark spans the viewport. Route-changing target actions remain the primary path; bypass copy explicitly says "Skip this step". Existing route handling, progress persistence and tour targeting are reused.
+
+Focused `GuidedTourHost` tests passed (5 tests), TypeScript passed, and the browser error/warning console was empty. Captures at 1440×900 and 375×812 are linked from the evidence gallery. Screen reader, keyboard-only, physical remote/gamepad, native shell and all tour-route combinations remain unverified. Phase 01 remains partial.

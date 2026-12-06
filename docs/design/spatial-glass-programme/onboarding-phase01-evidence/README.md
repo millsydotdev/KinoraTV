@@ -67,6 +67,17 @@ The optional Setup review action starts a resumable tour from Home. The tour exp
 
 The focused tour, onboarding-learning and Setup suites pass (27 tests). Playwright confirmed the mobile menu-to-Live TV route transition and no browser console errors. Physical remote, assistive technology and native behavior still require their own verification.
 
+## Interactive coachmark refinement (2026-12-06)
+
+The step callout now points directly to its target, including when a mobile-width callout spans most of the viewport. The highlighted target pulses twice, then settles. Route-changing actions remain clickable; the primary alternate is labelled "Skip this step". This keeps the tour under user control without implying that the action was completed.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Getting Started tour | 1440×900 | [Sources navigation step](guided-tour-option-2-spotlight-1440x900.png) | Compact coachmark beside the highlighted Sources link, with the real Home page dimmed behind it. |
+| Getting Started tour | 375×812 | [Mobile menu step](guided-tour-option-2-spotlight-375x812.png) | Coachmark pointer aligns to the menu button; target remains clickable. |
+
+Focused `GuidedTourHost` tests passed (5 tests), and TypeScript passed. Browser inspection found no console errors or warnings. The mobile pointer position was checked against the menu button's rendered bounds. Full keyboard-only, screen-reader, remote, native-window and all-tour-route behavior remain unverified.
+
 ## Podcasts source step (2026-12-06)
 
 The selected Podcasts setup step now opens the production Podcasts screen through a named onboarding route and offers a direct return to the exact paused step. Successful RSS/Atom subscription or at least one successfully persisted OPML feed completes the step; opening the page alone does not. Existing profile subscriptions count as configured. Browser preview cannot access external feeds, so the screen states that limit and uses no direct browser network request.

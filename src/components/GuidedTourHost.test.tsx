@@ -14,7 +14,7 @@ function TourPages() {
   const path = useLocation().pathname
   const [menuOpen, setMenuOpen] = useState(false)
   useLayoutEffect(() => {
-    document.querySelectorAll<HTMLElement>('[data-tour]').forEach((element, index) => {
+    document.querySelectorAll<HTMLElement>('[data-tour], [data-tour] button').forEach((element, index) => {
       const rect = new DOMRect(40 + index * 180, 80, 140, 44)
       Object.defineProperty(element, 'getClientRects', { configurable: true, value: () => [rect] })
       Object.defineProperty(element, 'getBoundingClientRect', { configurable: true, value: () => rect })
@@ -30,8 +30,8 @@ function TourPages() {
       <Link to="/sources" data-tour="nav-sources">Sources</Link>
     </>}
     {path === '/sources' && <Link to="/sources/add" data-tour="source-add">Add Source</Link>}
-    {path === '/sources/add' && <button type="button" data-tour="source-type">M3U Playlist</button>}
-    {path === '/settings/appearance' && <button type="button" data-tour="appearance-theme">Spatial Glass</button>}
+    {path === '/sources/add' && <div data-tour="source-type"><div className="type-picker"><button type="button">M3U Playlist</button></div></div>}
+    {path === '/settings/appearance' && <div data-tour="appearance-theme"><button type="button" role="radio">Spatial Glass</button></div>}
     {(path === '/live' || path === '/podcasts') && <h1 data-tour="page-heading">{path === '/live' ? 'Live TV' : 'Podcasts'}</h1>}
     {path === '/help' && <Link to="/help" data-tour="nav-help">Help &amp; Learning</Link>}
     {path === '/setup' && <button type="button" data-tour="setup-current-action">Next setup action</button>}
@@ -75,6 +75,8 @@ describe('guided tour', () => {
     expect(document.querySelector('output')?.textContent).toBe('/')
     expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
     expect(document.querySelector('.guided-tour-callout')?.getAttribute('data-placement')).not.toBe('bottom')
+    expect(document.querySelector<HTMLElement>('.guided-tour-callout')?.style.getPropertyValue('--guided-tour-arrow-offset')).toMatch(/px$/)
+    expect(document.querySelector('.guided-tour-callout')?.textContent).toContain('Click the highlighted control to continue')
 
     await act(async () => document.querySelector<HTMLElement>('[data-tour="nav-sources"]')?.click())
     await settle()
@@ -85,7 +87,8 @@ describe('guided tour', () => {
     await settle()
     expect(document.querySelector('output')?.textContent).toBe('/sources/add')
     expect(document.body.textContent).toContain('Step 3 of 4')
-    await click('Next')
+    expect(document.body.textContent).toContain('Skip this step')
+    await click('Skip this step')
     expect(document.querySelector('output')?.textContent).toBe('/settings/appearance')
     expect(document.body.textContent).toContain('Step 4 of 4')
     await click('Finish tour')

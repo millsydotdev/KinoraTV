@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { clearGuidedTourProgress, getGuidedTour, GUIDED_TOURS, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
@@ -7,7 +7,7 @@ import type { OnboardingInterest } from '../lib/onboarding'
 import './GuidedTourHost.css'
 
 type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
-type Position = { left: number; top: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
+type Position = { left: number; top: number; arrowOffset: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
 
 const rectOf = (element: HTMLElement): TargetRect => {
   const rect = element.getBoundingClientRect()
@@ -28,7 +28,7 @@ export function GuidedTourHost() {
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
   const [viewport, setViewport] = useState(() => ({ width: typeof window === 'undefined' ? 1440 : window.innerWidth, height: typeof window === 'undefined' ? 900 : window.innerHeight }))
-  const [position, setPosition] = useState<Position>({ left: 12, top: 12, placement: 'center' })
+  const [position, setPosition] = useState<Position>({ left: 12, top: 12, arrowOffset: 0, placement: 'center' })
   const calloutRef = useRef<HTMLElement>(null)
   const targetRef = useRef<HTMLElement | null>(null)
   const refreshTargetRef = useRef<(() => void) | null>(null)
@@ -153,13 +153,15 @@ export function GuidedTourHost() {
 
   useLayoutEffect(() => {
     if (!tourId || !calloutRef.current) return
-    const place = (next: Position) => setPosition((previous) => previous.left === next.left && previous.top === next.top && previous.placement === next.placement ? previous : next)
-    const width = Math.min(400, window.innerWidth - 24)
+    const place = (next: Position) => setPosition((previous) => previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset && previous.placement === next.placement ? previous : next)
+    const width = Math.min(360, window.innerWidth - 24)
     const sideWidth = Math.min(300, window.innerWidth - 24)
-    const height = calloutRef.current.getBoundingClientRect().height || 220
+    const calloutRect = calloutRef.current.getBoundingClientRect()
+    const height = calloutRect.height || 220
+    const calloutWidth = calloutRect.width || width
     const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
     if (!targetRect) {
-      place({ left: 12, top: clamp((window.innerHeight - height) / 2, 12, window.innerHeight - height - 12), placement: 'center' })
+      place({ left: 12, top: clamp((window.innerHeight - height) / 2, 12, window.innerHeight - height - 12), arrowOffset: 0, placement: 'center' })
       return
     }
 
@@ -167,13 +169,15 @@ export function GuidedTourHost() {
     const leftSpace = targetRect.left
     const verticalTop = clamp(targetRect.top + (targetRect.height - height) / 2, 12, window.innerHeight - height - 12)
     if (targetRect.left < window.innerWidth * 0.42 && rightSpace >= sideWidth + 28) {
-      place({ left: targetRect.right + 16, top: verticalTop, placement: 'right' })
+      place({ left: targetRect.right + 16, top: verticalTop, arrowOffset: clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, height - 18), placement: 'right' })
     } else if (targetRect.right > window.innerWidth * 0.58 && leftSpace >= sideWidth + 28) {
-      place({ left: targetRect.left - sideWidth - 16, top: verticalTop, placement: 'left' })
+      place({ left: targetRect.left - sideWidth - 16, top: verticalTop, arrowOffset: clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, height - 18), placement: 'left' })
     } else if (window.innerHeight - targetRect.bottom >= height + 24) {
-      place({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: targetRect.bottom + 14, placement: 'below' })
+      const left = clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12)
+      place({ left, top: targetRect.bottom + 14, arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, calloutWidth - 18), placement: 'below' })
     } else {
-      place({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: clamp(targetRect.top - height - 14, 12, window.innerHeight - height - 12), placement: 'above' })
+      const left = clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12)
+      place({ left, top: clamp(targetRect.top - height - 14, 12, window.innerHeight - height - 12), arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, calloutWidth - 18), placement: 'above' })
     }
   }, [targetRect, target, tourId, tourStep, viewport])
 
@@ -233,23 +237,31 @@ export function GuidedTourHost() {
       aria-labelledby="guided-tour-title"
       data-placement={position.placement}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
-      style={{ left: position.left, top: position.top }}
+      style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px` } as CSSProperties}
     >
-      <div className="guided-tour-topline">
-        <span>{tour.title}</span>
-        <span>Step {tourStep + 1} of {tour.steps.length}</span>
-      </div>
-      <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
-        <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
-      </div>
-      <h2 id="guided-tour-title">{currentStep.title}</h2>
-      <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue or skip this tour.' : currentStep.description}</p>
-      {target && <p className="guided-tour-cue">{currentStep.finishOnTargetClick ? 'Click the highlighted control to try it.' : currentStep.nextRoute ? 'Click the highlighted control to continue, or use Next.' : 'Try the highlighted control, then use Next when you are ready.'}</p>}
-      <div className="guided-tour-actions">
-        <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
-        <button type="button" className="btn btn-ghost" onClick={pause}>Pause</button>
-        <button type="button" className="btn btn-ghost" onClick={skip}>Skip tour</button>
-        <button type="button" className="btn btn-primary" onClick={() => move(tourStep + 1)}>{tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}</button>
+      <div className="guided-tour-callout-body">
+        <div className="guided-tour-topline">
+          <span>{tour.title}</span>
+          <span>Step {tourStep + 1} of {tour.steps.length}</span>
+        </div>
+        <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
+          <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
+        </div>
+        <h2 id="guided-tour-title">{currentStep.title}</h2>
+        <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue or skip this tour.' : currentStep.description}</p>
+        {target && <p className="guided-tour-cue">{currentStep.finishOnTargetClick ? 'Click the highlighted control to try it.' : currentStep.nextRoute ? 'Click the highlighted control to continue, or use Next.' : 'Try the highlighted control, then use Next when you are ready.'}</p>}
+        <div className="guided-tour-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
+          <button type="button" className="btn btn-ghost" onClick={pause}>Pause</button>
+          <button type="button" className="btn btn-ghost" onClick={skip}>Skip tour</button>
+          <button type="button" className="btn btn-primary" onClick={() => move(tourStep + 1)}>
+            {currentStep.finishOnTargetClick
+              ? 'Finish without trying'
+              : currentStep.nextRoute && target
+                ? 'Skip this step'
+                : tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}
+          </button>
+        </div>
       </div>
     </aside>
   )
