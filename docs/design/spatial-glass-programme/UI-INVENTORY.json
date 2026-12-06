@@ -4352,6 +4352,347 @@
       "knownFunctionalDefects": [],
       "plannedRedesignStage": "stage 00 audit pending",
       "verificationStatus": "source census only; runtime integration unverified"
+    },
+    {
+      "uiId": "route:help",
+      "name": "HelpCentre",
+      "parentInterface": "application-shell",
+      "route": "/help",
+      "sourceFiles": [
+        "src/screens/HelpCentre.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/HelpCentre.css"
+      ],
+      "productionMount": "Lazy route declared in src/App.tsx; route and screen source traced.",
+      "featureFlags": "not statically resolved",
+      "requiredPermissions": "none identified",
+      "capabilityDependencies": "local help content and route links",
+      "availableInteractionStates": [
+        "help search, category navigation and in-app links; full keyboard and assistive technology coverage pending"
+      ],
+      "responsiveVariants": [
+        "1440x900 captured",
+        "375x812 captured"
+      ],
+      "appearanceSettings": [
+        "inherits application theme and geometry preferences"
+      ],
+      "existingTestCoverage": "No dedicated HelpCentre test was found under src at this census; route, search, link and keyboard coverage needs to be added or mapped.",
+      "screenshotCoverage": [
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/help-centre-current-1440x900.png",
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/help-centre-current-375x812.png"
+      ],
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 11",
+      "verificationStatus": "route source and current representative screenshots traced; search, links, keyboard and screen-reader state coverage incomplete"
+    },
+    {
+      "uiId": "screen:library-local-media",
+      "name": "LocalMediaTab",
+      "parentInterface": "route:library",
+      "route": "/library?tab=local",
+      "sourceFiles": [
+        "src/screens/Library.tsx",
+        "src/screens/LocalMediaTab.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/Library.css",
+        "src/screens/LocalMediaTab.css"
+      ],
+      "productionMount": "Library selects and renders LocalMediaTab for the local query tab.",
+      "featureFlags": "native local-folder capability is runtime-dependent",
+      "requiredPermissions": "native file selection when connected",
+      "capabilityDependencies": "Tauri native local-media commands",
+      "availableInteractionStates": [
+        "empty, local-folder setup, saved folder and local scan states require separate runtime mapping"
+      ],
+      "responsiveVariants": [
+        "responsive captures exist in onboarding-phase01-evidence; complete breakpoint coverage pending"
+      ],
+      "appearanceSettings": [
+        "inherits application theme and geometry preferences"
+      ],
+      "existingTestCoverage": "LocalMediaOnboarding.test.tsx covers setup completion and failure; full route state mapping pending",
+      "screenshotCoverage": [
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/setup-films-destination-1440x900.png",
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/setup-films-destination-375x812.png"
+      ],
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 01 and 09; later integration dependencies remain in roadmap",
+      "verificationStatus": "parent/source mounts traced; browser preview is not native file-picker or filesystem proof"
+    },
+    {
+      "uiId": "screen:library-viewing-habits",
+      "name": "ViewingHabitsTab",
+      "parentInterface": "route:library",
+      "route": "/library?tab=insights",
+      "sourceFiles": [
+        "src/screens/Library.tsx",
+        "src/screens/ViewingHabitsTab.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/Library.css",
+        "src/screens/ViewingHabitsTab.css"
+      ],
+      "productionMount": "Library selects and renders ViewingHabitsTab for the insights query tab.",
+      "featureFlags": "sample-data and profile state affect rendered records",
+      "requiredPermissions": "none identified",
+      "capabilityDependencies": "profile-scoped library and viewing-history state",
+      "availableInteractionStates": [
+        "empty, sample and populated states need independent mapping"
+      ],
+      "responsiveVariants": [
+        "not fully verified"
+      ],
+      "appearanceSettings": [
+        "inherits application theme and geometry preferences"
+      ],
+      "existingTestCoverage": "ViewingHabitsTab.test.tsx exists; exact interaction coverage pending",
+      "screenshotCoverage": "not individually mapped in the current production gallery",
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 01; broader analytics belongs in the existing roadmap",
+      "verificationStatus": "parent/source mounts traced; data-state provenance and all interactions not independently verified"
+    },
+    {
+      "uiId": "screen:library-sources",
+      "name": "SourcesPersonalTab",
+      "parentInterface": "route:library",
+      "route": "/library?tab=sources",
+      "sourceFiles": [
+        "src/screens/Library.tsx",
+        "src/screens/SourcesPersonalTab.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/Library.css",
+        "src/screens/Sources.css"
+      ],
+      "productionMount": "Library selects and renders SourcesPersonalTab for the sources query tab; Sources also reuses it in its personal view.",
+      "featureFlags": "source state and Tauri availability affect operations",
+      "requiredPermissions": "none identified",
+      "capabilityDependencies": "saved sources and native guarded source commands",
+      "availableInteractionStates": [
+        "empty, loaded, refreshing, failed and unsupported browser states require separate mapping"
+      ],
+      "responsiveVariants": [
+        "not fully verified"
+      ],
+      "appearanceSettings": [
+        "inherits application theme and geometry preferences"
+      ],
+      "existingTestCoverage": "SourceFlows.test.tsx, Persistence.test.tsx and Sources.test.tsx cover selected flows; full tab states pending",
+      "screenshotCoverage": "not individually mapped in the current production gallery",
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 01 and 12; source architecture remains in existing roadmap",
+      "verificationStatus": "mounts traced from Library and Sources; network and persistence state space is not exhaustive"
+    },
+    {
+      "uiId": "screen:sources-technical",
+      "name": "SourcesTechnicalTab",
+      "parentInterface": "route:sources",
+      "route": "/sources?tab=technical",
+      "sourceFiles": [
+        "src/screens/Sources.tsx",
+        "src/screens/SourcesTechnicalTab.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/Sources.css"
+      ],
+      "productionMount": "Sources selects and renders SourcesTechnicalTab for the technical query tab.",
+      "featureFlags": "native capability availability affects controls",
+      "requiredPermissions": "none identified",
+      "capabilityDependencies": "native source diagnostics and platform capabilities",
+      "availableInteractionStates": [
+        "available, unavailable, loading and error branches require mounted-state mapping"
+      ],
+      "responsiveVariants": [
+        "not fully verified"
+      ],
+      "appearanceSettings": [
+        "inherits application theme and geometry preferences"
+      ],
+      "existingTestCoverage": "Sources.test.tsx and integration tests cover selected operations; tab-specific state mapping pending",
+      "screenshotCoverage": "not individually mapped in the current production gallery",
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 01 and 12; detailed integrations remain in roadmap",
+      "verificationStatus": "mount source traced; actual platform capability branches and device states not independently exercised"
+    },
+    {
+      "uiId": "screen:sources-discovery",
+      "name": "SourcesMasterDiscovery",
+      "parentInterface": "route:sources",
+      "route": "/sources?tab=discovery",
+      "sourceFiles": [
+        "src/screens/Sources.tsx",
+        "src/screens/SourcesMasterDiscovery.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/Sources.css"
+      ],
+      "productionMount": "Sources conditionally renders SourcesMasterDiscovery for the discovery tab.",
+      "featureFlags": "remote index input and browser/native capability affect results",
+      "requiredPermissions": "none identified",
+      "capabilityDependencies": "user-supplied source index and guarded native fetch",
+      "availableInteractionStates": [
+        "idle, fetching, empty, filtered, import success and failure require separate mapping"
+      ],
+      "responsiveVariants": [
+        "not fully verified"
+      ],
+      "appearanceSettings": [
+        "inherits application theme and geometry preferences"
+      ],
+      "existingTestCoverage": "DiscoveryFlows.test.tsx covers selected parsing and import flows; full state coverage pending",
+      "screenshotCoverage": "not individually mapped in the current production gallery",
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 01 and 12; provider/source architecture remains in roadmap",
+      "verificationStatus": "conditional mount traced; no hardcoded providers are implied; network responses and full error states not exhaustively captured"
+    },
+    {
+      "uiId": "dev:material-lab",
+      "name": "MaterialLab",
+      "parentInterface": "application-shell",
+      "route": "/dev/material-lab",
+      "sourceFiles": [
+        "src/screens/MaterialLab.tsx"
+      ],
+      "stylesheets": [
+        "src/screens/MaterialLab.css"
+      ],
+      "productionMount": "Route exists only when import.meta.env.DEV is true; excluded from production route counts.",
+      "featureFlags": [
+        "development build only"
+      ],
+      "requiredPermissions": "none",
+      "capabilityDependencies": "development route and existing material resolver",
+      "availableInteractionStates": [
+        "preset comparison and local-only material controls are documented in MATERIAL-LAB-REPORT.md"
+      ],
+      "responsiveVariants": [
+        "1440x900 captured",
+        "1024x768 captured",
+        "375x812 captured"
+      ],
+      "appearanceSettings": [
+        "uses isolated local preview state; does not change saved user appearance"
+      ],
+      "existingTestCoverage": "MaterialLab.test.tsx verifies documented representative behavior; full control matrix pending",
+      "screenshotCoverage": [
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-1440x900.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-1024x768.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-375x812.png"
+      ],
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroups 02 and 03",
+      "verificationStatus": "development-only route, production components and current Chromium captures traced; comprehensive parameter and native behavior remain open"
+    },
+    {
+      "uiId": "component:components.GuidedTourHost",
+      "name": "GuidedTourHost",
+      "parentInterface": "application-shell",
+      "route": "global conditional overlay",
+      "sourceFiles": [
+        "src/components/GuidedTourHost.tsx"
+      ],
+      "stylesheets": [
+        "src/components/GuidedTourHost.css"
+      ],
+      "productionMount": "Mounted by the application shell when a guided tour is active.",
+      "featureFlags": "tour availability and target presence affect mount",
+      "requiredPermissions": "none",
+      "capabilityDependencies": "route navigation, DOM target registration and persisted tour progress",
+      "availableInteractionStates": [
+        "target found, target missing, route change, paused, completed, skipped and reduced motion need matrix coverage"
+      ],
+      "responsiveVariants": [
+        "1440x900 captured",
+        "375x812 captured"
+      ],
+      "appearanceSettings": [
+        "must respect active theme, geometry, motion and contrast preferences"
+      ],
+      "existingTestCoverage": "GuidedTourHost.test.tsx and onboardingLearning.test.tsx cover selected paths",
+      "screenshotCoverage": [
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/guided-tour-option-2-spotlight-1440x900.png",
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/guided-tour-option-2-spotlight-375x812.png"
+      ],
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 10",
+      "verificationStatus": "Component and route targets exist; full target/state, focus, keyboard, screen-reader and device coverage is not verified."
+    },
+    {
+      "uiId": "component:components.SetupChecklist",
+      "name": "SetupChecklist",
+      "parentInterface": "Home and Setup",
+      "route": "profile-scoped checklist surface",
+      "sourceFiles": [
+        "src/components/SetupChecklist.tsx"
+      ],
+      "stylesheets": [
+        "src/components/SetupChecklist.css"
+      ],
+      "productionMount": "Rendered by Home and Setup when the profile has active or resumable onboarding state.",
+      "featureFlags": "onboarding state and profile lifecycle determine visibility",
+      "requiredPermissions": "none",
+      "capabilityDependencies": "profile-scoped onboarding state and route navigation",
+      "availableInteractionStates": [
+        "current, complete, optional, upcoming, deferred and resumed states need full interaction mapping"
+      ],
+      "responsiveVariants": [
+        "1440x900 captured",
+        "375x812 captured"
+      ],
+      "appearanceSettings": [
+        "inherits application preferences"
+      ],
+      "existingTestCoverage": "Setup.test.tsx, onboarding workflow and tour suites cover selected paths",
+      "screenshotCoverage": [
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/setup-checklist-current-1440x900.png",
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/setup-checklist-home-current-1440x900.png"
+      ],
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroup 09",
+      "verificationStatus": "selected states and task reopening traced; full profile, migration and responsive matrix remains open"
+    },
+    {
+      "uiId": "component:components.design-system.Primitives",
+      "name": "Design-system Primitives module",
+      "parentInterface": "shared design-system",
+      "route": "shared component module",
+      "sourceFiles": [
+        "src/components/design-system/Primitives.tsx"
+      ],
+      "stylesheets": [
+        "src/components/design-system/design-system.css"
+      ],
+      "productionMount": "Exports RadioGroup, SwitchControl, SliderControl, SectionHeading, Drawer, BulkActionBar and Pagination; individual callers are not yet mapped here.",
+      "featureFlags": "per-consumer state",
+      "requiredPermissions": "none identified",
+      "capabilityDependencies": "component props and shared design-system styles",
+      "availableInteractionStates": [
+        "keyboard, selection, disabled, open/close and pagination states require per-primitive mapping"
+      ],
+      "responsiveVariants": [
+        "not individually verified"
+      ],
+      "appearanceSettings": [
+        "inherits application theme, geometry, motion and contrast preferences"
+      ],
+      "existingTestCoverage": "shared UI and screen tests must be mapped to each exported primitive",
+      "screenshotCoverage": "not individually mapped",
+      "knownVisualDefects": [],
+      "knownFunctionalDefects": [],
+      "plannedRedesignStage": "Phase 01 Workgroups 05, 06 and 12",
+      "verificationStatus": "module source and exports traced; each primitive caller, material ownership and interaction state remain unverified"
     }
   ],
   "nativeUiSources": [
@@ -7563,5 +7904,221 @@
     "evidenceArchive": ".local/stage03b-20261204/Kinora-v0.6.2-Stage-03B-Visual-Recovery-Review.zip",
     "coverageRegister": "STAGE-03B-COVERAGE.md",
     "limits": "Interaction states, aliases and deep routes, native and Android surfaces, playback, accessibility and physical TV input were not captured. Every screen-file family has matched route captures; see STAGE-03B-COVERAGE.md."
+  },
+  "currentSourceAudit": {
+    "sourceCommit": "983d12491d655cc53e9dee38d154f0008b6a0a91",
+    "branch": "v0.6.2",
+    "applicationVersion": "0.6.2",
+    "capturedAt": "2026-12-06",
+    "method": "Read-only static source census and import/route trace. This snapshot does not replace historical screenshot or runtime evidence.",
+    "sourceCounts": {
+      "routeElements": 43,
+      "productionRouteElementsIncludingWildcard": 42,
+      "explicitProductionPathPatterns": 41,
+      "developmentOnlyRoutes": 1,
+      "screenTsxModules": 37,
+      "productionScreenTsxModules": 36,
+      "developmentOnlyScreenModules": 1,
+      "sourceStylesheets": 94,
+      "rustSourceFiles": 33,
+      "interfaceRecordsBeforeReconciliation": 137,
+      "interfaceRecordsAfterReconciliation": 147,
+      "componentTsxModules": 99
+    },
+    "reconciledInterfaces": [
+      {
+        "uiId": "route:help",
+        "name": "HelpCentre",
+        "route": "/help",
+        "sourceFiles": [
+          "src/screens/HelpCentre.tsx"
+        ]
+      },
+      {
+        "uiId": "screen:library-local-media",
+        "name": "LocalMediaTab",
+        "route": "/library?tab=local",
+        "sourceFiles": [
+          "src/screens/Library.tsx",
+          "src/screens/LocalMediaTab.tsx"
+        ]
+      },
+      {
+        "uiId": "screen:library-viewing-habits",
+        "name": "ViewingHabitsTab",
+        "route": "/library?tab=insights",
+        "sourceFiles": [
+          "src/screens/Library.tsx",
+          "src/screens/ViewingHabitsTab.tsx"
+        ]
+      },
+      {
+        "uiId": "screen:library-sources",
+        "name": "SourcesPersonalTab",
+        "route": "/library?tab=sources",
+        "sourceFiles": [
+          "src/screens/Library.tsx",
+          "src/screens/SourcesPersonalTab.tsx"
+        ]
+      },
+      {
+        "uiId": "screen:sources-technical",
+        "name": "SourcesTechnicalTab",
+        "route": "/sources?tab=technical",
+        "sourceFiles": [
+          "src/screens/Sources.tsx",
+          "src/screens/SourcesTechnicalTab.tsx"
+        ]
+      },
+      {
+        "uiId": "screen:sources-discovery",
+        "name": "SourcesMasterDiscovery",
+        "route": "/sources?tab=discovery",
+        "sourceFiles": [
+          "src/screens/Sources.tsx",
+          "src/screens/SourcesMasterDiscovery.tsx"
+        ]
+      },
+      {
+        "uiId": "dev:material-lab",
+        "name": "MaterialLab",
+        "route": "/dev/material-lab",
+        "sourceFiles": [
+          "src/screens/MaterialLab.tsx"
+        ]
+      },
+      {
+        "uiId": "component:components.GuidedTourHost",
+        "name": "GuidedTourHost",
+        "route": "global conditional overlay",
+        "sourceFiles": [
+          "src/components/GuidedTourHost.tsx"
+        ]
+      },
+      {
+        "uiId": "component:components.SetupChecklist",
+        "name": "SetupChecklist",
+        "route": "profile-scoped checklist surface",
+        "sourceFiles": [
+          "src/components/SetupChecklist.tsx"
+        ]
+      },
+      {
+        "uiId": "component:components.design-system.Primitives",
+        "name": "Design-system Primitives module",
+        "route": "shared component module",
+        "sourceFiles": [
+          "src/components/design-system/Primitives.tsx"
+        ]
+      }
+    ],
+    "exclusions": [
+      {
+        "path": "src/components/design-system/Primitives.tsx",
+        "reason": "TypeScript barrel/export aggregator, not a rendered component."
+      },
+      {
+        "path": "src/screens/MaterialLab.tsx",
+        "reason": "Included as a development interface record; excluded from production route and screen counts."
+      },
+      {
+        "path": "src/screens/AddSource",
+        "reason": "Route is an inline component defined in Sources.tsx, already represented by route:sources_add."
+      },
+      {
+        "path": "src/App.tsx path=\"/guide\"",
+        "reason": "Redirect route to /live, not a separate screen."
+      }
+    ],
+    "routeAliases": [
+      {
+        "path": "/genres",
+        "resolvesTo": "/discover",
+        "status": "same screen alias"
+      },
+      {
+        "path": "/guide",
+        "resolvesTo": "/live",
+        "status": "redirect"
+      },
+      {
+        "path": "/tv-shows",
+        "resolvesTo": "/series",
+        "status": "same screen family alias"
+      },
+      {
+        "path": "/manage/artwork",
+        "resolvesTo": "/artwork",
+        "status": "same screen alias"
+      }
+    ],
+    "remainingCoverageGaps": [
+      "Every production component module now has an inventory record, but the individual exported primitives and component-to-caller production mount graph are not fully traced.",
+      "Conditional and nested states, permissions and runtime capabilities are not statically resolved.",
+      "Historical evidence counts and capture statuses remain tied to their recorded capture commit and are not updated by this source census.",
+      "Integration, media compatibility, platform capability, accessibility and performance matrices require cross-link review against their owning source and runtime evidence."
+    ],
+    "coverageFindings": [
+      {
+        "id": "KUI-INV-001",
+        "classification": "inventory-coverage-gap",
+        "status": "open",
+        "severity": "medium",
+        "sourceLocation": "docs/design/spatial-glass-programme/UI-INVENTORY.json:interfaces",
+        "explanation": "Most component records still identify the mount path as pending; source files and test files do not prove which production routes mount the component or under which conditions.",
+        "affectedSurfaces": "All shared, overlay, navigation, player and screen components.",
+        "dependency": "Workgroup 01 source graph and Workgroup 05 shared material/component ownership.",
+        "proposedPhase": "Phase 01 Workgroups 01, 05 and 12.",
+        "acceptanceRequirement": "Trace every production component to direct callers and route families, identify conditions and intentional dev-only/orphan status, then connect mounted surfaces to tests and current rendered evidence."
+      },
+      {
+        "id": "KUI-INV-002",
+        "classification": "verification-evidence-gap",
+        "status": "open",
+        "severity": "high",
+        "sourceLocation": "docs/design/spatial-glass-programme/UI-STATE-CHECKLIST.json and UI-INVENTORY.json",
+        "explanation": "The detailed 779-item checklist and screenshot/accessibility counts are historical capture evidence and do not establish coverage of the current branch tip or every interaction state.",
+        "affectedSurfaces": "All production routes, overlays, loading/empty/error/recovery states, onboarding and guided tours.",
+        "dependency": "Current production build, route/state map, and representative browser/native test environments.",
+        "proposedPhase": "Phase 01 Workgroups 01, 14 and 15.",
+        "acceptanceRequirement": "Keep historical artifacts immutable, add a source-commit-bound current verification matrix, and mark each requested state direct, representative, unverified, blocked or unsupported with exact evidence and limits."
+      },
+      {
+        "id": "KUI-INV-003",
+        "classification": "accessibility-register-gap",
+        "status": "open",
+        "severity": "high",
+        "sourceLocation": "docs/design/spatial-glass-programme/UI-STATE-CHECKLIST.json and captured accessibility snapshots",
+        "explanation": "Accessibility snapshots and unverified notes exist, but no consolidated current register maps WCAG requirements and native input modes to source owners, findings and acceptance evidence.",
+        "affectedSurfaces": "Shared components, screen routes, dialogs, drawers, menus, guided tours, responsive layouts and native controls.",
+        "dependency": "Component mount graph and supported input/platform inventory.",
+        "proposedPhase": "Phase 01 Workgroups 01, 10, 14 and 15.",
+        "acceptanceRequirement": "Map relevant WCAG 2.2 AA and platform input requirements to actual mounted controls, record source owner and result, and retain failures or platform limits as explicit findings."
+      },
+      {
+        "id": "KUI-INV-004",
+        "classification": "register-reconciliation-gap",
+        "status": "partial",
+        "severity": "medium",
+        "sourceLocation": "docs/INTEGRATION-CAPABILITY-MATRIX.md, docs/SOURCE_MEDIA_ARTWORK_COMPATIBILITY.md and docs/release/platform-support-matrix.md",
+        "explanation": "Existing capability, source/media/artwork and release-platform authorities cover useful subsets, but their scope and evidence do not yet form a complete feature, media-family, codec, reader, device-output and production-verification map.",
+        "affectedSurfaces": "Provider integrations, source import, media parsers and playback, readers, platform services and hardware studios.",
+        "dependency": "Existing matrix row review and feature/source capability traces; no new provider behavior is assumed.",
+        "proposedPhase": "Phase 01 Workgroup 01 and existing roadmap Stages 13-24.",
+        "acceptanceRequirement": "Reconcile each existing row to authoritative source and direct test/runtime evidence, identify uncovered capability families, and extend the existing owner matrix only where no current authority exists."
+      },
+      {
+        "id": "KUI-INV-005",
+        "classification": "generator-preservation-defect",
+        "status": "confirmed-source-defect",
+        "severity": "medium",
+        "sourceLocation": "scripts/material-inventory.mjs:146-159",
+        "explanation": "The material inventory generator rewrites MATERIAL-ROLE-REGISTER.json from a reduced schema and drops curated review/evidence fields retained in the committed register, including stage interaction notes and per-surface runtime evidence. A full refresh also changes declaration counts and records beyond the consumer mapping because the committed census is historical.",
+        "affectedSurfaces": "MATERIAL-ROLE-REGISTER.json and MATERIAL-SURFACE-INVENTORY.json; downstream material adoption and verification reporting.",
+        "dependency": "Define generator-owned fields versus curated annotations and add a fixture test before refreshing the generated register.",
+        "proposedPhase": "Phase 01 Workgroups 01 and 05; preserve review provenance before Workgroup 15 acceptance.",
+        "acceptanceRequirement": "Run the generator against a fixture register containing curated root and per-surface evidence; prove it updates source-derived fields while preserving human-reviewed metadata, stable identifiers where source semantics are unchanged, and explicit historical provenance."
+      }
+    ]
   }
 }

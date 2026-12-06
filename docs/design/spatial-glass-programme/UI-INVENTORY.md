@@ -14,6 +14,40 @@ Direct evidence covers seven theme modes, nine curated accents in Dark and Light
 
 The capture was made before the source commit. The post-commit Vite build hash was compared with the latest capture hash to verify frontend build equivalence. Native Tauri current-build recapture, real stream states, physical controllers, every menu/dialog/hover/focus path, full Broadcast Hub space, credentials/network variants and the full breakpoint matrix remain unverified.
 
+## Current source census (2026-12-06)
+
+The figures above belong to the historical Stage 00 capture baseline. They must not be read as current source counts or current runtime evidence. `UI-INVENTORY.json.currentSourceAudit` records a fresh static census at commit `983d12491d655cc53e9dee38d154f0008b6a0a91` on `v0.6.2` and the route, nested-screen and shared-component records reconciled from that source.
+
+- The router declares 43 route elements: 42 non-development elements including the catch-all, 41 explicit production path patterns, and one development-only Material Lab route.
+- There are 37 screen TSX modules: 36 production modules and the development-only Material Lab. These include nested Library and Sources tabs, not only URL routes.
+- There are 99 component-directory TSX modules. `design-system/Primitives.tsx` is recorded as a grouped primitive module because it exports seven controls rather than one interface.
+- `src/` contains 94 stylesheets and `src-tauri/src/` contains 33 Rust source files.
+- The interface inventory now has 147 stable records. Help Centre, nested media/source tabs, Material Lab, GuidedTourHost, SetupChecklist and the grouped design-system primitives are represented. Adding a source record only confirms source and parent-route tracing, not complete production-state coverage.
+
+The current route trace distinguishes aliases from independent screens: `/genres` reuses Discover, `/guide` redirects to `/live`, `/tv-shows` reuses the Series screen family, and `/manage/artwork` reuses Artwork. `AddSource` is defined inline in Sources. The five nested Library/Sources screens are reached through their parent interface and query-tab state. `MaterialLab` exists only in development builds.
+
+## Register coverage and ownership
+
+Keep findings in their existing authorities. This map records where each requested programme register lives and where its current evidence is incomplete; it does not create a second defect list.
+
+| Register | Current authority | Current coverage boundary |
+|---|---|---|
+| Frontend, routes and screen inventory | `UI-INVENTORY.json` and this file | Current source counts are recorded separately from the older capture baseline. Conditional mounts and complete state space remain open. |
+| Material adoption | `MATERIAL-ROLE-REGISTER.json`, `MATERIAL-SURFACE-INVENTORY.json` | 34 roles are registered; 30 are active at the recorded census. Most consumers lack current per-surface runtime evidence. |
+| Component adoption | Component records in `UI-INVENTORY.json`; design-system source under `src/components/design-system/` | Caller-to-screen, shared primitive usage, exceptions and evidence are not yet traced for every component. |
+| Screen and interaction inventory | `UI-INVENTORY.json` and `UI-STATE-CHECKLIST.json` | 779 requested-surface items and 203 historical captured-state records; statuses remain tied to their capture provenance. |
+| Visual defects | `VISUAL-REMEDIATION-REGISTER.json` and visual findings in `DEFECT-REGISTER.json` | Findings remain open or partial until matched production evidence satisfies their acceptance criteria. |
+| Functional defects | `DEFECT-REGISTER.json` | Existing observations are preserved; source hypotheses and runtime-confirmed defects remain distinct. |
+| Missing features and future programme | `UI-INVENTORY.json.candidateMissingInterfaces` and `PROGRAMME-ROADMAP.md` | Candidate interfaces are not a complete Phase 02-04 feature inventory. |
+| Integration capability | `docs/INTEGRATION-CAPABILITY-MATRIX.md` | Capability-specific native, security, consent and real-service verification still varies by row. |
+| Media compatibility | `docs/SOURCE_MEDIA_ARTWORK_COMPATIBILITY.md`, media parser/playback tests and `docs/release/platform-support-matrix.md` | These authorities cover defined source/artwork and release-platform concerns, not every proposed media family, reader, codec, device output or operation. |
+| Platform capability | `docs/release/platform-support-matrix.md`, `docs/INTEGRATION-CAPABILITY-MATRIX.md`, runtime capability code | Advertised, detected, available and actually exercised capabilities need to remain distinct. |
+| Architecture opportunities | `PROGRAMME-ROADMAP.md`, `RENDERING-ARCHITECTURE-DECISION.md` and `DEFECT-REGISTER.json` | Hypotheses require source trace or comparative evidence before they become confirmed defects. |
+| Accessibility | `UI-STATE-CHECKLIST.json`, captured accessibility snapshots, and defect acceptance criteria | There is no consolidated current WCAG/platform accessibility register; keyboard, assistive technology and physical input are not proven by source snapshots. |
+| Production verification | `UI-STATE-CHECKLIST.json`, workgroup reports and evidence galleries | Historical captures do not prove the current branch or native behavior. Current-build recapture and state-specific evidence remain required. |
+
+The highest-priority inventory gaps are component-to-caller tracing, nested and conditional interaction states, a consolidated accessibility register, a current production verification map, and fixing the material inventory generator so regeneration preserves curated evidence. Existing integration and media compatibility matrices must be reconciled before expanding them, to avoid duplicate authorities.
+
 The canonical checklist keeps the Movie and Series detail records as directly captured because their item-specific evidence proves those static screens. It downgrades Reduced motion to not captured because the retained closed-drawer image does not verify motion behavior; the image remains listed as related context. The source archive was not rewritten.
 
 Stage 03 adds a source-level geometry census at `GEOMETRY-USAGE-INVENTORY.json`. It records declaration locations and likely visual, functional, or accessibility geometry. It is not a runtime mount inventory and does not mark those declarations as reviewed.
