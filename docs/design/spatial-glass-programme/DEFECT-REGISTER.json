@@ -636,6 +636,33 @@
       "correction": "Notify artwork subscribers after every completed on-demand lookup and let visible hooks retry on artwork registry revisions. Existing pending and ten-minute attempt deduplication keeps retries bounded.",
       "verification": "The useArtwork component regression confirms a visible provider-backed item retries after an artwork registry revision; focused test, TypeScript check, repository guard and diff check pass.",
       "limits": "The 100-item saturation scenario was traced from the queue logic but not stress-tested with 101 live provider requests. No live metadata provider or large-library runtime was exercised."
+    },
+    {
+      "findingId": "LOCAL-RADIOLAB-FEED-AND-ARTWORK-STALE",
+      "status": "corrected",
+      "category": "podcast feed and artwork reliability",
+      "evidence": [
+        "src/data/discoveredResources.ts",
+        "src/data/discoveredResources.test.ts",
+        "https://radiolab.org/how-to-listen"
+      ],
+      "observation": "The featured Radiolab resource pointed at an RSS URL returning HTTP 404 and an artwork URL that redirected to a response blocked by Chromium ORB, leaving the show without artwork in the rendered catalogue.",
+      "correction": "Updated the catalogue to the RSS address linked by Radiolab's official listening page and its current feed artwork. Kept the status at working and clarified that Kinora playback has not been live-verified.",
+      "verification": "The official feed returns valid Radiolab RSS with show artwork; the new artwork endpoint returns HTTP 200 image/jpeg and the actual Podcasts route renders the 3000px image. The static source test passes.",
+      "limits": "This verifies the public feed response and image delivery only. Adding the feed in Kinora and playing an episode were not tested."
+    },
+    {
+      "findingId": "LOCAL-HARDCORE-HISTORY-ARTWORK-URL-STALE",
+      "status": "corrected",
+      "category": "podcast artwork delivery",
+      "evidence": [
+        "src/data/discoveredResources.ts",
+        "src/data/discoveredResources.test.ts"
+      ],
+      "observation": "The featured Hardcore History poster URL returned a browser ORB failure, so the catalogue fell back despite the official RSS feed publishing a valid show image.",
+      "correction": "Replaced the stale WordPress upload URL with the HTTPS image URL from the public RSS feed metadata.",
+      "verification": "The replacement endpoint returns HTTP 200 image/jpeg and the actual Podcasts route decodes the 1400px image; the source regression checks the catalogue URL.",
+      "limits": "No feed subscription or episode playback was tested."
     }
   ],
   "openFindings": [
@@ -2377,6 +2404,20 @@
       "evidence": "src/lib/useArtwork.test.tsx",
       "verification": "A mounted provider-backed artwork hook requests enrichment again after the artwork registry revision changes. Focused test, typecheck and repo guard pass.",
       "limitations": "Queue saturation was not exercised against a live provider or a 101-item stress fixture."
+    },
+    "radiolabFeedAndArtwork": {
+      "finding": "LOCAL-RADIOLAB-FEED-AND-ARTWORK-STALE",
+      "status": "corrected",
+      "evidence": "src/data/discoveredResources.test.ts and live /podcasts browser capture",
+      "verification": "The official feed now responds with valid show metadata, its current image returns HTTP 200 image/jpeg, and the rendered image decodes at 3000x3000.",
+      "limitations": "No Kinora feed subscription, episode retrieval, or audio playback was tested."
+    },
+    "hardcoreHistoryArtwork": {
+      "finding": "LOCAL-HARDCORE-HISTORY-ARTWORK-URL-STALE",
+      "status": "corrected",
+      "evidence": "src/data/discoveredResources.test.ts",
+      "verification": "The public feed image URL returns HTTP 200 image/jpeg, the Podcasts route decodes it at 1400x1400, and the catalogue regression passes.",
+      "limitations": "Audio playback was not tested."
     }
   }
 }

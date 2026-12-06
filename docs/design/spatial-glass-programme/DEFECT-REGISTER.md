@@ -67,3 +67,9 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 ## Artwork queue recovery (2026-12-05)
 
 `LOCAL-ARTWORK-QUEUE-OVERFLOW-RETRY` is corrected. A full 100-item on-demand queue silently rejected later candidates, while failed or empty lookups did not signal mounted artwork hooks to retry. Each completed lookup now notifies subscribers, and visible hooks request again on artwork revisions; pending and recent-attempt deduplication remain in place. The focused hook test, TypeScript check, repository guard, and diff check pass. Queue saturation was traced through the bounded queue but not stress-tested with 101 live provider requests. No external provider or large-library runtime was exercised.
+
+## Radiolab podcast source recovery (2026-12-05)
+
+`LOCAL-RADIOLAB-FEED-AND-ARTWORK-STALE` is corrected. The featured RSS URL returned HTTP 404, and its artwork URL redirected to a response Chromium blocked. Radiolab's [official listening page](https://radiolab.org/how-to-listen) links the current Simplecast RSS feed; that feed returns show metadata and a current image URL. The catalogue uses those official values, records the feed check date, and says playback has not been live-verified. A static test passes, and the actual `/podcasts` route loaded the image at 3000x3000. Kinora subscription and episode playback remain untested.
+
+`LOCAL-HARDCORE-HISTORY-ARTWORK-URL-STALE` is corrected. The previous WordPress image URL failed in the browser even though the public RSS feed provided the image URL at `https://www.dancarlin.com/graphics/DC_HH_iTunes.jpg`. The replacement responds with HTTP 200 `image/jpeg`, the catalogue test checks it, and the actual Podcasts route decodes it at 1400x1400. Audio playback has not been verified.
