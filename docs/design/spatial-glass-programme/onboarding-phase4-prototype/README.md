@@ -2,6 +2,8 @@
 
 **Owner disposition: visual direction under review.** This isolated prototype restores the cinematic living-room welcome, Spatial Configuration Studio, and 10-foot TV composition. It is review evidence, not production onboarding. Keep it separate from Kinora routes and services until the owner reviews the screenshots and Chat 1 closes the production dependencies.
 
+The owner-selected desktop welcome reference is [preserved here](review-evidence/approved-welcome-reference.webp). It is a 1487 × 1058 WebP at 116 KB. The original PNG remains in the Codex attachment store. The source image is not used as app artwork.
+
 ## Review evidence
 
 - [Matched visual comparison and screenshots](review-evidence/README.md)
@@ -40,7 +42,7 @@ npm test
 npm run test:sites
 ```
 
-Current result: build passed with the Vite chunk-size warning; prototype tests passed (7); Sites worker tests passed (4). Browser review covered 1440×900 desktop, 390×844 mobile, 320×640 narrow mobile, and 1920×1080 TV mode. The prototype page had no horizontal overflow at those widths; browser checks are not native TV or remote verification.
+Latest source result: `npm run build` passed with the existing Vite chunk-size warning; prototype tests passed (9); Sites worker tests passed (4). Browser interaction review covered the no-interest branch, editing interests, and resuming a cancelled source step at the available 1102 × 900 viewport. The responsive CSS was adjusted from the approved desktop reference but 320/375/390px, tablet, 1920/3840 TV, large-text, and reduced-transparency screenshots have not been recaptured for this revision. Browser checks are not native TV or remote verification.
 
 ## Owner decisions before production work
 

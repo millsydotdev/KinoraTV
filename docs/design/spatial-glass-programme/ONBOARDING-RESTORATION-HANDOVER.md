@@ -4,9 +4,17 @@
 **State:** isolated visual and interaction prototype for owner review; not approved for production
 **Branch:** `v0.6.2`
 
-The restored prototype is at [`onboarding-phase4-prototype/`](onboarding-phase4-prototype/). The actual desktop, mobile, TV, and studio screenshots are in its [matched comparison gallery](onboarding-phase4-prototype/review-evidence/README.md). The earlier Adaptive Hybrid Phase 4 source remains available in Git history at `a7b1b54`; original Phase 3 concepts remain in [`onboarding-concepts/`](onboarding-concepts/) and [`onboarding-phase3/`](onboarding-phase3/). The 98 full-resolution Phase 3 PNG exports are preserved outside Git at `/home/millsy/dev/TVMovie-onboarding-originals-2026-12-05/phase3/screens/` (146 MB); their preserved-copy SHA-256 comparison had no mismatches.
+The restored prototype is at [`onboarding-phase4-prototype/`](onboarding-phase4-prototype/). Its [comparison gallery](onboarding-phase4-prototype/review-evidence/README.md) includes historical Phase 4 desktop, mobile, TV, and studio screenshots; those captures predate the current welcome refinement. The earlier Adaptive Hybrid Phase 4 source remains available in Git history at `a7b1b54`; original Phase 3 concepts remain in [`onboarding-concepts/`](onboarding-concepts/) and [`onboarding-phase3/`](onboarding-phase3/). The 98 full-resolution Phase 3 PNG exports are preserved outside Git at `/home/millsy/dev/TVMovie-onboarding-originals-2026-12-05/phase3/screens/` (146 MB); their preserved-copy SHA-256 comparison had no mismatches.
 
-The four newly attached mockup images mentioned in the request were not present among the supplied files. The restored implementation follows the written hierarchy and the closest preserved Phase 3 evidence. The owner should review it against the four mockups before approval.
+## Latest owner-selected welcome reference
+
+The owner selected one welcome mockup on 2026-12-05. It is preserved as `onboarding-phase4-prototype/review-evidence/approved-welcome-reference.webp` at 1487 × 1058 and 116 KB; the source PNG remains in the Codex generated-image store. The prototype implements real controls over the clean room image, not the complete mockup as a background.
+
+The mockup now guides the desktop welcome composition: five grouped interest tiles, restrained teal actions, glass surfaces, a left-aligned headline, and secondary restore/sample/defer actions. Music and Radio, plus Books and Audiobooks, remain distinct source steps after their welcome-level grouping. The Image 2 style sample and original Image 3 studio and Image 4 TV mockups are still unavailable. The TV and studio remain unapproved and must not be presented as matched to those missing references.
+
+The latest code revision also distinguishes not started, in progress, paused, deferred, completed, and cancelled setup states; preserves the route and step when resuming; skips the repeated interests question unless the user explicitly edits it; routes an empty selection directly to review; retains form values by media family; and invalidates pending fixture checks on edits, navigation, cancellation, or retry. All outcomes remain isolated simulations.
+
+The saved screenshots in the gallery predate this latest welcome revision. A current desktop browser view and interaction states were reviewed in the in-app browser at 1102 × 900; no current responsive screenshots have been archived. The earlier gallery images must be read as historical snapshots, not current-source evidence.
 
 ## Prototype placeholders and fixtures
 
@@ -15,8 +23,8 @@ The prototype is isolated by design. Its React state and draft use `sessionStora
 | Surface | Current behavior in the prototype | What is simulated, inactive, or missing |
 |---|---|---|
 | Welcome and interest tiles | Multi-select interest buttons change the draft and feed the existing conditional Easy Setup path. | Selection is prototype state only. No product preference is saved. |
-| Easy Setup | Conditional source, household, accessibility, review, and completion screens; Back, Skip, Continue, mode switch, Save and leave, and Resume work inside the page. | Completion reports the selected fixture state. It does not configure Kinora. Deferred steps are session-only. |
-| Films and series | Local, external drive, mounted share, and media-server choices; type controls; fixture locations; `.example` server preview. | No file picker, directory validation, mount inspection, media scan, server request, or real path. `/Demo/...` values are display fixtures. |
+| Easy Setup | Welcome interests branch directly to matching source steps. Empty selection goes to review; Edit interests is available from review. Back, Skip, Continue, mode switch, Cancel, and Resume are tracked as isolated draft state. Advanced Setup has Save and leave. | Completion records only this prototype journey. It does not configure Kinora. Deferred, paused, cancelled, and completed are distinct statuses; the draft remains sessionStorage-only. |
+| Films and series | Local, external drive, mounted share, and media-server choices; type controls; fixture locations; `.example` server preview. Form values are kept by media family. | No file picker, directory validation, mount inspection, media scan, server request, or real path. `/Demo/...` values are display fixtures. |
 | Live TV | M3U/provider choice, optional guide checkbox/address, `.example` playlist preview, and simulated success/failure/retry. | No provider account flow, playlist download/import, source persistence, stream validation, XMLTV fetch/match, playback, or real connection. Provider selection intentionally previews fixture failure. |
 | Radio | Station address preview and browse label. | No actual station search, source import, connection, or playback. |
 | Podcasts | `.example` feed preview and an OPML button that reports three example feeds. | No feed fetch, OPML file picker/parser, subscription, refresh, or playback. The three feeds are not records in Kinora. |
@@ -41,6 +49,8 @@ The prior Phase 4 prototype also simulated success, failure, retry, and selected
 ## Production service dependencies for Chat 1
 
 The onboarding flow should call existing Kinora ownership boundaries. This review did not test live provider accounts or production media because doing so would require real user credentials, media sources, and native services.
+
+The current capability status, including Chat 1's published subtitle, casting, metadata, podcast, and catalogue findings, is tracked in [`INTEGRATION-CAPABILITY-MATRIX.md`](../../INTEGRATION-CAPABILITY-MATRIX.md). Use that matrix as the latest implementation status; the dependency table below explains where onboarding must hand off to those existing services.
 
 | Onboarding area | Existing Kinora service to reuse | Dependency or issue for Chat 1 to resolve |
 |---|---|---|

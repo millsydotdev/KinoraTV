@@ -1,6 +1,14 @@
 # Onboarding visual comparison
 
-The comparison preserves three separate records: the earlier concepts, the Phase 3 high-fidelity compositions, and the current Phase 4 prototype. The restored screenshots are the latest interactive implementation. They are review evidence, not visual approval.
+The comparison preserves three records: earlier concepts, Phase 3 compositions, and Phase 4 prototype captures. The saved Phase 4 screenshots predate the latest source changes and are historical review evidence, not visual approval.
+
+## Owner-approved welcome reference
+
+The owner selected this welcome composition on 2026-12-05. The image is preserved as an optimized reference; the prototype uses real controls over the clean room asset rather than embedding this mockup as a background.
+
+![Owner-approved Kinora welcome reference](approved-welcome-reference.webp)
+
+The reference sets the desktop welcome hierarchy, five interest groups, teal interaction accent, glass tile treatment, and action emphasis. It does not define the TV welcome or Spatial Configuration Studio. Those original references and the selected Image 2 visual qualities have not been supplied in this workspace.
 
 ## Earlier direction
 
@@ -24,7 +32,9 @@ Phase 3 uses the full-bleed room, visible interest selection, a prominent Easy S
 
 Responsive captures of the published Phase 4 state are numbered [11](11-current-phase4-welcome-desktop.png), [12](12-current-phase4-welcome-mobile.png), and [13](13-current-phase4-welcome-tv.png). Phase 4’s full source is in Git history before the restoration change.
 
-## Restored interactive prototype
+## Restored interactive prototype before the latest welcome refinement
+
+The following saved captures document the earlier restoration checkpoint. The owner-approved teal welcome changes are newer; these images are not screenshots of the current source.
 
 ### Desktop, 1440 × 900
 
@@ -52,4 +62,4 @@ Responsive captures of the published Phase 4 state are numbered [11](11-current-
 
 ## Limits
 
-The four original mockup images mentioned in the request were not present in the supplied attachment, so this gallery compares against the preserved concept art and Phase 3 compositions. The Phase 3 high-resolution PNG exports remain separately preserved locally and were not duplicated into Git; the committed WebP previews and SVG source remain available. No physical television, remote, or production service was used for these captures.
+Only the owner-approved welcome reference was supplied in this turn. The original studio and TV references, and Image 2, remain unavailable. Phase 3 high-resolution PNG exports remain separately preserved locally and were not duplicated into Git; committed WebP previews and SVG source remain available. No physical television, remote, or production service was used for the saved captures.
