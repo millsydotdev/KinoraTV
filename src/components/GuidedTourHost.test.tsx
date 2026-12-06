@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useLayoutEffect } from 'react'
+import { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +12,7 @@ let root: Root
 function CurrentPath() { return <output>{useLocation().pathname}</output> }
 function TourPages() {
   const path = useLocation().pathname
+  const [menuOpen, setMenuOpen] = useState(false)
   useLayoutEffect(() => {
     document.querySelectorAll<HTMLElement>('[data-tour]').forEach((element, index) => {
       const rect = new DOMRect(40 + index * 180, 80, 140, 44)
@@ -20,10 +21,19 @@ function TourPages() {
     })
   })
   return <>
-    {path === '/' && <Link to="/sources" data-tour="nav-sources">Sources</Link>}
+    {path === '/' && <>
+      <nav data-tour="home-quick-jump">Home links</nav>
+      <input data-tour="global-search" aria-label="Search Kinora" />
+      <button type="button" data-tour="nav-toggle" onClick={() => setMenuOpen((open) => !open)}>Menu</button>
+      {menuOpen && <Link to="/live" data-tour="nav-live">Live TV</Link>}
+      <Link to="/podcasts" data-tour="nav-podcasts">Podcasts</Link>
+      <Link to="/sources" data-tour="nav-sources">Sources</Link>
+    </>}
     {path === '/sources' && <Link to="/sources/add" data-tour="source-add">Add Source</Link>}
     {path === '/sources/add' && <button type="button" data-tour="source-type">M3U Playlist</button>}
     {path === '/settings/appearance' && <button type="button" data-tour="appearance-theme">Spatial Glass</button>}
+    {(path === '/live' || path === '/podcasts') && <h1 data-tour="page-heading">{path === '/live' ? 'Live TV' : 'Podcasts'}</h1>}
+    {path === '/help' && <Link to="/help" data-tour="nav-help">Help &amp; Learning</Link>}
     {path === '/setup' && <button type="button" data-tour="setup-current-action">Next setup action</button>}
     {path === '/live' && <><input data-tour="live-filter" aria-label="Filter channels" /><button type="button" data-tour="live-channel">Watch sample channel</button></>}
   </>
@@ -110,6 +120,37 @@ describe('guided tour', () => {
     await act(async () => document.querySelector<HTMLElement>('[data-tour="live-channel"]')?.click())
     await settle()
     expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+  })
+
+  it('offers a first-run tour through Home, Search, and only selected media areas', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed', path: 'easy', interests: ['tv', 'podcasts'] }))
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run' } })))
+    await settle()
+    expect(document.body.textContent).toContain('Step 1 of 7')
+    expect(document.querySelector('[data-tour="home-quick-jump"]')).not.toBeNull()
+
+    await click('Next')
+    expect(document.querySelector('[data-tour="global-search"]')).not.toBeNull()
+    await click('Next')
+    expect(document.querySelector('[data-tour="nav-toggle"]')).not.toBeNull()
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-tour="nav-toggle"]')?.click())
+    await settle()
+    expect(document.querySelector('[data-tour="nav-live"]')).not.toBeNull()
+    await act(async () => document.querySelector<HTMLElement>('[data-tour="nav-live"]')?.click())
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/live')
+    expect(document.body.textContent).toContain('Step 4 of 7')
+
+    await click('Next')
+    await settle()
+    await act(async () => document.querySelector<HTMLElement>('[data-tour="nav-podcasts"]')?.click())
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/podcasts')
+    expect(document.body.textContent).toContain('Step 6 of 7')
+    await click('Next')
+    expect(document.querySelector('output')?.textContent).toBe('/help')
+    await click('Finish tour')
   })
 
   it('opens and highlights a selected checklist step before setup is complete', async () => {

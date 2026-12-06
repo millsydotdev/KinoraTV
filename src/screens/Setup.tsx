@@ -69,6 +69,11 @@ export function Setup() {
     .filter((title): title is string => Boolean(title))
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const leave = (to: string) => { if (store.finishSetup()) navigate(to, { replace: true }) }
+  const finishWithTour = () => {
+    if (!store.finishSetup()) return
+    navigate('/', { replace: true })
+    window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run', profileId: store.activeProfile.id } }))
+  }
   const cancel = () => { if (store.cancelSetup()) navigate('/', { replace: true }) }
 
   useEffect(() => {
@@ -222,6 +227,7 @@ export function Setup() {
             )}
 
             <div className="setup-actions">
+              <button type="button" className="btn btn-secondary" onClick={finishWithTour}>Take a guided tour<Icon name="right" size={18} /></button>
               <button type="button" className="btn btn-primary" onClick={() => leave(store.playlists.length > 0 ? '/live' : '/')} data-tour="setup-current-action">{store.playlists.length > 0 ? 'Open Live TV' : 'Go to Home'}</button>
             </div>
           </section>

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { clearGuidedTourProgress, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress, searchHelpArticles } from './onboardingLearning'
+import { clearGuidedTourProgress, getGuidedTour, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress, searchHelpArticles } from './onboardingLearning'
 
 describe('Help and Learning Centre content', () => {
   it('keeps guided tour progress resumable and isolated by profile', () => {
@@ -12,10 +12,24 @@ describe('Help and Learning Centre content', () => {
     expect(loadGuidedTourProgress('profile_a', 'getting-started')).toBeNull()
   })
 
+  it('builds the first-run tour around only the selected media areas', () => {
+    const tour = getGuidedTour('first-run', ['tv', 'podcasts'])
+    expect(tour?.steps.map(({ id }) => id)).toEqual([
+      'home', 'search', 'open-tv', 'explore-tv', 'open-podcasts', 'explore-podcasts', 'help',
+    ])
+    expect(getGuidedTour('first-run', [])?.steps.map(({ id }) => id)).toEqual(['home', 'search', 'help'])
+  })
+
+  it('does not resume a dynamic first-run tour after its selected interests change', () => {
+    saveGuidedTourProgress('profile_a', 'first-run', { step: 2, status: 'paused', context: 'tv,podcasts' })
+    expect(loadGuidedTourProgress('profile_a', 'first-run', 'tv,podcasts')?.step).toBe(2)
+    expect(loadGuidedTourProgress('profile_a', 'first-run', 'books')).toBeNull()
+  })
+
   it('covers the onboarding and current media families without claiming unsupported capability', () => {
     expect(HELP_ARTICLES.map(({ id }) => id)).toEqual(expect.arrayContaining([
       'getting-started', 'sources', 'live-tv', 'films-series', 'music', 'radio', 'podcasts', 'books', 'audiobooks',
-      'profiles', 'appearance', 'accessibility', 'devices', 'backup', 'privacy', 'whats-new', 'tours',
+      'profiles', 'appearance', 'accessibility', 'devices', 'backup', 'privacy', 'whats-new', 'first-run-tour', 'tours',
     ]))
     expect(HELP_ARTICLES.find(({ id }) => id === 'audiobooks')?.summary).toContain('depend on content available')
   })

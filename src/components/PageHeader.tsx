@@ -665,6 +665,7 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
         <Icon name="search" size={16} />
         <input
           ref={inputRef}
+          data-tour="global-search"
           id="header-search-input"
           type="search"
           className="search-pill-input"
@@ -851,7 +852,7 @@ export function PageHeader({
       </div>
 
       <div className="page-header-left">
-        {title && <h1 className="page-title">{title}</h1>}
+        {title && <h1 className="page-title" data-tour="page-heading" tabIndex={-1}>{title}</h1>}
       </div>
 
       <div className="page-header-right">

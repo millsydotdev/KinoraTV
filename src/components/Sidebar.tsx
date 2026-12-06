@@ -441,7 +441,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                           to={section.to ?? '/'}
                           end={section.to === '/'}
                           className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active material-surface' : ''}`}
-                          data-tour={section.id === 'sources' ? 'nav-sources' : undefined}
+                          data-tour={section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
                           data-material-surface="sidebarSelection"
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
                         >
@@ -466,6 +466,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                         <button
                           type="button"
                           className={`sidebar-root-btn ${isHeaderActive ? 'is-active material-surface' : ''}`}
+                          data-tour={section.id === 'live' ? 'nav-group-live' : section.id === 'movies-series' ? 'nav-group-films' : section.id === 'audio' ? 'nav-group-audio' : section.id === 'reading' ? 'nav-group-reading' : undefined}
                           data-material-surface="sidebarSelection"
                           onClick={() => {
                             if (isCompactViewport && !open) {
@@ -508,7 +509,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 key={child.to + child.label}
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
-                                data-tour={child.to === '/live' ? 'nav-live' : undefined}
+                                data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
                                 <span className="sidebar-child-label">{child.label}</span>

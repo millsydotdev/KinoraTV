@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { clearGuidedTourProgress, GUIDED_TOURS, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
+import { clearGuidedTourProgress, getGuidedTour, GUIDED_TOURS, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
+import type { OnboardingInterest } from '../lib/onboarding'
 import './GuidedTourHost.css'
 
 type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
@@ -12,6 +13,7 @@ const rectOf = (element: HTMLElement): TargetRect => {
   const rect = element.getBoundingClientRect()
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
 }
+const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height)
 
 export function GuidedTourHost() {
   const store = useStore()
@@ -20,6 +22,8 @@ export function GuidedTourHost() {
   const [tourId, setTourId] = useState<string | null>(null)
   const [tourStep, setTourStep] = useState(0)
   const [ownerProfileId, setOwnerProfileId] = useState('default')
+  const [tourInterests, setTourInterests] = useState<OnboardingInterest[]>([])
+  const [tourContext, setTourContext] = useState<string | undefined>()
   const [target, setTarget] = useState<HTMLElement | null>(null)
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
@@ -27,9 +31,10 @@ export function GuidedTourHost() {
   const [position, setPosition] = useState<Position>({ left: 12, top: 12, placement: 'center' })
   const calloutRef = useRef<HTMLElement>(null)
   const targetRef = useRef<HTMLElement | null>(null)
+  const refreshTargetRef = useRef<(() => void) | null>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   const pendingRouteRef = useRef<string | null>(null)
-  const tour = GUIDED_TOURS.find((item) => item.id === tourId)
+  const tour = useMemo(() => tourId ? getGuidedTour(tourId, tourInterests) : undefined, [tourId, tourInterests])
   const currentStep = tour?.steps[tourStep]
 
   useEffect(() => {
@@ -37,11 +42,16 @@ export function GuidedTourHost() {
       const detail = (event as CustomEvent<{ tourId?: unknown; profileId?: unknown }>).detail
       if (typeof detail?.tourId !== 'string' || !GUIDED_TOURS.some((item) => item.id === detail.tourId)) return
       const profileId = typeof detail.profileId === 'string' && detail.profileId === store.activeProfile.id ? detail.profileId : store.activeProfile.id
-      const selected = GUIDED_TOURS.find((item) => item.id === detail.tourId)!
-      const saved = loadGuidedTourProgress(profileId, selected.id)
+      const interests = store.setupInterests
+      const selected = getGuidedTour(detail.tourId, interests)
+      if (!selected) return
+      const context = selected.id === 'first-run' ? interests.join(',') : undefined
+      const saved = loadGuidedTourProgress(profileId, selected.id, context)
       pendingRouteRef.current = null
       restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setOwnerProfileId(profileId)
+      setTourInterests(interests)
+      setTourContext(context)
       setTourStep(saved?.status === 'paused' ? Math.min(saved.step, selected.steps.length - 1) : 0)
       setTourId(selected.id)
     }
@@ -57,9 +67,9 @@ export function GuidedTourHost() {
     if (!currentStep?.nextRoute || pendingRouteRef.current !== currentStep.nextRoute || pathname !== currentStep.nextRoute) return
     pendingRouteRef.current = null
     const next = tourStep + 1
-    saveGuidedTourProgress(ownerProfileId, tourId!, { step: next, status: 'paused' })
+    saveGuidedTourProgress(ownerProfileId, tourId!, { step: next, status: 'paused', context: tourContext })
     setTourStep(next)
-  }, [currentStep, ownerProfileId, pathname, tourId, tourStep])
+  }, [currentStep, ownerProfileId, pathname, tourContext, tourId, tourStep])
 
   useEffect(() => {
     targetRef.current = null
@@ -75,6 +85,7 @@ export function GuidedTourHost() {
         })
         .find((candidate) => {
           if (!candidate || candidate.getClientRects().length === 0) return false
+          if (candidate.closest('[inert], [aria-hidden="true"]')) return false
           const rect = candidate.getBoundingClientRect()
           const style = window.getComputedStyle(candidate)
           return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
@@ -93,7 +104,7 @@ export function GuidedTourHost() {
       setTarget(element)
       setTargetResolved(true)
       const rect = rectOf(element)
-      setTargetRect(rect)
+      setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
       if (changed) {
         const outside = rect.top < 0 || rect.bottom > window.innerHeight
         if (outside) element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
@@ -101,15 +112,16 @@ export function GuidedTourHost() {
       }
     }
 
+    refreshTargetRef.current = findTarget
     findTarget()
     const observer = new MutationObserver(findTarget)
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-expanded'] })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-expanded', 'aria-hidden', 'inert'] })
     const measure = (reveal = false) => {
       setViewport({ width: window.innerWidth, height: window.innerHeight })
       if (targetRef.current) {
         const rect = rectOf(targetRef.current)
         if (reveal && (rect.top < 0 || rect.bottom > window.innerHeight)) targetRef.current.scrollIntoView({ block: 'center', inline: 'nearest', behavior: store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-        setTargetRect(rect)
+        setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
       }
       else findTarget()
     }
@@ -118,6 +130,7 @@ export function GuidedTourHost() {
     window.addEventListener('resize', resize)
     window.addEventListener('scroll', scroll, true)
     return () => {
+      refreshTargetRef.current = null
       observer.disconnect()
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
@@ -128,6 +141,7 @@ export function GuidedTourHost() {
     if (!target || !currentStep) return
     const activate = () => {
       if (currentStep.nextRoute) pendingRouteRef.current = currentStep.nextRoute
+      requestAnimationFrame(() => refreshTargetRef.current?.())
       if (currentStep.finishOnTargetClick) {
         pendingRouteRef.current = '__finish__'
         window.setTimeout(() => finish(), 0)
@@ -139,12 +153,13 @@ export function GuidedTourHost() {
 
   useLayoutEffect(() => {
     if (!tourId || !calloutRef.current) return
+    const place = (next: Position) => setPosition((previous) => previous.left === next.left && previous.top === next.top && previous.placement === next.placement ? previous : next)
     const width = Math.min(400, window.innerWidth - 24)
     const sideWidth = Math.min(300, window.innerWidth - 24)
     const height = calloutRef.current.getBoundingClientRect().height || 220
     const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
     if (!targetRect) {
-      setPosition({ left: 12, top: clamp((window.innerHeight - height) / 2, 12, window.innerHeight - height - 12), placement: 'center' })
+      place({ left: 12, top: clamp((window.innerHeight - height) / 2, 12, window.innerHeight - height - 12), placement: 'center' })
       return
     }
 
@@ -152,13 +167,13 @@ export function GuidedTourHost() {
     const leftSpace = targetRect.left
     const verticalTop = clamp(targetRect.top + (targetRect.height - height) / 2, 12, window.innerHeight - height - 12)
     if (targetRect.left < window.innerWidth * 0.42 && rightSpace >= sideWidth + 28) {
-      setPosition({ left: targetRect.right + 16, top: verticalTop, placement: 'right' })
+      place({ left: targetRect.right + 16, top: verticalTop, placement: 'right' })
     } else if (targetRect.right > window.innerWidth * 0.58 && leftSpace >= sideWidth + 28) {
-      setPosition({ left: targetRect.left - sideWidth - 16, top: verticalTop, placement: 'left' })
+      place({ left: targetRect.left - sideWidth - 16, top: verticalTop, placement: 'left' })
     } else if (window.innerHeight - targetRect.bottom >= height + 24) {
-      setPosition({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: targetRect.bottom + 14, placement: 'below' })
+      place({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: targetRect.bottom + 14, placement: 'below' })
     } else {
-      setPosition({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: clamp(targetRect.top - height - 14, 12, window.innerHeight - height - 12), placement: 'above' })
+      place({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: clamp(targetRect.top - height - 14, 12, window.innerHeight - height - 12), placement: 'above' })
     }
   }, [targetRect, target, tourId, tourStep, viewport])
 
@@ -173,9 +188,9 @@ export function GuidedTourHost() {
 
   useEffect(() => {
     if (!tourId || ownerProfileId === store.activeProfile.id) return
-    saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'paused' })
+    saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'paused', context: tourContext })
     close()
-  }, [ownerProfileId, store.activeProfile.id, tourId, tourStep])
+  }, [ownerProfileId, store.activeProfile.id, tourContext, tourId, tourStep])
 
   const close = () => {
     pendingRouteRef.current = null
@@ -188,11 +203,11 @@ export function GuidedTourHost() {
     })
   }
   const pause = () => {
-    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'paused' })
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'paused', context: tourContext })
     close()
   }
   const skip = () => {
-    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'skipped' })
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'skipped', context: tourContext })
     close()
   }
   const finish = () => {
@@ -204,7 +219,7 @@ export function GuidedTourHost() {
     pendingRouteRef.current = null
     if (next >= tour.steps.length) return finish()
     const bounded = Math.max(0, next)
-    saveGuidedTourProgress(ownerProfileId, tour.id, { step: bounded, status: 'paused' })
+    saveGuidedTourProgress(ownerProfileId, tour.id, { step: bounded, status: 'paused', context: tourContext })
     setTourStep(bounded)
   }
 

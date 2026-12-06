@@ -238,6 +238,22 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('in_progress')
   })
 
+  it('offers the optional first-run tour from the setup review', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: ['podcasts'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    const onStartTour = vi.fn()
+    window.addEventListener('kinora:start-tour', onStartTour)
+    await mount('/setup')
+    await click('Finish')
+    await click('Take a guided tour')
+
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
+    expect(onStartTour).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.objectContaining({ tourId: 'first-run' }) }))
+    window.removeEventListener('kinora:start-tour', onStartTour)
+  })
+
   it('saves the Studio checkpoint before leaving for Home', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],

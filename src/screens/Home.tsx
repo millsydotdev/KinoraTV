@@ -103,7 +103,7 @@ function HomeHero({
   ) : false
 
   return (
-    <section className="hero home-hero-cinematic" aria-labelledby="hero-title">
+    <section className="hero home-hero-cinematic" aria-labelledby="hero-title" data-tour="home-featured" tabIndex={-1}>
       {currentSlide && (
         <div className="home-hero-art-layer">
           {effectiveHeroArt ? (
@@ -542,7 +542,7 @@ const QUICK_JUMP_DESTINATIONS = [
 
 export function HomeQuickJump({ className = '' }: HomeQuickJumpProps) {
   return (
-    <nav className={`home-quick-jump ${className}`.trim()} aria-label="Quick Jump Navigation">
+    <nav className={`home-quick-jump ${className}`.trim()} aria-label="Quick Jump Navigation" data-tour="home-quick-jump" tabIndex={-1}>
       <div className="home-quick-jump-track">
         {QUICK_JUMP_DESTINATIONS.map((dest) => (
           <Link

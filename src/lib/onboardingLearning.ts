@@ -1,3 +1,5 @@
+import type { OnboardingInterest } from './onboarding'
+
 export interface HelpArticle {
   id: string
   title: string
@@ -13,6 +15,7 @@ export interface GuidedTour {
   id: string
   title: string
   steps: Array<{
+    id?: string
     title: string
     description: string
     route: string
@@ -26,6 +29,7 @@ export interface GuidedTour {
 export interface GuidedTourProgress {
   step: number
   status: 'paused' | 'skipped'
+  context?: string
 }
 
 const setupChecklistGuides = [
@@ -55,6 +59,7 @@ export const GUIDED_TOURS: GuidedTour[] = [
     { title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
     { title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], finishOnTargetClick: true, fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
   ] },
+  { id: 'first-run', title: 'Your Kinora tour', steps: [] },
   ...setupChecklistGuides.map((guide) => ({
     id: `setup-step-${guide.id}`,
     title: `Setup checklist: ${guide.title}`,
@@ -69,6 +74,51 @@ export const GUIDED_TOURS: GuidedTour[] = [
   })),
 ]
 
+const firstRunAreas: Record<OnboardingInterest, { label: string; route: string; parentTarget: string; linkTarget: string; description: string }> = {
+  tv: { label: 'TV Guide', route: '/live', parentTarget: 'nav-group-live', linkTarget: 'nav-live', description: 'The TV Guide brings your channels and programme schedule together. A saved source does not confirm playback.' },
+  films: { label: 'Films', route: '/movies', parentTarget: 'nav-group-films', linkTarget: 'nav-films', description: 'Browse films and open a title for its details. Content comes from your own connected sources or supported catalogues.' },
+  music: { label: 'Music', route: '/music', parentTarget: 'nav-group-audio', linkTarget: 'nav-music', description: 'Explore the music area. Available playback depends on sources already supported and configured in this build.' },
+  radio: { label: 'Radio', route: '/radio', parentTarget: 'nav-group-audio', linkTarget: 'nav-radio', description: 'Browse stations or try a custom stream. A listing does not verify that its stream will play.' },
+  podcasts: { label: 'Podcasts', route: '/podcasts', parentTarget: 'nav-group-audio', linkTarget: 'nav-podcasts', description: 'Manage profile-scoped RSS subscriptions and import OPML from the Podcasts screen.' },
+  books: { label: 'Books', route: '/books', parentTarget: 'nav-group-reading', linkTarget: 'nav-books', description: 'Open supported local books or browse an OPDS catalogue from the Books screen.' },
+  audiobooks: { label: 'Audiobooks', route: '/audiobooks', parentTarget: 'nav-group-audio', linkTarget: 'nav-audiobooks', description: 'Review the Audiobooks area. Sources and playback depend on supported content already available in Kinora.' },
+}
+
+export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = []): GuidedTour | undefined {
+  const tour = GUIDED_TOURS.find((item) => item.id === tourId)
+  if (!tour || tourId !== 'first-run') return tour
+  const selectedAreas = [...new Set(interests)].flatMap((interest) => {
+    const area = firstRunAreas[interest]
+    if (!area) return []
+    return [
+      {
+        id: `open-${interest}`,
+        title: `Open ${area.label}`,
+        description: `Use the highlighted navigation to open ${area.label}. On compact screens, open the menu first.`,
+        route: '/',
+        targets: [`[data-tour="${area.linkTarget}"]`, `[data-tour="${area.parentTarget}"]`, '[data-tour="nav-toggle"]'],
+        nextRoute: area.route,
+      },
+      {
+        id: `explore-${interest}`,
+        title: `Explore ${area.label}`,
+        description: area.description,
+        route: area.route,
+        targets: ['[data-tour="page-heading"]'],
+      },
+    ]
+  })
+  return {
+    ...tour,
+    steps: [
+      { id: 'home', title: 'Home', description: 'Home brings together the areas and activity available to this profile. Use the sidebar or TV navigation ribbon to move around; compact screens start with the menu.', route: '/', targets: ['[data-tour="home-quick-jump"]', '[data-tour="nav-home"]', '[data-tour="nav-toggle"]', '[data-tour="home-featured"]'] },
+      { id: 'search', title: 'Search Kinora', description: 'Search the available catalogue and channels from here. You can leave the field empty and use Next to continue.', route: '/', targets: ['[data-tour="global-search"]'] },
+      ...selectedAreas,
+      { id: 'help', title: 'Help and learning', description: 'Help contains searchable guidance and lets you restart this tour or open a feature walkthrough later.', route: '/help', targets: ['[data-tour="nav-help"]', '[data-tour="nav-toggle"]'] },
+    ],
+  }
+}
+
 const tourStoragePrefix = 'kinora.guided_tour.v1.'
 
 export function guidedTourStorageKey(profileId: string, tourId: string): string {
@@ -76,14 +126,15 @@ export function guidedTourStorageKey(profileId: string, tourId: string): string 
   return `${tourStoragePrefix}${profile}.${tourId}`
 }
 
-export function loadGuidedTourProgress(profileId: string, tourId: string): GuidedTourProgress | null {
+export function loadGuidedTourProgress(profileId: string, tourId: string, expectedContext?: string): GuidedTourProgress | null {
   if (typeof localStorage === 'undefined' || !GUIDED_TOURS.some((tour) => tour.id === tourId)) return null
   try {
     const raw = localStorage.getItem(guidedTourStorageKey(profileId, tourId))
     if (!raw) return null
     const value = JSON.parse(raw) as Partial<GuidedTourProgress>
     if (!Number.isInteger(value.step) || (value.step ?? -1) < 0 || !['paused', 'skipped'].includes(value.status ?? '')) return null
-    return { step: value.step!, status: value.status as GuidedTourProgress['status'] }
+    if (expectedContext !== undefined && value.context !== expectedContext) return null
+    return { step: value.step!, status: value.status as GuidedTourProgress['status'], ...(typeof value.context === 'string' ? { context: value.context } : {}) }
   } catch {
     return null
   }
@@ -118,6 +169,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   { id: 'privacy', title: 'Privacy and credentials', section: 'Data and privacy', summary: 'Optional services connect only when selected. Provider credentials use the encrypted native vault where supported.', keywords: 'security trakt metadata credentials token', route: '/settings/privacy' },
   { id: 'troubleshooting', title: 'Troubleshooting', section: 'Data and privacy', summary: 'Review source errors, offline status, storage notices, and application diagnostics.', keywords: 'error offline recovery diagnostics', route: '/settings/about' },
   { id: 'whats-new', title: 'What’s New and version history', section: 'Discover', summary: 'Review bundled release notes offline and see which features are new to this profile.', keywords: 'release notes updates versions', action: 'whats-new' },
+  { id: 'first-run-tour', title: 'Guided tour: Your Kinora', section: 'Discover', summary: 'See Home and Search, then visit the media areas you selected during setup.', keywords: 'walkthrough home search navigation guided tour', action: 'tour', tourId: 'first-run' },
   { id: 'tours', title: 'Guided tour: getting started', section: 'Discover', summary: 'Follow highlighted controls through Sources, the real add-source flow, and Appearance.', keywords: 'walkthrough learn guided tour', action: 'tour', tourId: 'getting-started' },
   { id: 'tour-live-tv', title: 'Guided tour: Live TV', section: 'Discover', summary: 'Use the highlighted channel filter and open a channel from the guide.', keywords: 'walkthrough learn guided tour channels guide', action: 'tour', tourId: 'live-tv' },
 ]

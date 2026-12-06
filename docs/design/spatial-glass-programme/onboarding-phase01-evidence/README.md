@@ -53,3 +53,16 @@ These captures were taken from the current local working tree on `v0.6.2` at 144
 | Setup checklist coach | 375×812 | [TV guide task](setup-checklist-guide-step-current-375x812.png) | The page scrolls the target into view and positions the callout above it without horizontal overflow. |
 
 The tours remain non-modal so highlighted production controls can receive clicks. Reduced-motion settings disable the pulse and animated scrolling. Remote, screen-reader and native behavior remain unverified. These captures use isolated synthetic onboarding state and document implementation only; they do not establish owner acceptance or exact mock fidelity.
+
+## First-run tour (2026-12-06)
+
+The optional Setup review action starts a resumable tour from Home. The tour explains Home and Search, visits only the profile's selected media areas, then points to Help. Each step highlights a live control, places the callout near it, and advances after a real navigation click. On compact screens, the menu opens first and the selected area link receives the highlight. Test state uses synthetic interests `tv` and `podcasts`; no connected source is implied.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| First-run tour | 1440×900 | [Home](first-run-tour-home-1440x900.png) | Home navigation is highlighted with the nearby step card. |
+| First-run tour | 375×812 | [Home](first-run-tour-home-375x812.png) | Compact menu button is highlighted; no horizontal overflow. |
+| First-run tour | 375×812 | [Open Live TV](first-run-tour-mobile-nav-375x812.png) | The open drawer exposes the real Live TV link, which receives the highlight. |
+| First-run tour | 375×812 | [Explore Live TV](first-run-tour-live-375x812.png) | Clicking the highlighted link changes route and advances to the Live TV heading. |
+
+The focused tour, onboarding-learning and Setup suites pass (27 tests). Playwright confirmed the mobile menu-to-Live TV route transition and no browser console errors. Physical remote, assistive technology and native behavior still require their own verification.
