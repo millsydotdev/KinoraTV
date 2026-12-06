@@ -27,7 +27,6 @@ import { useStore } from '../state/store'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
 import { getOnboardingWorkflowSteps, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
-import { getOpdsCatalogs } from '../state/opdsCatalogs'
 import { loadBookshelf } from '../state/bookshelf'
 import './Setup.css'
 
@@ -44,7 +43,7 @@ export function Setup() {
       ...(store.playlists.length > 0 ? ['channels'] : []),
       ...(store.guides.length > 0 ? ['guide'] : []),
       ...(getPodcastSubscriptions(store.activeProfile.id).length > 0 ? ['podcasts'] : []),
-      ...(loadBookshelf(store.activeProfile.id).length > 0 || getOpdsCatalogs().some((catalog) => Boolean(catalog.lastValidatedAt)) ? ['books'] : []),
+      ...(loadBookshelf(store.activeProfile.id).length > 0 ? ['books'] : []),
     ],
   })
   const workflow = useMemo(() => getWorkflow(store.setupPath ?? 'advanced'), [store.activeProfile.id, store.setupPath, store.setupInterests, store.setupCompletedSteps, store.playlists.length, store.guides.length])

@@ -218,6 +218,21 @@ describe('a new user', () => {
     expect(text()).toContain('Setup review')
   })
 
+  it('does not treat a device-wide OPDS connection as another profile bookshelf setup', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'easy', step: 'books', interests: ['books'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    localStorage.setItem('kinora.opds.catalogs.v1', JSON.stringify([
+      { id: 'opds-custom-shared', name: 'Shared Catalogue', url: 'https://books.example.test/opds', lastValidatedAt: 123 },
+    ]))
+
+    await mount('/setup')
+
+    expect(text()).toContain('0 of 2 complete')
+    expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('current')
+  })
+
   it('does not complete Books when the saved OPDS catalogue cannot connect', async () => {
     opds.fetchOpdsCatalogue.mockRejectedValue(new Error('Catalogue unavailable.'))
     await mount('/setup')
