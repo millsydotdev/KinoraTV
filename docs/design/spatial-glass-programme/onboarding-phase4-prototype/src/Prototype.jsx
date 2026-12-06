@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconCloudOff, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPhoto, IconPoint, IconRadio, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX } from '@tabler/icons-react'
 import { Badge, Button, Checkbox, Input, Modal, SwitchControl } from '@kinora/components/design-system'
-import { addFixtureOnce, buildEasyPath, INTERESTS, validateExampleAddress } from './flow.mjs'
+import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, INTERESTS, leaveDraft as leaveSetupDraft, patchSourceDraft, resumeDraft as resumeSetupDraft, validateExampleAddress } from './flow.mjs'
 
 const KEY = 'kinora.onboardingPrototype.v1'
 const Tabler = { IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconCloudOff, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPhoto, IconPoint, IconRadio, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX }
@@ -30,10 +30,10 @@ const fresh = () => ({
   route: 'welcome', mode: 'easy', step: 'interests', interests: [], household: false, accessibility: false,
   familyType: 'Films and series', locations: [], fixtures: [], deferred: [], integrations: {},
   prefs: { highContrast: false, largeText: false, reduceMotion: false, reduceTransparency: false },
-  tvMode: false, paused: false, complete: false, lastRoute: 'easy',
+  tvMode: false, paused: false, complete: false, setupStatus: 'not_started', lastRoute: 'easy', lastStep: 'review', lastTask: '', sourceDrafts: {},
 })
 function readDraft() {
-  try { const saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); return saved ? { ...fresh(), ...saved, route: 'welcome', tvMode: false } : fresh() }
+  try { const saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); return saved ? { ...fresh(), ...saved, route: 'welcome', setupStatus: saved.setupStatus || (saved.paused ? 'paused' : saved.complete ? 'completed' : 'not_started') } : fresh() }
   catch { return fresh() }
 }
 function Icon({ name, size = 20 }) {
@@ -51,56 +51,64 @@ function Heading({ eyebrow, title, children }) { return <div className="op-headi
 
 export function Prototype() {
   const [s, setS] = useState(readDraft)
-  const [form, setForm] = useState({ address: '', location: 'Local folder', guide: false })
   const [modal, setModal] = useState(null)
   const [message, setMessage] = useState('')
   const [connection, setConnection] = useState('idle')
-  const [task, setTask] = useState('')
+  const [task, setTask] = useState(s.task || '')
   const [returnRoute, setReturnRoute] = useState('welcome')
   const fixtureTimer = useRef(null)
+  const fixtureToken = useRef(0)
   const pageRef = useRef(null)
 
-  useEffect(() => { try { sessionStorage.setItem(KEY, JSON.stringify({ ...s, route: 'welcome', tvMode: false })) } catch { /* In-memory prototype remains available. */ } }, [s])
+  useEffect(() => { try { sessionStorage.setItem(KEY, JSON.stringify({ ...s, route: 'welcome', lastRoute: s.route === 'welcome' ? s.lastRoute : s.route, lastStep: s.route === 'welcome' ? s.lastStep : s.step, lastTask: s.route === 'task' ? task : s.lastTask })) } catch { /* In-memory prototype remains available. */ } }, [s, task])
+  useEffect(() => () => { fixtureToken.current += 1; window.clearTimeout(fixtureTimer.current) }, [])
   useEffect(() => { window.scrollTo(0, 0); const heading = pageRef.current?.querySelector('h1'); heading?.setAttribute('tabindex', '-1'); heading?.focus({ preventScroll: true }) }, [s.route, s.step, task])
-  const path = useMemo(() => buildEasyPath(s), [s.interests, s.household, s.accessibility])
+  const path = useMemo(() => buildEasyPath(s), [s.interests, s.household, s.accessibility, s.editingInterests])
   const index = Math.max(0, path.indexOf(s.step))
   const interest = s.route === 'task'
     ? ({ library: 'films', 'live-tv': 'live-tv' }[task] || (INTERESTS.some((item) => item.id === task) ? task : ''))
     : s.step.startsWith('source:') ? s.step.slice(7) : ''
   const progress = Math.round(((index + 1) / path.length) * 100)
   const onWelcome = s.route === 'welcome', onEasy = s.route === 'easy', onAdvanced = s.route === 'advanced' || s.route === 'task'
+  const form = s.sourceDrafts?.[interest] || { address: '', location: 'Local folder', guide: false }
 
   function update(patch) { setS((prev) => ({ ...prev, ...patch })) }
   function pref(patch) { setS((prev) => ({ ...prev, prefs: { ...prev.prefs, ...patch } })) }
-  function go(route) { window.clearTimeout(fixtureTimer.current); setConnection('idle'); update({ route }); setMessage(''); setForm({ address: '', location: 'Local folder', guide: false }) }
-  function beginEasy() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage(''); update({ route: 'easy', mode: 'easy', step: 'interests', paused: false, complete: false }) }
-  function beginAdvanced() { update({ route: 'advanced', mode: 'advanced', paused: false, complete: false }) }
+  function invalidateFixture() { fixtureToken.current += 1; window.clearTimeout(fixtureTimer.current); setConnection('idle') }
+  function patchForm(patch) { invalidateFixture(); setMessage(''); setS((prev) => ({ ...prev, sourceDrafts: patchSourceDraft(prev.sourceDrafts || {}, interest, { ...form, ...patch }) })) }
+  function setForm(patch) { patchForm(typeof patch === 'function' ? patch(form) : patch) }
+  function go(route) { invalidateFixture(); setConnection('idle'); setMessage(''); if (route === 'welcome' && s.setupStatus === 'in_progress') setS((prev) => cancelDraft(prev)); else update({ route }) }
+  function beginEasy() { invalidateFixture(); setMessage(''); setS((prev) => beginEasyDraft(prev)) }
+  function beginAdvanced() { update({ route: 'advanced', mode: 'advanced', setupStatus: 'in_progress', paused: false, complete: false }) }
   function back() {
     if (s.route === 'easy') { const i = Math.max(0, path.indexOf(s.step)); return i ? update({ step: path[i - 1] }) : go('welcome') }
     if (s.route === 'task') return go('advanced')
     go('welcome')
   }
-  function next() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage(''); const p = buildEasyPath(s), i = Math.max(0, p.indexOf(s.step)); update({ step: p[Math.min(i + 1, p.length - 1)], route: 'easy', lastRoute: 'easy' }) }
-  function defer() { const id = interest || s.step; update({ deferred: addFixtureOnce(s.deferred, id) }); next() }
+  function advance(patch = {}) { invalidateFixture(); setMessage(''); const p = buildEasyPath(s), i = Math.max(0, p.indexOf(s.step)); update({ ...patch, step: p[Math.min(i + 1, p.length - 1)], route: 'easy', mode: 'easy', editingInterests: false, lastRoute: 'easy' }) }
+  function next() { advance(interest ? { deferred: s.deferred.filter((id) => id !== interest) } : {}) }
+  function defer() { advance({ deferred: addFixtureOnce(s.deferred, interest || s.step) }) }
   function addFixture() {
-    update({ fixtures: addFixtureOnce(s.fixtures, `fixture-${interest}`) })
+    update({ fixtures: addFixtureOnce(s.fixtures, `fixture-${interest}`), deferred: s.deferred.filter((id) => id !== interest) })
     setConnection(s.route === 'task' ? 'idle' : 'success')
     if (s.route === 'task') setMessage(`${FAMILY[interest]?.[0] || 'Media'} fixture added to this prototype review.`)
     else next()
   }
-  function saveLeave() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); update({ route: 'welcome', paused: true, lastRoute: s.mode === 'advanced' ? 'advanced' : 'easy' }); setMessage('Draft saved in this browser tab only.') }
-  function switchMode(mode) { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage(''); update(mode === 'advanced' ? { route: 'advanced', mode } : { route: 'easy', mode, step: path.includes(s.step) ? s.step : 'interests' }) }
+  function saveLeave() { invalidateFixture(); setS((prev) => leaveSetupDraft(prev)); setMessage(s.setupStatus === 'in_progress' ? 'Draft saved in this browser tab only.' : 'Setup deferred. Your choices stay in this browser tab.') }
+  function switchMode(mode) { invalidateFixture(); setConnection('idle'); setMessage(''); update(mode === 'advanced' ? { route: 'advanced', mode, setupStatus: 'in_progress', paused: false } : { route: 'easy', mode, step: path.includes(s.step) ? s.step : buildEasyPath(s)[0], setupStatus: 'in_progress', paused: false }) }
   function toggleInterest(id) { update({ interests: s.interests.includes(id) ? s.interests.filter((x) => x !== id) : [...s.interests, id] }) }
+  function toggleWelcomeInterests(ids) { setS((prev) => { const allSelected = ids.every((id) => prev.interests.includes(id)); return { ...prev, interests: allSelected ? prev.interests.filter((id) => !ids.includes(id)) : [...new Set([...prev.interests, ...ids])] } }) }
   function fixtureCheck(label, result = 'success') {
-    window.clearTimeout(fixtureTimer.current)
+    invalidateFixture()
     setConnection('loading'); setMessage('Checking a local prototype fixture. No network request is made.')
-    fixtureTimer.current = window.setTimeout(() => { setConnection(result); setMessage(result === 'success' ? `Prototype fixture: ${label} is ready. No real connection was made.` : `Prototype fixture: ${label} did not respond. Retry, edit, or skip.`) }, 350)
+    const token = fixtureToken.current
+    fixtureTimer.current = window.setTimeout(() => { if (token !== fixtureToken.current) return; setConnection(result); setMessage(result === 'success' ? `Prototype fixture: ${label} is ready. No real connection was made.` : `Prototype fixture: ${label} did not respond. Retry, edit, or skip.`) }, 350)
   }
-  function cancelFixture() { window.clearTimeout(fixtureTimer.current); setConnection('idle'); setMessage('Preview cancelled. No connection was made.') }
-  function restart() { window.clearTimeout(fixtureTimer.current); try { sessionStorage.removeItem(KEY) } catch { /* No Kinora data is stored. */ } setS(fresh()); setMessage(''); setConnection('idle') }
-  function openTask(id) { setTask(id); setConnection('idle'); setForm({ address: '', location: 'Local folder', guide: false }); go('task') }
+  function cancelFixture() { invalidateFixture(); setConnection('cancelled'); setMessage('Preview cancelled. No connection was made.') }
+  function restart() { invalidateFixture(); try { sessionStorage.removeItem(KEY) } catch { /* No Kinora data is stored. */ } setS(fresh()); setMessage(''); setConnection('idle') }
+  function openTask(id) { setTask(id); go('task'); update({ task: id, lastRoute: 'task', lastTask: id }) }
   function openAccessibility() { setReturnRoute(s.route); go('accessibility') }
-  function resumeDraft() { setMessage(''); setConnection('idle'); update({ route: s.lastRoute === 'advanced' ? 'advanced' : 'easy', paused: false }) }
+  function resumeDraft() { invalidateFixture(); setMessage(''); setS((prev) => resumeSetupDraft(prev)) }
 
   function sourceBlock() {
     const [title, icon] = FAMILY[interest] || ['Choose a source', 'IconFolder']
@@ -116,7 +124,7 @@ export function Prototype() {
       {interest === 'podcasts' && <div className="op-two-panel"><section className="op-panel"><h2>Subscribe by address</h2><Input label="Podcast feed" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://podcast.example/feed.xml" helperText="Reserved example host only." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('podcast feed') }}>Preview feed</Action></section><section className="op-panel"><h2>Import a list</h2><p>OPML is represented by a local fixture. No file picker is opened.</p><Action onClick={() => setMessage('Prototype fixture: 3 example feeds are ready to review.')}>Load OPML fixture</Action></section></div>}
       {interest === 'books' && <div className="op-two-panel"><section className="op-panel"><h2>Book files</h2><p>Use a synthetic sample, not a personal file.</p><Action onClick={() => setMessage('Prototype fixture: example.epub is ready. No file was opened.')}>Use sample book file</Action></section><section className="op-panel"><h2>OPDS catalogue</h2><Input label="Catalogue address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://books.example/opds" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('OPDS catalogue') }}>Preview catalogue</Action></section></div>}
       {['music', 'audiobooks'].includes(interest) && <section className="op-panel op-discovery"><h2>{interest === 'music' ? 'Music discovery' : 'Audiobook library'}</h2><p>{interest === 'music' ? 'Browse discovery surfaces. A music account or playback connection is not available here.' : 'Browse supported files. Playback depends on a verified player path.'}</p><Status tone="warning">{interest === 'music' ? 'NO PLAYBACK CONNECTOR' : 'PLAYBACK NEEDS VERIFICATION'}</Status></section>}
-      {message && connection !== 'idle' && <div className={`op-result ${connection}`} role="status"><Icon name={connection === 'success' ? 'IconCircleCheck' : connection === 'loading' ? 'IconLoader2' : 'IconAlertTriangle'} />{message}{connection === 'loading' ? <Action onClick={cancelFixture}>Cancel preview</Action> : connection === 'failure' ? <><Action onClick={() => fixtureCheck(title, 'success')}>Retry fixture</Action><Action onClick={cancelFixture}>Cancel</Action></> : <><Action onClick={addFixture}>Add fixture to review</Action><Action onClick={cancelFixture}>Cancel</Action></>}</div>}
+      {message && connection !== 'idle' && <div className={`op-result ${connection}`} role="status"><Icon name={connection === 'success' ? 'IconCircleCheck' : connection === 'loading' ? 'IconLoader2' : 'IconAlertTriangle'} />{message}{connection === 'loading' ? <Action onClick={cancelFixture}>Cancel preview</Action> : connection === 'failure' ? <><Action onClick={() => fixtureCheck(title, 'success')}>Retry fixture</Action><Action onClick={cancelFixture}>Cancel</Action></> : connection === 'cancelled' ? <Action onClick={() => { setConnection('idle'); setMessage('') }}>Dismiss</Action> : <><Action onClick={addFixture}>Add fixture to review</Action><Action onClick={cancelFixture}>Cancel</Action></>}</div>}
       {already && <div className="op-result success"><Icon name="IconCircleCheck" />This fixture is already in your review. Going back will not add it twice.</div>}
     </>
   }
@@ -131,7 +139,7 @@ export function Prototype() {
 
   function review() {
     const selected = INTERESTS.filter((i) => s.interests.includes(i.id))
-    return <><div className="op-review-list">{selected.length ? selected.map((item) => <div className="op-review-row" key={item.id}><span><Icon name={item.icon} /></span><div><strong>{item.label}</strong><small>{s.fixtures.includes(`fixture-${item.id}`) ? 'Prototype fixture added; no provider connection.' : s.deferred.includes(item.id) ? 'Deferred; return later.' : 'No source connected.'}</small></div><Status tone={s.fixtures.includes(`fixture-${item.id}`) ? 'success' : 'neutral'}>{s.fixtures.includes(`fixture-${item.id}`) ? 'FIXTURE' : s.deferred.includes(item.id) ? 'DEFERRED' : 'NOT CONNECTED'}</Status><Button variant="ghost" onClick={() => update({ step: `source:${item.id}` })}>Edit</Button></div>) : <div className="op-empty"><Icon name="IconSparkles" /><strong>Explore first, configure later</strong><span>No interests selected. This is a complete setup choice.</span></div>}</div><div className="op-review-note"><Icon name="IconInfoCircle" /><p>Finishing records this prototype journey in this tab only. It does not add sources, scan folders or change Kinora settings.</p></div></>
+    return <><div className="op-review-list">{selected.length ? selected.map((item) => <div className="op-review-row" key={item.id}><span><Icon name={item.icon} /></span><div><strong>{item.label}</strong><small>{s.fixtures.includes(`fixture-${item.id}`) ? 'Prototype fixture added; no provider connection.' : s.deferred.includes(item.id) ? 'Deferred; return later.' : 'No source connected.'}</small></div><Status tone={s.fixtures.includes(`fixture-${item.id}`) ? 'success' : 'neutral'}>{s.fixtures.includes(`fixture-${item.id}`) ? 'FIXTURE' : s.deferred.includes(item.id) ? 'DEFERRED' : 'NOT CONNECTED'}</Status><Button variant="ghost" onClick={() => update({ step: `source:${item.id}` })}>Edit</Button></div>) : <div className="op-empty"><Icon name="IconSparkles" /><strong>Explore first, configure later</strong><span>No interests selected. This is a complete setup choice.</span></div>}</div><div className="op-actions"><Button variant="secondary" onClick={() => update({ step: 'interests', editingInterests: true })}>Edit interests</Button></div><div className="op-review-note"><Icon name="IconInfoCircle" /><p>Finishing records this prototype journey in this tab only. It does not add sources, scan folders or change Kinora settings.</p></div></>
   }
 
   function renderEasy() {
@@ -175,7 +183,7 @@ export function Prototype() {
   function renderComplete() { return <div className="op-complete"><span><Icon name="IconCheck" size={26} /></span><Heading eyebrow="PROTOTYPE JOURNEY COMPLETE" title="Your starting point is ready">This is a review of your choices, not a real Kinora configuration.</Heading><div className="op-review-note"><Icon name="IconLock" /><p>No Kinora profile, library, source, credential, preference, playback history, device or integration was changed. The prototype draft stays in this tab only.</p></div><div className="op-actions-inline"><Action kind="primary" onClick={restart}>Start another example</Action><Action onClick={() => go('welcome')}>Return to welcome</Action></div></div> }
 
   function body() {
-    if (onWelcome) return <Welcome s={s} beginEasy={beginEasy} beginAdvanced={beginAdvanced} toggleInterest={toggleInterest} go={go} resume={resumeDraft} saveLeave={saveLeave} />
+    if (onWelcome) return <Welcome s={s} beginEasy={beginEasy} beginAdvanced={beginAdvanced} toggleWelcomeInterests={toggleWelcomeInterests} go={go} resume={resumeDraft} saveLeave={saveLeave} />
     if (onEasy) return renderEasy()
     if (s.route === 'advanced') return renderAdvanced()
     if (s.route === 'task') return renderTask()
@@ -188,7 +196,7 @@ export function Prototype() {
 
   function footer() {
     if (onWelcome || s.route === 'complete') return null
-    if (onEasy) return <footer className="op-footer"><Button variant="ghost" onClick={back}>Back</Button><span>{interest ? 'Optional step · skip is always available' : 'Choices can be edited before finishing.'}</span><div>{s.step !== 'review' && <Button variant="ghost" onClick={defer}>Skip this step</Button>}{s.step === 'review' ? <Action kind="primary" onClick={() => update({ route: 'complete', complete: true })}>Finish setup</Action> : <Action kind="primary" onClick={next}>Continue</Action>}</div></footer>
+    if (onEasy) return <footer className="op-footer"><Button variant="ghost" onClick={back}>Back</Button><span>{interest ? 'Optional step · skip is always available' : 'Choices can be edited before finishing.'}</span><div>{s.step !== 'review' && <Button variant="ghost" onClick={defer}>Skip this step</Button>}{s.step === 'review' ? <Action kind="primary" onClick={() => update({ route: 'complete', complete: true, setupStatus: 'completed', paused: false })}>Finish setup</Action> : <Action kind="primary" onClick={next}>Continue</Action>}</div></footer>
     if (s.route === 'advanced') return null
     if (s.route === 'task') return <footer className="op-footer"><Button variant="ghost" onClick={back}>Back to workspace</Button><span>Prototype fixtures only.</span><Action kind="primary" onClick={() => go('advanced')}>Return to workspace</Action></footer>
     if (s.route === 'samples') return <footer className="op-footer"><Button variant="ghost" onClick={() => go('welcome')}>Back</Button><span>No playback history is created.</span><Action kind="primary" onClick={beginEasy}>Start Easy Setup</Action></footer>
@@ -198,21 +206,24 @@ export function Prototype() {
 
   useEffect(() => {
     const listener = (event) => {
-      if (event.key === 'Escape' && !modal) { if (s.route === 'easy') back(); else if (s.route === 'accessibility') go(returnRoute); else if (s.route !== 'welcome') go('welcome') }
-      if (!s.tvMode || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || event.target.matches('input,textarea,select')) return
-      const candidates = [...document.querySelectorAll('.op-shell button:not(:disabled), .op-shell a[href]')].filter((el) => el.getClientRects().length)
+      if (event.key === 'Escape' && !modal) { if (s.route === 'easy') back(); else if (s.route === 'task') go('advanced'); else if (s.route === 'accessibility') go(returnRoute); else if (s.route !== 'welcome') go('welcome') }
+      if (!s.tvMode || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || event.target.closest('input,textarea,select,[contenteditable="true"],[role="slider"]')) return
+      const region = modal ? document.querySelector('[role="dialog"][aria-modal="true"]') : document.querySelector('.op-body')
+      const candidates = [...(region?.querySelectorAll('button:not(:disabled), a[href]') || [])]
+      if (!modal && !onWelcome) candidates.push(...document.querySelectorAll('.op-footer button:not(:disabled), .op-footer a[href]'))
+      const visible = candidates.filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden],[inert],[aria-hidden="true"]')).sort((a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.top - y.top || x.left - y.left })
       const active = document.activeElement
-      if (!candidates.includes(active)) { event.preventDefault(); candidates[0]?.focus(); return }
+      if (!visible.includes(active)) { event.preventDefault(); visible[0]?.focus(); return }
       const a = active.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2
       const [dx, dy] = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key]
-      const nextItem = candidates.filter((el) => el !== active).map((el) => { const r = el.getBoundingClientRect(), x = r.left + r.width / 2 - ax, y = r.top + r.height / 2 - ay, ahead = x * dx + y * dy; return { el, ahead, score: Math.abs(x * dy - y * dx) * 2 + Math.hypot(x, y) * .25 } }).filter((v) => v.ahead > 0).sort((a, b) => a.score - b.score)[0]
+      const nextItem = visible.filter((el) => el !== active).map((el) => { const r = el.getBoundingClientRect(), x = r.left + r.width / 2 - ax, y = r.top + r.height / 2 - ay, ahead = x * dx + y * dy; return { el, ahead, score: Math.abs(x * dy - y * dx) * 2 + Math.hypot(x, y) * .25 } }).filter((v) => v.ahead > 0).sort((a, b) => a.score - b.score)[0]
       if (nextItem) { event.preventDefault(); nextItem.el.focus() }
     }
     window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener)
   }, [s.tvMode, s.route, s.step, modal, returnRoute])
 
   return <div className={`op-shell ${s.tvMode ? 'is-tv' : ''} ${s.prefs.largeText ? 'is-large-text' : ''}`} data-route={s.route} data-contrast={s.prefs.highContrast ? 'high' : 'normal'} data-transparency={s.prefs.reduceTransparency ? 'reduced' : 'normal'} data-motion={s.prefs.reduceMotion ? 'reduce' : 'system'}>
-    <header className="op-topbar"><a className="op-brand" href="#welcome" onClick={(e) => { e.preventDefault(); go('welcome') }}><img src="/kinora-mark.svg" alt="" /><span><strong>Kinora</strong><small>FIRST RUN PROTOTYPE</small></span></a><div className="op-topbar-right"><span className="op-fixture-label"><i />Development fixtures only</span>{s.route === 'easy' && <Button variant="ghost" onClick={() => switchMode('advanced')}>Advanced</Button>}{(s.route === 'advanced' || s.route === 'task') && <Button variant="ghost" onClick={() => switchMode('easy')}>Guided Setup</Button>}<Button variant="ghost" onClick={openAccessibility}>Accessibility</Button><Button variant={s.tvMode ? 'accent' : 'ghost'} onClick={() => update({ tvMode: !s.tvMode })}>{s.tvMode ? 'TV navigation on' : 'TV view'}</Button></div></header>
+    <header className="op-topbar"><a className="op-brand" href="#welcome" onClick={(e) => { e.preventDefault(); go('welcome') }}><img src="/kinora-mark.svg" alt="" /><span><strong>Kinora</strong><small>FIRST RUN PROTOTYPE</small></span></a><div className="op-topbar-right"><span className="op-fixture-label"><i />Prototype preview · no live setup</span>{s.route === 'easy' && <Button variant="ghost" onClick={() => switchMode('advanced')}>Advanced</Button>}{(s.route === 'advanced' || s.route === 'task') && <Button variant="ghost" onClick={() => switchMode('easy')}>Guided Setup</Button>}<Button variant="ghost" onClick={openAccessibility}>Accessibility</Button><Button variant={s.tvMode ? 'accent' : 'ghost'} onClick={() => update({ tvMode: !s.tvMode })}>{s.tvMode ? 'TV navigation on' : 'TV view'}</Button></div></header>
     {onEasy && <div className="op-progress"><span>Easy Setup <small>{index + 1} of {path.length}</small></span><div role="progressbar" aria-label="Easy Setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><i style={{ width: `${progress}%` }} /></div></div>}
     <div className={`op-body ${onWelcome ? 'is-welcome' : ''} ${onAdvanced ? 'is-advanced' : ''}`}>
       {onAdvanced && <aside className="op-rail"><p>CONFIGURATION STUDIO</p>{GROUPS.map(([group, items]) => <section key={group}><small>{group}</small>{items.map(([id, title]) => <button key={id} className={task === id ? 'is-active' : ''} onClick={() => openTask(id)}>{title}</button>)}</section>)}<button className="op-rail-leave" onClick={saveLeave}>Save and leave</button></aside>}
@@ -221,11 +232,19 @@ export function Prototype() {
     {footer()}
     {message && !(interest && (onEasy || s.route === 'task') && (connection !== 'idle' || ['live-tv', 'radio', 'podcasts', 'books'].includes(interest))) && <div className="op-toast" role="status"><Icon name="IconInfoCircle" />{message}<button onClick={() => setMessage('')} aria-label="Dismiss message"><Icon name="IconX" /></button></div>}
     <Modal isOpen={Boolean(modal)} onClose={() => setModal(null)} title={modal?.kind === 'journeys' ? 'Try a sample journey' : modal?.kind === 'integration' ? `Review ${modal.title}` : modal?.pairing ? 'Before pairing' : 'Review permission'} description="Prototype fixture only. Nothing is sent or written to Kinora.">
-      {modal?.kind === 'journeys' ? <div className="op-journeys">{[['live-tv', 'Beginner Live TV', ['live-tv']], ['local', 'Local films and series', ['films']], ['server', 'Media server household', ['films', 'live-tv'], true], ['kids', 'Household with children', ['films', 'live-tv'], true, false, true], ['listen', 'Podcast and book listener', ['podcasts', 'books']], ['cinema', 'Home cinema enthusiast', ['films']], ['access', 'Accessibility-focused setup', ['live-tv'], false, true]].map(([id, title, interests, household, accessibility, kids]) => <button key={id} onClick={() => { update({ interests, household: Boolean(household), accessibility: Boolean(accessibility), kidsMode: Boolean(kids), fixtureProfile: '', fixtures: [], deferred: [], locations: [], integrations: {}, step: 'interests', route: 'easy', mode: 'easy', paused: false }); setModal(null) }}><strong>{title}</strong><small>{interests.length === 1 ? 'One matching source step' : `${interests.length} matching source steps`}</small><Icon name="IconChevronRight" /></button>)}</div> : modal?.kind === 'integration' ? <div className="op-disclosure"><p><strong>Purpose:</strong> {modal.integrationKind}</p><p>Provider-owned sign-in is simulated. No password, token or provider URL is requested.</p><div className="op-actions"><Action kind="primary" onClick={() => { update({ integrations: { ...s.integrations, [modal.id]: 'simulated' } }); setModal(null); setMessage('Prototype fixture: simulated authorisation only. No provider was contacted.') }}>Simulate connection</Action><Action onClick={() => { setModal(null); setMessage('Authorisation cancelled. No connection was made.') }}>Cancel</Action><Action onClick={() => { update({ integrations: { ...s.integrations, [modal.id]: 'failed' } }); setModal(null); setConnection('failure'); setMessage('Prototype fixture: connection failed. Reconnect or leave it unconnected.') }}>Preview failure</Action></div></div> : <div className="op-disclosure"><p>{modal?.pairing ? 'The platform must confirm device identity and a matching code before control is granted.' : 'The next step would open the system picker or provider-owned authorisation.'}</p><p>No permission was requested, no pairing code exists, and no network request was made.</p><div className="op-actions"><Action kind="primary" onClick={() => { setModal(null); setMessage('Disclosure reviewed. No permission or pairing request was started.') }}>Understood</Action><Action onClick={() => { setModal(null); setMessage('Cancelled. No permission was requested.') }}>Cancel</Action></div></div>}
+      {modal?.kind === 'journeys' ? <div className="op-journeys">{[['live-tv', 'Beginner Live TV', ['live-tv']], ['local', 'Local films and series', ['films']], ['server', 'Media server household', ['films', 'live-tv'], true], ['kids', 'Household with children', ['films', 'live-tv'], true, false, true], ['listen', 'Podcast and book listener', ['podcasts', 'books']], ['cinema', 'Home cinema enthusiast', ['films']], ['access', 'Accessibility-focused setup', ['live-tv'], false, true]].map(([id, title, interests, household, accessibility, kids]) => <button key={id} onClick={() => { const draft = { ...s, interests, household: Boolean(household), accessibility: Boolean(accessibility) }; update({ ...draft, kidsMode: Boolean(kids), fixtureProfile: '', fixtures: [], deferred: [], locations: [], integrations: {}, editingInterests: false, step: buildEasyPath(draft)[0], route: 'easy', mode: 'easy', setupStatus: 'in_progress', paused: false }); setModal(null) }}><strong>{title}</strong><small>{interests.length === 1 ? 'One matching source step' : `${interests.length} matching source steps`}</small><Icon name="IconChevronRight" /></button>)}</div> : modal?.kind === 'integration' ? <div className="op-disclosure"><p><strong>Purpose:</strong> {modal.integrationKind}</p><p>Provider-owned sign-in is simulated. No password, token or provider URL is requested.</p><div className="op-actions"><Action kind="primary" onClick={() => { update({ integrations: { ...s.integrations, [modal.id]: 'simulated' } }); setModal(null); setMessage('Prototype fixture: simulated authorisation only. No provider was contacted.') }}>Simulate connection</Action><Action onClick={() => { setModal(null); setMessage('Authorisation cancelled. No connection was made.') }}>Cancel</Action><Action onClick={() => { update({ integrations: { ...s.integrations, [modal.id]: 'failed' } }); setModal(null); setConnection('failure'); setMessage('Prototype fixture: connection failed. Reconnect or leave it unconnected.') }}>Preview failure</Action></div></div> : <div className="op-disclosure"><p>{modal?.pairing ? 'The platform must confirm device identity and a matching code before control is granted.' : 'The next step would open the system picker or provider-owned authorisation.'}</p><p>No permission was requested, no pairing code exists, and no network request was made.</p><div className="op-actions"><Action kind="primary" onClick={() => { setModal(null); setMessage('Disclosure reviewed. No permission or pairing request was started.') }}>Understood</Action><Action onClick={() => { setModal(null); setMessage('Cancelled. No permission was requested.') }}>Cancel</Action></div></div>}
     </Modal>
   </div>
 }
 
-function Welcome({ s, beginEasy, beginAdvanced, toggleInterest, go, resume, saveLeave }) {
-  return <section className="op-welcome" aria-label="Welcome"><div className="op-welcome-copy"><p className="op-eyebrow">YOUR MEDIA, IN ONE PLACE</p><h1>Welcome to Kinora</h1><p className="op-welcome-lede">A thoughtful home for the films, channels and listening you care about.</p><div className="op-welcome-interests" role="group" aria-label="Choose media interests">{INTERESTS.map((item) => <Choice key={item.id} checked={s.interests.includes(item.id)} icon={item.icon} title={item.label} compact onClick={() => toggleInterest(item.id)} />)}</div><p className="op-account-note"><Icon name="IconLock" size={16} />No Kinora account is required. Select only what you want to set up.</p><div className="op-welcome-actions">{s.paused && <Action kind="primary" onClick={resume}>Resume setup</Action>}<Action kind="primary" onClick={beginEasy}>Easy Setup</Action><Action onClick={beginAdvanced}>Advanced Setup</Action></div><nav className="op-welcome-links" aria-label="Other setup options"><button onClick={() => go('restore')} data-tv-focusable="true">Restore a backup</button><button onClick={() => go('samples')} data-tv-focusable="true">Explore sample content</button><button onClick={saveLeave} data-tv-focusable="true">Set up later</button></nav><p className="op-prototype-note"><i />Isolated prototype. No real Kinora data is changed.</p></div><div className="op-welcome-art" role="img" aria-label="Warm, quiet living room in evening light" /></section>
+function Welcome({ s, beginEasy, beginAdvanced, toggleWelcomeInterests, go, resume, saveLeave }) {
+  const groups = [
+    { ids: ['live-tv'], icon: 'IconDeviceTv', title: 'TV' },
+    { ids: ['films'], icon: 'IconMovie', title: 'Films & Series' },
+    { ids: ['music', 'radio'], icon: 'IconMusic', title: 'Music & Radio' },
+    { ids: ['podcasts'], icon: 'IconBroadcast', title: 'Podcasts' },
+    { ids: ['books', 'audiobooks'], icon: 'IconBook', title: 'Books' },
+  ]
+  const canResume = ['in_progress', 'paused', 'cancelled'].includes(s.setupStatus)
+  return <section className="op-welcome" aria-label="Welcome"><div className="op-welcome-copy"><div className="op-welcome-version"><span>Kinora TV</span><small>v0.6.2</small></div><h1>Welcome to Kinora</h1><p className="op-welcome-subtitle">Your private multi-media center</p><p className="op-welcome-lede">Bring together TV, films, music, podcasts, books, and more from the sources you choose. Set it up your way and make it yours.</p><h2 className="op-welcome-prompt">What do you want to use Kinora for?</h2><div className="op-welcome-interests" role="group" aria-label="Optional media interests">{groups.map(({ ids, icon, title }) => { const chosen = ids.filter((id) => s.interests.includes(id)).length; return <Choice key={title} checked={chosen > 0} icon={icon} title={title} detail={chosen > 0 && chosen < ids.length ? `${chosen} of ${ids.length} selected` : ''} onClick={() => toggleWelcomeInterests(ids)} /> })}</div><p className="op-welcome-optional">Optional paths. Choose one, several, or none. You can change this later. No Kinora account is required.</p><div className="op-welcome-actions">{canResume && <Action kind="secondary" onClick={resume}>Resume setup</Action>}<Action kind="primary" onClick={beginEasy}><span><strong>Easy Setup</strong><small>Choose your media and preferences</small></span><Icon name="IconChevronRight" size={19} /></Action><Action onClick={beginAdvanced}><Icon name="IconSettings" size={19} /><span><strong>Advanced Setup</strong><small>Open the configuration studio</small></span></Action></div><nav className="op-welcome-links" aria-label="Other setup options"><button onClick={() => go('restore')} data-tv-focusable="true"><Icon name="IconHistory" /><span><strong>Restore a backup</strong><small>Inspect a saved configuration</small></span></button><button onClick={() => go('samples')} data-tv-focusable="true"><Icon name="IconSparkles" /><span><strong>Explore sample content</strong><small>Look around without connecting sources</small></span></button><button onClick={saveLeave} data-tv-focusable="true"><Icon name="IconX" /><span><strong>Set up later</strong><small>Return when you are ready</small></span></button></nav><p className="op-prototype-note"><i />Prototype preview. No Kinora settings or data are changed.</p></div><div className="op-welcome-art" role="img" aria-label="Warm, quiet living room in evening light" /></section>
 }

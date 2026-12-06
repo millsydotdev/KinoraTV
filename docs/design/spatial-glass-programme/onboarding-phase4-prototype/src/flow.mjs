@@ -13,12 +13,42 @@ export const EASY_ORDER = INTERESTS.map(({ id }) => id)
 export function buildEasyPath(draft) {
   const picked = new Set(draft.interests || [])
   return [
-    'interests',
+    ...(draft.editingInterests ? ['interests'] : []),
     ...EASY_ORDER.filter((id) => picked.has(id)).map((id) => `source:${id}`),
     ...(draft.household ? ['household'] : []),
     ...(draft.accessibility ? ['accessibility'] : []),
     'review',
   ]
+}
+
+export function beginEasyDraft(draft) {
+  const next = { ...draft, route: 'easy', mode: 'easy', editingInterests: false, setupStatus: 'in_progress', paused: false, complete: false }
+  const step = buildEasyPath(next)[0]
+  return { ...next, step, lastRoute: 'easy', lastStep: step }
+}
+
+export function leaveDraft(draft) {
+  return {
+    ...draft,
+    route: 'welcome',
+    setupStatus: draft.setupStatus === 'in_progress' ? 'paused' : 'deferred',
+    lastRoute: draft.route === 'welcome' ? draft.lastRoute || 'easy' : draft.route,
+    lastStep: draft.route === 'welcome' ? draft.lastStep || 'review' : draft.step,
+    lastTask: draft.task || '',
+    paused: draft.setupStatus === 'in_progress',
+  }
+}
+
+export function cancelDraft(draft) {
+  return { ...draft, route: 'welcome', setupStatus: 'cancelled', lastRoute: draft.route, lastStep: draft.step, lastTask: draft.task || '', paused: false }
+}
+
+export function resumeDraft(draft) {
+  return { ...draft, route: draft.lastRoute || 'easy', step: draft.lastStep || 'review', task: draft.lastTask || '', setupStatus: 'in_progress', paused: false }
+}
+
+export function patchSourceDraft(drafts, family, patch) {
+  return { ...drafts, [family]: { ...drafts[family], ...patch } }
 }
 
 export function validateExampleAddress(value) {

@@ -1,14 +1,35 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addFixtureOnce, buildEasyPath, validateExampleAddress } from '../src/flow.mjs'
+import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, leaveDraft, patchSourceDraft, resumeDraft, validateExampleAddress } from '../src/flow.mjs'
 
-test('the guided path includes only selected interests and requested household/accessibility branches', () => {
+test('welcome interests go straight to matching source steps; an empty choice goes to review', () => {
   assert.deepEqual(buildEasyPath({ interests: ['live-tv'], household: false, accessibility: false }), [
-    'interests', 'source:live-tv', 'review',
+    'source:live-tv', 'review',
   ])
   assert.deepEqual(buildEasyPath({ interests: ['books', 'films'], household: true, accessibility: true }), [
-    'interests', 'source:films', 'source:books', 'household', 'accessibility', 'review',
+    'source:films', 'source:books', 'household', 'accessibility', 'review',
   ])
+  assert.deepEqual(buildEasyPath({ interests: [], household: false, accessibility: false }), ['review'])
+  assert.deepEqual(buildEasyPath({ interests: ['films'], editingInterests: true }), ['interests', 'source:films', 'review'])
+})
+
+test('Easy Setup preserves welcome choices and resume restores the route, step and task', () => {
+  const started = beginEasyDraft({ route: 'welcome', interests: ['books'], household: false, accessibility: false })
+  assert.equal(started.step, 'source:books')
+  assert.equal(started.setupStatus, 'in_progress')
+  const paused = leaveDraft({ ...started, route: 'task', step: 'source:books', task: 'books' })
+  assert.equal(paused.setupStatus, 'paused')
+  assert.deepEqual([resumeDraft(paused).route, resumeDraft(paused).step, resumeDraft(paused).task], ['task', 'source:books', 'books'])
+  assert.equal(leaveDraft({ route: 'welcome', setupStatus: 'not_started' }).setupStatus, 'deferred')
+  const cancelled = cancelDraft({ ...started, route: 'easy', step: 'source:books' })
+  assert.equal(cancelled.setupStatus, 'cancelled')
+  assert.deepEqual([resumeDraft(cancelled).route, resumeDraft(cancelled).step], ['easy', 'source:books'])
+})
+
+test('source drafts stay with their own media family', () => {
+  const drafts = patchSourceDraft({ podcasts: { address: 'https://podcast.example/feed.xml' } }, 'books', { address: 'https://books.example/opds' })
+  assert.equal(drafts.podcasts.address, 'https://podcast.example/feed.xml')
+  assert.equal(drafts.books.address, 'https://books.example/opds')
 })
 
 test('fixture addresses accept only reserved example hosts without secret-bearing URL parts', () => {
