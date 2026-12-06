@@ -2,6 +2,11 @@
 :root, [data-theme='dark'], .force-dark {
   color-scheme: dark;
   --bg-rgb: 5 5 7;
+  --welcome-scrim-rgb: 23 16 9;
+  --setup-studio-bg-rgb: 29 26 18;
+  --setup-studio-nav-rgb: 45 39 34;
+  --setup-studio-panel-rgb: 35 29 22;
+  --setup-studio-control-rgb: 45 39 33;
   --bg: #050507;
   --nav: #000000;
   --surface: #0e0e12;
@@ -202,6 +207,10 @@
 [data-theme='light'] {
   color-scheme: light;
   --bg-rgb: 244 245 248;
+  --setup-studio-bg-rgb: 244 245 248;
+  --setup-studio-nav-rgb: 255 255 255;
+  --setup-studio-panel-rgb: 255 255 255;
+  --setup-studio-control-rgb: 244 245 248;
   --bg: #f4f5f8;
   --nav: #ffffff;
   --surface: #ffffff;
