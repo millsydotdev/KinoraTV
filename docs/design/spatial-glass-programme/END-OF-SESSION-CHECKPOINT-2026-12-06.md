@@ -1,0 +1,64 @@
+# Kinora v0.6.2 end-of-session checkpoint
+
+**Purpose:** preserve the unfinished Phase 01 work for owner review. This is a development checkpoint, not a release, visual acceptance, or Phase 01 completion.
+
+## Repository state
+
+- Repository: `/home/millsy/dev/TVMovie` (`/mnt/storage/TVMovie` resolves to this checkout).
+- Branch: `v0.6.2`.
+- Application version: `0.6.2`.
+- Starting and verified remote commit: `49b4e35152a1f213fb9aecbaa59fbc08566ec5aa`.
+- Implementation checkpoint: `fccfc1c` (`feat: checkpoint Phase 01 onboarding lifecycle and credential recovery`). It records 56 files, including production work, implementation tests, references and screenshot evidence.
+- This handover and the updated Phase 01 ledger are a separate documentation checkpoint. The adjacent external manifest records the final local tip, remote tip and exact commit IDs.
+- No commit was made on `main` or `staging`; the application version was not changed.
+- The separate `codex/onboarding-restoration` worktree is 15 commits behind this branch. It has one uncommitted line-ending-only change in `src/screens/HomeRedesignLayout.test.tsx`; that worktree was left untouched and its patch is in the external assets archive.
+- The local stash `stash@{0}` was retained. A stale registration for `/tmp/kinora-onboarding-publish` points to a missing directory; its recorded commit `48872231639eabd02b22b13d8ba24cb7f2f48c4c` still exists and is included in the Git bundle.
+
+## Implementation checkpoint
+
+- Welcome and Spatial Configuration Studio now use the selected room composition and retained reference geometry work. Television Welcome has its own action layout. Original and current captures are preserved in the [Phase 01 evidence gallery](onboarding-phase01-evidence/README.md) and [Phase 4 comparison gallery](onboarding-phase4-prototype/review-evidence/README.md).
+- Setup surfaces use the fixed Kinora red brand token, and the shared `Kinora TV` wordmark keeps its TV element red. This does not change a user's saved theme accent. The Studio includes Save and leave, which pauses the current checkpoint.
+- `src/lib/onboarding.ts` records version 2 setup state by profile, including path, step, interests, completion, pending work and recovery fields. Existing configured installations are retained. Routing waits for restored state before deciding whether to offer setup.
+- Sample content is explicit and separate from personal watch history. Its isolation still needs a full feature-by-feature audit.
+- Trakt access and refresh credentials are persisted through the Rust metadata vault, encrypted at rest and scoped by profile. The UI keeps browser-only credentials in memory, reports persistence state, and cleans up credentials on disconnect/profile deletion. Rust command registration and capability grants were updated. This is not live OAuth validation.
+- What's New and release-note handling remains version-oriented. Feature-level unseen tracking, profile acknowledgement, guided tours and Help Centre remain incomplete or missing. Other media-family setup and the full new/returning/upgrading/new-device journeys remain incomplete.
+- The current production route remains a mock-style setup experience in several areas. Existing provider adapters are reused where implemented; the screens do not claim successful operations without a real result.
+
+The detailed requirement status, failures, tests and acceptance limits remain in the [Phase 01 ledger](ONBOARDING-PHASE-01-LEDGER.md). All 01A–01Q groups remain unaccepted.
+
+## Verification and publication
+
+- `npm run test:gate`: passed. This covered the repository guard, Markdown, version/changelog, TypeScript, the full frontend suite (203 files, 1,555 tests), London/New York/Auckland time-zone checks, Rust formatting, Clippy and standard Rust tests (305 passed, 1 ignored).
+- `npm run ci`: did not pass. Its `cargo test --features loopback-fixtures` step fails `artwork::tests::artwork_failure_diagnostics_are_typed_and_do_not_include_source_urls`: with loopback fixtures, the request is allowed to loopback and returns `ProviderUnreachable`, while the unchanged test expects `BlockedAddress`. The test and the relevant `artwork.rs` and `fetch.rs` implementations were not changed in this checkpoint. GitHub CI runs `scripts/ci-local.sh`, so no push was made.
+- `npm audit`: 0 vulnerabilities. `cargo audit`: passed with one allowed unmaintained `chrono` advisory warning, `RUSTSEC-2026-0543`. `cargo deny` and third-party notices passed.
+- `npm run tauri:build -- --no-bundle`: passed and created a local release executable. Vite reports that the main JavaScript chunk exceeds 500 KB. No package was signed or released.
+- The commit hook passed repository guard, Markdown, TypeScript, 134 related test files (1,012 tests) and Rust formatting.
+- Native runtime smoke, live provider authorization, source-owner credentials, physical TV, remote/touch input and assistive-technology behavior were not verified. Browser-emulated screenshots are not device acceptance.
+- Remote publication was withheld. The local branch is preserved in commits and backups; the remote branch remains at the starting SHA. No release/tag was pushed.
+
+## References and design decisions
+
+- Approved Welcome: `onboarding-phase4-prototype/review-evidence/approved-welcome-reference.webp`.
+- Studio: `onboarding-phase4-prototype/review-evidence/references/spatial-configuration-studio.webp`.
+- Television: `onboarding-phase4-prototype/review-evidence/references/television-welcome.webp`.
+- Earlier Phase 2 and Phase 3 ideas, generated screens and SVGs remain under `onboarding-concepts/` and `onboarding-phase3/`.
+- The original 98 full-resolution Phase 3 PNGs remain outside Git at `/home/millsy/dev/TVMovie-onboarding-originals-2026-12-05/phase3/screens/`; a copy is in the external assets archive.
+- Current production captures are in `onboarding-phase01-evidence/`. Historical and red-brand captures are both retained; none are approved.
+- The user-provided onboarding prompt, current checkpoint request, `.local/reports/`, and `.local/images/` are included in the external assets archive with source paths recorded in its manifest.
+
+## Recovery files
+
+The verified backup set is stored at:
+
+`/mnt/storage/Kinora-checkpoints/20261206T060039Z-v0.6.2-phase01/`
+
+- `source-v0.6.2.tar.zst`: exact tracked source at the local checkpoint tip, including the in-repository onboarding assets and visual evidence.
+- `git-all-refs.bundle`: repository history and refs, including the development branch, stash ref, other local branches and the stale detached-worktree commit named above.
+- `assets-and-evidence.tar.zst`: original full-resolution references, local technical reports and design images, user-supplied review attachments, and the preserved side-worktree patch.
+- `MANIFEST.md` and `SHA256SUMS.txt`: included paths, source provenance, file sizes, exclusions and SHA-256 values.
+
+Verify the source archive with `zstd -t source-v0.6.2.tar.zst`, verify history with `git bundle verify git-all-refs.bundle`, and check file hashes with `sha256sum -c SHA256SUMS.txt`. To recover the Git branch, clone the bundle with `git clone -b v0.6.2 git-all-refs.bundle Kinora-recovery`. The archive deliberately excludes `.env`, credentials, user media, build output, dependency directories and caches. The broad ignored `.local/evidence/` collection (664 MB) was not copied because it includes items labelled `REAL-USER` and may contain private media; the onboarding-specific evidence and original reference screens are preserved in Git and the assets archive.
+
+## Resume tomorrow
+
+Start on `v0.6.2` and read this document, `ONBOARDING-PHASE-01-LEDGER.md`, `ONBOARDING-RESTORATION-HANDOVER.md`, and the Phase 01 evidence gallery. The first blocker to resolve is the existing loopback-fixtures artwork test, because the full CI workflow will fail on it. Then let the owner review the saved red-brand screenshots and decide whether to preserve or refine the direction. Do not infer visual acceptance from passing code checks. Continue only within Phase 01 after the owner chooses the next direction; do not start Phase 02.
