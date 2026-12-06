@@ -130,7 +130,7 @@ export function Sources() {
         tabs={tabs}
         search={false}
         actions={
-          <Link to="/sources/add" className="btn btn-primary btn-small sources-add-header" aria-label="Add a source">
+          <Link to="/sources/add" className="btn btn-primary btn-small sources-add-header" aria-label="Add a source" data-tour="source-add">
             <Icon name="plus" size={16} />
             <span>Add Source</span>
           </Link>
@@ -183,7 +183,7 @@ export function Sources() {
         ) : tab === 'discovery' ? (
           <Discovery />
         ) : store.sources.length + store.playlists.length + store.guides.length + store.xtreamSources.length === 0 ? (
-          <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary"><Icon name="plus" size={18} />Add Source</Link>}>
+          <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
             Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
           </StateBlock>
         ) : (
@@ -1373,7 +1373,7 @@ export function AddSource() {
         {step === 1 && isXtream && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
             {!sourceToReconnect && (
-              <div className="field">
+              <div className="field" data-tour="source-type">
                 <span>Source Type</span>
                 <Segmented label="Source type" value={kind} onChange={(next) => { setKind(next); setErrors({}) }} options={typeOptions} className="type-picker" />
               </div>
@@ -1437,7 +1437,7 @@ export function AddSource() {
 
         {step === 1 && isPersonalMedia && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }}>
-            <div className="field">
+            <div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
             </div>
@@ -1526,7 +1526,7 @@ export function AddSource() {
 
         {step === 1 && isStalker && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
-            <div className="field">
+            <div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
             </div>
@@ -1580,7 +1580,7 @@ export function AddSource() {
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Only add sources you have permission to use.</span>}
             </label>
             <VirtualKeyboard open={vkOpen} value={url} onChange={setUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
-            <div className="field">
+            <div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
             </div>

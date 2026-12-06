@@ -214,4 +214,22 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(bodyText).not.toContain('Proprietary Source-Available')
     expect(bodyText).not.toContain('All Rights Reserved')
   })
+
+  it('opens the encrypted restore inspection from the onboarding handoff URL', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data?restore=encrypted']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+    expect(document.body.textContent).toContain('Restore Encrypted Backup (.kinorabackup)')
+    expect(document.body.textContent).toContain('Select Backup File')
+    expect(document.body.textContent).toContain('Inspect Backup & Continue')
+  })
 })

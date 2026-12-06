@@ -18,6 +18,7 @@ const Movies = lazy(() => import('./screens/Movies').then((m) => ({ default: m.M
 const Player = lazy(() => import('./screens/Player').then((m) => ({ default: m.Player })))
 const Search = lazy(() => import('./screens/Search').then((m) => ({ default: m.Search })))
 const Setup = lazy(() => import('./screens/Setup').then((m) => ({ default: m.Setup })))
+const HelpCentre = lazy(() => import('./screens/HelpCentre').then((m) => ({ default: m.HelpCentre })))
 const DiscoverScreen = lazy(() => import('./screens/DiscoverScreen').then((m) => ({ default: m.DiscoverScreen })))
 const GenreBrowseScreen = lazy(() => import('./screens/GenreBrowseScreen').then((m) => ({ default: m.GenreBrowseScreen })))
 const ArtworkLibraryScreen = lazy(() => import('./screens/ArtworkLibraryScreen').then((m) => ({ default: m.ArtworkLibraryScreen })))
@@ -48,6 +49,7 @@ const DownloadsModal = lazy(() => import('./components/DownloadsModal').then((m)
 import { AudioPlayerBar } from './components/AudioPlayerBar'
 import { OfflineBanner } from './components/OfflineBanner'
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
+import { GuidedTourHost } from './components/GuidedTourHost'
 import { WhatsNewModal, hasSeenWhatsNew } from './components/WhatsNewModal'
 import { AmbientScreensaver } from './components/AmbientScreensaver'
 import { RemoteHintBar } from './components/RemoteHintBar'
@@ -872,6 +874,7 @@ function Shell() {
               <Route path="/settings/:section" element={<Settings />} />
               <Route path="/watch/:ref" element={<Player />} />
               <Route path="/setup" element={<Setup />} />
+              <Route path="/help" element={<HelpCentre />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
@@ -930,6 +933,7 @@ function Shell() {
             : null
         }
       />
+      <GuidedTourHost />
       {remoteModalOpen && <Suspense fallback={null}><RemoteControlModal open onClose={() => setRemoteModalOpen(false)} /></Suspense>}
       {traktModalOpen && <Suspense fallback={null}><TraktSettingsModal open onClose={() => setTraktModalOpen(false)} /></Suspense>}
       {downloadsModalOpen && (

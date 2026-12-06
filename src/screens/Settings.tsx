@@ -731,7 +731,7 @@ function AppearanceSection({
       {/* Theme */}
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-curated-visual-presets">
         <h3 className="settings-card-title">Theme</h3>
-        <div className="settings-theme-cards-grid" role="radiogroup" aria-label="Theme mode">
+        <div className="settings-theme-cards-grid" role="radiogroup" aria-label="Theme mode" data-tour="appearance-theme">
           <button
             type="button"
             className={`settings-theme-option-card ${currentThemeMode === 'dark' ? 'is-active' : ''}`}
@@ -3078,7 +3078,9 @@ function DataSection() {
   const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void }>(null)
   const importFileInput = useRef<HTMLInputElement>(null)
   const [cacheStatus, setCacheStatus] = useState('Not measured')
-  const [encModalMode, setEncModalMode] = useState<'export' | 'restore' | null>(null)
+  const [params] = useSearchParams()
+  const restoreRequested = params.get('restore') === 'encrypted'
+  const [encModalMode, setEncModalMode] = useState<'export' | 'restore' | null>(() => restoreRequested ? 'restore' : null)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
   const [traktModalOpen, setTraktModalOpen] = useState(false)
   const [platformMode, setPlatformModeState] = useState<PlatformMode>('standalone')
@@ -3800,8 +3802,15 @@ function DataSection() {
       </Dialog>
       <EncryptedBackupModal
         open={encModalMode !== null}
-        onClose={() => setEncModalMode(null)}
+        onClose={() => {
+          setEncModalMode(null)
+          if (restoreRequested) navigate('/settings/data', { replace: true })
+        }}
         mode={encModalMode ?? 'export'}
+        onRestoreSuccess={() => {
+          if (restoreRequested && store.setupStatus === 'paused') store.finishSetup()
+          if (restoreRequested) navigate('/settings/data', { replace: true })
+        }}
       />
       <RemoteControlModal
         open={remoteModalOpen}

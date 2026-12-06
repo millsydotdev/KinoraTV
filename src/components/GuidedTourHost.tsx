@@ -1,0 +1,256 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { clearGuidedTourProgress, GUIDED_TOURS, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
+import { useStore } from '../state/store'
+import './GuidedTourHost.css'
+
+type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
+type Position = { left: number; top: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
+
+const rectOf = (element: HTMLElement): TargetRect => {
+  const rect = element.getBoundingClientRect()
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
+}
+
+export function GuidedTourHost() {
+  const store = useStore()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const [tourId, setTourId] = useState<string | null>(null)
+  const [tourStep, setTourStep] = useState(0)
+  const [ownerProfileId, setOwnerProfileId] = useState('default')
+  const [target, setTarget] = useState<HTMLElement | null>(null)
+  const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
+  const [targetResolved, setTargetResolved] = useState(false)
+  const [viewport, setViewport] = useState(() => ({ width: typeof window === 'undefined' ? 1440 : window.innerWidth, height: typeof window === 'undefined' ? 900 : window.innerHeight }))
+  const [position, setPosition] = useState<Position>({ left: 12, top: 12, placement: 'center' })
+  const calloutRef = useRef<HTMLElement>(null)
+  const targetRef = useRef<HTMLElement | null>(null)
+  const restoreFocusRef = useRef<HTMLElement | null>(null)
+  const pendingRouteRef = useRef<string | null>(null)
+  const tour = GUIDED_TOURS.find((item) => item.id === tourId)
+  const currentStep = tour?.steps[tourStep]
+
+  useEffect(() => {
+    const start = (event: Event) => {
+      const detail = (event as CustomEvent<{ tourId?: unknown; profileId?: unknown }>).detail
+      if (typeof detail?.tourId !== 'string' || !GUIDED_TOURS.some((item) => item.id === detail.tourId)) return
+      const profileId = typeof detail.profileId === 'string' && detail.profileId === store.activeProfile.id ? detail.profileId : store.activeProfile.id
+      const selected = GUIDED_TOURS.find((item) => item.id === detail.tourId)!
+      const saved = loadGuidedTourProgress(profileId, selected.id)
+      pendingRouteRef.current = null
+      restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      setOwnerProfileId(profileId)
+      setTourStep(saved?.status === 'paused' ? Math.min(saved.step, selected.steps.length - 1) : 0)
+      setTourId(selected.id)
+    }
+    window.addEventListener('kinora:start-tour', start)
+    return () => window.removeEventListener('kinora:start-tour', start)
+  }, [store.activeProfile.id, store.setupDone])
+
+  useEffect(() => {
+    if (currentStep && pathname !== currentStep.route && pendingRouteRef.current !== pathname && pendingRouteRef.current !== '__finish__') navigate(currentStep.route)
+  }, [currentStep, navigate, pathname])
+
+  useEffect(() => {
+    if (!currentStep?.nextRoute || pendingRouteRef.current !== currentStep.nextRoute || pathname !== currentStep.nextRoute) return
+    pendingRouteRef.current = null
+    const next = tourStep + 1
+    saveGuidedTourProgress(ownerProfileId, tourId!, { step: next, status: 'paused' })
+    setTourStep(next)
+  }, [currentStep, ownerProfileId, pathname, tourId, tourStep])
+
+  useEffect(() => {
+    targetRef.current = null
+    setTarget(null)
+    setTargetRect(null)
+    setTargetResolved(false)
+    if (!currentStep || pathname !== currentStep.route) return
+
+    const findTarget = () => {
+      const element = currentStep.targets
+        .map((selector) => {
+          try { return document.querySelector<HTMLElement>(selector) } catch { return null }
+        })
+        .find((candidate) => {
+          if (!candidate || candidate.getClientRects().length === 0) return false
+          const rect = candidate.getBoundingClientRect()
+          const style = window.getComputedStyle(candidate)
+          return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
+        }) ?? null
+
+      if (!element) {
+        targetRef.current = null
+        setTarget(null)
+        setTargetRect(null)
+        setTargetResolved(true)
+        return
+      }
+
+      const changed = targetRef.current !== element
+      targetRef.current = element
+      setTarget(element)
+      setTargetResolved(true)
+      const rect = rectOf(element)
+      setTargetRect(rect)
+      if (changed) {
+        const outside = rect.top < 0 || rect.bottom > window.innerHeight
+        if (outside) element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+        requestAnimationFrame(() => element.focus({ preventScroll: true }))
+      }
+    }
+
+    findTarget()
+    const observer = new MutationObserver(findTarget)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-expanded'] })
+    const measure = (reveal = false) => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight })
+      if (targetRef.current) {
+        const rect = rectOf(targetRef.current)
+        if (reveal && (rect.top < 0 || rect.bottom > window.innerHeight)) targetRef.current.scrollIntoView({ block: 'center', inline: 'nearest', behavior: store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+        setTargetRect(rect)
+      }
+      else findTarget()
+    }
+    const resize = () => measure(true)
+    const scroll = () => measure()
+    window.addEventListener('resize', resize)
+    window.addEventListener('scroll', scroll, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', resize)
+      window.removeEventListener('scroll', scroll, true)
+    }
+  }, [currentStep, pathname, store.prefs.reduceMotion])
+
+  useEffect(() => {
+    if (!target || !currentStep) return
+    const activate = () => {
+      if (currentStep.nextRoute) pendingRouteRef.current = currentStep.nextRoute
+      if (currentStep.finishOnTargetClick) {
+        pendingRouteRef.current = '__finish__'
+        window.setTimeout(() => finish(), 0)
+      }
+    }
+    target.addEventListener('click', activate)
+    return () => target.removeEventListener('click', activate)
+  }, [currentStep, target])
+
+  useLayoutEffect(() => {
+    if (!tourId || !calloutRef.current) return
+    const width = Math.min(400, window.innerWidth - 24)
+    const sideWidth = Math.min(300, window.innerWidth - 24)
+    const height = calloutRef.current.getBoundingClientRect().height || 220
+    const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
+    if (!targetRect) {
+      setPosition({ left: 12, top: clamp((window.innerHeight - height) / 2, 12, window.innerHeight - height - 12), placement: 'center' })
+      return
+    }
+
+    const rightSpace = window.innerWidth - targetRect.right
+    const leftSpace = targetRect.left
+    const verticalTop = clamp(targetRect.top + (targetRect.height - height) / 2, 12, window.innerHeight - height - 12)
+    if (targetRect.left < window.innerWidth * 0.42 && rightSpace >= sideWidth + 28) {
+      setPosition({ left: targetRect.right + 16, top: verticalTop, placement: 'right' })
+    } else if (targetRect.right > window.innerWidth * 0.58 && leftSpace >= sideWidth + 28) {
+      setPosition({ left: targetRect.left - sideWidth - 16, top: verticalTop, placement: 'left' })
+    } else if (window.innerHeight - targetRect.bottom >= height + 24) {
+      setPosition({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: targetRect.bottom + 14, placement: 'below' })
+    } else {
+      setPosition({ left: clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12), top: clamp(targetRect.top - height - 14, 12, window.innerHeight - height - 12), placement: 'above' })
+    }
+  }, [targetRect, target, tourId, tourStep, viewport])
+
+  useEffect(() => {
+    if (!tourId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); pause() }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [tourId, tourStep, ownerProfileId])
+
+  useEffect(() => {
+    if (!tourId || ownerProfileId === store.activeProfile.id) return
+    saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'paused' })
+    close()
+  }, [ownerProfileId, store.activeProfile.id, tourId, tourStep])
+
+  const close = () => {
+    pendingRouteRef.current = null
+    setTourId(null)
+    setTarget(null)
+    requestAnimationFrame(() => {
+      if (restoreFocusRef.current?.isConnected) restoreFocusRef.current.focus()
+      else document.getElementById('main')?.focus()
+      restoreFocusRef.current = null
+    })
+  }
+  const pause = () => {
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'paused' })
+    close()
+  }
+  const skip = () => {
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, status: 'skipped' })
+    close()
+  }
+  const finish = () => {
+    if (tourId) clearGuidedTourProgress(ownerProfileId, tourId)
+    close()
+  }
+  const move = (next: number) => {
+    if (!tour) return
+    pendingRouteRef.current = null
+    if (next >= tour.steps.length) return finish()
+    const bounded = Math.max(0, next)
+    saveGuidedTourProgress(ownerProfileId, tour.id, { step: bounded, status: 'paused' })
+    setTourStep(bounded)
+  }
+
+  if (!tour || !currentStep || typeof document === 'undefined') return null
+  const callout = (
+    <aside
+      ref={calloutRef}
+      className={`guided-tour-callout material-surface${store.prefs.reduceMotion ? ' is-reduced-motion' : ''}`}
+      role="region"
+      aria-label="Guided tour"
+      aria-labelledby="guided-tour-title"
+      data-placement={position.placement}
+      data-target-missing={targetResolved && !target ? 'true' : undefined}
+      style={{ left: position.left, top: position.top }}
+    >
+      <div className="guided-tour-topline">
+        <span>{tour.title}</span>
+        <span>Step {tourStep + 1} of {tour.steps.length}</span>
+      </div>
+      <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
+        <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
+      </div>
+      <h2 id="guided-tour-title">{currentStep.title}</h2>
+      <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue or skip this tour.' : currentStep.description}</p>
+      {target && <p className="guided-tour-cue">{currentStep.finishOnTargetClick ? 'Click the highlighted control to try it.' : currentStep.nextRoute ? 'Click the highlighted control to continue, or use Next.' : 'Try the highlighted control, then use Next when you are ready.'}</p>}
+      <div className="guided-tour-actions">
+        <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
+        <button type="button" className="btn btn-ghost" onClick={pause}>Pause</button>
+        <button type="button" className="btn btn-ghost" onClick={skip}>Skip tour</button>
+        <button type="button" className="btn btn-primary" onClick={() => move(tourStep + 1)}>{tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}</button>
+      </div>
+    </aside>
+  )
+
+  return createPortal(
+    <>
+      {targetRect && <svg className={`guided-tour-spotlight${store.prefs.reduceMotion ? ' is-still' : ''}`} viewBox={`0 0 ${viewport.width} ${viewport.height}`} preserveAspectRatio="none" aria-hidden="true" data-tour-spotlight>
+        <defs><mask id="guided-tour-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width={viewport.width} height={viewport.height}>
+          <rect width={viewport.width} height={viewport.height} fill="white" />
+          <rect x={Math.max(0, targetRect.left - 7)} y={Math.max(0, targetRect.top - 7)} width={targetRect.width + 14} height={targetRect.height + 14} rx="12" fill="black" />
+        </mask></defs>
+        <rect className="guided-tour-shade" width={viewport.width} height={viewport.height} mask="url(#guided-tour-cutout)" />
+        <rect className={`guided-tour-ring${store.prefs.reduceMotion ? ' is-still' : ''}`} x={Math.max(0, targetRect.left - 7)} y={Math.max(0, targetRect.top - 7)} width={targetRect.width + 14} height={targetRect.height + 14} rx="12" />
+      </svg>}
+      {callout}
+    </>,
+    document.body,
+  )
+}

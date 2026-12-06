@@ -823,8 +823,8 @@ export function WideCard({ to, title, sub, backdropUrl, artworkKey, focus = 50, 
 export const idleLabel = (c: Channel) => (c.sourceId ? 'No guide information' : 'Off air')
 
 /** Live channel card: wordmark and LIVE badge on top, programme, progress and next slot below. */
-export function ChannelCard({ channel, now, next, to, format, selected, at }: {
-  channel: Channel; now?: Programme; next?: Programme; to: string; format: '24h' | '12h'; selected?: boolean; at: number
+export function ChannelCard({ channel, now, next, to, format, selected, at, dataTour }: {
+  channel: Channel; now?: Programme; next?: Programme; to: string; format: '24h' | '12h'; selected?: boolean; at: number; dataTour?: string
 }) {
   const store = useContext(StoreContext)
   const playbackCtx = useUniversalPlayback()
@@ -859,6 +859,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at }: {
           to={to}
           className="channel-card-primary"
           data-rail-primary
+          data-tour={dataTour}
           aria-label={`${displayName}: ${now?.title ?? idleLabel(channel)}${failure ? `, stream offline: ${failure.message}` : ''}${next ? `, next at ${clock(next.start, format)}` : ''}${isActuallyPlaying ? ', playing' : selected ? ', selected' : ''}`}
           onClick={() => {
             if (failure && channel.id) store?.clearStreamFailure(channel.id)

@@ -1,0 +1,132 @@
+export interface HelpArticle {
+  id: string
+  title: string
+  section: string
+  summary: string
+  keywords: string
+  route?: string
+  action?: 'whats-new' | 'tour'
+  tourId?: string
+}
+
+export interface GuidedTour {
+  id: string
+  title: string
+  steps: Array<{
+    title: string
+    description: string
+    route: string
+    targets: string[]
+    nextRoute?: string
+    finishOnTargetClick?: boolean
+    fallbackDescription?: string
+  }>
+}
+
+export interface GuidedTourProgress {
+  step: number
+  status: 'paused' | 'skipped'
+}
+
+const setupChecklistGuides = [
+  { id: 'channels', title: 'Live TV sources', description: 'Add a playlist you are allowed to use. Kinora validates and imports the playlist, but import does not guarantee playback.' },
+  { id: 'guide', title: 'TV guide', description: 'Optionally add an XMLTV guide. It is separate from your channel source.' },
+  { id: 'artwork', title: 'Artwork and privacy', description: 'Review the artwork preference and the privacy disclosure before choosing.' },
+  { id: 'films', title: 'Films and series', description: 'Open the existing source or local library settings for your film and series collection.' },
+  { id: 'music', title: 'Music', description: 'Open the Music area and review the sources and playback options available in this build.' },
+  { id: 'radio', title: 'Radio', description: 'Open Radio to browse stations or enter a custom stream address.' },
+  { id: 'podcasts', title: 'Podcasts', description: 'Open Podcasts to subscribe to an RSS feed or import an OPML file.' },
+  { id: 'books', title: 'Books', description: 'Open a supported local book or browse an OPDS catalogue.' },
+  { id: 'audiobooks', title: 'Audiobooks', description: 'Review the Audiobooks area and the content supported in this build.' },
+  { id: 'appearance', title: 'Appearance and accessibility', description: 'Review theme, text scale, contrast, motion, and transparency settings.' },
+  { id: 'household', title: 'Profiles and household', description: 'Review profiles and parental controls. Existing profile data stays in place.' },
+  { id: 'devices', title: 'Devices and controls', description: 'Review device and input settings. Discovery only starts when you request it.' },
+  { id: 'done', title: 'Review and finish', description: 'Review your setup summary and choose where to go next.' },
+] as const
+
+export const GUIDED_TOURS: GuidedTour[] = [
+  { id: 'getting-started', title: 'Getting started with Kinora', steps: [
+    { title: 'Open Sources', description: 'Click the highlighted navigation control. On a small screen, open the menu, then select Sources.', route: '/', targets: ['[data-tour="nav-sources"]', '[data-tour="nav-toggle"]'], nextRoute: '/sources' },
+    { title: 'Add a source', description: 'Click Add Source to open Kinora’s real, validated source flow. Nothing connects until you choose a type and submit it.', route: '/sources', targets: ['[data-tour="source-add"]'], nextRoute: '/sources/add' },
+    { title: 'Choose a source type', description: 'This is the real source type selector. Choose one to see its normal fields, or use Next to keep exploring without adding anything.', route: '/sources/add', targets: ['[data-tour="source-type"] .type-picker button'], nextRoute: '/settings/appearance' },
+    { title: 'Choose your look', description: 'Pick a theme here if you want. It applies through the existing appearance settings and can be changed later.', route: '/settings/appearance', targets: ['[data-tour="appearance-theme"] button[role="radio"]'], fallbackDescription: 'The theme controls could not be found in the current settings layout. You can open Appearance from Settings later.' },
+  ] },
+  { id: 'live-tv', title: 'Live TV basics', steps: [
+    { title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
+    { title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], finishOnTargetClick: true, fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
+  ] },
+  ...setupChecklistGuides.map((guide) => ({
+    id: `setup-step-${guide.id}`,
+    title: `Setup checklist: ${guide.title}`,
+    steps: [{
+      title: guide.title,
+      description: guide.description,
+      route: '/setup',
+      targets: ['[data-tour="setup-current-action"]'],
+      finishOnTargetClick: true,
+      fallbackDescription: 'This step has no visible action in the current layout. Read its instructions and use the checklist to continue.',
+    }],
+  })),
+]
+
+const tourStoragePrefix = 'kinora.guided_tour.v1.'
+
+export function guidedTourStorageKey(profileId: string, tourId: string): string {
+  const profile = /^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'
+  return `${tourStoragePrefix}${profile}.${tourId}`
+}
+
+export function loadGuidedTourProgress(profileId: string, tourId: string): GuidedTourProgress | null {
+  if (typeof localStorage === 'undefined' || !GUIDED_TOURS.some((tour) => tour.id === tourId)) return null
+  try {
+    const raw = localStorage.getItem(guidedTourStorageKey(profileId, tourId))
+    if (!raw) return null
+    const value = JSON.parse(raw) as Partial<GuidedTourProgress>
+    if (!Number.isInteger(value.step) || (value.step ?? -1) < 0 || !['paused', 'skipped'].includes(value.status ?? '')) return null
+    return { step: value.step!, status: value.status as GuidedTourProgress['status'] }
+  } catch {
+    return null
+  }
+}
+
+export function saveGuidedTourProgress(profileId: string, tourId: string, progress: GuidedTourProgress): void {
+  if (!GUIDED_TOURS.some((tour) => tour.id === tourId)) return
+  try { localStorage.setItem(guidedTourStorageKey(profileId, tourId), JSON.stringify(progress)) } catch { /* Keep this tour session-only. */ }
+}
+
+export function clearGuidedTourProgress(profileId: string, tourId: string): void {
+  try { localStorage.removeItem(guidedTourStorageKey(profileId, tourId)) } catch { /* Ignore unavailable storage. */ }
+}
+
+export const HELP_ARTICLES: HelpArticle[] = [
+  { id: 'getting-started', title: 'Getting started', section: 'Basics', summary: 'Choose optional media interests, follow setup, or return to Settings later.', keywords: 'welcome easy advanced setup onboarding', route: '/setup' },
+  { id: 'navigation', title: 'Navigate Kinora', section: 'Basics', summary: 'Use the sidebar, search, page history, and view-mode controls to move around.', keywords: 'home menu sidebar search keyboard remote', route: '/' },
+  { id: 'sources', title: 'Sources and providers', section: 'Media', summary: 'Add only sources you are allowed to use. A successful import does not prove playback.', keywords: 'playlist m3u xmltv epg provider server', route: '/sources' },
+  { id: 'local-library', title: 'Local media libraries', section: 'Media', summary: 'Review available storage volumes and local media indexing options.', keywords: 'folder drive network plex jellyfin emby', route: '/settings/storage' },
+  { id: 'live-tv', title: 'Live TV and guides', section: 'Media', summary: 'A channel source and an XMLTV programme guide are separate configuration items.', keywords: 'television channels m3u xmltv schedule', route: '/live' },
+  { id: 'films-series', title: 'Films and series', section: 'Media', summary: 'Browse available film and series catalogues. Availability depends on your connected sources.', keywords: 'movies tv shows library', route: '/movies' },
+  { id: 'music', title: 'Music', section: 'Media', summary: 'Explore catalogues and archives. Playback support and usage terms depend on each source.', keywords: 'audio music catalogue', route: '/music' },
+  { id: 'radio', title: 'Radio', section: 'Media', summary: 'Browse station directories or try a custom stream. Listing a station does not verify its stream.', keywords: 'radio station stream', route: '/radio' },
+  { id: 'podcasts', title: 'Podcasts', section: 'Media', summary: 'Subscribe with an RSS or Atom feed, or import feeds from an OPML file.', keywords: 'rss atom opml episodes', route: '/podcasts' },
+  { id: 'books', title: 'Books and reading', section: 'Media', summary: 'Open supported local books or browse a configured OPDS catalogue.', keywords: 'epub opds reader', route: '/books' },
+  { id: 'audiobooks', title: 'Audiobooks', section: 'Media', summary: 'Review the audiobook area. Supported sources and playback depend on content available in this build.', keywords: 'audio book playback', route: '/audiobooks' },
+  { id: 'profiles', title: 'Profiles and household', section: 'Personalisation', summary: 'Manage profiles and parental controls. Personal media data is scoped to the active profile where supported.', keywords: 'kids pin household users', route: '/settings/profiles' },
+  { id: 'appearance', title: 'Appearance', section: 'Personalisation', summary: 'Choose Spatial Glass or Classic and adjust themes, accents, materials, geometry, and typography.', keywords: 'theme colour color glass classic layout', route: '/settings/appearance' },
+  { id: 'accessibility', title: 'Accessibility', section: 'Personalisation', summary: 'Review text scale, contrast, motion, transparency, keyboard access, and input preferences.', keywords: 'large text contrast reduced motion keyboard', route: '/settings/appearance' },
+  { id: 'devices', title: 'Devices and controllers', section: 'Personalisation', summary: 'Open casting and input settings. Discovery starts only when you request it.', keywords: 'cast display remote gamepad controller', route: '/settings/casting' },
+  { id: 'backup', title: 'Backup and restoration', section: 'Data and privacy', summary: 'Encrypted backups can be inspected before selected data is restored. Restore uses a rollback path.', keywords: 'export import encrypted vault recovery', route: '/settings/data' },
+  { id: 'privacy', title: 'Privacy and credentials', section: 'Data and privacy', summary: 'Optional services connect only when selected. Provider credentials use the encrypted native vault where supported.', keywords: 'security trakt metadata credentials token', route: '/settings/privacy' },
+  { id: 'troubleshooting', title: 'Troubleshooting', section: 'Data and privacy', summary: 'Review source errors, offline status, storage notices, and application diagnostics.', keywords: 'error offline recovery diagnostics', route: '/settings/about' },
+  { id: 'whats-new', title: 'What’s New and version history', section: 'Discover', summary: 'Review bundled release notes offline and see which features are new to this profile.', keywords: 'release notes updates versions', action: 'whats-new' },
+  { id: 'tours', title: 'Guided tour: getting started', section: 'Discover', summary: 'Follow highlighted controls through Sources, the real add-source flow, and Appearance.', keywords: 'walkthrough learn guided tour', action: 'tour', tourId: 'getting-started' },
+  { id: 'tour-live-tv', title: 'Guided tour: Live TV', section: 'Discover', summary: 'Use the highlighted channel filter and open a channel from the guide.', keywords: 'walkthrough learn guided tour channels guide', action: 'tour', tourId: 'live-tv' },
+]
+
+export function searchHelpArticles(query: string, articles: HelpArticle[] = HELP_ARTICLES): HelpArticle[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return articles
+  return articles.filter((article) => {
+    const haystack = `${article.title} ${article.section} ${article.summary} ${article.keywords}`.toLowerCase()
+    return terms.every((term) => haystack.includes(term))
+  })
+}

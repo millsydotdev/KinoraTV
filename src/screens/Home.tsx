@@ -4,6 +4,7 @@ import { movies, series } from '../data/catalog'
 import type { Channel } from '../data/types'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
+import { SetupChecklist } from '../components/SetupChecklist'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
 import { ContentRail } from '../components/ContentRail'
 import { useToast } from '../components/Toast'
@@ -664,6 +665,7 @@ function HomeLiveTvSetupBanner({ onLookAround }: { onLookAround?: () => void }) 
 export function Home() {
   const now = useNow()
   const store = useStore()
+  const navigate = useNavigate()
   const toast = useToast()
   const { storageSummary, catalogue: localCatalogue } = useLocalMedia()
   const { items: mediaServerItems } = useMediaServers()
@@ -1237,6 +1239,7 @@ export function Home() {
             slides={feed.featuredSlides}
             previewChannel={previewChannel}
           />
+          {!store.setupDone && (store.setupStatus === 'paused' || store.setupStatus === 'in_progress') && <SetupChecklist variant="home" onSelect={() => navigate('/setup')} />}
           <HomeQuickJump />
           <div className={`page stack home-body home-density-${cardDensity}`}>
             {!demoTitles && (

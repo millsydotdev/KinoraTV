@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+import { act, useLayoutEffect } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GuidedTourHost } from './GuidedTourHost'
+import { StoreProvider } from '../state/store'
+
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+let root: Root
+function CurrentPath() { return <output>{useLocation().pathname}</output> }
+function TourPages() {
+  const path = useLocation().pathname
+  useLayoutEffect(() => {
+    document.querySelectorAll<HTMLElement>('[data-tour]').forEach((element, index) => {
+      const rect = new DOMRect(40 + index * 180, 80, 140, 44)
+      Object.defineProperty(element, 'getClientRects', { configurable: true, value: () => [rect] })
+      Object.defineProperty(element, 'getBoundingClientRect', { configurable: true, value: () => rect })
+    })
+  })
+  return <>
+    {path === '/' && <Link to="/sources" data-tour="nav-sources">Sources</Link>}
+    {path === '/sources' && <Link to="/sources/add" data-tour="source-add">Add Source</Link>}
+    {path === '/sources/add' && <button type="button" data-tour="source-type">M3U Playlist</button>}
+    {path === '/settings/appearance' && <button type="button" data-tour="appearance-theme">Spatial Glass</button>}
+    {path === '/setup' && <button type="button" data-tour="setup-current-action">Next setup action</button>}
+    {path === '/live' && <><input data-tour="live-filter" aria-label="Filter channels" /><button type="button" data-tour="live-channel">Watch sample channel</button></>}
+  </>
+}
+async function settle() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) }) }
+async function click(label: string) {
+  const control = [...document.querySelectorAll<HTMLElement>('button,a')].find((item) => item.textContent?.includes(label))
+  if (!control) throw new Error(`Missing control ${label}`)
+  await act(async () => { control.click() })
+  await settle()
+}
+
+beforeEach(() => localStorage.clear())
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.replaceChildren()
+})
+
+describe('guided tour', () => {
+  async function mountAt(path: string) {
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes><Route path="*" element={<><CurrentPath /><TourPages /></>} /></Routes>
+        <StoreProvider><GuidedTourHost /></StoreProvider>
+      </MemoryRouter>,
+    ))
+    await settle()
+  }
+
+  it('spotlights real click targets, follows their routes, and places a compact callout beside them', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
+    await settle()
+    expect(document.body.textContent).toContain('Step 1 of 4')
+    expect(document.querySelector('output')?.textContent).toBe('/')
+    expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+    expect(document.querySelector('.guided-tour-callout')?.getAttribute('data-placement')).not.toBe('bottom')
+
+    await act(async () => document.querySelector<HTMLElement>('[data-tour="nav-sources"]')?.click())
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/sources')
+    expect(document.body.textContent).toContain('Step 2 of 4')
+
+    await act(async () => document.querySelector<HTMLElement>('[data-tour="source-add"]')?.click())
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/sources/add')
+    expect(document.body.textContent).toContain('Step 3 of 4')
+    await click('Next')
+    expect(document.querySelector('output')?.textContent).toBe('/settings/appearance')
+    expect(document.body.textContent).toContain('Step 4 of 4')
+    await click('Finish tour')
+    expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+  })
+
+  it('pauses with Escape and resumes at the recorded route and target', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
+    await settle()
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await settle()
+    expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+    expect(localStorage.getItem('kinora.guided_tour.v1.default.getting-started')).toContain('"step":0')
+
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
+    await settle()
+    expect(document.body.textContent).toContain('Step 1 of 4')
+    expect(document.querySelector('output')?.textContent).toBe('/')
+  })
+
+  it('ends after the user activates the highlighted channel', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'live-tv' } })))
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/live')
+    expect(document.querySelector('[data-tour="live-filter"]')).not.toBeNull()
+    await click('Next')
+    expect(document.querySelector('[data-tour="live-channel"]')).not.toBeNull()
+    await act(async () => document.querySelector<HTMLElement>('[data-tour="live-channel"]')?.click())
+    await settle()
+    expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+  })
+
+  it('opens and highlights a selected checklist step before setup is complete', async () => {
+    await mountAt('/')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'setup-step-guide' } })))
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/setup')
+    expect(document.body.textContent).toContain('TV guide')
+    expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+    await click('Next setup action')
+    expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+  })
+})

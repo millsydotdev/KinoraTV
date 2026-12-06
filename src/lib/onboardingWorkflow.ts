@@ -1,0 +1,48 @@
+import type { OnboardingInterest } from './onboarding'
+
+export interface OnboardingWorkflowStep {
+  id: string
+  title: string
+  description: string
+  destinations?: Array<{ label: string; to: string }>
+  completed?: boolean
+}
+
+const televisionSteps: OnboardingWorkflowStep[] = [
+  { id: 'channels', title: 'Live TV sources', description: 'Add an M3U playlist or browse a source index you choose.' },
+  { id: 'guide', title: 'TV guide', description: 'Optionally connect an XMLTV guide. It is separate from your channel source.' },
+  { id: 'artwork', title: 'Artwork and privacy', description: 'Choose whether Kinora may retrieve programme artwork from its host.' },
+]
+
+const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
+  films: {
+    id: 'films', title: 'Films and series',
+    description: 'Connect a supported media server or review local media library settings. Opening a destination does not mark a library as configured.',
+    destinations: [{ label: 'Sources and media servers', to: '/sources' }, { label: 'Local media library', to: '/settings/storage' }],
+  },
+  music: { id: 'music', title: 'Music', description: 'Explore the music catalogue and its available sources. Playback and source support depend on each item.', destinations: [{ label: 'Open Music', to: '/music' }] },
+  radio: { id: 'radio', title: 'Radio', description: 'Browse station directories or try a custom stream. A listing is not proof that playback will work.', destinations: [{ label: 'Open Radio', to: '/radio' }] },
+  podcasts: { id: 'podcasts', title: 'Podcasts', description: 'Add an RSS feed or import OPML from the Podcasts screen. Subscriptions are saved for this profile.', destinations: [{ label: 'Open Podcasts', to: '/podcasts' }] },
+  books: { id: 'books', title: 'Books', description: 'Open local books or add an OPDS catalogue in the Books screen.', destinations: [{ label: 'Open Books', to: '/books' }] },
+  audiobooks: { id: 'audiobooks', title: 'Audiobooks', description: 'Review the audiobook area. Audiobook sources and playback depend on supported content already available in Kinora.', destinations: [{ label: 'Open Audiobooks', to: '/audiobooks' }] },
+}
+
+const generalSteps: OnboardingWorkflowStep[] = [
+  { id: 'appearance', title: 'Appearance and accessibility', description: 'Use the existing application settings to choose your theme, text scale, contrast, motion, and transparency preferences.', destinations: [{ label: 'Open Appearance settings', to: '/settings/appearance' }] },
+  { id: 'household', title: 'Profiles and household', description: 'Review profile and parental-control settings. Existing profile data is kept in place.', destinations: [{ label: 'Open Profile settings', to: '/settings/profiles' }] },
+  { id: 'devices', title: 'Devices and controls', description: 'Review supported casting, display, remote, and controller settings. Kinora does not discover devices until you start it from the relevant screen.', destinations: [{ label: 'Open Casting settings', to: '/settings/casting' }, { label: 'Open Remote and controller settings', to: '/settings/shortcuts' }] },
+]
+
+export function getOnboardingWorkflowSteps(
+  interests: OnboardingInterest[],
+  completedSteps: string[] = [],
+): OnboardingWorkflowStep[] {
+  const selectedAreas = [...new Set(interests)].flatMap((interest) => areaSteps[interest] ? [areaSteps[interest]!] : [])
+  const candidates = [
+    ...(interests.includes('tv') ? televisionSteps : []),
+    ...selectedAreas,
+    ...generalSteps,
+    { id: 'done', title: 'Review and finish', description: 'Review what was configured and what remains optional.' },
+  ]
+  return candidates.map((step) => ({ ...step, completed: completedSteps.includes(step.id) }))
+}

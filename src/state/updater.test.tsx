@@ -372,7 +372,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     })
   })
 
-  it('renders What\'s New offline release history alongside an online update notice and marks version seen', async () => {
+  it('renders What\'s New history without acknowledging the release until the user closes it', async () => {
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
     await mount(
       <WhatsNewModal
@@ -392,6 +392,8 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(bodyText).toContain('Signed desktop release ready to install.')
     expect(latestEntryTitle.length).toBeGreaterThan(0)
     expect(bodyText).toContain(latestEntryTitle)
+    expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
+    await clickButton('Got It')
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
   })
 

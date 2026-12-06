@@ -1,0 +1,22 @@
+.setup-checklist { min-width: 0; }
+.setup-checklist-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.setup-checklist-heading h2 { margin: 0; color: var(--text); font-size: .9rem; font-weight: 650; }
+.setup-checklist-heading p { margin: 0; color: var(--text-2); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.setup-checklist-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.setup-checklist-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-m); color: var(--text-2); background: var(--surface); text-align: left; cursor: pointer; }
+.setup-checklist-item:hover { border-color: var(--line-strong); color: var(--text); background: var(--surface-2); }
+.setup-checklist-item[aria-current='step'] { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent); }
+.setup-checklist-marker { display: grid; flex: 0 0 20px; width: 20px; height: 20px; place-items: center; border: 1px solid var(--line-strong); border-radius: 50%; color: var(--accent); }
+.setup-checklist-item[data-state='complete'] .setup-checklist-marker { border-color: var(--accent); background: var(--accent); color: var(--accent-text, var(--bg)); }
+.setup-checklist-item[data-state='deferred'] .setup-checklist-status { color: var(--text-3); }
+.setup-checklist-label { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .8rem; font-weight: 600; }
+.setup-checklist-status { flex: 0 0 auto; color: var(--text-3); font-size: .75rem; }
+.setup-checklist--header { order: 3; flex: 1 0 100%; padding-top: 10px; border-top: 1px solid var(--line); }
+.setup-checklist--home { margin: 20px 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.setup-checklist--studio { margin-top: 18px; }
+.setup-checklist--studio .setup-checklist-items { grid-template-columns: 1fr; gap: 5px; max-height: 38vh; overflow-y: auto; padding-right: 4px; }
+.setup-checklist--studio .setup-checklist-item { min-height: 38px; padding-block: 5px; }
+@media (max-width: 600px) {
+  .setup-checklist-heading { align-items: flex-start; flex-direction: column; gap: 3px; }
+  .setup-checklist-items { grid-template-columns: 1fr; }
+}

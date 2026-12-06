@@ -1776,7 +1776,22 @@ function useStoreValue(
     setupPersistence: setup.persistence,
     setupPath: setup.path,
     setupInterests: setup.interests,
-    saveSetupStep: (step: string) => updateSetup({ status: 'in_progress', step }),
+    setupCompletedSteps: setup.completedSteps,
+    setupUnresolvedRequirements: setup.unresolvedRequirements,
+    saveSetupStep: (step: string, outcome?: { completed?: string; deferred?: string }) => updateSetup({
+      status: 'in_progress',
+      step,
+      unresolvedRequirements: outcome?.deferred
+        ? [...new Set([...setup.unresolvedRequirements, outcome.deferred])]
+        : setup.unresolvedRequirements.filter((id) => id !== (outcome?.completed ?? step)),
+      ...(outcome?.completed ? {
+        completedSteps: [...new Set([...setup.completedSteps, outcome.completed])],
+      } : {}),
+      ...(outcome?.deferred ? {
+        completedSteps: setup.completedSteps.filter((id) => id !== outcome.deferred),
+      } : {}),
+    }),
+    beginSetup: (path: Exclude<OnboardingPath, null>, step: string) => updateSetup({ path, status: 'in_progress', step }),
     setSetupPath: (path: OnboardingPath) => updateSetup({ path, status: 'in_progress' }),
     setSetupInterests: (interests: OnboardingInterest[]) => updateSetup({ interests: [...new Set(interests)], status: 'in_progress' }),
     toggleSetupInterest: (interest: OnboardingInterest) => updateSetup({ interests: setup.interests.includes(interest) ? setup.interests.filter((item) => item !== interest) : [...setup.interests, interest] }),

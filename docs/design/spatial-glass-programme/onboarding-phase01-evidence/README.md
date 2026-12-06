@@ -32,3 +32,24 @@
 ## Limits
 
 This pass did not verify tablet, mobile landscape, 320 px, 4K, keyboard-only, gamepad, native remote, physical TV, screen reader, forced colors, large text, reduced motion, native shell or real provider behavior. Studio action destinations and production operation outcomes are not accepted by screenshot comparison. No Phase 01 requirement is closed by these captures.
+
+## Additional onboarding captures (2026-12-06)
+
+These captures were taken from the current local working tree on `v0.6.2` at 1440×900, except Help mobile at 375×812. The isolated `kinora-phase01-today` browser context was used; it contains only synthetic demo/setup data and is separate from the owner's Kinora storage. The tour is shown on Home with demo catalogue artwork and no connected provider.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Easy Setup | 1440×900 | [Music step](setup-music-step-current-1440x900.png) | Music selected; workflow continues into Radio, appearance/accessibility, profiles, devices and review. This is a handoff, not a configured source. |
+| Help & Learning | 1440×900 | [Full page](help-centre-current-1440x900.png) | Searchable guide index, route links, version history and tour entry points. |
+| Help & Learning | 375×812 | [Full mobile page](help-centre-current-375x812.png) | Reflow checked at 375 px; no horizontal overflow observed. |
+| Guided tour | 1440×900 | [Getting started, step 1](guided-tour-current-1440x900.png) | Home is dimmed while Sources is spotlighted; the compact callout sits beside the target. |
+| Guided tour | 1440×900 | [Sources, step 2](guided-tour-sources-step-current-1440x900.png) | The real Add Source link is highlighted after clicking Sources. |
+| Guided tour | 1440×900 | [Source type, step 3](guided-tour-source-type-current-1440x900.png) | The source type selector is highlighted on the real Add Source page. |
+| Guided tour | 375×812 | [Mobile navigation, step 1](guided-tour-mobile-current-375x812.png) | The menu button is highlighted with the updated click instruction; the card stays near the target. |
+| Guided tour | 375×812 | [Mobile Add Source, step 2](guided-tour-mobile-source-step-current-375x812.png) | After opening the menu and choosing Sources, Add Source becomes the highlighted target. |
+| Setup checklist | 1440×900 | [Complete task list](setup-checklist-current-1440x900.png) | Saved setup status distinguishes done, current, optional, and upcoming tasks; each task can be reopened. |
+| Setup checklist | 1440×900 | [Paused Home checklist](setup-checklist-home-current-1440x900.png) | The profile-scoped task list remains available on Home after setup is paused. |
+| Setup checklist coach | 1440×900 | [TV guide task](setup-checklist-guide-step-current-1440x900.png) | Choosing a task opens it and places the spotlight card beside the real XMLTV address field. |
+| Setup checklist coach | 375×812 | [TV guide task](setup-checklist-guide-step-current-375x812.png) | The page scrolls the target into view and positions the callout above it without horizontal overflow. |
+
+The tours remain non-modal so highlighted production controls can receive clicks. Reduced-motion settings disable the pulse and animated scrolling. Remote, screen-reader and native behavior remain unverified. These captures use isolated synthetic onboarding state and document implementation only; they do not establish owner acceptance or exact mock fidelity.

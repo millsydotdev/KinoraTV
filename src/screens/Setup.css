@@ -9,6 +9,7 @@
 .shell.is-setup .main { min-height: 100dvh; padding: 0; }
 .setup-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
@@ -16,37 +17,13 @@
   max-width: 100%;
   box-sizing: border-box;
 }
-.setup-steps {
-  display: flex;
-  gap: 20px;
-  margin: 0 auto;
-  padding: 0;
-  list-style: none;
-  font-size: 0.875rem;
-  color: var(--text-3);
-  max-width: 100%;
-}
 @media (max-width: 760px) {
   .setup-head {
     flex-wrap: wrap;
     gap: 12px 16px;
     padding: 14px 16px;
   }
-  .setup-steps {
-    order: 3;
-    flex: 1 0 100%;
-    margin: 0;
-    gap: 14px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    white-space: nowrap;
-    padding-bottom: 2px;
-  }
-  .setup-steps::-webkit-scrollbar {
-    display: none;
-  }
 }
-.setup-steps li[aria-current='step'] { color: var(--text); font-weight: 600; }
 .setup-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px var(--gutter) 64px; }
 .setup-storage-notice { width: min(640px, 100%); padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-m); color: var(--text-2); background: var(--surface); }
 .setup-card { width: min(640px, 100%); display: flex; flex-direction: column; gap: 16px; }
@@ -174,7 +151,6 @@
 .setup-secondary-actions .setup-defer { margin-left: 27px; }
 .setup-secondary-actions .setup-defer { color: var(--text-2); text-decoration: underline; text-underline-offset: 4px; }
 .setup--studio { background: rgb(var(--setup-studio-bg-rgb)); }
-.setup--studio .setup-steps { display: none; }
 .setup--studio .setup-head { display: none; }
 .setup--studio .setup-body { min-height: 100dvh; align-items: stretch; padding: 0; }
 .setup-studio { display: grid; width: 100%; min-height: 100dvh; grid-template-columns: minmax(220px, 16.35vw) minmax(0, 1fr) minmax(360px, 27vw); }
@@ -223,11 +199,6 @@
 .setup-studio-interests .setup-interest[data-interest='Podcasts'] small { transform: translateX(8px); }
 .setup-studio-interests .setup-interest[data-interest='Books'] small { transform: translateX(-18px); }
 .setup-studio-next { min-width: 0; padding-left: 33px; border-left: 1px solid var(--line); transform: translateY(5px); }
-.setup-studio-next h2 { margin: 0 0 19px; font-size: 1.05rem; }
-.setup-studio-next .setup-preview-next { gap: 13px; margin-left: 3px; }
-.setup-studio-next .setup-preview-next li { gap: 20px; }
-.setup-studio-next .setup-preview-next li > span { width: 30px; height: 30px; flex-basis: 30px; color: var(--text); background: rgb(var(--accent-rgb) / .24); border-color: transparent; font-weight: 650; }
-.setup-studio-next .setup-preview-next small { font-size: .79rem; }
 .setup-studio-footer { display: flex; width: 100%; justify-content: flex-end; gap: 18px; margin-top: 12px; padding-top: 22px; border-top: 1px solid var(--line); transform: translate(13px, 4px); }
 .setup-studio-footer .btn-secondary { width: 90px; min-width: 0; min-height: 44px; flex: 0 0 90px; justify-content: center; padding-inline: 0; }
 .setup-studio-footer .btn-primary { width: 281px; min-width: 0; min-height: 44px; flex: 0 0 281px; box-sizing: border-box; justify-content: center; }
@@ -236,12 +207,7 @@
 .setup-studio-preview p { margin: 0; color: var(--text-2); font-size: .9rem; line-height: 1.45; }
 .setup-preview-path { display: flex; min-height: 47px; align-items: center; gap: 9px; margin: 18px 0 24px; padding: 10px 14px; color: var(--text); background: rgb(var(--surface-rgb) / .5); border: 1px solid var(--line-strong); border-radius: 12px; font-size: .93rem; }
 .setup-preview-label { margin: 13px 0 9px !important; color: var(--text-3) !important; font-size: .7rem !important; font-weight: 700; letter-spacing: .08em; }
-.setup-preview-checklist + .setup-preview-divider { margin-top: 20px; }
-.setup-preview-checklist { gap: 12px !important; }
 .setup-preview-label:not(.setup-preview-catalogue-heading) { padding-bottom: 7px; border-bottom: 1px solid var(--line-strong); }
-.setup-studio-preview ul { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
-.setup-studio-preview li { display: flex; align-items: flex-start; gap: 9px; color: var(--text); font-size: .88rem; line-height: 1.42; }
-.setup-studio-preview li svg { color: var(--accent-text); }
 .setup-preview-divider { height: 1px; margin-top: 20px; background: var(--line-strong); }
 .setup-preview-catalogue-heading { display: flex; align-items: center; gap: 7px; margin: 15px 0 9px !important; }
 .setup-preview-catalogue-heading span { padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: .62rem; letter-spacing: .04em; }
@@ -255,12 +221,6 @@
 .setup-preview-sample strong { color: var(--text); font-size: .86rem; }
 .setup-preview-sample small { color: var(--text-2); font-size: .78rem; }
 .setup-preview-sample > svg { width: 28px; height: 28px; padding: 5px; color: var(--text); border: 1px solid var(--line-strong); border-radius: 50%; }
-.setup-preview-next { display: grid; gap: 13px; margin: 0; padding: 0; list-style: none; }
-.setup-preview-next li { display: flex; align-items: flex-start; gap: 10px; }
-.setup-preview-next li > span { display: grid; width: 25px; height: 25px; flex: 0 0 25px; place-items: center; color: var(--accent-text); border: 1px solid var(--line-strong); border-radius: 50%; font-size: .8rem; }
-.setup-preview-next li div { display: grid; gap: 3px; }
-.setup-preview-next strong { font-size: .9rem; }
-.setup-preview-next small { color: var(--text-2); line-height: 1.4; }
 .setup-preview-footnote { margin-top: 12px; font-size: .84rem; }
 @media (min-width: 601px) {
   .setup--studio .setup-body { height: 100dvh; min-height: 0; overflow: hidden; }
@@ -358,7 +318,6 @@
   .setup-studio-lower { top: 0; grid-template-columns: 1fr; gap: 18px; margin-top: 18px; }
   .setup-studio-interests { padding-right: 0; }
   .setup-studio-next { padding: 0; border: 0; transform: none; }
-  .setup-studio-next h2 { margin-bottom: 13px; }
   .setup-studio-interests .setup-interest { grid-template-columns: 19px 22px minmax(92px, 120px) minmax(0, 1fr); font-size: .82rem; }
   .setup-studio-interests .setup-interest-check-box { margin-right: 0; }
   .setup-studio-interests .setup-interest > svg, .setup-studio-interests .setup-interest-label, .setup-studio-interests .setup-interest small { transform: none; }

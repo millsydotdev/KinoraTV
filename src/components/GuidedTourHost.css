@@ -1,0 +1,24 @@
+.guided-tour-spotlight { position: fixed; inset: 0; z-index: calc(var(--z-modal, 200) + 1); width: 100vw; height: 100vh; overflow: visible; pointer-events: none; }
+.guided-tour-shade { fill: rgb(var(--scrim) / .68); }
+.guided-tour-ring { fill: none; stroke: var(--accent); stroke-width: 3; filter: drop-shadow(0 0 7px var(--accent)); animation: guided-tour-pulse 1.6s ease-in-out infinite alternate; }
+.guided-tour-ring.is-still { animation: none; }
+@keyframes guided-tour-pulse { from { opacity: .65; stroke-width: 2; } to { opacity: 1; stroke-width: 4; } }
+.guided-tour-callout { position: fixed; z-index: calc(var(--z-modal, 200) + 2); width: min(400px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 16px; border: 1px solid var(--line-strong); border-radius: var(--r-l); background: var(--glass-modal, var(--surface)); color: var(--text); box-shadow: var(--glass-shadow, 0 18px 50px rgb(0 0 0 / .35)); }
+.guided-tour-callout[data-placement='right'], .guided-tour-callout[data-placement='left'] { width: min(300px, calc(100vw - 24px)); }
+.guided-tour-topline { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; color: var(--text-2); font-size: .78rem; font-weight: 650; }
+.guided-tour-progress { height: 3px; margin-bottom: 12px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
+.guided-tour-progress span { display: block; height: 100%; background: var(--accent); transition: width 180ms ease; }
+.guided-tour-callout.is-reduced-motion .guided-tour-progress span { transition: none; }
+.guided-tour-callout h2 { margin: 0 0 6px; font-size: 1.15rem; text-wrap: balance; }
+.guided-tour-description, .guided-tour-cue { margin: 0; color: var(--text-2); font-size: .9rem; line-height: 1.45; }
+.guided-tour-cue { margin-top: 8px; color: var(--text); font-size: .8rem; }
+.guided-tour-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.guided-tour-actions button { min-height: 44px; padding-inline: 10px; }
+@media (max-width: 600px) {
+  .guided-tour-callout { width: calc(100vw - 24px); padding: 14px; }
+  .guided-tour-actions { justify-content: stretch; }
+  .guided-tour-actions button { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guided-tour-ring, .guided-tour-progress span { animation: none; transition: none; }
+}

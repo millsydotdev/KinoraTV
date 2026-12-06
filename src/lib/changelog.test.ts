@@ -10,7 +10,7 @@ import {
 } from './updaterState'
 import { evaluateServerCompatibility } from './clientSync'
 import { APP_VERSION } from './native'
-import { hasSeenFeature, hasSeenWhatsNew, markWhatsNewSeen } from '../components/WhatsNewModal'
+import { hasSeenFeature, hasSeenWhatsNew, markFeatureSeen, markWhatsNewSeen } from '../components/WhatsNewModal'
 
 describe('Structured changelog, offline history, and updater state machine', () => {
   beforeEach(() => {
@@ -49,6 +49,8 @@ describe('Structured changelog, offline history, and updater state machine', () 
     expect(hasSeenWhatsNew('0.6.0')).toBe(false)
     markWhatsNewSeen('0.6.0')
     expect(hasSeenWhatsNew('0.6.0')).toBe(true)
+    expect(hasSeenFeature('v060-changelog-updater', '0.6.0')).toBe(false)
+    markFeatureSeen('v060-changelog-updater')
     expect(hasSeenFeature('v060-changelog-updater', '0.6.0')).toBe(true)
     expect(hasSeenWhatsNew('0.7.0')).toBe(false)
   })
@@ -58,8 +60,10 @@ describe('Structured changelog, offline history, and updater state machine', () 
     expect(localStorage.getItem('kinora.whats_new_seen.v1')).toContain('0.6.2')
     expect(hasSeenWhatsNew('0.6.2', 'default')).toBe(true)
     expect(hasSeenWhatsNew('0.6.2', 'guest_profile')).toBe(false)
-    expect(hasSeenFeature('v062-download-cancellation', '0.6.2', 'default')).toBe(true)
+    expect(hasSeenFeature('v062-download-cancellation', '0.6.2', 'default')).toBe(false)
     expect(hasSeenFeature('v062-download-cancellation', '0.6.2', 'guest_profile')).toBe(false)
+    markFeatureSeen('v062-download-cancellation', 'default')
+    expect(hasSeenFeature('v062-download-cancellation', '0.6.2', 'default')).toBe(true)
     markWhatsNewSeen('0.6.2', 'guest_profile')
     expect(hasSeenWhatsNew('0.6.2', 'guest_profile')).toBe(true)
     expect(hasSeenWhatsNew('0.6.2', 'default')).toBe(true)

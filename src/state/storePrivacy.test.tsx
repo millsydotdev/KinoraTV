@@ -110,6 +110,22 @@ describe('sample activity privacy', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'in_progress', step: 'channels' })
   })
 
+  it('removes a deferred requirement when that step is later completed', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+
+    await act(async () => { currentStore?.saveSetupStep('appearance', { deferred: 'appearance' }) })
+    expect(currentStore?.setupUnresolvedRequirements).toContain('appearance')
+
+    await act(async () => { currentStore?.saveSetupStep('appearance') })
+    expect(currentStore?.setupUnresolvedRequirements).not.toContain('appearance')
+    await act(async () => { currentStore?.saveSetupStep('appearance', { deferred: 'appearance' }) })
+    await act(async () => { currentStore?.saveSetupStep('done', { completed: 'appearance' }) })
+    expect(currentStore?.setupCompletedSteps).toContain('appearance')
+    expect(currentStore?.setupUnresolvedRequirements).not.toContain('appearance')
+  })
+
   it('requires deliberate reset before replacing malformed setup progress', async () => {
     localStorage.setItem('kinora.onboarding.v2', '{damaged')
     await act(async () => {

@@ -84,6 +84,12 @@ const navGroups: NavGroup[] = [
         icon: 'sources',
         to: '/sources',
       },
+      {
+        id: 'help',
+        label: 'Help & Learning',
+        icon: 'info',
+        to: '/help',
+      },
     ],
   },
   {
@@ -435,6 +441,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                           to={section.to ?? '/'}
                           end={section.to === '/'}
                           className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active material-surface' : ''}`}
+                          data-tour={section.id === 'sources' ? 'nav-sources' : undefined}
                           data-material-surface="sidebarSelection"
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
                         >
@@ -501,6 +508,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 key={child.to + child.label}
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
+                                data-tour={child.to === '/live' ? 'nav-live' : undefined}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
                                 <span className="sidebar-child-label">{child.label}</span>
@@ -527,6 +535,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             <NavLink
               to="/settings"
               className={`sidebar-root-btn settings-root-btn ${isSettingsActive ? 'is-active' : ''}`}
+              data-tour="nav-settings"
               title="Settings"
             >
               <span className="sidebar-icon-box">

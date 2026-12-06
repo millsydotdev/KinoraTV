@@ -74,17 +74,29 @@ export function hasSeenWhatsNew(version: string = CURRENT_RELEASE_VERSION, profi
 }
 
 export function hasSeenFeature(featureId: string, version: string, profileId = 'default'): boolean {
+  void version
   const seen = readSeenState(profileId)
-  return seen.features.includes(featureId) || seen.versions.includes(version)
+  return seen.features.includes(featureId)
+}
+
+export function markFeatureSeen(featureId: string, profileId = 'default'): void {
+  try {
+    const seen = readSeenState(profileId)
+    localStorage.setItem(storageKey(profileId), JSON.stringify({
+      versions: seen.versions,
+      features: [...new Set([...seen.features, featureId])],
+    }))
+  } catch {
+    // Ignore storage errors.
+  }
 }
 
 export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): void {
   try {
     const seen = readSeenState(profileId)
-    const release = getReleaseByVersion(version)
     const next = {
       versions: [...new Set([...seen.versions, version])],
-      features: [...new Set([...seen.features, ...(release?.entries.map((entry) => entry.id) ?? [])])],
+      features: seen.features,
     }
     localStorage.setItem(storageKey(profileId), JSON.stringify(next))
     if (profileId === 'default') localStorage.setItem(STORAGE_KEY, JSON.stringify(next.versions))
@@ -118,6 +130,7 @@ export function WhatsNewModal({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [seenVersions, setSeenVersions] = useState(() => new Set(readSeenState(profileId).versions))
   const [seenFeatures, setSeenFeatures] = useState(() => new Set(readSeenState(profileId).features))
+  const listRef = useRef<HTMLUListElement>(null)
   const activeRelease = useMemo(
     () => releases.find((r) => r.version === selectedVersion) ?? initialRelease,
     [releases, selectedVersion, initialRelease],
@@ -139,13 +152,11 @@ export function WhatsNewModal({
     }
   }, [open, version, initialRelease.version, profileId])
 
-  useEffect(() => {
-    if (open && selectedVersion === initialRelease.version) {
-      markWhatsNewSeen(activeRelease.version, profileId)
-      setSeenVersions((seen) => new Set([...seen, activeRelease.version]))
-      setSeenFeatures((seen) => new Set([...seen, ...activeRelease.entries.map((entry) => entry.id)]))
-    }
-  }, [open, selectedVersion, initialRelease.version, activeRelease.version, activeRelease.entries, profileId])
+  const acknowledgeFeature = (featureId: string) => {
+    if (seenFeatures.has(featureId)) return
+    markFeatureSeen(featureId, profileId)
+    setSeenFeatures((seen) => new Set([...seen, featureId]))
+  }
 
   useEffect(() => {
     if (!open) return
@@ -174,6 +185,21 @@ export function WhatsNewModal({
     [activeRelease, showTechnical, selectedCategory],
   )
 
+  useEffect(() => {
+    if (!open || typeof IntersectionObserver === 'undefined' || !listRef.current) return
+    const observer = new IntersectionObserver((items) => {
+      for (const item of items) {
+        if (!item.isIntersecting) continue
+        const featureId = (item.target as HTMLElement).dataset.featureId
+        if (!featureId || seenFeatures.has(featureId)) continue
+        markFeatureSeen(featureId, profileId)
+        setSeenFeatures((seen) => new Set([...seen, featureId]))
+      }
+    }, { root: listRef.current.closest('.whats-new-content'), threshold: 0.25 })
+    listRef.current.querySelectorAll('[data-feature-id]').forEach((item) => observer.observe(item))
+    return () => observer.disconnect()
+  }, [open, entries, profileId, seenFeatures])
+
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))
   }
@@ -197,7 +223,7 @@ export function WhatsNewModal({
           <button
             type="button"
             className="whats-new-close-btn"
-            onClick={onClose}
+            onClick={closeAndAcknowledge}
             aria-label="Close release notes"
           >
             <Icon name="close" size={16} />
@@ -283,18 +309,18 @@ export function WhatsNewModal({
         </div>
 
         <div className="whats-new-content">
-          <ul className="whats-new-list">
+          <ul className="whats-new-list" ref={listRef}>
             {entries.map((item) => {
               const tone = categoryBadgeTone(item.category)
               const isExpanded = Boolean(expandedIds[item.id])
               return (
-                <li key={item.id} className="whats-new-item">
+                <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={() => acknowledgeFeature(item.id)}>
                   <span className={`whats-new-tag tag-${tone}`}>
                     {item.category}
                   </span>
                   <div className="whats-new-item-body">
                     <h4 className="whats-new-item-title">{item.title}</h4>
-                    {!seenFeatures.has(item.id) && !seenVersions.has(activeRelease.version) && <span className="whats-new-new-label">New for this profile</span>}
+                    {!seenFeatures.has(item.id) && <span className="whats-new-new-label">New for this profile</span>}
                     <p className="whats-new-item-desc">{item.description}</p>
                     {item.details && (
                       <div className="whats-new-details-wrap">

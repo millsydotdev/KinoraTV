@@ -98,6 +98,11 @@ const click = async (label: string) => {
   await act(async () => { el.click() })
   await settle()
 }
+async function finishPersonalSetup() {
+  await click('I have finished this step')
+  await click('I have finished this step')
+  await click('I have finished this step')
+}
 const setInput = async (selector: string, value: string) => {
   const el = document.querySelector<HTMLInputElement>(selector)
   if (!el) throw new Error(`no input matching ${selector}`)
@@ -129,6 +134,7 @@ describe('a new user', () => {
     expect(text()).toContain('Welcome to Kinora')
     expect(text()).toContain('No Kinora account is required')
     expect(text()).toContain('What do you want to use Kinora for?')
+    expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((link) => link.getAttribute('href') === '/settings/data?restore=encrypted')).toBe(true)
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(text()).not.toContain('Harbour Lights')
@@ -149,7 +155,9 @@ describe('a new user', () => {
     await click('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
-    expect(text()).toContain('You are ready to watch')
+    await finishPersonalSetup()
+    expect(text()).toContain('Setup review')
+    expect(text()).toContain('does not confirm playback')
     await click('Open Live TV')
     expect(text()).toContain('Real One')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
@@ -170,7 +178,8 @@ describe('a new user', () => {
     expect(native.fetchGuide).toHaveBeenCalledWith(expect.any(String), 'https://epg.example.com/guide.xml.gz')
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
-    expect(text()).toContain('You are ready to watch')
+    await finishPersonalSetup()
+    expect(text()).toContain('Setup review')
     expect(text()).toContain('EPG Guides')
   })
 
@@ -183,6 +192,10 @@ describe('a new user', () => {
     await click('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
+    await click('Continue without configuring')
+    await click('Continue without configuring')
+    await click('Continue without configuring')
+    expect(text()).toContain('Setup review')
     expect(text()).toContain('open this setup again from Settings')
     await click('Go to Home')
     expect(text()).toContain('Nothing to watch yet')
@@ -200,6 +213,14 @@ describe('a new user', () => {
     expect(text()).toContain('Spatial Configuration Studio')
     expect(text()).toContain('SAMPLE CATALOGUE')
     expect(document.querySelectorAll('.setup-preview-sample')).toHaveLength(3)
+    expect(document.querySelector('.setup-checklist--studio')).not.toBeNull()
+
+    const appearanceTask = [...document.querySelectorAll<HTMLButtonElement>('.setup-checklist-item')].find((button) => button.textContent?.includes('Appearance and accessibility'))
+    expect(appearanceTask).toBeDefined()
+    await act(async () => { appearanceTask?.click() })
+    await settle()
+    expect(text()).toContain('Open Appearance settings')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
   })
 
   it('saves the Studio checkpoint before leaving for Home', async () => {
@@ -211,6 +232,23 @@ describe('a new user', () => {
     await click('Save and leave')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
     expect(text()).toContain('Nothing to watch yet')
+    expect(text()).toContain('Setup checklist')
+    expect(text()).toContain('Review and finish')
+  })
+
+  it('shows a status-aware checklist that jumps to and highlights a chosen step', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    const checklist = document.querySelector<HTMLElement>('.setup-checklist')
+    expect(checklist).not.toBeNull()
+    expect(checklist?.textContent).toContain('Live TV sources')
+    expect(checklist?.textContent).toContain('TV guide')
+
+    await click('TV guide')
+    expect(text()).toContain('Electronic Programme Guide')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('guide')
+    expect(document.querySelector('[data-tour="setup-current-action"]')).not.toBeNull()
   })
 
   it('pauses setup when leaving to manage source indexes', async () => {
@@ -240,6 +278,36 @@ describe('a new user', () => {
     expect(text()).toContain('Harbour Lights')
     expect(text()).toContain('Sample mode')
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])
+  })
+
+  it('offers appearance, household and device settings when no media interest is selected', async () => {
+    await mount('/setup')
+    await click('Easy Setup')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ path: 'easy', step: 'appearance' })
+    expect(text()).toContain('Appearance and accessibility')
+    await click('Continue without configuring')
+    expect(text()).toContain('Profiles and household')
+    await click('Continue without configuring')
+    expect(text()).toContain('Devices and controls')
+    await click('Continue without configuring')
+    expect(text()).toContain('Setup review')
+  })
+
+  it('keeps music and radio as separate downstream configuration steps', async () => {
+    await mount('/setup')
+    await click('Music & Radio')
+    await click('Easy Setup')
+    expect(text()).toContain('Music')
+    await click('I have finished this step')
+    expect(text()).toContain('Radio')
+  })
+
+  it('cancels the current journey without recording successful completion', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Cancel setup')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'cancelled', path: 'easy', step: 'channels', completedAt: null })
   })
 })
 

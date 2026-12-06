@@ -1169,6 +1169,7 @@ export function LiveTV() {
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
                 aria-label="Filter channels or programmes"
+                data-tour="live-filter"
               />
               {filterQuery && (
                 <button type="button" className="icon-btn" onClick={() => setFilterQuery('')} aria-label="Clear filter">
@@ -1538,8 +1539,8 @@ export function LiveTV() {
             {channels.length === 0 ? noPlaylistChannels : visible.length === 0 ? emptyGroupView : (
               <>
                 <div className="grid-cards">
-                  {shown.map((c) => (
-                    <ChannelCard key={c.id} channel={c} now={store.programmeAt(c, now)} next={store.nextProgramme(c, now)} to={`/live?channel=${c.id}`} format={prefs.timeFormat} selected={reallyPlaying && (c.id === playing?.id || activeStream?.ref === channelRef(c.id))} at={now} />
+                  {shown.map((c, index) => (
+                    <ChannelCard key={c.id} dataTour={index === 0 ? 'live-channel' : undefined} channel={c} now={store.programmeAt(c, now)} next={store.nextProgramme(c, now)} to={`/live?channel=${c.id}`} format={prefs.timeFormat} selected={reallyPlaying && (c.id === playing?.id || activeStream?.ref === channelRef(c.id))} at={now} />
                   ))}
                 </div>
                 {showMore}
@@ -1648,6 +1649,7 @@ export function LiveTV() {
                         <button
                           type="button"
                           className="guide-channel-tune"
+                          data-tour={idx === 0 ? 'live-channel' : undefined}
                           onClick={() => tune(c)}
                           onFocus={() => {
                             setFocusChannelId(c.id)
