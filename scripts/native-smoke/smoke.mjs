@@ -41,7 +41,7 @@ const until = async (cond, ms = 15000) => {
 }
 const clickText = (sel, t) => js(`const el = [...document.querySelectorAll(arguments[0])].find(e => e.textContent.includes(arguments[1])); if (!el) return false; el.click(); return true`, sel, t)
 const clickSel = (sel) => js(`const el = document.querySelector(arguments[0]); if (!el) return false; el.click(); return true`, sel)
-const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
+const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
 const text = () => js('return document.body.innerText')
 const pill = (name) => js(`return [...document.querySelectorAll('.source-row')].find(r => r.querySelector('strong')?.textContent.includes(arguments[0]))?.querySelector('.pill')?.textContent ?? ''`, name)
 const rssSnapshot = () => { try {
@@ -102,10 +102,18 @@ const addUrl = async (url, name, opts = {}) => {
 }
 const watch = async (name) => {
   await go('/live?view=channels')
-  const href = await until(`[...document.querySelectorAll('a.channel-card')].find(a => a.textContent.includes(${JSON.stringify(name)}))?.getAttribute('href')`)
+  const href = await until(`[...document.querySelectorAll('a.channel-card-primary')].find(a => a.textContent.includes(${JSON.stringify(name)}))?.getAttribute('href')`)
   const id = href && new URLSearchParams(href.split('?')[1]).get('channel')
   await go(`/watch/${encodeURIComponent('channel:' + id)}`)
   return id
+}
+const pressEscape = () => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] })
+const escapePlayer = async () => {
+  for (let i = 0; i < 4; i++) {
+    if (await js(`return !location.pathname.startsWith('/watch')`)) return true
+    await pressEscape(); await wait(350)
+  }
+  return js(`return !location.pathname.startsWith('/watch')`)
 }
 const playing = (ms = 25000, past = 1.5) => until(`(() => { const v = document.querySelector('video.player-video'); return v && !v.paused && v.currentTime > ${past} ? v.currentTime.toFixed(2) : null })()`, ms)
 const status = () => js(`return document.querySelector('.player-status')?.textContent ?? ''`)
@@ -273,8 +281,7 @@ try {
     ok('a slow (5 s) playlist still plays', !!slow, `${Math.round((Date.now() - t0) / 1000)} s`)
     await watch('Fixture HLS')
     ok('switching back plays again', !!(await playing()))
-    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`); await wait(800)
-    ok('Escape leaves the player', !(await js(`return location.pathname`)).startsWith('/watch'), await js(`return location.pathname`))
+    ok('Escape unwinds the player and leaves it', await escapePlayer(), await js(`return location.pathname`))
     await go('/library')
     ok('watch history records the channel', (await text()).includes('Fixture HLS'))
     await noSecrets()
@@ -491,15 +498,15 @@ try {
     await playing()
     const realClick = async (css) => { const el = await wd('POST', `${S}/element`, { using: 'css selector', value: css }); await wd('POST', `${S}/element/${Object.values(el)[0]}/click`, {}) }
     await realClick('[aria-label="Full screen"]'); await wait(1200)
-    const inFs = await js(`return !!document.fullscreenElement`)
+    const inFs = await js(`return document.querySelector('.player')?.classList.contains('is-fullscreen') ?? false`)
     const toast = await js(`return document.querySelector('.toast, [role="status"]')?.textContent ?? ''`)
     note('full screen after a real click', `${inFs}; ${toast.slice(0, 80)}`)
     ok('full screen engages from a real click', inFs)
     if (inFs) {
-      ok('the player shows its full-screen state', await js(`return document.querySelector('.player').classList.contains('is-fullscreen')`))
       await realClick('[aria-label="Exit full screen"]'); await wait(1000)
-      ok('and leaves it', !(await js(`return !!document.fullscreenElement`)))
+      ok('and leaves it', !(await js(`return document.querySelector('.player')?.classList.contains('is-fullscreen') ?? false`)))
     }
+    ok('Escape unwinds the player and leaves it', await escapePlayer(), await js(`return location.pathname`))
   }
 
   if (phase === 'removeguide') {
@@ -746,8 +753,7 @@ try {
     ok('release: resume', !!(await playing(15000, 0)))
     await watch('Big Buck Bunny adaptive')
     ok('release: switching to an adaptive (master) stream plays', !!(await playing(45000, 2)))
-    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`); await wait(800)
-    ok('release: Escape leaves the player', !(await js(`return location.pathname`)).startsWith('/watch'))
+    ok('release: Escape unwinds the player and leaves it', await escapePlayer())
     await go('/library')
     ok('release: history records it', (await text()).includes('Big Buck Bunny'))
     await noSecrets()

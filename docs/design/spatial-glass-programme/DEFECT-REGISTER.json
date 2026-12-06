@@ -663,6 +663,20 @@
       "correction": "Replaced the stale WordPress upload URL with the HTTPS image URL from the public RSS feed metadata.",
       "verification": "The replacement endpoint returns HTTP 200 image/jpeg and the actual Podcasts route decodes the 1400px image; the source regression checks the catalogue URL.",
       "limits": "No feed subscription or episode playback was tested."
+    },
+    {
+      "findingId": "LOCAL-NATIVE-SMOKE-HARNESS-STALE-ASSUMPTIONS",
+      "status": "corrected",
+      "category": "native playback verification reliability",
+      "evidence": [
+        "scripts/native-smoke/smoke.mjs",
+        "scripts/native-smoke/README.md",
+        "docs/RELEASE-READINESS.md"
+      ],
+      "observation": "The native smoke harness used a stale channel-card selector, an input value setter tied to the global input prototype, a browser document fullscreen assertion for a native window operation, and synthetic Escape dispatch that could not reliably model layer-by-layer back behavior.",
+      "correction": "Use the current channel-card link, obtain the value setter from the selected input element prototype, assert the player fullscreen state driven by Tauri, and send real WebDriver Escape key actions while allowing overlays to unwind one layer at a time.",
+      "verification": "On 2026-12-06, isolated native dev smoke passed fresh setup 15/15, playback 18/18, and fullscreen 5/5 with local generated HLS, AES-128 HLS, DRM, MP4, missing-segment, and slow-stream fixtures. No CSP violations were reported.",
+      "limits": "This verifies a Linux debug build under Vite with local fixtures only. Packaged release behavior, physical remote controls, and other platforms were not tested."
     }
   ],
   "openFindings": [

@@ -401,3 +401,9 @@ Verified on 2026-11-19 against `v0.6.0` baseline.
 ## Public README acceptance before merge to `main`
 
 The final release README must be compared with the approved public presentation on `main` and reviewed independently before any release change is merged into `main`. The review must confirm that product identity, badges, feature and supported-source information, screenshots, installation guidance, architecture, and security claims remain accurate and that unfinished or unverified work is not presented as complete. The owner must approve the final README explicitly, with both independent-review evidence and owner approval recorded in the release PR. README approval is a required merge gate; branch CI or release approval does not replace it.
+
+## Native playback and fullscreen recheck (2026-12-06)
+
+The isolated Linux debug app was rechecked with the existing `scripts/native-smoke/` fixture generator and harness. Local fixtures regenerated successfully; the app used its per-run XDG data, cache, and config directories. Fresh setup passed 15/15 checks. Playback passed 18/18 checks: adaptive HLS, pause/resume, mute/volume, fullscreen enter/exit, AES-128 HLS, explicit DRM refusal, direct MP4, missing-segment recovery, slow-stream recovery, switching back, playback history, and token/address absence. A separate fullscreen phase passed 5/5, including a real WebDriver click to enter and exit Tauri window fullscreen and a real Escape action. All three runs reported no CSP violations.
+
+This recheck exposed stale assumptions in the smoke harness, now corrected under `LOCAL-NATIVE-SMOKE-HARNESS-STALE-ASSUMPTIONS`: the channel link selector, cross-realm input setter, fullscreen assertion, and Escape dispatch did not match the current app. This is Linux debug/Vite evidence only. The packaged RPM, physical remote/gamepad input, other operating systems, and hardware playback remain unverified.
