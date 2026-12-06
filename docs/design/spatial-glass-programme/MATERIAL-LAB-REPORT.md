@@ -5,6 +5,9 @@ Date: 2026-12-06
 Branch: `v0.6.2`
 
 Starting commit: `538dbb3acc1d068479cf7ae76d81e30e1e4fdbc0`
+
+Published checkpoint: `46c2addb12e4fdc1a5d89081c7b86edda578fbec` (`feat: add development material lab`). The local branch and a fresh fetch of `origin/v0.6.2` both resolve to this commit; the worktree is clean after publication.
+
 Status: development instrument implemented; material and Phase 01 visual acceptance remain open.
 
 ## Implementation
