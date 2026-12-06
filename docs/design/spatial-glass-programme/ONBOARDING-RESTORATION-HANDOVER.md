@@ -8,7 +8,7 @@
 
 ## Current production state (2026-12-06)
 
-- `v0.6.2` is the existing development branch and the app version remains `0.6.2`. The recovered implementation and migration fixes are published through `fb60476f437a9224a2a641b98ac0d3893746e800`; visual correction and evidence are checkpointed in `030a12a`, awaiting the normal pre-push gate.
+- `v0.6.2` is the existing development branch and the app version remains `0.6.2`. The recovered implementation and migration fixes are published through `fb60476f437a9224a2a641b98ac0d3893746e800`; visual correction and evidence are checkpointed in `030a12a`. The normal pre-push gate passed and published both commits through `1b31d6e`.
 - The room Welcome and TV astronaut Welcome are intentionally separate. The TV capture at 1920×1080 is pixel-identical to the supplied mock; the room capture differs by 0.164% rendered pixels while matching its composition and colors visually. The warm room tint is confined to the room Welcome; the TV astronaut image keeps its cool palette.
 - The Studio has been captured against its reference at 1487×1058. It remains a close implementation with small visible differences: an additional Save and leave sidebar action, plural Media libraries label, and a dimmer selected Easy Setup treatment. At 1440×900 its workspace scrolls internally so the footer stays reachable.
 - The mobile TV cards now reserve space for their arrows. The 390 px render was rechecked after the fix. See the evidence gallery for current screenshots and limits.

@@ -2,7 +2,7 @@
 
 **Status: in progress.** Owner-authorized production work is being implemented on `v0.6.2`. This ledger tracks the 01A–01Q requirements from the Phase 01 brief. It does not accept the design, claim full completion, or close the blocked original 66 findings.
 
-Baseline: `49b4e35152a1f213fb9aecbaa59fbc08566ec5aa` (`origin/v0.6.2` verified at start). Recovery checkpoints `fccfc1c` (implementation) and `d1a8149` (ledger and handover) remain preserved. Recovery implementation `b114baa` and documentation commits `98f3c97` and `fb60476` have been published on `v0.6.2`. Visual correction and rendered evidence are checkpointed in `030a12a`; its normal pre-push gate is pending. Application version remains `0.6.2`; the approved spatial references remain authoritative.
+Baseline: `49b4e35152a1f213fb9aecbaa59fbc08566ec5aa` (`origin/v0.6.2` verified at start). Recovery checkpoints `fccfc1c` (implementation) and `d1a8149` (ledger and handover) remain preserved. Recovery implementation `b114baa` and documentation commits `98f3c97` and `fb60476` have been published on `v0.6.2`. Visual correction and rendered evidence are in `030a12a`; the normal pre-push gate passed and the commit was published by `1b31d6e` on both local and remote `v0.6.2`. Application version remains `0.6.2`; the approved spatial references remain authoritative.
 
 ## Requirement ledger
 
