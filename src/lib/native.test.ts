@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -86,6 +86,24 @@ describe('native boundary', () => {
     })
   })
 
+  it('confirms encrypted metadata and Trakt writes by reading the same profile back', async () => {
+    shell.inside = true
+    const metadata: MetadataCredentials = {
+      tmdbApiKey: 'metadata-key', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '', traktProfiles: {},
+    }
+    shell.invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce(metadata)
+    await expect(saveMetadataCredentialsVault(metadata)).resolves.toBe(true)
+    shell.invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ...metadata, tmdbApiKey: '' })
+    await expect(saveMetadataCredentialsVault(metadata)).resolves.toBe(false)
+
+    const trakt: TraktVaultCredentials = {
+      clientSecret: '', accessToken: 'profile-token', refreshToken: '', expiresAt: 10,
+    }
+    shell.invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce(trakt)
+    await expect(saveTraktCredentialsVault('profile-1', trakt)).resolves.toBe(true)
+    expect(shell.invoke).toHaveBeenLastCalledWith('load_trakt_credentials', { profileId: 'profile-1' })
+  })
+
   it('fetches and converts channel logo, xtream artwork and programme artwork to data URLs inside native shell', async () => {
     shell.inside = true
     const pngBytes = [137, 80, 78, 71, 13, 10, 26, 10]
@@ -144,23 +162,29 @@ describe('native boundary', () => {
   })
 
   it('retains only typed, bounded artwork failure details for the diagnostics UI', async () => {
-    shell.inside = true
-    const key = `failure-${Math.random()}`
-    const url = 'https://art.example/image.jpg?token=private'
-    shell.invoke.mockResolvedValueOnce({
-      artwork: null,
-      failure: { reason: 'authentication-required', retryAfterMs: 30_000 },
-    })
-    await expect(loadCachedArtwork(key, url)).resolves.toBeNull()
-    expect(getArtworkFailure(key, url)).toMatchObject({ reason: 'authentication-required', retryAfterMs: 30_000 })
-    expect(JSON.stringify(getArtworkFailure(key, url))).not.toContain('private')
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-06T12:00:00Z'))
+    try {
+      shell.inside = true
+      const key = `failure-${Math.random()}`
+      const url = 'https://art.example/image.jpg?token=private'
+      shell.invoke.mockResolvedValueOnce({
+        artwork: null,
+        failure: { reason: 'authentication-required', retryAfterMs: 30_000 },
+      })
+      await expect(loadCachedArtwork(key, url)).resolves.toBeNull()
+      expect(getArtworkFailure(key, url)).toMatchObject({ reason: 'authentication-required', retryAfterMs: 30_000 })
+      expect(JSON.stringify(getArtworkFailure(key, url))).not.toContain('private')
 
-    shell.invoke.mockResolvedValueOnce({
-      artwork: null,
-      failure: { reason: 'provider-unreachable', retryAfterMs: 30_001 },
-    })
-    await expect(loadCachedArtwork(`${key}-bad`, url)).resolves.toBeNull()
-    expect(getArtworkFailure(`${key}-bad`, url)).toBeNull()
+      shell.invoke.mockResolvedValueOnce({
+        artwork: null,
+        failure: { reason: 'provider-unreachable', retryAfterMs: 30_001 },
+      })
+      await expect(loadCachedArtwork(`${key}-bad`, url)).resolves.toBeNull()
+      expect(getArtworkFailure(`${key}-bad`, url)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

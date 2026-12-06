@@ -90,6 +90,38 @@ describe('sample activity privacy', () => {
     expect(currentStore?.library.favourites).toContain('movie:sample')
     expect(currentStore?.library.watchlist).toContain('movie:sample')
   })
+
+  it('reports a failed setup write and retries the same progress durably', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.onboarding.v2') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    await act(async () => { currentStore?.saveSetupStep('channels') })
+    expect(currentStore).toMatchObject({ setupStatus: 'recovery_required', setupRecoveryIssue: 'persistence_failed', setupPersistence: 'failed' })
+
+    write.mockRestore()
+    await act(async () => { currentStore?.retrySetupPersistence() })
+    expect(currentStore).toMatchObject({ setupStatus: 'in_progress', setupStep: 'channels', setupPersistence: 'durable' })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'in_progress', step: 'channels' })
+  })
+
+  it('requires deliberate reset before replacing malformed setup progress', async () => {
+    localStorage.setItem('kinora.onboarding.v2', '{damaged')
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    expect(currentStore).toMatchObject({ setupStatus: 'recovery_required', setupRecoveryIssue: 'corrupt_record' })
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe('{damaged')
+
+    await act(async () => { currentStore?.resetSetup() })
+    expect(currentStore).toMatchObject({ setupStatus: 'not_started', setupPersistence: 'durable' })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'not_started' })
+  })
 })
 
 function Probe({ onStore }: { onStore: (store: ReturnType<typeof useStore>) => void }) {

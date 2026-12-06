@@ -4,6 +4,8 @@ export const ONBOARDING_LEGACY_KEY = 'kinora.setup.v1'
 export type OnboardingStatus = 'not_started' | 'in_progress' | 'paused' | 'deferred' | 'completed' | 'cancelled' | 'recovery_required'
 export type OnboardingPath = 'easy' | 'advanced' | null
 export type OnboardingInterest = 'tv' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks'
+export type OnboardingRecoveryIssue = 'corrupt_record' | 'unsupported_version' | 'storage_unavailable' | 'persistence_failed'
+export type OnboardingPersistence = 'durable' | 'session_only' | 'failed' | 'corrupted'
 
 export interface OnboardingRecord {
   version: 2
@@ -18,6 +20,9 @@ export interface OnboardingRecord {
   updatedAt: number
   completedAt: number | null
   legacyConfigured: boolean
+  recoveryIssue: OnboardingRecoveryIssue | null
+  recoveryResumeStatus: OnboardingStatus | null
+  persistence: OnboardingPersistence
 }
 
 const statusValues = new Set<OnboardingStatus>(['not_started', 'in_progress', 'paused', 'deferred', 'completed', 'cancelled', 'recovery_required'])
@@ -41,6 +46,9 @@ export function emptyOnboardingRecord(now = Date.now()): OnboardingRecord {
     updatedAt: now,
     completedAt: null,
     legacyConfigured: false,
+    recoveryIssue: null,
+    recoveryResumeStatus: null,
+    persistence: 'durable',
   }
 }
 
@@ -62,6 +70,9 @@ function parseRecord(raw: string, now: number): OnboardingRecord | null {
       updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : now,
       completedAt: typeof value.completedAt === 'number' ? value.completedAt : null,
       legacyConfigured: value.legacyConfigured === true,
+      recoveryIssue: null,
+      recoveryResumeStatus: null,
+      persistence: 'durable',
     }
   } catch {
     return null
@@ -81,12 +92,27 @@ export function loadOnboardingRecord(
   existingConfiguration = false,
 ): OnboardingRecord {
   const key = onboardingStorageKey(profileId)
-  const current = storage.getItem(key)
-  if (current) return parseRecord(current, now) ?? emptyOnboardingRecord(now)
+  let current: string | null
+  try {
+    current = storage.getItem(key)
+  } catch {
+    return recoveryRecord(now, 'storage_unavailable')
+  }
+  if (current) {
+    const parsed = parseRecord(current, now)
+    if (parsed) return parsed
+    let issue: OnboardingRecoveryIssue = 'corrupt_record'
+    try {
+      const version = (JSON.parse(current) as { version?: unknown }).version
+      if (typeof version === 'number' && version !== ONBOARDING_VERSION) issue = 'unsupported_version'
+    } catch { /* Keep the corrupt record untouched for recovery. */ }
+    return recoveryRecord(now, issue)
+  }
 
   const record = emptyOnboardingRecord(now)
   if (profileId === 'default') {
-    const legacyRaw = storage.getItem(ONBOARDING_LEGACY_KEY)
+    let legacyRaw: string | null
+    try { legacyRaw = storage.getItem(ONBOARDING_LEGACY_KEY) } catch { return recoveryRecord(now, 'storage_unavailable') }
     if (legacyRaw) {
       try {
         const legacy = JSON.parse(legacyRaw) as { done?: unknown; step?: unknown }
@@ -99,15 +125,19 @@ export function loadOnboardingRecord(
           record.startedAt = now
         }
       } catch {
-        // Corrupt legacy state remains untouched and starts a recoverable journey.
+        return recoveryRecord(now, 'corrupt_record')
       }
     } else {
       record.legacyConfigured = existingConfiguration
     }
   }
 
-  try { storage.setItem(key, JSON.stringify(record)) } catch { /* The in-memory journey remains usable. */ }
+  try { storage.setItem(key, JSON.stringify(record)) } catch { return recoveryRecord(now, 'persistence_failed') }
   return record
+}
+
+function recoveryRecord(now: number, issue: OnboardingRecoveryIssue): OnboardingRecord {
+  return { ...emptyOnboardingRecord(now), status: 'recovery_required', recoveryIssue: issue, persistence: issue === 'corrupt_record' || issue === 'unsupported_version' ? 'corrupted' : 'failed' }
 }
 
 export function updateOnboardingRecord(record: OnboardingRecord, changes: Partial<OnboardingRecord>, now = Date.now()): OnboardingRecord {

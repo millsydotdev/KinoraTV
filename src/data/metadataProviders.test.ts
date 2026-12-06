@@ -270,7 +270,7 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(loadMetadataConfig().tmdbApiKey).toBe('')
   })
 
-  it('migrates browser legacy credentials to memory and removes unknown stored fields', async () => {
+  it('keeps browser legacy credentials for recovery and removes unknown stored fields', async () => {
     localStorage.setItem('kinora.metadataConfig.v1', JSON.stringify({
       tmdbEnabled: true,
       tmdbApiKey: 'legacy-browser-key',
@@ -282,8 +282,9 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(config.tmdbApiKey).toBe('legacy-browser-key')
     expect(config.tmdbEnabled).toBe(true)
     const stored = localStorage.getItem('kinora.metadataConfig.v1') || ''
-    expect(stored).not.toContain('legacy-browser-key')
+    expect(stored).toContain('legacy-browser-key')
     expect(stored).not.toContain('unexpectedCredential')
+    expect(getMetadataCredentialSaveStatus()).toBe('failed')
   })
 
   it('removes unknown legacy fields when no known provider key is present', async () => {
@@ -300,7 +301,7 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(stored).not.toContain('unexpectedCredential')
   })
 
-  it('keeps legacy credentials in session memory and scrubs storage when native vault migration fails', async () => {
+  it('keeps legacy credentials intact and reports failure when native vault migration fails', async () => {
     vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
     vi.spyOn(native, 'loadMetadataCredentialsVault').mockResolvedValue(null)
     vi.spyOn(native, 'saveMetadataCredentialsVault').mockResolvedValue(false)
@@ -316,15 +317,55 @@ describe('Metadata Providers & Privacy Guards', () => {
     await hydrateMetadataCredentialsFromVault()
 
     const stored = localStorage.getItem('kinora.metadataConfig.v1') || ''
-    expect(stored).not.toContain('legacy-key')
-    expect(stored).not.toContain('legacy-tvdb-key')
-    expect(stored).not.toContain('legacy-pin')
-    expect(stored).not.toContain('unknown-secret')
+    expect(stored).toContain('legacy-key')
+    expect(stored).toContain('legacy-tvdb-key')
+    expect(stored).toContain('legacy-pin')
+    expect(stored).toContain('unknown-secret')
+    expect(getMetadataCredentialSaveStatus()).toBe('failed')
     expect(loadMetadataConfig()).toMatchObject({
       tmdbApiKey: 'legacy-key',
       tvdbApiKey: 'legacy-tvdb-key',
       tvdbPin: 'legacy-pin',
     })
     vi.restoreAllMocks()
+  })
+
+  it('scrubs metadata secrets only after the native vault write succeeds', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'loadMetadataCredentialsVault').mockResolvedValue(null)
+    vi.spyOn(native, 'saveMetadataCredentialsVault').mockResolvedValue(true)
+    localStorage.setItem('kinora.metadataConfig.v1', JSON.stringify({ tmdbEnabled: true, tmdbApiKey: 'migrated-key' }))
+
+    await hydrateMetadataCredentialsFromVault()
+
+    expect(getMetadataCredentialSaveStatus()).toBe('encrypted')
+    expect(loadMetadataConfig().tmdbApiKey).toBe('migrated-key')
+    expect(localStorage.getItem('kinora.metadataConfig.v1')).not.toContain('migrated-key')
+  })
+
+  it('does not scrub metadata secrets when verified native vault persistence fails', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'loadMetadataCredentialsVault').mockResolvedValue(null)
+    vi.spyOn(native, 'saveMetadataCredentialsVault').mockResolvedValue(false)
+    const legacy = JSON.stringify({ tmdbEnabled: true, tmdbApiKey: 'still-recoverable-key' })
+    localStorage.setItem('kinora.metadataConfig.v1', legacy)
+
+    await hydrateMetadataCredentialsFromVault()
+
+    expect(localStorage.getItem('kinora.metadataConfig.v1')).toBe(legacy)
+    expect(getMetadataCredentialSaveStatus()).toBe('failed')
+    expect(loadMetadataConfig().tmdbApiKey).toBe('still-recoverable-key')
+
+    vi.resetModules()
+    const restartedNative = await import('../lib/native')
+    vi.spyOn(restartedNative, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(restartedNative, 'loadMetadataCredentialsVault').mockResolvedValue({
+      tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '', traktProfiles: {},
+    })
+    vi.spyOn(restartedNative, 'saveMetadataCredentialsVault').mockResolvedValue(true)
+    const restartedProviders = await import('./metadataProviders')
+    await restartedProviders.hydrateMetadataCredentialsFromVault()
+    expect(restartedProviders.getMetadataCredentialSaveStatus()).toBe('encrypted')
+    expect(localStorage.getItem('kinora.metadataConfig.v1')).not.toContain('still-recoverable-key')
   })
 })

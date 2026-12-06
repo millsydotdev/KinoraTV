@@ -1,32 +1,4 @@
 .setup {
-  --accent: var(--kinora-red);
-  --accent-rgb: var(--kinora-red-rgb);
-  --accent-text: var(--kinora-red-text);
-  --accent-ink: var(--kinora-red-ink);
-  --accent-primary: var(--kinora-red);
-  --accent-selected: var(--kinora-red);
-  --accent-active: var(--kinora-red);
-  --accent-hover: var(--kinora-red-hover);
-  --accent-hover-ink: var(--kinora-red-ink);
-  --accent-pressed: color-mix(in srgb, var(--kinora-red) 82%, black);
-  --accent-pressed-ink: var(--kinora-red-ink);
-  --accent-soft: rgb(var(--kinora-red-rgb) / .16);
-  --accent-gradient: linear-gradient(90deg, var(--kinora-red), var(--kinora-red-hover));
-  --focus: var(--kinora-red);
-  --focus-ring-color: var(--kinora-red);
-  --focus-ring: 0 0 0 2px var(--kinora-red);
-  --nav-selected-fill: rgb(var(--kinora-red-rgb) / .2);
-  --nav-selected-end-fill: rgb(var(--kinora-red-rgb) / .12);
-  --nav-selected-ink: var(--text);
-  --nav-selected-bg: linear-gradient(90deg, var(--nav-selected-fill), var(--nav-selected-end-fill));
-  --nav-icon-active: var(--kinora-red-text);
-  --progress-fill: var(--kinora-red);
-  --progress-ink: var(--kinora-red-ink);
-  --role-primary-action: var(--kinora-red);
-  --role-primary-action-ink: var(--kinora-red-ink);
-  --role-primary-action-hover: var(--kinora-red-hover);
-  --role-primary-action-hover-ink: var(--kinora-red-ink);
-  --cinema-role-primary-action-pressed: var(--kinora-red);
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -76,6 +48,7 @@
 }
 .setup-steps li[aria-current='step'] { color: var(--text); font-weight: 600; }
 .setup-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px var(--gutter) 64px; }
+.setup-storage-notice { width: min(640px, 100%); padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-m); color: var(--text-2); background: var(--surface); }
 .setup-card { width: min(640px, 100%); display: flex; flex-direction: column; gap: 16px; }
 .setup-wide { width: min(760px, 100%); }
 .setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; }

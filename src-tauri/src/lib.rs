@@ -251,8 +251,8 @@ mod desktop {
     #[tauri::command]
     fn load_media_server_tokens(
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
-    ) -> std::collections::BTreeMap<String, String> {
-        vault.load_media_server_tokens()
+    ) -> Result<std::collections::BTreeMap<String, String>, ingest::IngestError> {
+        Ok(vault.load_checked()?.media_server_tokens)
     }
 
     #[tauri::command]
@@ -266,8 +266,8 @@ mod desktop {
     #[tauri::command]
     fn load_metadata_credentials(
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
-    ) -> metadata_vault::MetadataCredentials {
-        vault.load()
+    ) -> Result<metadata_vault::MetadataCredentials, ingest::IngestError> {
+        vault.load_checked()
     }
 
     #[tauri::command]
@@ -281,8 +281,8 @@ mod desktop {
     fn load_trakt_credentials(
         profile_id: String,
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
-    ) -> Option<metadata_vault::TraktProfileCredentials> {
-        vault.load_trakt_profile(&profile_id)
+    ) -> Result<Option<metadata_vault::TraktProfileCredentials>, ingest::IngestError> {
+        vault.load_trakt_profile_checked(&profile_id)
     }
 
     #[tauri::command]

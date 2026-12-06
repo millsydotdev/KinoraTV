@@ -1180,7 +1180,7 @@ mod tests {
         let store = ArtworkStore::new(None);
         let result = tauri::async_runtime::block_on(store.get_or_fetch_artwork_diagnostic_opts(
             "art:movie:private",
-            Some("http://127.0.0.1:9/image.jpg?token=private"),
+            Some("http://192.168.1.9:9/image.jpg?token=private"),
             false,
         ))
         .expect("blocked artwork is a handled diagnostic result");
@@ -1190,7 +1190,7 @@ mod tests {
             Some(ArtworkFailureReason::BlockedAddress)
         );
         let json = serde_json::to_string(&result).expect("failure result serializes");
-        assert!(!json.contains("127.0.0.1"));
+        assert!(!json.contains("192.168.1.9"));
         assert!(!json.contains("token"));
         assert!(json.contains("blocked-address"));
     }

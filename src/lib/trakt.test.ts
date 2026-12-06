@@ -80,7 +80,7 @@ describe('trakt', () => {
     expect(loadTraktConfig().accessToken).toBe('private-access-token')
   })
 
-  it('migrates legacy default-profile credentials into session memory and scrubs the old key', async () => {
+  it('keeps browser legacy credentials recoverable because no secure vault is available', async () => {
     localStorage.setItem(TRAKT_STORAGE_KEY, JSON.stringify({
       enabled: true,
       clientId: 'legacy-client',
@@ -93,9 +93,8 @@ describe('trakt', () => {
     const config = await hydrateTraktConfig('default')
 
     expect(config.accessToken).toBe('legacy-access-token')
-    expect(getTraktCredentialStatus('default')).toBe('session_only')
-    expect(localStorage.getItem(TRAKT_STORAGE_KEY)).toBeNull()
-    expect(JSON.stringify(Object.fromEntries(Object.entries(localStorage)))).not.toContain('legacy-access-token')
+    expect(getTraktCredentialStatus('default')).toBe('failed')
+    expect(localStorage.getItem(TRAKT_STORAGE_KEY)).toContain('legacy-access-token')
   })
 
   it('keeps settings and tokens isolated per profile', () => {
@@ -124,6 +123,33 @@ describe('trakt', () => {
     expect(loadTraktConfig().accessToken).toBe('')
     expect(getTraktCredentialStatus()).toBe('failed')
     expect(JSON.stringify(Object.fromEntries(Object.entries(localStorage)))).not.toContain('must-not-be-used')
+  })
+
+  it('preserves native legacy credentials on vault failure and safely retries migration', async () => {
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
+    vi.mocked(nativeModule.loadTraktCredentialsVault).mockResolvedValue(null)
+    vi.mocked(nativeModule.saveTraktCredentialsVault).mockResolvedValueOnce(false).mockResolvedValue(true)
+    localStorage.setItem('kinora.trakt_config.v2.migration-failure', JSON.stringify({
+      enabled: true,
+      clientId: 'legacy-client',
+      accessToken: 'recoverable-access-token',
+      refreshToken: 'recoverable-refresh-token',
+      expiresAt: 10,
+    }))
+
+    await hydrateTraktConfig('migration-failure')
+    expect(getTraktCredentialStatus('migration-failure')).toBe('failed')
+    expect(localStorage.getItem('kinora.trakt_config.v2.migration-failure')).toContain('recoverable-access-token')
+
+    vi.resetModules()
+    const restartedNative = await import('./native')
+    vi.mocked(restartedNative.isTauri).mockReturnValue(true)
+    vi.mocked(restartedNative.loadTraktCredentialsVault).mockResolvedValue(null)
+    vi.mocked(restartedNative.saveTraktCredentialsVault).mockResolvedValue(true)
+    const restartedTrakt = await import('./trakt')
+    await restartedTrakt.hydrateTraktConfig('migration-failure')
+    expect(restartedTrakt.getTraktCredentialStatus('migration-failure')).toBe('encrypted')
+    expect(localStorage.getItem('kinora.trakt_config.v2.migration-failure')).not.toContain('recoverable-access-token')
   })
 
   it('requests device authorization code', async () => {

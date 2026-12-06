@@ -46,7 +46,7 @@ export function Setup() {
     store.saveSetupStep(next)
   }
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
-  const leave = (to: string) => { store.finishSetup(); navigate(to, { replace: true }) }
+  const leave = (to: string) => { if (store.finishSetup()) navigate(to, { replace: true }) }
 
   useEffect(() => {
     void getAppInfo().then(setAppInfo)
@@ -54,6 +54,25 @@ export function Setup() {
   useEffect(() => {
     setActiveStep(STEPS.find(({ id }) => id === store.setupStep)?.id ?? 'welcome')
   }, [store.activeProfile.id, store.setupStep])
+
+  if (store.setupStatus === 'recovery_required') {
+    const issue = store.setupRecoveryIssue
+    const message = issue === 'unsupported_version'
+      ? 'Kinora found setup data from a version it cannot read. The saved record has been left untouched.'
+      : issue === 'corrupt_record'
+        ? 'Kinora could not read the saved setup progress. The original record has been left untouched.'
+        : issue === 'storage_unavailable'
+          ? 'Kinora cannot access setup storage right now. Your existing media and profile data have not been reset.'
+          : 'Kinora could not confirm that setup progress was saved. Your changes are still available in this session.'
+    return <div className="setup setup--flow"><header className="setup-head"><Logo /></header><main className="setup-body"><section className="setup-card setup-recovery" role="alert" aria-labelledby="setup-recovery-title">
+      <h1 id="setup-recovery-title">Setup needs attention</h1><p>{message}</p>
+      <div className="setup-actions">
+        {issue === 'persistence_failed' && <button type="button" className="btn btn-primary" onClick={store.retrySetupPersistence}>Retry saving progress</button>}
+        {(issue === 'corrupt_record' || issue === 'unsupported_version' || issue === 'persistence_failed') && <button type="button" className="btn btn-secondary" onClick={store.resetSetup}>Reset setup progress</button>}
+        <button type="button" className="btn btn-ghost" onClick={() => navigate('/', { replace: true })}>Continue this session</button>
+      </div>
+    </section></main></div>
+  }
 
   return (
     <div className={`setup ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
@@ -65,6 +84,7 @@ export function Setup() {
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.pauseSetup(); navigate('/') }}>Save and leave</button>}
       </header>}
       <div className="setup-body">
+        {store.setupPersistence === 'session_only' && <p role="status" className="setup-storage-notice">Setup progress is available for this session only because persistent storage is unavailable.</p>}
         {step === 'welcome' && (
           <>
           <section className="setup-welcome" aria-labelledby="setup-title">

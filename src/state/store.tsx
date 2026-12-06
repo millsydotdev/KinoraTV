@@ -486,31 +486,76 @@ function useStoreValue(
   }, [profileId, initialDemo])
   const [setupState, setSetupState] = useState(() => ({
     profileId,
-    value: typeof localStorage === 'undefined' ? emptyOnboardingRecord() : loadOnboardingRecord(localStorage, profileId),
+    value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const } : loadOnboardingRecord(localStorage, profileId),
   }))
   const setup = setupState.profileId === profileId ? setupState.value : (typeof localStorage === 'undefined'
-    ? emptyOnboardingRecord()
+    ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const }
     : loadOnboardingRecord(localStorage, profileId))
   useEffect(() => {
-    setSetupState({ profileId, value: typeof localStorage === 'undefined' ? emptyOnboardingRecord() : loadOnboardingRecord(localStorage, profileId) })
+    setSetupState({ profileId, value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' } : loadOnboardingRecord(localStorage, profileId) })
   }, [profileId])
   const preserveLegacyConfiguration = useCallback((configured: boolean) => {
     if (!configured || profileId !== 'default' || typeof localStorage === 'undefined') return
+    let current = emptyOnboardingRecord()
     try {
       if (localStorage.getItem(ONBOARDING_LEGACY_KEY)) return
-      const current = loadOnboardingRecord(localStorage, profileId)
-      if (current.status !== 'not_started' || current.path || current.startedAt !== null || current.interests.length > 0) return
+      current = loadOnboardingRecord(localStorage, profileId)
+      if (current.status !== 'not_started' || current.legacyConfigured || current.path || current.startedAt !== null || current.interests.length > 0) return
       const migrated = updateOnboardingRecord(current, { legacyConfigured: true })
       localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(migrated))
       setSetupState({ profileId, value: migrated })
-    } catch { /* Existing configuration stays usable if lifecycle migration cannot be written. */ }
+    } catch {
+      setSetupState((state) => {
+        const value = state.profileId === profileId ? state.value : current
+        return { profileId, value: { ...value, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: value.status, persistence: 'failed' } }
+      })
+    }
   }, [profileId])
   const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
     const current = setupState.profileId === profileId ? setupState.value : setup
+    if (current.status === 'recovery_required') return false
     const next = updateOnboardingRecord(current, changes)
-    try { localStorage.setItem(profileId === 'default' ? 'kinora.onboarding.v2' : `kinora.onboarding.v2.${profileId}`, JSON.stringify(next)) } catch {}
-    setSetupState({ profileId, value: next })
+    if (typeof localStorage === 'undefined') {
+      setSetupState({ profileId, value: { ...next, persistence: 'session_only' } })
+      return true
+    }
+    try {
+      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
+      setSetupState({ profileId, value: { ...next, persistence: 'durable' } })
+      return true
+    } catch {
+      setSetupState({ profileId, value: { ...next, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: next.status, persistence: 'failed' } })
+      return false
+    }
   }, [profileId, setup, setupState])
+  const retrySetupPersistence = useCallback(() => {
+    const current = setupState.profileId === profileId ? setupState.value : setup
+    if (current.recoveryIssue !== 'persistence_failed') return
+    const next = { ...current, status: current.recoveryResumeStatus ?? 'in_progress', recoveryIssue: null, recoveryResumeStatus: null, persistence: 'durable' as const }
+    if (typeof localStorage === 'undefined') {
+      setSetupState({ profileId, value: { ...next, persistence: 'session_only' } })
+      return
+    }
+    try {
+      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
+      setSetupState({ profileId, value: next })
+    } catch {
+      setSetupState({ profileId, value: { ...current, persistence: 'failed' } })
+    }
+  }, [profileId, setup, setupState])
+  const resetSetup = useCallback(() => {
+    const next = emptyOnboardingRecord()
+    if (typeof localStorage === 'undefined') {
+      setSetupState({ profileId, value: { ...next, persistence: 'session_only' } })
+      return
+    }
+    try {
+      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
+      setSetupState({ profileId, value: next })
+    } catch {
+      setSetupState({ profileId, value: { ...next, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: 'not_started', persistence: 'failed' } })
+    }
+  }, [profileId])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
   const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }))
 
@@ -1727,6 +1772,8 @@ function useStoreValue(
     setupDone: !shouldOfferOnboarding(setup),
     setupStep: setup.step,
     setupStatus: setup.status,
+    setupRecoveryIssue: setup.recoveryIssue,
+    setupPersistence: setup.persistence,
     setupPath: setup.path,
     setupInterests: setup.interests,
     saveSetupStep: (step: string) => updateSetup({ status: 'in_progress', step }),
@@ -1738,6 +1785,8 @@ function useStoreValue(
     pauseSetup: () => updateSetup({ status: 'paused' }),
     cancelSetup: () => updateSetup({ status: 'cancelled' }),
     restartSetup: () => updateSetup({ status: 'not_started', path: null, step: 'welcome' }),
+    retrySetupPersistence,
+    resetSetup,
     playlists, ...playlistActions, restored, storageNotice, guides, mappings, ...guideActions, ...guide,
     activeProfile,
     isKidsMode,

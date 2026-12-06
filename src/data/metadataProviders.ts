@@ -285,17 +285,18 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
 export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
   const native = inNativeShell()
   const initialRevision = metadataCredentialRevision
+  let vault: VaultCredentials | null = null
   if (native) {
-    const vault = await loadMetadataCredentialsVault()
+    vault = await loadMetadataCredentialsVault()
     if (metadataCredentialRevision === initialRevision && vault) {
       vaultMemoryCreds = vault
       metadataCredentialSaveStatus = 'encrypted'
-    } else if (metadataCredentialRevision === initialRevision) {
-      vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '', traktProfiles: {} }
+    } else if (metadataCredentialRevision === initialRevision && vault === null) {
+      metadataCredentialSaveStatus = 'failed'
     }
   }
 
-  // Migrate any legacy plaintext key out of localStorage into the encrypted vault
+  // Replace plaintext configuration only after secure persistence is confirmed.
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(STORAGE_KEY)
@@ -305,25 +306,36 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
         const legacyTvdb = typeof parsed.tvdbApiKey === 'string' ? parsed.tvdbApiKey.trim() : ''
         const legacyPin = typeof parsed.tvdbPin === 'string' ? parsed.tvdbPin.trim() : ''
         const legacyOpenSubs = typeof parsed.opensubtitlesApiKey === 'string' ? parsed.opensubtitlesApiKey.trim() : ''
-        if ((legacyTmdb || legacyTvdb || legacyPin || legacyOpenSubs) && metadataCredentialRevision === initialRevision) {
-          vaultMemoryCreds = {
+        const hasLegacy = Boolean(legacyTmdb || legacyTvdb || legacyPin || legacyOpenSubs)
+        if (hasLegacy && metadataCredentialRevision === initialRevision) {
+          const migrated: VaultCredentials = {
             tmdbApiKey: vaultMemoryCreds?.tmdbApiKey || legacyTmdb,
             tvdbApiKey: vaultMemoryCreds?.tvdbApiKey || legacyTvdb,
             tvdbPin: vaultMemoryCreds?.tvdbPin || legacyPin,
             opensubtitlesApiKey: vaultMemoryCreds?.opensubtitlesApiKey || legacyOpenSubs,
             traktProfiles: vaultMemoryCreds?.traktProfiles ?? {},
           }
-          if (native && metadataCredentialRevision === initialRevision) {
-            const write = metadataCredentialWriteQueue.then(() => saveMetadataCredentialsVault(vaultMemoryCreds!))
+          const addedLegacy = (!vaultMemoryCreds?.tmdbApiKey && legacyTmdb) ||
+            (!vaultMemoryCreds?.tvdbApiKey && legacyTvdb) || (!vaultMemoryCreds?.tvdbPin && legacyPin) ||
+            (!vaultMemoryCreds?.opensubtitlesApiKey && legacyOpenSubs)
+          if (native && addedLegacy) {
+            const write = metadataCredentialWriteQueue.then(() => saveMetadataCredentialsVault(migrated))
             metadataCredentialWriteQueue = write.then(() => undefined, () => undefined)
             const saved = await write
-            metadataCredentialSaveStatus = saved ? 'encrypted' : 'failed'
+            if (!saved) {
+              vaultMemoryCreds = migrated
+              metadataCredentialSaveStatus = 'failed'
+              return
+            }
+            vault = migrated
+            vaultMemoryCreds = migrated
+            metadataCredentialSaveStatus = 'encrypted'
           } else if (!native) {
-            metadataCredentialSaveStatus = 'session-only'
+            vaultMemoryCreds = migrated
+            metadataCredentialSaveStatus = 'failed'
           }
         }
-        // Remove the legacy value first so a failed rewrite cannot leave plaintext credentials behind.
-        localStorage.removeItem(STORAGE_KEY)
+        if (native && vault === null) return
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
           tmdbEnabled: Boolean(parsed.tmdbEnabled),
           tvmazeEnabled: Boolean(parsed.tvmazeEnabled),
@@ -334,15 +346,15 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
           movieProviderPriority: parsed.movieProviderPriority,
           seriesProviderPriority: parsed.seriesProviderPriority,
           artworkSourcePreference: parsed.artworkSourcePreference,
-          tmdbApiKey: '',
-          tvdbApiKey: '',
-          tvdbPin: '',
-          opensubtitlesApiKey: '',
+          tmdbApiKey: native ? '' : legacyTmdb,
+          tvdbApiKey: native ? '' : legacyTvdb,
+          tvdbPin: native ? '' : legacyPin,
+          opensubtitlesApiKey: native ? '' : legacyOpenSubs,
         }))
       }
     }
   } catch {
-    // Ignore storage read issues
+    if (native) metadataCredentialSaveStatus = 'failed'
   }
 
   if (typeof window !== 'undefined') {

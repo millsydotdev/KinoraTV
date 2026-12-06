@@ -142,24 +142,32 @@ export function saveTraktConfig(updates: Partial<TraktConfig>, profileId = 'defa
     })
   }
   const merged: TraktConfig = { ...current, ...safeUpdates, ...traktCredentials.get(profileId) }
-  if (typeof localStorage !== 'undefined') {
-    try {
-      const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, ...safe } = merged
-      localStorage.setItem(configKey(profileId), JSON.stringify(safe))
-    } catch {
-      traktStatuses.set(profileId, 'failed')
-    }
-  }
+  if (!persistTraktConfig(merged, profileId)) traktStatuses.set(profileId, 'failed')
   return merged
+}
+
+function persistTraktConfig(config: TraktConfig, profileId: string): boolean {
+  if (typeof localStorage === 'undefined') return true
+  try {
+    const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, ...safe } = config
+    localStorage.setItem(configKey(profileId), JSON.stringify(safe))
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktConfig> {
   if (hydratedProfiles.has(profileId)) return loadTraktConfig(profileId)
   let legacy: Partial<TraktConfig> = {}
+  let raw: string | null = null
   try {
-    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(configKey(profileId)) ?? (profileId === 'default' ? localStorage.getItem(TRAKT_STORAGE_KEY) : null)
+    raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(configKey(profileId)) ?? (profileId === 'default' ? localStorage.getItem(TRAKT_STORAGE_KEY) : null)
     if (raw) legacy = JSON.parse(raw) as Partial<TraktConfig>
-  } catch { /* A damaged legacy record is recoverable through reconnection. */ }
+  } catch {
+    traktStatuses.set(profileId, 'reconnection_required')
+    return loadTraktConfig(profileId)
+  }
 
   const legacyCredentials: TraktVaultCredentials = {
     clientSecret: typeof legacy.clientSecret === 'string' ? legacy.clientSecret : '',
@@ -168,22 +176,36 @@ export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktCo
     expiresAt: typeof legacy.expiresAt === 'number' && Number.isSafeInteger(legacy.expiresAt) && legacy.expiresAt > 0 ? legacy.expiresAt : 0,
   }
   const hasLegacyCredentials = Boolean(legacyCredentials.clientSecret || legacyCredentials.accessToken || legacyCredentials.refreshToken)
-  let stored = await loadTraktCredentialsVault(profileId)
-  if (!stored && hasLegacyCredentials) {
-    if (isTauri() && await saveTraktCredentialsVault(profileId, legacyCredentials)) {
-      stored = legacyCredentials
-      traktStatuses.set(profileId, 'encrypted')
-    } else if (!isTauri()) {
-      stored = legacyCredentials
-      traktStatuses.set(profileId, 'session_only')
+  const native = isTauri()
+  let stored: TraktVaultCredentials | null
+  try {
+    stored = await loadTraktCredentialsVault(profileId)
+  } catch {
+    traktStatuses.set(profileId, 'failed')
+    return loadTraktConfig(profileId)
+  }
+  if (hasLegacyCredentials) {
+    const migrated: TraktVaultCredentials = {
+      clientSecret: stored?.clientSecret || legacyCredentials.clientSecret,
+      accessToken: stored?.accessToken || legacyCredentials.accessToken,
+      refreshToken: stored?.refreshToken || legacyCredentials.refreshToken,
+      expiresAt: stored?.expiresAt || legacyCredentials.expiresAt,
+    }
+    if (native) {
+      if (await saveTraktCredentialsVault(profileId, migrated)) stored = migrated
+      else {
+        traktCredentials.set(profileId, migrated)
+        traktStatuses.set(profileId, 'failed')
+        return loadTraktConfig(profileId)
+      }
     } else {
-      stored = legacyCredentials
-      traktStatuses.set(profileId, 'session_only')
+      stored = migrated
+      traktStatuses.set(profileId, 'failed')
     }
   }
   if (stored) {
     traktCredentials.set(profileId, stored)
-    traktStatuses.set(profileId, isTauri() ? 'encrypted' : 'session_only')
+    traktStatuses.set(profileId, native ? 'encrypted' : hasLegacyCredentials ? 'failed' : 'session_only')
   } else if (!traktStatuses.has(profileId)) {
     traktStatuses.set(profileId, legacy.enabled ? 'reconnection_required' : 'not_configured')
   }
@@ -196,11 +218,14 @@ export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktCo
     user: legacy.user && typeof legacy.user === 'object' ? legacy.user : null,
     lastSyncAt: typeof legacy.lastSyncAt === 'string' ? legacy.lastSyncAt : undefined,
   }
-  saveTraktConfig(safe, profileId)
-  if (typeof localStorage !== 'undefined' && profileId === 'default') {
-    try { localStorage.removeItem(TRAKT_STORAGE_KEY) } catch { traktStatuses.set(profileId, 'failed') }
+  const config = { ...getDefaultTraktConfig(), ...safe, ...traktCredentials.get(profileId) }
+  if (native || !hasLegacyCredentials) {
+    if (raw && !persistTraktConfig(config, profileId)) traktStatuses.set(profileId, 'failed')
+    else if (typeof localStorage !== 'undefined' && profileId === 'default') {
+      try { localStorage.removeItem(TRAKT_STORAGE_KEY) } catch { traktStatuses.set(profileId, 'failed') }
+    }
   }
-  hydratedProfiles.add(profileId)
+  if (stored || !native && !hasLegacyCredentials) hydratedProfiles.add(profileId)
   if (safe.enabled && !traktCredentials.get(profileId)?.accessToken && traktStatuses.get(profileId) === 'not_configured') {
     traktStatuses.set(profileId, 'reconnection_required')
   }

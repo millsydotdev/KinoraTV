@@ -1546,6 +1546,15 @@ export interface TraktVaultCredentials {
   expiresAt: number
 }
 
+function sameMetadataCredentials(a: MetadataCredentials, b: MetadataCredentials): boolean {
+  const profiles = (value: Record<string, TraktVaultCredentials> = {}) => JSON.stringify(
+    Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
+  )
+  return a.tmdbApiKey === b.tmdbApiKey.trim() && a.tvdbApiKey === b.tvdbApiKey.trim() &&
+    a.tvdbPin === b.tvdbPin.trim() && (a.opensubtitlesApiKey ?? '') === (b.opensubtitlesApiKey ?? '').trim() &&
+    profiles(a.traktProfiles) === profiles(b.traktProfiles)
+}
+
 export async function loadMediaServerTokensVault(): Promise<Record<string, string> | null> {
   if (!isTauri()) return null
   try {
@@ -2577,7 +2586,8 @@ export async function saveMetadataCredentialsVault(credentials: MetadataCredenti
   if (!isTauri()) return false
   try {
     await invoke('save_metadata_credentials', { credentials })
-    return true
+    const saved = await loadMetadataCredentialsVault()
+    return saved !== null && sameMetadataCredentials(saved, credentials)
   } catch {
     return false
   }
@@ -2621,14 +2631,15 @@ export async function loadTraktCredentialsVault(profileId: string): Promise<Trak
   if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return null
   try {
     const raw = await invoke<unknown>('load_trakt_credentials', { profileId })
+    if (raw === null) return null
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
     const value = raw as Record<string, unknown>
     if (typeof value.clientSecret !== 'string' || typeof value.accessToken !== 'string' ||
       typeof value.refreshToken !== 'string' || typeof value.expiresAt !== 'number' ||
-      !Number.isSafeInteger(value.expiresAt) || value.expiresAt < 0) return null
+      !Number.isSafeInteger(value.expiresAt) || value.expiresAt < 0) throw new Error('Saved Trakt credentials could not be read safely.')
     return { clientSecret: value.clientSecret, accessToken: value.accessToken, refreshToken: value.refreshToken, expiresAt: value.expiresAt }
   } catch {
-    return null
+    throw new Error('Saved Trakt credentials could not be read safely.')
   }
 }
 
@@ -2639,7 +2650,10 @@ export async function saveTraktCredentialsVault(profileId: string, credentials: 
     [credentials.clientSecret, credentials.accessToken, credentials.refreshToken].some((value) => /[\u0000-\u001f\u007f]/.test(value))) return false
   try {
     await invoke('save_trakt_credentials', { profileId, credentials })
-    return true
+    const saved = await loadTraktCredentialsVault(profileId)
+    return saved !== null && saved.clientSecret === credentials.clientSecret.trim() &&
+      saved.accessToken === credentials.accessToken.trim() && saved.refreshToken === credentials.refreshToken.trim() &&
+      saved.expiresAt === credentials.expiresAt
   } catch {
     return false
   }
@@ -2649,7 +2663,7 @@ export async function clearTraktCredentialsVault(profileId: string): Promise<boo
   if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return false
   try {
     await invoke('clear_trakt_credentials', { profileId })
-    return true
+    return await loadTraktCredentialsVault(profileId) === null
   } catch {
     return false
   }

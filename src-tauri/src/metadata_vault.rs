@@ -270,63 +270,75 @@ impl MetadataVault {
         }
     }
 
+    #[cfg(test)]
     pub fn load(&self) -> MetadataCredentials {
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        self.load_unlocked().unwrap_or_default()
+    }
+
+    pub fn load_checked(&self) -> Result<MetadataCredentials, IngestError> {
         let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
         self.load_unlocked()
     }
 
-    fn load_unlocked(&self) -> MetadataCredentials {
+    fn load_unlocked(&self) -> Result<MetadataCredentials, IngestError> {
+        let damaged = || {
+            IngestError::new(
+                ErrorCode::Storage,
+                "Saved credentials could not be read safely.",
+            )
+        };
         {
             let guard = self.cached.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(ref c) = *guard {
-                return c.clone();
+                return Ok(c.clone());
             }
         }
         let Some(ref dir) = self.dir else {
-            return MetadataCredentials::default();
+            return Ok(MetadataCredentials::default());
         };
         let path = dir.join(VAULT_FILE);
-        let Ok(raw) = fs::read_to_string(&path) else {
-            return MetadataCredentials::default();
+        let raw = match fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(MetadataCredentials::default());
+            }
+            Err(_) => return Err(damaged()),
         };
-        let Ok(payload) = serde_json::from_str::<VaultPayload>(&raw) else {
-            return MetadataCredentials::default();
-        };
+        let payload = serde_json::from_str::<VaultPayload>(&raw).map_err(|_| damaged())?;
         if payload.version != VAULT_VERSION {
-            return MetadataCredentials::default();
+            return Err(damaged());
         }
-        let Ok(key) = derive_key(dir) else {
-            return MetadataCredentials::default();
-        };
+        let key = derive_key(dir).map_err(|_| damaged())?;
         let (Ok(nonce), Ok(ciphertext), Ok(tag)) = (
             hex_decode(&payload.nonce),
             hex_decode(&payload.ciphertext),
             hex_decode(&payload.tag),
         ) else {
-            return MetadataCredentials::default();
+            return Err(damaged());
         };
         if nonce.len() != NONCE_LEN || tag.len() != TAG_LEN {
-            return MetadataCredentials::default();
+            return Err(damaged());
         }
-        let Ok(plaintext) = decrypt_aead(
+        let plaintext = decrypt_aead(
             Cipher::aes_256_gcm(),
             &key,
             Some(&nonce),
             AAD_BYTES,
             &ciphertext,
             &tag,
-        ) else {
-            return MetadataCredentials::default();
-        };
-        let creds = serde_json::from_slice::<MetadataCredentials>(&plaintext).unwrap_or_default();
+        )
+        .map_err(|_| damaged())?;
+        let creds =
+            serde_json::from_slice::<MetadataCredentials>(&plaintext).map_err(|_| damaged())?;
         let mut guard = self.cached.lock().unwrap_or_else(|p| p.into_inner());
         *guard = Some(creds.clone());
-        creds
+        Ok(creds)
     }
 
     pub fn save_metadata(&self, mut creds: MetadataCredentials) -> Result<(), IngestError> {
         let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
-        let existing = self.load_unlocked();
+        let existing = self.load_unlocked()?;
         creds.media_server_tokens = existing.media_server_tokens;
         creds.trakt_profiles = existing.trakt_profiles;
         self.save_unlocked(creds)
@@ -396,10 +408,6 @@ impl MetadataVault {
         Ok(())
     }
 
-    pub fn load_media_server_tokens(&self) -> BTreeMap<String, String> {
-        self.load().media_server_tokens
-    }
-
     pub fn save_media_server_tokens(
         &self,
         tokens: BTreeMap<String, String>,
@@ -419,16 +427,34 @@ impl MetadataVault {
             ));
         }
         let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
-        let mut credentials = self.load_unlocked();
+        let mut credentials = self.load_unlocked()?;
         credentials.media_server_tokens = tokens;
         self.save_unlocked(credentials)
     }
 
+    #[cfg(test)]
+    pub fn load_media_server_tokens(&self) -> BTreeMap<String, String> {
+        self.load().media_server_tokens
+    }
+
+    #[cfg(test)]
     pub fn load_trakt_profile(&self, profile_id: &str) -> Option<TraktProfileCredentials> {
+        self.load_trakt_profile_checked(profile_id).ok().flatten()
+    }
+
+    pub fn load_trakt_profile_checked(
+        &self,
+        profile_id: &str,
+    ) -> Result<Option<TraktProfileCredentials>, IngestError> {
         if !valid_profile_id(profile_id) {
-            return None;
+            return Ok(None);
         }
-        self.load().trakt_profiles.get(profile_id).cloned()
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self
+            .load_unlocked()?
+            .trakt_profiles
+            .get(profile_id)
+            .cloned())
     }
 
     pub fn save_trakt_profile(
@@ -444,7 +470,7 @@ impl MetadataVault {
         }
         let clean = validate_trakt_profile(credentials)?;
         let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
-        let mut credentials = self.load_unlocked();
+        let mut credentials = self.load_unlocked()?;
         credentials
             .trakt_profiles
             .insert(profile_id.to_string(), clean);
@@ -459,7 +485,7 @@ impl MetadataVault {
             ));
         }
         let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
-        let mut credentials = self.load_unlocked();
+        let mut credentials = self.load_unlocked()?;
         credentials.trakt_profiles.remove(profile_id);
         self.save_unlocked(credentials)
     }
@@ -749,9 +775,21 @@ mod tests {
         let vault_path = dir.join("sources").join(VAULT_FILE);
         let tampered = fs::read_to_string(&vault_path).unwrap().replace('a', "b");
         fs::write(&vault_path, tampered).unwrap();
+        let damaged = fs::read(&vault_path).unwrap();
 
         let fresh = MetadataVault::new(Some(dir.clone()));
         assert_eq!(fresh.load(), MetadataCredentials::default());
+        assert!(fresh.load_checked().is_err());
+        assert!(fresh
+            .save_metadata(MetadataCredentials {
+                tmdb_api_key: "replacement".into(),
+                ..Default::default()
+            })
+            .is_err());
+        assert!(fresh
+            .save_trakt_profile("default", TraktProfileCredentials::default())
+            .is_err());
+        assert_eq!(fs::read(&vault_path).unwrap(), damaged);
         let _ = fs::remove_dir_all(&dir);
     }
 }

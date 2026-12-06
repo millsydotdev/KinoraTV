@@ -63,4 +63,24 @@ describe('onboarding lifecycle persistence', () => {
     })
     expect(shouldOfferOnboarding(record)).toBe(true)
   })
+
+  it('preserves malformed and unsupported records for deliberate recovery', () => {
+    const malformed = '{not-json'
+    const broken = storage({ [onboardingStorageKey('default')]: malformed })
+    expect(loadOnboardingRecord(broken, 'default').recoveryIssue).toBe('corrupt_record')
+    expect(broken.getItem(onboardingStorageKey('default'))).toBe(malformed)
+
+    const future = JSON.stringify({ version: 99, status: 'completed' })
+    const newer = storage({ [onboardingStorageKey('default')]: future })
+    expect(loadOnboardingRecord(newer, 'default').recoveryIssue).toBe('unsupported_version')
+    expect(newer.getItem(onboardingStorageKey('default'))).toBe(future)
+  })
+
+  it('reports inaccessible storage and a failed initial write without pretending setup is new', () => {
+    const unreadable = { getItem: () => { throw new Error('blocked') }, setItem: () => {} } as unknown as Storage
+    expect(loadOnboardingRecord(unreadable, 'default')).toMatchObject({ status: 'recovery_required', recoveryIssue: 'storage_unavailable', persistence: 'failed' })
+
+    const unwritable = { getItem: () => null, setItem: () => { throw new Error('full') } } as unknown as Storage
+    expect(loadOnboardingRecord(unwritable, 'default')).toMatchObject({ status: 'recovery_required', recoveryIssue: 'persistence_failed', persistence: 'failed' })
+  })
 })
