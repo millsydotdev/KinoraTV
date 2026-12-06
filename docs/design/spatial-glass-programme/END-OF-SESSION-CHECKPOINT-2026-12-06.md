@@ -71,7 +71,7 @@ The palette has been restored to the selected theme accent. The owner has confir
 
 ## Visual resumption update (2026-12-06)
 
-This update supersedes the prior paragraph's `98f3c97` branch tip; it is retained as the earlier recovery checkpoint record. The later published documentation commit `fb60476f437a9224a2a641b98ac0d3893746e800` is the current pre-visual-change tip on both local `v0.6.2` and independently fetched `origin/v0.6.2`. CSS and evidence changes are currently being prepared as a coherent checkpoint; application version and branch are unchanged.
+This update supersedes the prior paragraph's `98f3c97` branch tip; it is retained as the earlier recovery checkpoint record. The later published documentation commit `fb60476f437a9224a2a641b98ac0d3893746e800` was the pre-visual-change tip on both local `v0.6.2` and independently fetched `origin/v0.6.2`. Visual restoration, mobile spacing and screenshot evidence are checkpointed in local commit `030a12a`; its normal pre-push gate is pending. Application version and branch are unchanged.
 
 - The user's two supplied Welcome references are separate modes and are kept separate: a warm room for desktop and a cool astronaut scene for TV. Current 1920×1080 TV capture is pixel-identical to the supplied TV image. The room render differs by 3,402 of 2,073,600 pixels (0.164%), with matching layout, palette, text and control positions on visual review.
 - A new Studio comparison at 1487×1058 records the remaining small differences: extra Save and leave navigation, plural Media libraries label, and lower glow on the selected Easy Setup path. At 1440×900 the center workspace scrolls internally and the page remains within the viewport.
