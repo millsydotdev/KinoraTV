@@ -151,6 +151,19 @@
   color: var(--text);
   margin: 0 0 0.2rem;
 }
+.whats-new-new-label {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  margin-top: 6px;
+  padding: 3px 7px;
+  color: var(--accent-text);
+  background: rgb(var(--accent-rgb) / .16);
+  border: 1px solid rgb(var(--accent-rgb) / .34);
+  border-radius: 999px;
+  font-size: .7rem;
+  font-weight: 650;
+}
 
 .whats-new-item-desc {
   font-size: 0.8125rem;

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { IconName } from '../components/Icon'
+import { clearTraktTokens } from '../lib/trakt'
 import {
   hashPin,
   verifyPin,
@@ -33,7 +34,7 @@ interface ProfileContextType {
   switchProfileWithPin: (id: string, enteredPin?: string) => { success: boolean; requiresPin?: boolean; error?: string }
   addProfile: (name: string, isKids?: boolean, avatarColor?: string, avatarIcon?: IconName, pin?: string) => UserProfile
   updateProfile: (id: string, updates: Partial<UserProfile>) => void
-  deleteProfile: (id: string) => boolean
+  deleteProfile: (id: string) => Promise<boolean>
 }
 
 const PROFILES_KEY = 'kinora.profiles.v1'
@@ -317,14 +318,24 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     )
   }
 
-  const deleteProfile = (id: string): boolean => {
+  const deleteProfile = async (id: string): Promise<boolean> => {
     if (profiles.length <= 1 || !profiles.some((profile) => profile.id === id)) return false
+    let scopedEntries: Array<[string, string]> = []
     try {
       const suffix = `.${id}`
       const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
         .filter((key): key is string => key !== null && key.startsWith('kinora.') && key.endsWith(suffix))
-      for (const key of keys) localStorage.removeItem(key)
+      scopedEntries = keys.map((key) => [key, localStorage.getItem(key) ?? ''])
+      for (const [key] of scopedEntries) localStorage.removeItem(key)
     } catch {
+      try { for (const [key, value] of scopedEntries) localStorage.setItem(key, value) } catch { /* Best-effort rollback after a storage failure. */ }
+      return false
+    }
+    try {
+      await clearTraktTokens(id)
+      localStorage.removeItem(`kinora.trakt_config.v2.${id}`)
+    } catch {
+      try { for (const [key, value] of scopedEntries) localStorage.setItem(key, value) } catch { /* Best-effort rollback after secure cleanup failure. */ }
       return false
     }
 
@@ -376,7 +387,7 @@ const defaultProfileContext: ProfileContextType = {
     createdAt: Date.now(),
   }),
   updateProfile: () => {},
-  deleteProfile: () => false,
+  deleteProfile: async () => false,
 }
 
 export function useProfiles(): ProfileContextType {

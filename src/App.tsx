@@ -53,7 +53,7 @@ import { AmbientScreensaver } from './components/AmbientScreensaver'
 import { RemoteHintBar } from './components/RemoteHintBar'
 import { channelRef, downloadRef } from './data/refs'
 import { useFeatureFlag } from './lib/featureFlags'
-import { loadTraktConfig, performTraktSync } from './lib/trakt'
+import { hydrateTraktConfig, performTraktSync } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
 import { getAllReleases } from './lib/changelog'
@@ -223,6 +223,7 @@ function Shell() {
     return unregister
   }, [navigate, store, mediaLibrary])
   const { pathname } = useLocation()
+  const isSetupRoute = pathname === '/setup'
   // Full-window screens: no sidebar.
   const inPlayer = pathname.startsWith('/watch/') || pathname === '/setup'
   const [navOpen, setNavOpen] = useState(false)
@@ -301,30 +302,32 @@ function Shell() {
   const closeNav = useCallback(() => setNavOpen(false), [])
   const openNav = useCallback(() => setNavOpen(true), [])
 
-  const checkedUpgrade = useRef(false)
   useEffect(() => {
-    if (checkedUpgrade.current) return
-    checkedUpgrade.current = true
     try {
       const lastVersion = localStorage.getItem('kinora.version.v1')
-      if (lastVersion && lastVersion !== APP_VERSION && !hasSeenWhatsNew(APP_VERSION)) {
+      const profileId = store.activeProfile.id
+      const upgradingInstall = Boolean(lastVersion && lastVersion !== APP_VERSION)
+      const newProfileOnInstalledBuild = lastVersion === APP_VERSION && profileId !== 'default'
+      if ((upgradingInstall || newProfileOnInstalledBuild) && !hasSeenWhatsNew(APP_VERSION, profileId)) {
         setWhatsNewOpen(true)
       }
       localStorage.setItem('kinora.version.v1', APP_VERSION)
     } catch {
       // Ignore storage errors
     }
-  }, [])
+  }, [store.activeProfile.id])
 
   useEffect(() => {
-    const traktCfg = loadTraktConfig()
-    if (traktCfg.enabled && traktCfg.syncOnStartup && traktCfg.accessToken) {
-      void performTraktSync((ref) => {
-        store.setWatched([ref], true)
-        store.recordView(ref)
-      })
-    }
-  }, [store])
+    const profileId = store.activeProfile.id
+    void hydrateTraktConfig(profileId).then((traktCfg) => {
+      if (traktCfg.enabled && traktCfg.syncOnStartup && traktCfg.accessToken) {
+        return performTraktSync((ref) => {
+          store.setWatched([ref], true)
+          store.recordView(ref)
+        }, [], profileId)
+      }
+    })
+  }, [store.activeProfile.id])
 
   useEffect(() => {
     const el = document.documentElement
@@ -580,9 +583,9 @@ function Shell() {
   // A new profile opens on setup, once per launch; it can be skipped and run again from Settings › Data.
   const offeredSetup = useRef(false)
   useEffect(() => {
-    if (offeredSetup.current) return
+    if (offeredSetup.current || setupDone || pathname !== '/') return
     offeredSetup.current = true
-    if (!setupDone && pathname === '/') navigate('/setup', { replace: true })
+    navigate('/setup', { replace: true })
   }, [setupDone, pathname, navigate])
 
   // Session state restoration across desktop launches
@@ -770,10 +773,10 @@ function Shell() {
   }, [navigate, prefs.viewMode, setPref, openCommandPalette, closeCommandPalette])
 
   useEffect(() => {
-    if (updater.state.stage === 'updated' && !hasSeenWhatsNew(APP_VERSION)) {
+    if (updater.state.stage === 'updated' && !hasSeenWhatsNew(APP_VERSION, store.activeProfile.id)) {
       setWhatsNewOpen(true)
     }
-  }, [updater.state.stage])
+  }, [updater.state.stage, store.activeProfile.id])
 
   const anyOverlayOpen =
     paletteOpen ||
@@ -815,16 +818,17 @@ function Shell() {
   const showRemoteHint =
     (prefs.viewMode === 'tv' || lastInputSource === 'remote' || (inputConfig.showHintsOnGamepad && lastInputSource === 'gamepad')) &&
     !inPlayer &&
+    !isSetupRoute &&
     !anyOverlayOpen
 
   return (
     <NavMenuContext.Provider value={openNav}>
       <a href="#main" className="skip-link">Skip to content</a>
       <OfflineBanner />
-      <div className={inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
-      {!inPlayer && <Sidebar open={navOpen} onClose={closeNav} />}
+      <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
+      {!inPlayer && !isSetupRoute && <Sidebar open={navOpen} onClose={closeNav} />}
       <main id="main" className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
-        {!inPlayer && <UpdateNotificationBanner onViewReleaseNotes={() => setWhatsNewOpen(true)} />}
+        {!inPlayer && !isSetupRoute && <UpdateNotificationBanner onViewReleaseNotes={() => setWhatsNewOpen(true)} />}
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<RouteSkeleton pathname={pathname} />}>
             <Routes>
@@ -886,7 +890,7 @@ function Shell() {
         )}
       </main>
       </div>
-      {!inPlayer && (
+      {!inPlayer && !isSetupRoute && (
         <AudioPlayerBar
           profileId={store.activeProfile.id}
           track={mediaLibrary.currentAudio}
@@ -913,8 +917,9 @@ function Shell() {
       {paletteOpen && <Suspense fallback={null}><CommandPalette open onClose={closeCommandPalette} /></Suspense>}
       {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal open onClose={() => setShortcutsOpen(false)} /></Suspense>}
       <WhatsNewModal
-        open={whatsNewOpen}
+        open={whatsNewOpen && !isSetupRoute}
         onClose={() => setWhatsNewOpen(false)}
+        profileId={store.activeProfile.id}
         onlineReleaseNotice={
           updater.state.stage === 'available' && updater.state.targetVersion
             ? {

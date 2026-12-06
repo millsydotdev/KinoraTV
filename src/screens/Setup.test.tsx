@@ -126,9 +126,9 @@ afterEach(async () => {
 describe('a new user', () => {
   it('sees no fictional content and makes zero network calls before choosing to continue', async () => {
     await mount('/setup')
-    expect(text()).toContain('Kinora has no channels or films of its own')
-    expect(text()).toContain('Playback supports HLS, MPEG-DASH, direct media, and MPEG-TS')
-    expect(text()).not.toContain('uses direct HTTP Live Streaming (HLS)')
+    expect(text()).toContain('Welcome to Kinora')
+    expect(text()).toContain('No Kinora account is required')
+    expect(text()).toContain('What do you want to use Kinora for?')
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(text()).not.toContain('Harbour Lights')
@@ -136,7 +136,8 @@ describe('a new user', () => {
 
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
     await mount('/setup')
-    await click('Add channels')
+    await click('TV')
+    await click('Easy Setup')
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/playlists')
     await click('Load Source Index')
@@ -151,12 +152,13 @@ describe('a new user', () => {
     expect(text()).toContain('You are ready to watch')
     await click('Open Live TV')
     expect(text()).toContain('Real One')
-    expect(JSON.parse(localStorage.getItem('kinora.setup.v1') ?? '{}')).toEqual({ done: true })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
   })
 
   it('adds a direct playlist URL and a custom XMLTV guide URL without hardcoded providers', async () => {
     await mount('/setup')
-    await click('Add channels')
+    await click('TV')
+    await click('Easy Setup')
     await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/my-tv.m3u')
     await click('Add Playlist')
     expect(native.fetchPlaylist).toHaveBeenCalledWith('https://lists.example.com/my-tv.m3u')
@@ -174,7 +176,8 @@ describe('a new user', () => {
 
   it('can skip every step and is told how to come back', async () => {
     await mount('/setup')
-    await click('Add channels')
+    await click('TV')
+    await click('Easy Setup')
     await click('Skip this step')
     expect(text()).toContain('Electronic Programme Guide')
     await click('Skip guide')
@@ -185,10 +188,45 @@ describe('a new user', () => {
     expect(text()).toContain('Nothing to watch yet')
   })
 
+  it('resumes a saved Advanced Setup checkpoint', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    expect(text()).toContain('Welcome to Kinora')
+    expect(text()).toContain('Spatial Configuration Studio')
+    expect(text()).toContain('SAMPLE CATALOGUE')
+    expect(document.querySelectorAll('.setup-preview-sample')).toHaveLength(3)
+  })
+
+  it('saves the Studio checkpoint before leaving for Home', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    await click('Save and leave')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
+    expect(text()).toContain('Nothing to watch yet')
+  })
+
+  it('pauses setup when leaving to manage source indexes', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Manage source indexes in Discovery')
+
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
+  })
+
   it('shows an error alert when a playlist fetch fails and keeps the step usable', async () => {
     native.fetchPlaylist.mockRejectedValueOnce(new Error('offline'))
     await mount('/setup')
-    await click('Add channels')
+    await click('TV')
+    await click('Easy Setup')
     await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/my-tv.m3u')
     await click('Add Playlist')
     expect(document.querySelector('[role="alert"]')).not.toBeNull()
@@ -197,9 +235,8 @@ describe('a new user', () => {
   })
 
   it('sample data is a choice, labelled, and goes away with the first real source', async () => {
-    await mount('/')
-    expect(text()).toContain('Nothing to watch yet')
-    await click('Look around with sample data')
+    await mount('/setup')
+    await click('Explore sample content')
     expect(text()).toContain('Harbour Lights')
     expect(text()).toContain('Sample mode')
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])

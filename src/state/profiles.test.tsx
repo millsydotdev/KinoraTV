@@ -4,6 +4,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProfileProvider, useProfiles, type UserProfile } from './profiles'
 import { resetPinLockoutStateForTesting } from '../lib/crypto'
+import * as nativeModule from '../lib/native'
+
+vi.mock('../lib/native', () => ({
+  isTauri: vi.fn(() => false),
+  clearTraktCredentialsVault: vi.fn(async () => true),
+}))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -23,6 +29,8 @@ describe('ProfileProvider and useProfiles', () => {
   beforeEach(() => {
     localStorage.clear()
     resetPinLockoutStateForTesting()
+    vi.mocked(nativeModule.isTauri).mockReturnValue(false)
+    vi.mocked(nativeModule.clearTraktCredentialsVault).mockResolvedValue(true)
     currentContext = null
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -282,7 +290,7 @@ describe('ProfileProvider and useProfiles', () => {
 
     // Delete profile
     await act(async () => {
-      currentContext?.deleteProfile(newProfileId)
+      await currentContext?.deleteProfile(newProfileId)
     })
 
     // Scoped keys must be purged
@@ -304,11 +312,30 @@ describe('ProfileProvider and useProfiles', () => {
 
     let deleted = true
     await act(async () => {
-      deleted = currentContext!.deleteProfile(profileId)
+      deleted = await currentContext!.deleteProfile(profileId)
     })
 
     expect(deleted).toBe(false)
     expect(currentContext?.profiles.some((profile) => profile.id === profileId)).toBe(true)
     vi.restoreAllMocks()
+  })
+
+  it('clears secure Trakt credentials before deleting a native profile', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><Harness /></ProfileProvider>)
+    })
+    let profileId = ''
+    await act(async () => { profileId = currentContext!.addProfile('Native profile').id })
+    localStorage.setItem(`kinora.library.v2.${profileId}`, JSON.stringify({ watched: ['movie:tmdb:1'] }))
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
+    vi.mocked(nativeModule.clearTraktCredentialsVault).mockResolvedValue(false)
+
+    let deleted = true
+    await act(async () => { deleted = await currentContext!.deleteProfile(profileId) })
+
+    expect(nativeModule.clearTraktCredentialsVault).toHaveBeenCalledWith(profileId)
+    expect(localStorage.getItem(`kinora.library.v2.${profileId}`)).toContain('movie:tmdb:1')
+    expect(deleted).toBe(false)
+    expect(currentContext?.profiles.some((profile) => profile.id === profileId)).toBe(true)
   })
 })

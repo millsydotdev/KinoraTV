@@ -1,6 +1,11 @@
 /* Kinora materials resolve through the active theme and user-selected accent. See DESIGN.md. */
 :root, [data-theme='dark'], .force-dark {
   color-scheme: dark;
+  --kinora-red: #e50d24;
+  --kinora-red-rgb: 229 13 36;
+  --kinora-red-text: #ff6b73;
+  --kinora-red-ink: #ffffff;
+  --kinora-red-hover: #ff253b;
   --bg-rgb: 5 5 7;
   --bg: #050507;
   --nav: #000000;

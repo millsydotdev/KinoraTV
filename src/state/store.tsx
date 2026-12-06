@@ -32,6 +32,7 @@ import { filterKidSafeChannels, filterKidSafeProgrammes, filterKidSafeXtreamTitl
 import { PlaybackProvider } from './playbackContext'
 import { clientSyncManager, mergeRemoteLibraryIntoLocal, useClientSync } from '../lib/clientSync'
 import { loadSavedStalkerPortals, removeStalkerVodForPortal, saveStalkerVodItems, stalkerToPlaylistReport } from '../lib/stalker'
+import { emptyOnboardingRecord, loadOnboardingRecord, onboardingStorageKey, ONBOARDING_LEGACY_KEY, shouldOfferOnboarding, updateOnboardingRecord, type OnboardingInterest, type OnboardingPath, type OnboardingRecord } from '../lib/onboarding'
 
 export type { Collection, Library, Progress, Ref, XtreamTitle }
 
@@ -483,7 +484,33 @@ function useStoreValue(
       return { profileId, value: clean }
     })
   }, [profileId, initialDemo])
-  const [setup, setSetup] = usePersisted<{ done: boolean; step?: string }>('kinora.setup.v1', () => ({ done: false }))
+  const [setupState, setSetupState] = useState(() => ({
+    profileId,
+    value: typeof localStorage === 'undefined' ? emptyOnboardingRecord() : loadOnboardingRecord(localStorage, profileId),
+  }))
+  const setup = setupState.profileId === profileId ? setupState.value : (typeof localStorage === 'undefined'
+    ? emptyOnboardingRecord()
+    : loadOnboardingRecord(localStorage, profileId))
+  useEffect(() => {
+    setSetupState({ profileId, value: typeof localStorage === 'undefined' ? emptyOnboardingRecord() : loadOnboardingRecord(localStorage, profileId) })
+  }, [profileId])
+  const preserveLegacyConfiguration = useCallback((configured: boolean) => {
+    if (!configured || profileId !== 'default' || typeof localStorage === 'undefined') return
+    try {
+      if (localStorage.getItem(ONBOARDING_LEGACY_KEY)) return
+      const current = loadOnboardingRecord(localStorage, profileId)
+      if (current.status !== 'not_started' || current.path || current.startedAt !== null || current.interests.length > 0) return
+      const migrated = updateOnboardingRecord(current, { legacyConfigured: true })
+      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(migrated))
+      setSetupState({ profileId, value: migrated })
+    } catch { /* Existing configuration stays usable if lifecycle migration cannot be written. */ }
+  }, [profileId])
+  const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
+    const current = setupState.profileId === profileId ? setupState.value : setup
+    const next = updateOnboardingRecord(current, changes)
+    try { localStorage.setItem(profileId === 'default' ? 'kinora.onboarding.v2' : `kinora.onboarding.v2.${profileId}`, JSON.stringify(next)) } catch {}
+    setSetupState({ profileId, value: next })
+  }, [profileId, setup, setupState])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
   const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }))
 
@@ -498,6 +525,9 @@ function useStoreValue(
     }
     return initialPlaylists
   })
+  useEffect(() => {
+    if (!inNativeShell() && playlists.length > 0) preserveLegacyConfiguration(true)
+  }, [playlists.length, preserveLegacyConfiguration])
   const lastOp = useRef(0)
   // Defer metadata enrichment until after initial paint so first load stays snappy.
   useEffect(() => {
@@ -555,6 +585,7 @@ function useStoreValue(
             }
           }),
         )
+        preserveLegacyConfiguration(list.length > 0 || restoredGuides.length > 0 || restoredXtream.length > 0)
         canSave.current = loaded.notice !== 'newer-version' && loaded.notice !== 'unreadable'
         lastSaved.current = JSON.stringify({
           sources: list.map(toSaved), guides: restoredGuides.map(toSavedGuide), mappings: loaded.mappings,
@@ -675,7 +706,7 @@ function useStoreValue(
         if (live) setRestored(true)
       })
     return () => { live = false }
-  }, [])
+  }, [preserveLegacyConfiguration])
 
   // Save whenever what is saved changes (status changes alone do not). Never while read-only.
   useEffect(() => {
@@ -1693,11 +1724,20 @@ function useStoreValue(
 
   return {
     library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions,
-    setupDone: setup.done || playlists.length > 0 || guides.length > 0 || xtreamSources.length > 0 || clientSync.status === 'connected',
+    setupDone: !shouldOfferOnboarding(setup),
     setupStep: setup.step,
-    saveSetupStep: (step: string) => setSetup((current) => current.done ? current : { done: false, step }),
-    finishSetup: () => setSetup({ done: true }),
-    restartSetup: () => setSetup({ done: false }),
+    setupStatus: setup.status,
+    setupPath: setup.path,
+    setupInterests: setup.interests,
+    saveSetupStep: (step: string) => updateSetup({ status: 'in_progress', step }),
+    setSetupPath: (path: OnboardingPath) => updateSetup({ path, status: 'in_progress' }),
+    setSetupInterests: (interests: OnboardingInterest[]) => updateSetup({ interests: [...new Set(interests)], status: 'in_progress' }),
+    toggleSetupInterest: (interest: OnboardingInterest) => updateSetup({ interests: setup.interests.includes(interest) ? setup.interests.filter((item) => item !== interest) : [...setup.interests, interest] }),
+    finishSetup: () => updateSetup({ status: 'completed' }),
+    deferSetup: () => updateSetup({ status: 'deferred' }),
+    pauseSetup: () => updateSetup({ status: 'paused' }),
+    cancelSetup: () => updateSetup({ status: 'cancelled' }),
+    restartSetup: () => updateSetup({ status: 'not_started', path: null, step: 'welcome' }),
     playlists, ...playlistActions, restored, storageNotice, guides, mappings, ...guideActions, ...guide,
     activeProfile,
     isKidsMode,

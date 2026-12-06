@@ -12,6 +12,9 @@ import {
   pollDeviceToken,
   fetchUserProfile,
   performTraktSync,
+  hydrateTraktConfig,
+  saveTraktCredentials,
+  getTraktCredentialStatus,
   type TraktConfig,
   type TraktDeviceCode,
   type TraktLocalWatchedItem,
@@ -28,7 +31,9 @@ export interface TraktSettingsModalProps {
 
 export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const store = useStore()
+  const profileId = store.activeProfile.id
   const [config, setConfig] = useState<TraktConfig>(loadTraktConfig)
+  const [credentialStatus, setCredentialStatus] = useState(() => getTraktCredentialStatus(profileId))
   const [pairingCode, setPairingCode] = useState<TraktDeviceCode | null>(null)
   const [pairingStatus, setPairingStatus] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -39,13 +44,18 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [customClientSecret, setCustomClientSecret] = useState('')
 
   const pollingRef = useRef<number | null>(null)
+  const profileLoadRef = useRef(0)
 
   useEffect(() => {
     if (open) {
-      const cfg = loadTraktConfig()
-      setConfig(cfg)
-      setCustomClientId(cfg.clientId)
-      setCustomClientSecret(cfg.clientSecret ?? '')
+      const request = ++profileLoadRef.current
+      void hydrateTraktConfig(profileId).then((cfg) => {
+        if (request !== profileLoadRef.current) return
+        setConfig(cfg)
+        setCustomClientId(cfg.clientId)
+        setCustomClientSecret(cfg.clientSecret ?? '')
+        setCredentialStatus(getTraktCredentialStatus(profileId))
+      })
       setPairingCode(null)
       setPairingStatus(null)
       setSyncSummary(null)
@@ -55,7 +65,8 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
         pollingRef.current = null
       }
     }
-  }, [open])
+    return () => { profileLoadRef.current++ }
+  }, [open, profileId])
 
   useEffect(() => {
     if (!open) return
@@ -84,7 +95,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const handleStartPairing = async () => {
     try {
       setPairingStatus('Requesting device authorization...')
-      const code = await requestDeviceCode(customClientId.trim() || undefined)
+      const code = await requestDeviceCode(customClientId.trim() || undefined, profileId)
       setPairingCode(code)
       setPairingStatus('Waiting for authorization on trakt.tv/activate...')
 
@@ -96,7 +107,8 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
         const res = await pollDeviceToken(
           code.deviceCode,
           customClientId.trim() || undefined,
-          customClientSecret.trim() || undefined
+          customClientSecret.trim() || undefined,
+          profileId,
         )
 
         if (res.status === 'success') {
@@ -104,17 +116,28 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
           setPairingCode(null)
           setPairingStatus(null)
 
-          const user = await fetchUserProfile(res.accessToken, customClientId.trim() || undefined)
-          const updated = saveTraktConfig({
-            enabled: true,
-            clientId: customClientId.trim() || config.clientId,
-            clientSecret: customClientSecret.trim() || undefined,
+          const saved = await saveTraktCredentials(profileId, {
+            clientSecret: customClientSecret.trim(),
             accessToken: res.accessToken,
             refreshToken: res.refreshToken,
             expiresAt: res.expiresAt,
-            user,
           })
+          if (!saved) {
+            setPairingStatus('Kinora could not save the Trakt credentials securely. Check device storage and try again.')
+            setCredentialStatus('failed')
+            return
+          }
+          const user = await fetchUserProfile(res.accessToken, customClientId.trim() || undefined, profileId)
+          const updated = saveTraktConfig({
+            enabled: true,
+            clientId: customClientId.trim() || config.clientId,
+            user,
+          }, profileId)
           setConfig(updated)
+          setCredentialStatus(getTraktCredentialStatus(profileId))
+          if (getTraktCredentialStatus(profileId) === 'session_only') {
+            setPairingStatus('Connected for this session. Kinora cannot save Trakt credentials securely in a browser.')
+          }
         } else if (res.status === 'denied') {
           if (pollingRef.current) clearInterval(pollingRef.current)
           setPairingCode(null)
@@ -139,22 +162,29 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
     setPairingStatus(null)
   }
 
-  const handleDisconnect = () => {
+  const handleDisconnect = async () => {
     if (pollingRef.current) {
       clearInterval(pollingRef.current)
       pollingRef.current = null
     }
-    const cleared = clearTraktTokens()
-    setConfig(cleared)
+    try {
+      const cleared = await clearTraktTokens(profileId)
+      setConfig(cleared)
+      setCredentialStatus('not_configured')
+      setPairingStatus(null)
+    } catch (error) {
+      setCredentialStatus('failed')
+      setPairingStatus(error instanceof Error ? error.message : 'Kinora could not remove the saved Trakt credentials.')
+    }
   }
 
   const handleToggleAutoScrobble = (checked: boolean) => {
-    const updated = saveTraktConfig({ autoScrobble: checked })
+    const updated = saveTraktConfig({ autoScrobble: checked }, profileId)
     setConfig(updated)
   }
 
   const handleToggleSyncOnStartup = (checked: boolean) => {
-    const updated = saveTraktConfig({ syncOnStartup: checked })
+    const updated = saveTraktConfig({ syncOnStartup: checked }, profileId)
     setConfig(updated)
   }
 
@@ -196,9 +226,9 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
       const summary = await performTraktSync((ref) => {
         store.setWatched([ref], true)
         store.recordView(ref)
-      }, localItems)
+      }, localItems, profileId)
       setSyncSummary(summary)
-      setConfig(loadTraktConfig())
+      setConfig(loadTraktConfig(profileId))
     } catch (e: any) {
       setPairingStatus(`Sync failed: ${e?.message || e}`)
     } finally {
@@ -238,6 +268,15 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
         </div>
 
         <div className="trakt-modal-body">
+          {credentialStatus === 'reconnection_required' && (
+            <div role="status">Trakt is enabled for this profile, but its saved credentials are unavailable. Connect again to resume syncing.</div>
+          )}
+          {credentialStatus === 'session_only' && (
+            <div role="status">Trakt credentials are held in memory for this session only. You will need to connect again after closing Kinora or reloading this browser.</div>
+          )}
+          {credentialStatus === 'failed' && (
+            <div role="alert">Kinora could not confirm secure Trakt storage. Credential changes may not persist.</div>
+          )}
           {isConnected && config.user ? (
             <>
               <div className="trakt-account-card">
@@ -368,7 +407,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                       className="remote-url-input"
                       value={customClientId}
                       onChange={(e) => setCustomClientId(e.target.value)}
-                      placeholder="Leave empty for Kinora default"
+                      placeholder="Enter your Trakt Client ID"
                     />
                   </label>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>

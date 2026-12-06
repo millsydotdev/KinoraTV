@@ -9,6 +9,7 @@ import * as traktModule from '../lib/trakt'
 
 vi.mock('../state/store', () => ({
   useStore: () => ({
+    activeProfile: { id: 'default' },
     setWatched: vi.fn(),
     recordView: vi.fn(),
   }),
@@ -19,6 +20,9 @@ vi.mock('../lib/trakt', async (importOriginal) => {
   return {
     ...actual,
     loadTraktConfig: vi.fn(),
+    hydrateTraktConfig: vi.fn(),
+    getTraktCredentialStatus: vi.fn(() => 'not_configured'),
+    saveTraktCredentials: vi.fn(),
     saveTraktConfig: vi.fn(),
     clearTraktTokens: vi.fn(),
     requestDeviceCode: vi.fn(),
@@ -61,7 +65,8 @@ describe('TraktSettingsModal', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(traktModule.loadTraktConfig).mockReturnValue(disconnectedConfig)
-    vi.mocked(traktModule.clearTraktTokens).mockReturnValue(disconnectedConfig)
+    vi.mocked(traktModule.hydrateTraktConfig).mockResolvedValue(disconnectedConfig)
+    vi.mocked(traktModule.clearTraktTokens).mockResolvedValue(disconnectedConfig)
 
     host = document.createElement('div')
     document.body.append(host)
@@ -120,6 +125,7 @@ describe('TraktSettingsModal', () => {
 
   it('renders user details and triggers manual sync when connected', async () => {
     vi.mocked(traktModule.loadTraktConfig).mockReturnValue(connectedConfig)
+    vi.mocked(traktModule.hydrateTraktConfig).mockResolvedValue(connectedConfig)
     vi.mocked(traktModule.performTraktSync).mockResolvedValue({
       moviesImported: 12,
       episodesImported: 45,
@@ -151,6 +157,7 @@ describe('TraktSettingsModal', () => {
 
   it('disconnects user account when Disconnect is clicked', async () => {
     vi.mocked(traktModule.loadTraktConfig).mockReturnValue(connectedConfig)
+    vi.mocked(traktModule.hydrateTraktConfig).mockResolvedValue(connectedConfig)
 
     await act(async () => {
       root.render(<TraktSettingsModal open={true} onClose={() => {}} />)

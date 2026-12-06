@@ -2,10 +2,20 @@
 // Enables OAuth2 device code authorization, real-time playback scrobbling, and history sync.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { fetchTrakt } from './native'
+import { clearTraktCredentialsVault, fetchTrakt, isTauri, loadTraktCredentialsVault, saveTraktCredentialsVault, type TraktVaultCredentials } from './native'
 
 export const TRAKT_STORAGE_KEY = 'kinora.trakt_config.v1'
+const TRAKT_CONFIG_PREFIX = 'kinora.trakt_config.v2.'
 export const DEFAULT_TRAKT_CLIENT_ID = ''
+export type TraktCredentialStatus = 'not_configured' | 'encrypted' | 'session_only' | 'reconnection_required' | 'failed'
+
+const traktCredentials = new Map<string, TraktVaultCredentials>()
+const traktStatuses = new Map<string, TraktCredentialStatus>()
+const hydratedProfiles = new Set<string>()
+
+function configKey(profileId: string): string {
+  return `${TRAKT_CONFIG_PREFIX}${profileId}`
+}
 
 export interface TraktUser {
   username: string
@@ -102,53 +112,143 @@ export function getDefaultTraktConfig(): TraktConfig {
   }
 }
 
-export function loadTraktConfig(): TraktConfig {
+export function loadTraktConfig(profileId = 'default'): TraktConfig {
   if (typeof localStorage === 'undefined') return getDefaultTraktConfig()
   try {
-    const raw = localStorage.getItem(TRAKT_STORAGE_KEY)
-    if (!raw) return getDefaultTraktConfig()
+    const raw = localStorage.getItem(configKey(profileId)) ?? (profileId === 'default' ? localStorage.getItem(TRAKT_STORAGE_KEY) : null)
+    if (!raw) return { ...getDefaultTraktConfig(), ...traktCredentials.get(profileId) }
     const parsed = JSON.parse(raw) as Partial<TraktConfig>
+    const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, ...safe } = parsed
     return {
       ...getDefaultTraktConfig(),
-      ...parsed,
-      clientId: parsed.clientId?.trim() || DEFAULT_TRAKT_CLIENT_ID,
+      ...safe,
+      ...traktCredentials.get(profileId),
+      clientId: safe.clientId?.trim() || DEFAULT_TRAKT_CLIENT_ID,
     }
   } catch {
-    return getDefaultTraktConfig()
+    return { ...getDefaultTraktConfig(), ...traktCredentials.get(profileId) }
   }
 }
 
-export function saveTraktConfig(updates: Partial<TraktConfig>): TraktConfig {
-  const current = loadTraktConfig()
-  const merged: TraktConfig = {
-    ...current,
-    ...updates,
+export function saveTraktConfig(updates: Partial<TraktConfig>, profileId = 'default'): TraktConfig {
+  const current = loadTraktConfig(profileId)
+  const { clientSecret, accessToken, refreshToken, expiresAt, ...safeUpdates } = updates
+  if (clientSecret !== undefined || accessToken !== undefined || refreshToken !== undefined || expiresAt !== undefined) {
+    traktCredentials.set(profileId, {
+      clientSecret: clientSecret ?? current.clientSecret ?? '',
+      accessToken: accessToken ?? current.accessToken ?? '',
+      refreshToken: refreshToken ?? current.refreshToken ?? '',
+      expiresAt: expiresAt ?? current.expiresAt ?? 0,
+    })
   }
+  const merged: TraktConfig = { ...current, ...safeUpdates, ...traktCredentials.get(profileId) }
   if (typeof localStorage !== 'undefined') {
     try {
-      localStorage.setItem(TRAKT_STORAGE_KEY, JSON.stringify(merged))
-    } catch (e) {
-      console.error('Failed to persist Trakt configuration:', e)
+      const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, ...safe } = merged
+      localStorage.setItem(configKey(profileId), JSON.stringify(safe))
+    } catch {
+      traktStatuses.set(profileId, 'failed')
     }
   }
   return merged
 }
 
-export function clearTraktTokens(): TraktConfig {
+export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktConfig> {
+  if (hydratedProfiles.has(profileId)) return loadTraktConfig(profileId)
+  let legacy: Partial<TraktConfig> = {}
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(configKey(profileId)) ?? (profileId === 'default' ? localStorage.getItem(TRAKT_STORAGE_KEY) : null)
+    if (raw) legacy = JSON.parse(raw) as Partial<TraktConfig>
+  } catch { /* A damaged legacy record is recoverable through reconnection. */ }
+
+  const legacyCredentials: TraktVaultCredentials = {
+    clientSecret: typeof legacy.clientSecret === 'string' ? legacy.clientSecret : '',
+    accessToken: typeof legacy.accessToken === 'string' ? legacy.accessToken : '',
+    refreshToken: typeof legacy.refreshToken === 'string' ? legacy.refreshToken : '',
+    expiresAt: typeof legacy.expiresAt === 'number' && Number.isSafeInteger(legacy.expiresAt) && legacy.expiresAt > 0 ? legacy.expiresAt : 0,
+  }
+  const hasLegacyCredentials = Boolean(legacyCredentials.clientSecret || legacyCredentials.accessToken || legacyCredentials.refreshToken)
+  let stored = await loadTraktCredentialsVault(profileId)
+  if (!stored && hasLegacyCredentials) {
+    if (isTauri() && await saveTraktCredentialsVault(profileId, legacyCredentials)) {
+      stored = legacyCredentials
+      traktStatuses.set(profileId, 'encrypted')
+    } else if (!isTauri()) {
+      stored = legacyCredentials
+      traktStatuses.set(profileId, 'session_only')
+    } else {
+      stored = legacyCredentials
+      traktStatuses.set(profileId, 'session_only')
+    }
+  }
+  if (stored) {
+    traktCredentials.set(profileId, stored)
+    traktStatuses.set(profileId, isTauri() ? 'encrypted' : 'session_only')
+  } else if (!traktStatuses.has(profileId)) {
+    traktStatuses.set(profileId, legacy.enabled ? 'reconnection_required' : 'not_configured')
+  }
+
+  const safe = {
+    enabled: Boolean(legacy.enabled),
+    autoScrobble: legacy.autoScrobble !== false,
+    syncOnStartup: legacy.syncOnStartup === true,
+    clientId: typeof legacy.clientId === 'string' ? legacy.clientId.trim() : DEFAULT_TRAKT_CLIENT_ID,
+    user: legacy.user && typeof legacy.user === 'object' ? legacy.user : null,
+    lastSyncAt: typeof legacy.lastSyncAt === 'string' ? legacy.lastSyncAt : undefined,
+  }
+  saveTraktConfig(safe, profileId)
+  if (typeof localStorage !== 'undefined' && profileId === 'default') {
+    try { localStorage.removeItem(TRAKT_STORAGE_KEY) } catch { traktStatuses.set(profileId, 'failed') }
+  }
+  hydratedProfiles.add(profileId)
+  if (safe.enabled && !traktCredentials.get(profileId)?.accessToken && traktStatuses.get(profileId) === 'not_configured') {
+    traktStatuses.set(profileId, 'reconnection_required')
+  }
+  return loadTraktConfig(profileId)
+}
+
+export async function saveTraktCredentials(profileId: string, credentials: TraktVaultCredentials): Promise<boolean> {
+  if (isTauri()) {
+    const saved = await saveTraktCredentialsVault(profileId, credentials)
+    if (saved) traktCredentials.set(profileId, credentials)
+    traktStatuses.set(profileId, saved ? 'encrypted' : 'failed')
+    if (saved) hydratedProfiles.add(profileId)
+    return saved
+  }
+  traktCredentials.set(profileId, credentials)
+  traktStatuses.set(profileId, 'session_only')
+  hydratedProfiles.add(profileId)
+  return true
+}
+
+export function getTraktCredentialStatus(profileId = 'default'): TraktCredentialStatus {
+  return traktStatuses.get(profileId) ?? 'not_configured'
+}
+
+export async function clearTraktTokens(profileId = 'default'): Promise<TraktConfig> {
+  if (isTauri() && !await clearTraktCredentialsVault(profileId)) {
+    traktStatuses.set(profileId, 'failed')
+    throw new Error('Kinora could not remove the saved Trakt credentials.')
+  }
+  traktCredentials.delete(profileId)
+  traktStatuses.set(profileId, 'not_configured')
+  hydratedProfiles.delete(profileId)
   return saveTraktConfig({
+    enabled: false,
     accessToken: '',
     refreshToken: '',
     expiresAt: 0,
+    clientSecret: '',
     user: null,
-  })
+  }, profileId)
 }
 
 /**
  * Initiates Trakt OAuth2 Device Code authorization flow.
  * Returns the 8-character user code and verification URL for phone/desktop pairing.
  */
-export async function requestDeviceCode(clientIdOverride?: string): Promise<TraktDeviceCode> {
-  const clientId = (clientIdOverride || loadTraktConfig().clientId).trim()
+export async function requestDeviceCode(clientIdOverride?: string, profileId = 'default'): Promise<TraktDeviceCode> {
+  const clientId = (clientIdOverride || loadTraktConfig(profileId).clientId).trim()
   if (!clientId) {
     throw new Error('A Trakt API Client ID is required. Create an application at trakt.tv/oauth/applications and enter your Client ID in Advanced settings.')
   }
@@ -193,9 +293,10 @@ export type PollResult =
 export async function pollDeviceToken(
   deviceCode: string,
   clientIdOverride?: string,
-  clientSecretOverride?: string
+  clientSecretOverride?: string,
+  profileId = 'default',
 ): Promise<PollResult> {
-  const config = loadTraktConfig()
+  const config = loadTraktConfig(profileId)
   const clientId = (clientIdOverride || config.clientId).trim()
   const clientSecret = clientSecretOverride ?? config.clientSecret ?? ''
 
@@ -247,8 +348,8 @@ export async function pollDeviceToken(
 /**
  * Fetches current authenticated Trakt user profile.
  */
-export async function fetchUserProfile(accessToken: string, clientId?: string): Promise<TraktUser | null> {
-  const cId = (clientId || loadTraktConfig().clientId).trim()
+export async function fetchUserProfile(accessToken: string, clientId?: string, profileId = 'default'): Promise<TraktUser | null> {
+  const cId = (clientId || loadTraktConfig(profileId).clientId).trim()
   try {
     const raw = await fetchTrakt(
       'https://api.trakt.tv/users/me?extended=full',
@@ -274,9 +375,10 @@ export async function fetchUserProfile(accessToken: string, clientId?: string): 
  */
 export async function scrobbleMedia(
   action: 'start' | 'pause' | 'stop',
-  payload: TraktScrobblePayload
+  payload: TraktScrobblePayload,
+  profileId = 'default',
 ): Promise<boolean> {
-  const config = loadTraktConfig()
+  const config = await hydrateTraktConfig(profileId)
   if (!config.enabled || !config.accessToken || !config.autoScrobble) {
     return false
   }
@@ -307,8 +409,8 @@ export async function scrobbleMedia(
 /**
  * Fetches user's full watched movies list from Trakt.
  */
-export async function fetchWatchedMovies(accessToken?: string, clientId?: string): Promise<TraktWatchedMovie[]> {
-  const config = loadTraktConfig()
+export async function fetchWatchedMovies(accessToken?: string, clientId?: string, profileId = 'default'): Promise<TraktWatchedMovie[]> {
+  const config = await hydrateTraktConfig(profileId)
   const token = accessToken || config.accessToken
   const cId = clientId || config.clientId
 
@@ -341,8 +443,8 @@ export async function fetchWatchedMovies(accessToken?: string, clientId?: string
 /**
  * Fetches user's full watched television shows and episodes from Trakt.
  */
-export async function fetchWatchedShows(accessToken?: string, clientId?: string): Promise<TraktWatchedShow[]> {
-  const config = loadTraktConfig()
+export async function fetchWatchedShows(accessToken?: string, clientId?: string, profileId = 'default'): Promise<TraktWatchedShow[]> {
+  const config = await hydrateTraktConfig(profileId)
   const token = accessToken || config.accessToken
   const cId = clientId || config.clientId
 
@@ -418,8 +520,9 @@ export async function pushWatchedHistory(
   items: TraktLocalWatchedItem[],
   accessToken?: string,
   clientId?: string,
+  profileId = 'default',
 ): Promise<{ moviesExported: number; episodesExported: number }> {
-  const config = loadTraktConfig()
+  const config = await hydrateTraktConfig(profileId)
   const token = accessToken || config.accessToken
   const cId = (clientId || config.clientId).trim()
   if (!token || !cId || items.length === 0) {
@@ -503,15 +606,16 @@ export async function pushWatchedHistory(
 export async function performTraktSync(
   onImportWatchedRef: (ref: string, title: string, timestamp: number) => void,
   localWatchedItems: TraktLocalWatchedItem[] = [],
+  profileId = 'default',
 ): Promise<TraktSyncSummary> {
-  const config = loadTraktConfig()
+  const config = await hydrateTraktConfig(profileId)
   if (!config.enabled || !config.accessToken) {
     throw new Error('Trakt account is not connected.')
   }
 
   const [movies, shows] = await Promise.all([
-    fetchWatchedMovies(config.accessToken, config.clientId),
-    fetchWatchedShows(config.accessToken, config.clientId),
+    fetchWatchedMovies(config.accessToken, config.clientId, profileId),
+    fetchWatchedShows(config.accessToken, config.clientId, profileId),
   ])
 
   let moviesImported = 0
@@ -565,10 +669,11 @@ export async function performTraktSync(
     toExport,
     config.accessToken,
     config.clientId,
+    profileId,
   )
 
   const now = new Date().toISOString()
-  saveTraktConfig({ lastSyncAt: now })
+  saveTraktConfig({ lastSyncAt: now }, profileId)
 
   return {
     moviesImported,

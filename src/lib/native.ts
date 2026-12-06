@@ -1536,6 +1536,14 @@ export interface MetadataCredentials {
   tvdbApiKey: string
   tvdbPin: string
   opensubtitlesApiKey?: string
+  traktProfiles?: Record<string, TraktVaultCredentials>
+}
+
+export interface TraktVaultCredentials {
+  clientSecret: string
+  accessToken: string
+  refreshToken: string
+  expiresAt: number
 }
 
 export async function loadMediaServerTokensVault(): Promise<Record<string, string> | null> {
@@ -2581,14 +2589,69 @@ export async function loadMetadataCredentialsVault(): Promise<MetadataCredential
     const raw = await invoke('load_metadata_credentials', {})
     if (!raw || typeof raw !== 'object') return null
     const r = raw as Record<string, unknown>
+    const traktProfiles: Record<string, TraktVaultCredentials> = {}
+    if (r.traktProfiles && typeof r.traktProfiles === 'object' && !Array.isArray(r.traktProfiles)) {
+      for (const [profileId, value] of Object.entries(r.traktProfiles as Record<string, unknown>)) {
+        if (!/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) || !value || typeof value !== 'object' || Array.isArray(value)) continue
+        const credentials = value as Record<string, unknown>
+        if (typeof credentials.clientSecret !== 'string' || typeof credentials.accessToken !== 'string' ||
+          typeof credentials.refreshToken !== 'string' || typeof credentials.expiresAt !== 'number' ||
+          !Number.isSafeInteger(credentials.expiresAt) || credentials.expiresAt < 0) continue
+        traktProfiles[profileId] = {
+          clientSecret: credentials.clientSecret,
+          accessToken: credentials.accessToken,
+          refreshToken: credentials.refreshToken,
+          expiresAt: credentials.expiresAt,
+        }
+      }
+    }
     return {
       tmdbApiKey: typeof r.tmdbApiKey === 'string' ? r.tmdbApiKey : '',
       tvdbApiKey: typeof r.tvdbApiKey === 'string' ? r.tvdbApiKey : '',
       tvdbPin: typeof r.tvdbPin === 'string' ? r.tvdbPin : '',
       opensubtitlesApiKey: typeof r.opensubtitlesApiKey === 'string' ? r.opensubtitlesApiKey : '',
+      traktProfiles,
     }
   } catch {
     return null
+  }
+}
+
+export async function loadTraktCredentialsVault(profileId: string): Promise<TraktVaultCredentials | null> {
+  if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return null
+  try {
+    const raw = await invoke<unknown>('load_trakt_credentials', { profileId })
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const value = raw as Record<string, unknown>
+    if (typeof value.clientSecret !== 'string' || typeof value.accessToken !== 'string' ||
+      typeof value.refreshToken !== 'string' || typeof value.expiresAt !== 'number' ||
+      !Number.isSafeInteger(value.expiresAt) || value.expiresAt < 0) return null
+    return { clientSecret: value.clientSecret, accessToken: value.accessToken, refreshToken: value.refreshToken, expiresAt: value.expiresAt }
+  } catch {
+    return null
+  }
+}
+
+export async function saveTraktCredentialsVault(profileId: string, credentials: TraktVaultCredentials): Promise<boolean> {
+  if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ||
+    credentials.clientSecret.length > 512 || credentials.accessToken.length > 4096 || credentials.refreshToken.length > 4096 ||
+    !Number.isSafeInteger(credentials.expiresAt) || credentials.expiresAt < 0 ||
+    [credentials.clientSecret, credentials.accessToken, credentials.refreshToken].some((value) => /[\u0000-\u001f\u007f]/.test(value))) return false
+  try {
+    await invoke('save_trakt_credentials', { profileId, credentials })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function clearTraktCredentialsVault(profileId: string): Promise<boolean> {
+  if (!isTauri() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return false
+  try {
+    await invoke('clear_trakt_credentials', { profileId })
+    return true
+  } catch {
+    return false
   }
 }
 

@@ -2,7 +2,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   loadTraktConfig,
+  hydrateTraktConfig,
+  getTraktCredentialStatus,
   saveTraktConfig,
+  saveTraktCredentials,
   clearTraktTokens,
   requestDeviceCode,
   pollDeviceToken,
@@ -17,12 +20,18 @@ import * as nativeModule from './native'
 vi.mock('./native', () => ({
   fetchTrakt: vi.fn(),
   isTauri: vi.fn(() => false),
+  loadTraktCredentialsVault: vi.fn(async () => null),
+  saveTraktCredentialsVault: vi.fn(async () => true),
+  clearTraktCredentialsVault: vi.fn(async () => true),
 }))
 
 describe('trakt', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    localStorage.removeItem(TRAKT_STORAGE_KEY)
+    localStorage.clear()
+    vi.mocked(nativeModule.isTauri).mockReturnValue(false)
+    vi.mocked(nativeModule.loadTraktCredentialsVault).mockResolvedValue(null)
+    vi.mocked(nativeModule.saveTraktCredentialsVault).mockResolvedValue(true)
   })
 
   it('loads default configuration when empty with no hardcoded client ID', () => {
@@ -37,7 +46,7 @@ describe('trakt', () => {
     await expect(requestDeviceCode()).rejects.toThrow(/Client ID is required/i)
   })
 
-  it('saves configuration and clears tokens safely', () => {
+  it('saves configuration in memory and clears credentials safely', async () => {
     saveTraktConfig({
       enabled: true,
       accessToken: 'test-token-123',
@@ -49,11 +58,72 @@ describe('trakt', () => {
     expect(current.accessToken).toBe('test-token-123')
     expect(current.user?.username).toBe('testuser')
 
-    clearTraktTokens()
+    await clearTraktTokens()
     current = loadTraktConfig()
-    expect(current.enabled).toBe(true)
+    expect(current.enabled).toBe(false)
     expect(current.accessToken).toBe('')
     expect(current.user).toBeNull()
+  })
+
+  it('never serializes Trakt tokens or client secrets into localStorage', () => {
+    saveTraktConfig({
+      enabled: true,
+      clientSecret: 'client-secret-value',
+      accessToken: 'private-access-token',
+      refreshToken: 'private-refresh-token',
+    })
+
+    const persisted = JSON.stringify(Object.fromEntries(Object.entries(localStorage)))
+    expect(persisted).not.toContain('client-secret-value')
+    expect(persisted).not.toContain('private-access-token')
+    expect(persisted).not.toContain('private-refresh-token')
+    expect(loadTraktConfig().accessToken).toBe('private-access-token')
+  })
+
+  it('migrates legacy default-profile credentials into session memory and scrubs the old key', async () => {
+    localStorage.setItem(TRAKT_STORAGE_KEY, JSON.stringify({
+      enabled: true,
+      clientId: 'legacy-client',
+      clientSecret: 'legacy-client-secret',
+      accessToken: 'legacy-access-token',
+      refreshToken: 'legacy-refresh-token',
+      expiresAt: 10,
+    }))
+
+    const config = await hydrateTraktConfig('default')
+
+    expect(config.accessToken).toBe('legacy-access-token')
+    expect(getTraktCredentialStatus('default')).toBe('session_only')
+    expect(localStorage.getItem(TRAKT_STORAGE_KEY)).toBeNull()
+    expect(JSON.stringify(Object.fromEntries(Object.entries(localStorage)))).not.toContain('legacy-access-token')
+  })
+
+  it('keeps settings and tokens isolated per profile', () => {
+    saveTraktConfig({ enabled: true, accessToken: 'profile-one-token' }, 'profile-1')
+    saveTraktConfig({ enabled: false }, 'profile-2')
+
+    expect(loadTraktConfig('profile-1').accessToken).toBe('profile-one-token')
+    expect(loadTraktConfig('profile-2').accessToken).toBe('')
+    expect(localStorage.getItem('kinora.trakt_config.v2.profile-1')).toContain('"enabled":true')
+    expect(localStorage.getItem('kinora.trakt_config.v2.profile-1')).not.toContain('profile-one-token')
+  })
+
+  it('does not retain a newly paired token in memory when native vault persistence fails', async () => {
+    await clearTraktTokens('default')
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
+    vi.mocked(nativeModule.saveTraktCredentialsVault).mockResolvedValue(false)
+
+    const saved = await saveTraktCredentials('default', {
+      clientSecret: '',
+      accessToken: 'must-not-be-used',
+      refreshToken: '',
+      expiresAt: Date.now() + 60_000,
+    })
+
+    expect(saved).toBe(false)
+    expect(loadTraktConfig().accessToken).toBe('')
+    expect(getTraktCredentialStatus()).toBe('failed')
+    expect(JSON.stringify(Object.fromEntries(Object.entries(localStorage)))).not.toContain('must-not-be-used')
   })
 
   it('requests device authorization code', async () => {

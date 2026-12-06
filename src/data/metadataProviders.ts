@@ -23,6 +23,7 @@ import {
   loadMetadataCredentialsVault,
   postMetadata,
   saveMetadataCredentialsVault,
+  type MetadataCredentials as VaultCredentials,
 } from '../lib/native'
 import { canonicalizeTitle, scoreArtworkMatch, type ArtworkAspectRatio, type ArtworkType } from './artworkEngine'
 import { htmlToText } from '../lib/htmlText'
@@ -100,7 +101,7 @@ export interface ProviderHealthStatus {
 
 const STORAGE_KEY = 'kinora.metadataConfig.v1'
 let memoryConfig: MetadataConfig | null = null
-let vaultMemoryCreds: { tmdbApiKey: string; tvdbApiKey: string; tvdbPin: string; opensubtitlesApiKey: string } | null = null
+let vaultMemoryCreds: VaultCredentials | null = null
 export type MetadataCredentialSaveStatus = 'unknown' | 'encrypted' | 'session-only' | 'failed'
 let metadataCredentialSaveStatus: MetadataCredentialSaveStatus = 'unknown'
 let metadataCredentialRevision = 0
@@ -229,17 +230,20 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
   }
 
   const native = inNativeShell()
-  const credentials = {
+  const credentials: VaultCredentials = {
+    ...vaultMemoryCreds,
     tmdbApiKey: normalized.tmdbApiKey,
     tvdbApiKey: normalized.tvdbApiKey ?? '',
     tvdbPin: normalized.tvdbPin ?? '',
     opensubtitlesApiKey: normalized.opensubtitlesApiKey ?? '',
+    traktProfiles: vaultMemoryCreds?.traktProfiles ?? {},
   }
   const previousCredentials = vaultMemoryCreds
   const credentialsChanged = !previousCredentials || Object.keys(credentials).some((key) => credentials[key as keyof typeof credentials] !== previousCredentials[key as keyof typeof previousCredentials])
   vaultMemoryCreds = credentials
   const revision = credentialsChanged ? ++metadataCredentialRevision : metadataCredentialRevision
 
+  let configSaved = true
   try {
     if (typeof localStorage !== 'undefined') {
       // In native shell, never store plaintext API credentials in localStorage; Rust vault owns them.
@@ -252,10 +256,10 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
       window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
     }
   } catch {
-    // Storage full or private mode
+    configSaved = false
   }
 
-  if (!credentialsChanged) return metadataCredentialSaveStatus
+  if (!credentialsChanged) return configSaved ? metadataCredentialSaveStatus : 'failed'
   if (!native) {
     metadataCredentialSaveStatus = 'session-only'
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
@@ -266,11 +270,11 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
     if (revision === metadataCredentialRevision) metadataCredentialSaveStatus = saved ? 'encrypted' : 'failed'
     if (typeof window !== 'undefined' && revision === metadataCredentialRevision) window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
     return revision === metadataCredentialRevision
-      ? (saved ? 'encrypted' : 'failed')
+      ? (saved && configSaved ? 'encrypted' : 'failed')
       : metadataCredentialSaveStatus
   }
   if (revision === metadataCredentialRevision) metadataCredentialSaveStatus = 'session-only'
-  return 'session-only'
+  return configSaved ? 'session-only' : 'failed'
 }
 
 /**
@@ -284,15 +288,10 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
   if (native) {
     const vault = await loadMetadataCredentialsVault()
     if (metadataCredentialRevision === initialRevision && vault) {
-      vaultMemoryCreds = {
-        tmdbApiKey: vault.tmdbApiKey,
-        tvdbApiKey: vault.tvdbApiKey,
-        tvdbPin: vault.tvdbPin,
-        opensubtitlesApiKey: vault.opensubtitlesApiKey ?? '',
-      }
+      vaultMemoryCreds = vault
       metadataCredentialSaveStatus = 'encrypted'
     } else if (metadataCredentialRevision === initialRevision) {
-      vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
+      vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '', traktProfiles: {} }
     }
   }
 
@@ -312,6 +311,7 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
             tvdbApiKey: vaultMemoryCreds?.tvdbApiKey || legacyTvdb,
             tvdbPin: vaultMemoryCreds?.tvdbPin || legacyPin,
             opensubtitlesApiKey: vaultMemoryCreds?.opensubtitlesApiKey || legacyOpenSubs,
+            traktProfiles: vaultMemoryCreds?.traktProfiles ?? {},
           }
           if (native && metadataCredentialRevision === initialRevision) {
             const write = metadataCredentialWriteQueue.then(() => saveMetadataCredentialsVault(vaultMemoryCreds!))
@@ -2042,7 +2042,7 @@ export async function testProviderConnection(
 export async function clearMetadataCredentials(): Promise<void> {
   await clearMetadataCredentialsVault()
   const current = loadMetadataConfig()
-  vaultMemoryCreds = { tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
+  vaultMemoryCreds = { ...vaultMemoryCreds, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
   metadataCredentialSaveStatus = 'unknown'
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
   await saveMetadataConfig({

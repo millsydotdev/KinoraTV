@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { APP_VERSION } from '../lib/native'
@@ -14,6 +14,36 @@ import './WhatsNewModal.css'
 
 export const CURRENT_RELEASE_VERSION = APP_VERSION
 const STORAGE_KEY = 'kinora.whats_new_seen.v1'
+const PROFILE_STORAGE_PREFIX = 'kinora.whats_new_seen.v2.'
+
+interface WhatsNewSeenState { versions: string[]; features: string[] }
+
+function storageKey(profileId: string): string {
+  return `${PROFILE_STORAGE_PREFIX}${/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'}`
+}
+
+function readSeenState(profileId = 'default'): WhatsNewSeenState {
+  try {
+    const raw = localStorage.getItem(storageKey(profileId))
+    if (raw) {
+      const value = JSON.parse(raw) as Partial<WhatsNewSeenState>
+      return {
+        versions: Array.isArray(value.versions) ? value.versions.filter((item): item is string => typeof item === 'string') : [],
+        features: Array.isArray(value.features) ? value.features.filter((item): item is string => typeof item === 'string') : [],
+      }
+    }
+    if (profileId === 'default') {
+      const legacy = localStorage.getItem(STORAGE_KEY)
+      if (legacy) {
+        const versions: unknown = JSON.parse(legacy)
+        if (Array.isArray(versions)) return { versions: versions.filter((item): item is string => typeof item === 'string'), features: [] }
+      }
+    }
+  } catch {
+    // Treat unreadable acknowledgement state as unseen.
+  }
+  return { versions: profileId === 'default' ? [] : getAllReleases().slice(1).map((release) => release.version), features: [] }
+}
 
 export interface ReleaseHighlight {
   category: 'Feature' | 'Improvement' | 'Fix' | 'Security'
@@ -39,23 +69,25 @@ function mapEntriesToLegacyHighlights(version: string): ReleaseHighlight[] {
 export const V060_HIGHLIGHTS: ReleaseHighlight[] = mapEntriesToLegacyHighlights('0.6.0')
 export const V050_HIGHLIGHTS: ReleaseHighlight[] = mapEntriesToLegacyHighlights('0.5.0')
 
-export function hasSeenWhatsNew(version: string = CURRENT_RELEASE_VERSION): boolean {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return false
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.includes(version)
-  } catch {
-    return false
-  }
+export function hasSeenWhatsNew(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): boolean {
+  return readSeenState(profileId).versions.includes(version)
 }
 
-export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION): void {
+export function hasSeenFeature(featureId: string, version: string, profileId = 'default'): boolean {
+  const seen = readSeenState(profileId)
+  return seen.features.includes(featureId) || seen.versions.includes(version)
+}
+
+export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): void {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    const set = new Set<string>(raw ? JSON.parse(raw) : [])
-    set.add(version)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)))
+    const seen = readSeenState(profileId)
+    const release = getReleaseByVersion(version)
+    const next = {
+      versions: [...new Set([...seen.versions, version])],
+      features: [...new Set([...seen.features, ...(release?.entries.map((entry) => entry.id) ?? [])])],
+    }
+    localStorage.setItem(storageKey(profileId), JSON.stringify(next))
+    if (profileId === 'default') localStorage.setItem(STORAGE_KEY, JSON.stringify(next.versions))
   } catch {
     // Ignore storage errors
   }
@@ -65,6 +97,7 @@ interface WhatsNewModalProps {
   open: boolean
   onClose: () => void
   version?: string
+  profileId?: string
   /** Optional fresh online release note banner fetched from the trusted updater manifest. */
   onlineReleaseNotice?: { version: string; releaseDate?: string | null; notes?: string | null } | null
 }
@@ -73,6 +106,7 @@ export function WhatsNewModal({
   open,
   onClose,
   version = CURRENT_RELEASE_VERSION,
+  profileId = 'default',
   onlineReleaseNotice = null,
 }: WhatsNewModalProps) {
   const releases = useMemo(() => getAllReleases(), [])
@@ -82,28 +116,49 @@ export function WhatsNewModal({
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [showTechnical, setShowTechnical] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
+  const [seenVersions, setSeenVersions] = useState(() => new Set(readSeenState(profileId).versions))
+  const [seenFeatures, setSeenFeatures] = useState(() => new Set(readSeenState(profileId).features))
+  const activeRelease = useMemo(
+    () => releases.find((r) => r.version === selectedVersion) ?? initialRelease,
+    [releases, selectedVersion, initialRelease],
+  )
+  const selectedVersionRef = useRef(initialRelease.version)
+  selectedVersionRef.current = activeRelease.version
+
+  const closeAndAcknowledge = () => {
+    markWhatsNewSeen(selectedVersionRef.current, profileId)
+    onClose()
+  }
 
   useEffect(() => {
     if (open) {
       setSelectedVersion(initialRelease.version)
       setSelectedCategory('All')
-      markWhatsNewSeen(version)
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          e.stopPropagation()
-          onClose()
-        }
+      setSeenVersions(new Set(readSeenState(profileId).versions))
+      setSeenFeatures(new Set(readSeenState(profileId).features))
+    }
+  }, [open, version, initialRelease.version, profileId])
+
+  useEffect(() => {
+    if (open && selectedVersion === initialRelease.version) {
+      markWhatsNewSeen(activeRelease.version, profileId)
+      setSeenVersions((seen) => new Set([...seen, activeRelease.version]))
+      setSeenFeatures((seen) => new Set([...seen, ...activeRelease.entries.map((entry) => entry.id)]))
+    }
+  }, [open, selectedVersion, initialRelease.version, activeRelease.version, activeRelease.entries, profileId])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        closeAndAcknowledge()
       }
+    }
       window.addEventListener('keydown', onKeyDown, true)
       return () => window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open, onClose, version, initialRelease.version])
-
-  const activeRelease = useMemo(
-    () => releases.find((r) => r.version === selectedVersion) ?? initialRelease,
-    [releases, selectedVersion, initialRelease],
-  )
+  }, [open, onClose, profileId])
 
   const categories = useMemo(
     () => getReleaseCategories(activeRelease, showTechnical),
@@ -131,7 +186,7 @@ export function WhatsNewModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="whats-new-title"
-      onClick={onClose}
+      onClick={closeAndAcknowledge}
     >
       <div className="whats-new-modal" onClick={(e) => e.stopPropagation()}>
         <header className="whats-new-header">
@@ -166,6 +221,7 @@ export function WhatsNewModal({
                 }}
               >
                 <span>v{rel.version}</span>
+                {!seenVersions.has(rel.version) && <span className="whats-new-installed-dot" title="New for this profile" aria-label="New" />}
                 {isCurrentInstalled && <span className="whats-new-installed-dot" title="Installed version" />}
               </button>
             )
@@ -238,6 +294,7 @@ export function WhatsNewModal({
                   </span>
                   <div className="whats-new-item-body">
                     <h4 className="whats-new-item-title">{item.title}</h4>
+                    {!seenFeatures.has(item.id) && !seenVersions.has(activeRelease.version) && <span className="whats-new-new-label">New for this profile</span>}
                     <p className="whats-new-item-desc">{item.description}</p>
                     {item.details && (
                       <div className="whats-new-details-wrap">
@@ -271,7 +328,7 @@ export function WhatsNewModal({
               millsydotdev
             </a>
           </div>
-          <button type="button" className="btn btn-primary" onClick={onClose}>
+          <button type="button" className="btn btn-primary" onClick={closeAndAcknowledge}>
             Got It
           </button>
         </footer>

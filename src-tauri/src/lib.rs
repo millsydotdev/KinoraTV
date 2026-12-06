@@ -277,6 +277,31 @@ mod desktop {
         vault.save_metadata(metadata_vault::MetadataCredentials::default())
     }
 
+    #[tauri::command]
+    fn load_trakt_credentials(
+        profile_id: String,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Option<metadata_vault::TraktProfileCredentials> {
+        vault.load_trakt_profile(&profile_id)
+    }
+
+    #[tauri::command]
+    fn save_trakt_credentials(
+        profile_id: String,
+        credentials: metadata_vault::TraktProfileCredentials,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<(), ingest::IngestError> {
+        vault.save_trakt_profile(&profile_id, credentials)
+    }
+
+    #[tauri::command]
+    fn clear_trakt_credentials(
+        profile_id: String,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> Result<(), ingest::IngestError> {
+        vault.clear_trakt_profile(&profile_id)
+    }
+
     /// Checks for application updates from the official release manifest with TTL + ETag caching.
     #[tauri::command]
     async fn check_for_updates(
@@ -2032,6 +2057,9 @@ mod desktop {
                 load_media_server_tokens,
                 save_media_server_tokens,
                 clear_metadata_credentials,
+                load_trakt_credentials,
+                save_trakt_credentials,
+                clear_trakt_credentials,
                 connect_xtream,
                 refresh_xtream,
                 load_xtream_catalogue,

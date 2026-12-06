@@ -2,7 +2,7 @@
 // source index (GitHub repo, Markdown list, or JSON manifest), and XMLTV guide.
 // Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
 // the user explicitly submits an address.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
@@ -22,16 +22,15 @@ import {
 import { uniqueImportName } from '../lib/sourceIndex'
 import { readGuideForPreview } from '../state/guides'
 import { addressLabel, readForPreview } from '../state/playlists'
-import { defaultPrefs, useStore } from '../state/store'
-import { classicMaterial, defaultSpatialMaterial } from '../lib/material'
-import { THEME_PRESETS } from '../lib/theme'
+import { useStore } from '../state/store'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
 import './Setup.css'
 
-type Step = 'welcome' | 'channels' | 'guide' | 'artwork' | 'done'
+type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'done'
 
 const STEPS: { id: Step; label: string }[] = [
   { id: 'welcome', label: 'Welcome' },
+  { id: 'advanced', label: 'Preferences' },
   { id: 'channels', label: 'Channels' },
   { id: 'guide', label: 'Guide' },
   { id: 'artwork', label: 'Artwork' },
@@ -52,67 +51,76 @@ export function Setup() {
   useEffect(() => {
     void getAppInfo().then(setAppInfo)
   }, [])
+  useEffect(() => {
+    setActiveStep(STEPS.find(({ id }) => id === store.setupStep)?.id ?? 'welcome')
+  }, [store.activeProfile.id, store.setupStep])
 
   return (
-    <div className="setup">
-      <header className="setup-head">
+    <div className={`setup ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
+      {step !== 'advanced' && <header className="setup-head">
         <Logo />
-        <ol className="setup-steps" aria-label="Setup progress">
+        {step !== 'welcome' && <ol className="setup-steps" aria-label="Setup progress">
           {STEPS.map((s) => <li key={s.id} aria-current={s.id === step ? 'step' : undefined}>{s.label}</li>)}
-        </ol>
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => leave('/')}>Skip setup</button>
-      </header>
+        </ol>}
+        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.pauseSetup(); navigate('/') }}>Save and leave</button>}
+      </header>}
       <div className="setup-body">
         {step === 'welcome' && (
-          <section className="setup-card" aria-labelledby="setup-title">
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', background: 'var(--surface)', borderRadius: 'var(--r-s)', border: '1px solid var(--line)', width: 'fit-content', fontSize: '0.8125rem' }}>
-              <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Kinora</span>
-              <span className="muted">{appInfo ? `v${appInfo.version} (${appInfo.os} ${appInfo.arch})` : `v${APP_VERSION}`}</span>
-            </div>
-            <h1 id="setup-title" className="title-xl">Your TV, from sources you choose</h1>
-            <p className="muted">Kinora has no channels or films of its own. It plays TV playlists, guides, and media servers you add, and keeps your favourites on this device.</p>
-            <p className="muted">Kinora collects nothing about you and has no account. The hosts you add do see your IP address when Kinora contacts them.</p>
-            <p className="muted" style={{ fontSize: '0.8125rem', borderLeft: '2px solid var(--line-strong)', paddingLeft: '10px' }}>
-              Playback supports HLS, MPEG-DASH, direct media, and MPEG-TS where the source and device allow it. DRM-protected streams are refused.
-            </p>
-            <div className="setup-preferences">
-              <label>
-                Appearance
-                <select className="input" value={store.prefs.material.preset === 'matte' ? 'classic' : 'spatial'} onChange={(event) => {
-                  const preset = THEME_PRESETS.find((item) => item.profile === event.target.value)
-                  if (!preset) return
-                  const spatial = preset.profile === 'spatial'
-                  store.setPref('theme', preset.theme)
-                  store.setPref('themeMode', preset.theme)
-                  store.setPref('accent', preset.accent)
-                  store.setPref('appearance', spatial ? defaultPrefs.appearance : { ...defaultPrefs.appearance, environmentTint: null, secondaryAccentMode: 'inherited' })
-                  store.setPref('material', spatial ? defaultSpatialMaterial : classicMaterial)
-                }}>
-                  <option value="spatial">Spatial Glass</option>
-                  <option value="classic">Kinora Classic</option>
-                </select>
-              </label>
-              <label>
-                Viewing mode
-                <select className="input" value={store.prefs.viewMode} onChange={(event) => {
-                  const tv = event.target.value === 'tv'
-                  store.setPref('viewMode', tv ? 'tv' : 'desktop')
-                  store.setPref('layoutMode', tv ? 'tv' : 'standard')
-                }}>
-                  <option value="desktop">Desktop and touch</option>
-                  <option value="tv">TV Box Mode</option>
-                </select>
-              </label>
-            </div>
-            <div className="setup-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setStep('channels')}>Add channels<Icon name="right" size={18} /></button>
-              <button type="button" className="btn btn-secondary" onClick={() => leave('/sources/add')}>Open full Add Source</button>
-              <button type="button" className="btn btn-ghost" onClick={() => { store.setPref('demoMode', true); leave('/') }}>Look around with sample data</button>
-            </div>
+          <>
+          <section className="setup-welcome" aria-labelledby="setup-title">
+            {store.prefs.viewMode === 'tv' ? <div className="setup-tv-welcome">
+              <div className="setup-tv-hero">
+                <div className="setup-tv-copy">
+                  <span className="setup-version"><span className="setup-version-brand">Kinora</span><span>v{appInfo?.version ?? APP_VERSION}</span></span>
+                  <h1 id="setup-title">Your personal media center, your way</h1>
+                  <p>Bring together your own media, TV sources, music, podcasts, books and optional services in one comfortable experience.</p>
+                  <span className="setup-tv-privacy">No Kinora account is required. Optional services connect only when you choose.</span>
+                </div>
+                <fieldset className="setup-interests setup-tv-interests">
+                  <legend>What are you interested in?</legend>
+                  <InterestOptions />
+                </fieldset>
+              </div>
+              <div className="setup-tv-action-region">
+                <div className="setup-tv-action-heading">
+                  <h2>Choose how to get started</h2>
+                  <p>Set up Kinora in a way that suits you. You can add or change things later.</p>
+                </div>
+                <div className="setup-tv-actions" aria-label="Choose how to get started">
+                <button type="button" className="is-primary" onClick={() => { store.setSetupPath('easy'); setStep(store.setupInterests.includes('tv') ? 'channels' : 'done') }}><Icon name="rocket" size={34} /><strong>Easy Setup</strong><span>Get started quickly with recommended settings.</span><Icon name="right" size={20} /></button>
+                <button type="button" onClick={() => { store.setSetupPath('advanced'); setStep('advanced') }}><Icon name="adjustments" size={34} /><strong>Advanced Setup</strong><span>Choose your sources, libraries and options.</span><Icon name="right" size={20} /></button>
+                <Link to="/settings/backup" onClick={() => store.pauseSetup()}><Icon name="history" size={34} /><strong>Restore a backup</strong><span>Bring back your Kinora setup from a backup file.</span><Icon name="right" size={20} /></Link>
+                <button type="button" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
+                <button type="button" onClick={() => { store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="clock" size={34} /><strong>Set up later</strong><span>Skip setup for now and explore Kinora.</span><Icon name="right" size={20} /></button>
+                </div>
+              </div>
+            </div> : <div className="setup-welcome-copy">
+              <span className="setup-version"><span className="setup-version-brand">Kinora</span><span>v{appInfo?.version ?? APP_VERSION}</span></span>
+              <h1 id="setup-title">Welcome to Kinora</h1>
+              <p className="setup-welcome-subtitle">Your private multi-media center</p>
+              <p className="setup-welcome-description">Bring together TV, films, music, podcasts, books, and more,<br className="setup-welcome-break" /> from the sources you choose. Set it up your way and make<br className="setup-welcome-break" /> it yours.</p>
+              <fieldset className="setup-interests">
+                <legend>What do you want to use Kinora for?</legend>
+                <InterestOptions />
+              </fieldset>
+              <p className="setup-welcome-note">Optional paths. You can choose one, several, or none and change this later.<br />No Kinora account is required.</p>
+              <div className="setup-actions setup-welcome-actions">
+                <button type="button" className="btn btn-primary" onClick={() => { store.setSetupPath('easy'); setStep(store.setupInterests.includes('tv') ? 'channels' : 'done') }}>Easy Setup<Icon name="right" size={18} /></button>
+                <button type="button" className="btn btn-secondary" onClick={() => { store.setSetupPath('advanced'); setStep('advanced') }}><Icon name="adjustments" size={18} />Advanced Setup</button>
+              </div>
+              <div className="setup-secondary-actions">
+                <Link to="/settings/backup" onClick={() => store.pauseSetup()}><Icon name="history" size={17} />Restore a backup</Link>
+                <button type="button" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="playOutline" size={17} />Explore sample content</button>
+                <button type="button" className="setup-defer" onClick={() => { store.deferSetup(); navigate('/', { replace: true }) }}>Set up later</button>
+              </div>
+            </div>}
           </section>
+          <button type="button" className="setup-sample-preview" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/movies/low-orbit', { replace: true }) }}><Icon name="play" size={15} />Sample preview</button>
+          </>
         )}
+        {step === 'advanced' && <AdvancedStep onBack={() => setStep('welcome')} onContinue={() => setStep(store.setupInterests.includes('tv') ? 'channels' : 'done')} />}
         {step === 'channels' && (
-          <ChannelsStep onNext={() => setStep('guide')} />
+          <ChannelsStep onNext={() => setStep('guide')} onBack={() => setStep('welcome')} />
         )}
         {step === 'guide' && (
           <GuideStep
@@ -128,12 +136,24 @@ export function Setup() {
         )}
         {step === 'done' && (
           <section className="setup-card" aria-labelledby="setup-title">
-            <h1 id="setup-title" className="title-xl">{store.playlists.length > 0 ? 'You are ready to watch' : 'You can do this later'}</h1>
+            <h1 id="setup-title" className="title-xl">{store.playlists.length > 0 ? 'You are ready to watch' : store.setupInterests.length > 0 ? 'Your interests are ready to explore' : 'You can do this later'}</h1>
             <p className="muted">
               {store.playlists.length > 0
                 ? 'Your channels, programme guide, and artwork preferences are saved on this device. You can adjust them anytime in Settings.'
-                : 'Add a playlist at any time in Sources, or open this setup again from Settings › Advanced.'}
+                : 'No media sources were added during setup. Choose an area below to explore it, or add your own content later. No sample activity was added. You can open this setup again from Settings.'}
             </p>
+
+            {store.setupInterests.length > 0 && <nav className="setup-quick-starts" aria-label="Open selected media areas">
+              {[
+                { interests: ['tv'], label: 'Live TV', to: '/live' },
+                { interests: ['films'], label: 'Films & Series', to: '/movies' },
+                { interests: ['music'], label: 'Music', to: '/music' },
+                { interests: ['radio'], label: 'Radio', to: '/radio' },
+                { interests: ['podcasts'], label: 'Podcasts', to: '/podcasts' },
+                { interests: ['books', 'audiobooks'], label: 'Books & Audiobooks', to: '/books' },
+              ].filter((area) => area.interests.some((interest) => store.setupInterests.includes(interest as typeof store.setupInterests[number])))
+                .map((area) => <Link key={area.to} className="btn btn-secondary" to={area.to} onClick={() => store.pauseSetup()}>{area.label}<Icon name="right" size={16} /></Link>)}
+            </nav>}
 
             {store.playlists.length > 0 && (
               <div className="setup-recap-grid">
@@ -162,7 +182,125 @@ export function Setup() {
   )
 }
 
-function ChannelsStep({ onNext }: { onNext: () => void }) {
+function InterestOptions({ variant = 'tiles' }: { variant?: 'tiles' | 'rows' }) {
+  const store = useStore()
+  return <div className="setup-interest-list">
+    {[
+      { label: 'Live TV', icon: 'tv' as const, description: 'Live channels and TV guides', interests: ['tv'] as const },
+      { label: 'Films & Series', icon: 'film' as const, description: 'Your film and series libraries', interests: ['films'] as const },
+      { label: 'Music & Radio', icon: 'music' as const, description: 'Play your music and radio', interests: ['music', 'radio'] as const },
+      { label: 'Podcasts', icon: 'podcast' as const, description: 'Discover and follow podcasts', interests: ['podcasts'] as const },
+      { label: 'Books', icon: 'book' as const, description: 'Read and listen to books', interests: ['books', 'audiobooks'] as const },
+    ].map((group) => {
+      const selected = group.interests.every((interest) => store.setupInterests.includes(interest))
+      return <button key={group.label} type="button" className="setup-interest" data-interest={group.label} aria-pressed={selected} onClick={() => {
+        const ids = new Set<string>(group.interests)
+        store.setSetupInterests(selected ? store.setupInterests.filter((interest) => !ids.has(interest)) : [...store.setupInterests, ...group.interests])
+      }}>
+        {variant === 'rows' ? <><span className="setup-interest-check-box" aria-hidden="true">{selected && <Icon name="check" size={13} />}</span><Icon name={group.icon} size={19} /><span className="setup-interest-label">{group.label}</span><small>{group.description}</small></> : <><Icon name={group.icon} size={21} /><span>{group.label}</span>{selected && <Icon name="check" size={16} className="setup-interest-check" />}</>}
+      </button>
+    })}
+  </div>
+}
+
+function AdvancedStep({ onBack, onContinue }: { onBack: () => void; onContinue: () => void }) {
+  const store = useStore()
+  const navigate = useNavigate()
+  return (
+    <section className="setup-studio" aria-labelledby="setup-studio-title">
+      <nav className="setup-studio-nav" aria-label="Configuration sections">
+        <Logo />
+        <p className="setup-studio-nav-title">SETUP</p>
+        <div className="setup-studio-nav-links">
+          <button type="button" className="setup-studio-nav-item" aria-current="page" onClick={onBack}><Icon name="home" size={20} />Welcome</button>
+          <button type="button" className="setup-studio-nav-item" onClick={() => document.getElementById('setup-studio-title')?.focus()}><Icon name="adjustments" size={20} />Spatial Configuration</button>
+          <Link className="setup-studio-nav-item" to="/sources" onClick={() => store.pauseSetup()}><Icon name="link" size={20} />Sources &amp; Services</Link>
+          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={() => store.pauseSetup()}><Icon name="folder" size={20} />Media libraries</Link>
+          <button type="button" className="setup-studio-nav-item" onClick={onContinue}><Icon name="checkCircle" size={20} />Finish</button>
+          <div className="setup-studio-nav-footer">
+            <Link to="/settings" className="setup-studio-settings" onClick={() => store.pauseSetup()}><Icon name="settings" size={17} />Settings</Link>
+            <button type="button" className="setup-studio-settings" onClick={() => { store.pauseSetup(); navigate('/', { replace: true }) }}><Icon name="clock" size={17} />Save and leave</button>
+          </div>
+        </div>
+      </nav>
+      <div className="setup-studio-workspace">
+        <span className="setup-version"><span className="setup-version-brand">Kinora</span><span>v{APP_VERSION}</span></span>
+        <h1 id="setup-studio-title" tabIndex={-1}>Welcome to Kinora</h1>
+        <h2 className="setup-studio-subtitle">Spatial Configuration Studio</h2>
+        <p className="setup-studio-description">Set up your media centre the way you want. Choose a path below, add the sources and services you use, and configure your viewing experience in a few clear steps.</p>
+        <p className="setup-studio-privacy">No Kinora account is required. Optional services connect only when you choose.</p>
+        <fieldset className="setup-studio-paths">
+          <legend className="sr-only">Choose how to get started</legend>
+          <button type="button" aria-pressed={store.setupPath === 'easy'} onClick={() => store.setSetupPath('easy')}>
+            <Icon name="sparkles" size={24} /><span><strong>Easy Setup</strong><small>Get started quickly with recommended settings.</small></span><span className="setup-studio-choice" aria-hidden="true" />
+          </button>
+          <button type="button" aria-pressed={store.setupPath !== 'easy'} onClick={() => store.setSetupPath('advanced')}>
+            <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Configure every detail, including appearance, playback, sources and more.</small></span><span className="setup-studio-choice" aria-hidden="true" />
+          </button>
+          <Link to="/settings/backup" onClick={() => store.pauseSetup()}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Bring back your previous Kinora setup from a backup file.</small></span><Icon name="right" size={18} /></Link>
+          <button type="button" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
+          <button type="button" onClick={() => { store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="clock" size={24} /><span><strong>Set up later</strong><small>Skip setup now and go to Kinora. You can configure everything later in Settings.</small></span><Icon name="right" size={18} /></button>
+        </fieldset>
+        <div className="setup-studio-lower">
+          <fieldset className="setup-studio-interests">
+            <legend>Optional activities</legend>
+            <p>Add the media experiences you are interested in. You can change this at any time.</p>
+            <InterestOptions variant="rows" />
+          </fieldset>
+          <section className="setup-studio-next" aria-labelledby="setup-next-title">
+            <h2 id="setup-next-title">What happens next</h2>
+            <ol className="setup-preview-next">
+              <li><span>1</span><div><strong>Spatial configuration</strong><small>Choose appearance and viewing mode.</small></div></li>
+              <li><span>2</span><div><strong>Sources &amp; services</strong><small>Add your own media sources (optional).</small></div></li>
+              <li><span>3</span><div><strong>Media library</strong><small>Build your library and collections.</small></div></li>
+              <li><span>4</span><div><strong>Finish</strong><small>Review your choices and open Kinora.</small></div></li>
+            </ol>
+          </section>
+        </div>
+        <div className="setup-studio-footer">
+          <button type="button" className="btn btn-secondary" onClick={onBack}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={onContinue}>Continue to Spatial Configuration<Icon name="right" size={17} /></button>
+        </div>
+      </div>
+      <aside className="setup-studio-preview" aria-label="Setup summary">
+        <h2>Setup Preview</h2>
+        <p>This shows what the selected path will configure.</p>
+        <div className="setup-preview-path"><Icon name={store.setupPath === 'easy' ? 'sparkles' : 'adjustments'} size={17} />Path: {store.setupPath === 'easy' ? 'Easy Setup' : 'Advanced Setup'}</div>
+        <p className="setup-preview-label">WILL CONFIGURE</p>
+        <ul className="setup-preview-checklist">
+          {store.setupPath === 'easy' ? <>
+            <li><Icon name="check" size={16} />A guided, recommended configuration</li>
+            <li><Icon name="check" size={16} />Default appearance and viewing mode (Spatial Glass, Desktop and touch)</li>
+            <li><Icon name="check" size={16} />Add the activities you select (optional)</li>
+            <li><Icon name="check" size={16} />Create your media library and finish</li>
+          </> : <>
+            <li><Icon name="check" size={16} />Choose appearance and viewing preferences</li>
+            <li><Icon name="check" size={16} />Review sources and services you choose</li>
+            <li><Icon name="check" size={16} />Select optional media activities</li>
+            <li><Icon name="check" size={16} />Review your choices before opening Kinora</li>
+          </>}
+        </ul>
+        <div className="setup-preview-divider" />
+        <p className="setup-preview-label setup-preview-catalogue-heading">SAMPLE CATALOGUE <span>SAMPLE</span></p>
+        <p className="setup-preview-footnote setup-preview-description">Preview of sample content you can explore during setup.</p>
+        <div className="setup-preview-samples">
+          {[
+            { id: 'glasshouse', title: 'Glasshouse', type: 'Sample Film', art: '/art/glasshouse.jpg', route: '/movies/glasshouse' },
+            { id: 'ninth-ward', title: 'The Ninth Ward', type: 'Sample Series', art: '/art/ninth-ward.jpg', route: '/series/ninth-ward' },
+            { id: 'low-orbit', title: 'Low Orbit', type: 'Sample Film', art: '/art/low-orbit.jpg', route: '/movies/low-orbit' },
+          ].map((sample) => <Link className="setup-preview-sample" key={sample.id} to={sample.route} aria-label={`Explore sample: ${sample.title}`} onClick={() => { store.setPref('demoMode', true); store.deferSetup() }}>
+            <img src={sample.art} alt="" loading="lazy" />
+            <span><strong>{sample.title}</strong><small>{sample.type}</small></span>
+            <Icon name="playOutline" size={18} aria-hidden="true" />
+          </Link>)}
+        </div>
+        <p className="setup-preview-footnote">More sample content will be available in the library.</p>
+      </aside>
+    </section>
+  )
+}
+
+function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
   const store = useStore()
   const [playlistUrl, setPlaylistUrl] = useState('')
   const [playlistName, setPlaylistName] = useState('')
@@ -380,7 +518,11 @@ function ChannelsStep({ onNext }: { onNext: () => void }) {
           {store.playlists.length > 0 ? 'Continue' : 'Skip this step'}
           <Icon name="right" size={18} />
         </button>
-        <Link to="/sources?tab=discovery" className="text-link" onClick={() => store.finishSetup()}>
+        <button type="button" className="btn btn-ghost" onClick={onBack}>
+          <Icon name="back" size={18} />
+          Back
+        </button>
+        <Link to="/sources?tab=discovery" className="text-link" onClick={() => store.pauseSetup()}>
           Manage source indexes in Discovery
         </Link>
       </div>
@@ -501,11 +643,27 @@ function ArtworkStep({
   const store = useStore()
   const { prefs, setPref } = store
   const [metaConfig, setMetaConfig] = useState(() => loadMetadataConfig())
+  const [metadataSaveError, setMetadataSaveError] = useState(false)
+  const metadataSaveRequest = useRef(0)
 
-  const updateMetaEnrichment = (enabled: boolean) => {
+  const updateMetaEnrichment = async (enabled: boolean) => {
     const updated = { ...metaConfig, autoEnrichEpg: enabled }
-    setMetaConfig(updated)
-    void saveMetadataConfig(updated)
+    const request = ++metadataSaveRequest.current
+    try {
+      const status = await saveMetadataConfig(updated)
+      if (request !== metadataSaveRequest.current) return
+      if (status === 'failed') {
+        setMetaConfig(loadMetadataConfig())
+        setMetadataSaveError(true)
+      } else {
+        setMetaConfig(updated)
+        setMetadataSaveError(false)
+      }
+    } catch {
+      if (request !== metadataSaveRequest.current) return
+      setMetaConfig(loadMetadataConfig())
+      setMetadataSaveError(true)
+    }
   }
 
   return (
@@ -557,6 +715,7 @@ function ArtworkStep({
           />
         </div>
       </div>
+      {metadataSaveError && <p className="field-error" role="alert">Kinora could not save this preference. Check available storage and try again.</p>}
 
       <div className="setup-actions">
         <button type="button" className="btn btn-primary" onClick={onNext}>

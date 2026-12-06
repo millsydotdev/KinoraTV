@@ -3023,9 +3023,11 @@ function ProfilesSection() {
                 if (!deleteTarget) return
                 const target = deleteTarget
                 setDeleteTarget(null)
-                toast(deleteProfile(target.id)
-                  ? `Deleted profile “${target.name}”`
-                  : `Could not delete profile “${target.name}” or its saved data`)
+                void deleteProfile(target.id).then((deleted) => {
+                  toast(deleted
+                    ? `Deleted profile “${target.name}”`
+                    : `Could not delete profile “${target.name}” or its saved data`)
+                })
               }}
             >
               Delete profile
@@ -4352,6 +4354,7 @@ function About() {
       <WhatsNewModal
         open={whatsNewOpen}
         onClose={() => setWhatsNewOpen(false)}
+        profileId={store.activeProfile.id}
         onlineReleaseNotice={
           sharedUpdater?.state.stage === 'available' && sharedUpdater.state.targetVersion
             ? {

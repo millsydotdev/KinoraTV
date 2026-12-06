@@ -40,6 +40,21 @@ pub struct MetadataCredentials {
     pub opensubtitles_api_key: String,
     #[serde(default)]
     pub media_server_tokens: BTreeMap<String, String>,
+    #[serde(default)]
+    pub trakt_profiles: BTreeMap<String, TraktProfileCredentials>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TraktProfileCredentials {
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: String,
+    #[serde(default)]
+    pub expires_at: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -311,7 +326,9 @@ impl MetadataVault {
 
     pub fn save_metadata(&self, mut creds: MetadataCredentials) -> Result<(), IngestError> {
         let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
-        creds.media_server_tokens = self.load_unlocked().media_server_tokens;
+        let existing = self.load_unlocked();
+        creds.media_server_tokens = existing.media_server_tokens;
+        creds.trakt_profiles = existing.trakt_profiles;
         self.save_unlocked(creds)
     }
 
@@ -330,6 +347,7 @@ impl MetadataVault {
                     (!id.is_empty() && !token.is_empty()).then_some((id, token))
                 })
                 .collect(),
+            trakt_profiles: validate_trakt_profiles(creds.trakt_profiles)?,
         };
         if let Some(ref dir) = self.dir {
             let _ = fs::create_dir_all(dir);
@@ -405,6 +423,103 @@ impl MetadataVault {
         credentials.media_server_tokens = tokens;
         self.save_unlocked(credentials)
     }
+
+    pub fn load_trakt_profile(&self, profile_id: &str) -> Option<TraktProfileCredentials> {
+        if !valid_profile_id(profile_id) {
+            return None;
+        }
+        self.load().trakt_profiles.get(profile_id).cloned()
+    }
+
+    pub fn save_trakt_profile(
+        &self,
+        profile_id: &str,
+        credentials: TraktProfileCredentials,
+    ) -> Result<(), IngestError> {
+        if !valid_profile_id(profile_id) {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Trakt profile credentials were not accepted.",
+            ));
+        }
+        let clean = validate_trakt_profile(credentials)?;
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        let mut credentials = self.load_unlocked();
+        credentials
+            .trakt_profiles
+            .insert(profile_id.to_string(), clean);
+        self.save_unlocked(credentials)
+    }
+
+    pub fn clear_trakt_profile(&self, profile_id: &str) -> Result<(), IngestError> {
+        if !valid_profile_id(profile_id) {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Trakt profile credentials were not accepted.",
+            ));
+        }
+        let _operation = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+        let mut credentials = self.load_unlocked();
+        credentials.trakt_profiles.remove(profile_id);
+        self.save_unlocked(credentials)
+    }
+}
+
+fn valid_profile_id(profile_id: &str) -> bool {
+    (1..=80).contains(&profile_id.len())
+        && profile_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn validate_trakt_profile(
+    credentials: TraktProfileCredentials,
+) -> Result<TraktProfileCredentials, IngestError> {
+    let clean = TraktProfileCredentials {
+        client_secret: credentials.client_secret.trim().to_string(),
+        access_token: credentials.access_token.trim().to_string(),
+        refresh_token: credentials.refresh_token.trim().to_string(),
+        expires_at: credentials.expires_at,
+    };
+    if clean.client_secret.len() > 512
+        || clean.access_token.len() > 4096
+        || clean.refresh_token.len() > 4096
+        || clean
+            .client_secret
+            .chars()
+            .chain(clean.access_token.chars())
+            .chain(clean.refresh_token.chars())
+            .any(char::is_control)
+    {
+        return Err(IngestError::new(
+            ErrorCode::Storage,
+            "Trakt profile credentials were not accepted.",
+        ));
+    }
+    Ok(clean)
+}
+
+fn validate_trakt_profiles(
+    profiles: BTreeMap<String, TraktProfileCredentials>,
+) -> Result<BTreeMap<String, TraktProfileCredentials>, IngestError> {
+    if profiles.len() > 128 {
+        return Err(IngestError::new(
+            ErrorCode::Storage,
+            "Trakt profile credentials were not accepted.",
+        ));
+    }
+    profiles
+        .into_iter()
+        .map(|(id, credentials)| {
+            if !valid_profile_id(&id) {
+                return Err(IngestError::new(
+                    ErrorCode::Storage,
+                    "Trakt profile credentials were not accepted.",
+                ));
+            }
+            Ok((id, validate_trakt_profile(credentials)?))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -503,6 +618,93 @@ mod tests {
         let raw = fs::read_to_string(dir.join("sources").join(VAULT_FILE)).unwrap();
         assert!(!raw.contains("server-secret-123"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trakt_credentials_are_encrypted_profile_scoped_and_survive_metadata_updates() {
+        let dir = temp_dir("trakt-profile-credentials");
+        let vault = MetadataVault::new(Some(dir.clone()));
+        let primary = TraktProfileCredentials {
+            client_secret: "trakt-client-secret".into(),
+            access_token: "primary-access-token".into(),
+            refresh_token: "primary-refresh-token".into(),
+            expires_at: 123,
+        };
+        vault
+            .save_trakt_profile("default", primary.clone())
+            .unwrap();
+        vault
+            .save_trakt_profile(
+                "profile-2",
+                TraktProfileCredentials {
+                    access_token: "second-profile-token".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone())).load_trakt_profile("default"),
+            Some(primary)
+        );
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone()))
+                .load_trakt_profile("profile-2")
+                .unwrap()
+                .access_token,
+            "second-profile-token"
+        );
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone())).load_trakt_profile("unknown"),
+            None
+        );
+
+        vault
+            .save_metadata(MetadataCredentials {
+                tmdb_api_key: "metadata-key".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let fresh = MetadataVault::new(Some(dir.clone()));
+        assert_eq!(
+            fresh.load_trakt_profile("default").unwrap().refresh_token,
+            "primary-refresh-token"
+        );
+        let raw = fs::read_to_string(dir.join("sources").join(VAULT_FILE)).unwrap();
+        assert!(!raw.contains("trakt-client-secret"));
+        assert!(!raw.contains("primary-access-token"));
+        assert!(!raw.contains("second-profile-token"));
+
+        fresh.clear_trakt_profile("default").unwrap();
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone())).load_trakt_profile("default"),
+            None
+        );
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone()))
+                .load_trakt_profile("profile-2")
+                .unwrap()
+                .access_token,
+            "second-profile-token"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trakt_profile_credentials_reject_invalid_profile_ids_and_control_characters() {
+        let vault = MetadataVault::new(None);
+        assert!(vault
+            .save_trakt_profile("../default", TraktProfileCredentials::default())
+            .is_err());
+        assert!(vault
+            .save_trakt_profile(
+                "default",
+                TraktProfileCredentials {
+                    access_token: "token\nvalue".into(),
+                    ..Default::default()
+                }
+            )
+            .is_err());
     }
 
     #[test]

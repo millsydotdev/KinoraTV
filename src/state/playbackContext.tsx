@@ -399,7 +399,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           movie: stream.ref?.includes('movie') ? { title: stream.title } : undefined,
           show: !stream.ref?.includes('movie') ? { title: stream.title } : undefined,
           progress,
-        })
+        }, store.activeProfile.id)
       }
       const msRef = parseMediaServerRef(stream.ref)
       if (msRef) {
@@ -437,7 +437,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setAspectRatio('auto')
     setPictureSettings(DEFAULT_PICTURE_SETTINGS)
     setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
-  }, [clearTimers])
+  }, [clearTimers, store.activeProfile.id])
 
   const selectServer = useCallback((serverId: string) => {
     setActiveStream((prev) => {
@@ -989,7 +989,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           progress,
-        })
+        }, store.activeProfile.id)
       }
     } else if (status === 'paused') {
       const last = lastScrobbleRef.current
@@ -999,10 +999,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           progress,
-        })
+        }, store.activeProfile.id)
       }
     }
-  }, [activeStream, playback.state.status, currentTime, duration])
+  }, [activeStream, playback.state.status, currentTime, duration, store.activeProfile.id])
 
   const streamOptionsList = activeStream?.streamOptions ?? EMPTY_STREAM_OPTIONS
   const selectedServerId = activeStream?.selectedServerId ?? null

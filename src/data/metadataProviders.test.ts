@@ -95,6 +95,15 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(localStorage.getItem('kinora.metadataConfig.v1')).not.toContain('session-key')
   })
 
+  it('reports a local preference write failure instead of claiming the metadata config was saved', async () => {
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('storage unavailable') })
+    try {
+      await expect(saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, autoEnrichEpg: true })).resolves.toBe('failed')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
   it('serializes concurrent vault writes and leaves the latest credentials active', async () => {
     vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
     const saved: string[] = []
