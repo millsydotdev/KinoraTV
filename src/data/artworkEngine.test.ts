@@ -196,24 +196,21 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     vi.restoreAllMocks()
   })
 
-  it('retrieves distinct poster and backdrop records for movies', () => {
-    const poster = artworkEngine.getArtwork('movie:harbour-lights', 'movie-poster')
+  it('does not treat curated posters as backdrops when no landscape asset exists', () => {
+    const poster = artworkEngine.getArtwork('movie:northern-trace', 'movie-poster')
     expect(poster).not.toBeNull()
     expect(poster?.artworkType).toBe('movie-poster')
     expect(poster?.aspectRatio).toBe('2:3')
     expect(poster?.orientation).toBe('portrait')
 
-    const backdrop = artworkEngine.getArtwork('movie:harbour-lights', 'movie-backdrop')
-    expect(backdrop).not.toBeNull()
-    expect(backdrop?.artworkType).toBe('movie-backdrop')
-    expect(backdrop?.aspectRatio).toBe('16:9')
-    expect(backdrop?.orientation).toBe('landscape')
+    expect(artworkEngine.getArtwork('movie:northern-trace', 'movie-backdrop')).toBeNull()
   })
 
-  it('associates distinct series posters, season artwork, and episode stills', () => {
+  it('associates series posters, season artwork, and episode stills without inventing backdrops', () => {
     const seriesPoster = artworkEngine.getArtwork('series:kingsmoor', 'series-poster')
     expect(seriesPoster).not.toBeNull()
     expect(seriesPoster?.artworkType).toBe('series-poster')
+    expect(artworkEngine.getArtwork('series:kingsmoor', 'series-backdrop')).toBeNull()
 
     const season1 = artworkEngine.getArtwork('series:kingsmoor', 'season-artwork')
     expect(season1).not.toBeNull()
@@ -471,5 +468,27 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     const audit = artworkEngine.auditCompleteness([testChannel], [testProg])
     const foundAmb = audit.ambiguousMatches.find((a) => a.contentId === ambContentId)
     expect(foundAmb).toBeUndefined()
+  })
+
+  it('drops persisted embedded poster-as-backdrop records on restore', async () => {
+    localStorage.setItem('kinora.artwork_registry.v1', JSON.stringify({
+      'movie:backdrop:northern-trace': {
+        id: 'movie:backdrop:northern-trace',
+        contentId: 'movie:northern-trace',
+        artworkType: 'movie-backdrop',
+        title: 'Northern Trace',
+        sourceUrl: '/art/northern-trace.jpg',
+        sourceProvider: 'embedded',
+        sourceIdentifier: 'northern-trace',
+      },
+    }))
+    vi.resetModules()
+
+    try {
+      const { artworkEngine: restoredEngine } = await import('./artworkEngine')
+      expect(restoredEngine.getArtwork('movie:northern-trace', 'movie-backdrop')).toBeNull()
+    } finally {
+      localStorage.removeItem('kinora.artwork_registry.v1')
+    }
   })
 })

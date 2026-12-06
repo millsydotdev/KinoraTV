@@ -482,6 +482,7 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
           year: 2024,
           rating: 'PG',
           streamUrl: 'mediaserver://srv1/jf-m1',
+          backdropUrl: 'https://server.example/family-backdrop.jpg',
         },
         {
           id: 'jf-m2',
@@ -504,6 +505,7 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
           year: 2025,
           rating: 'TV-G',
           streamUrl: 'mediaserver://srv2/px-s1',
+          backdropUrl: 'https://server.example/planet-backdrop.jpg',
         },
       ],
       stalkerVodItems: [
@@ -526,6 +528,8 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
       expect.arrayContaining(['movie:ms:srv1:jf-m1', 'movie:ms:srv1:jf-m2', 'movie:stalker:sv-1']),
     )
     expect(adultFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
+    expect(adultFeed.movies.find((m) => m.ref === 'movie:ms:srv1:jf-m1')?.art).toBe('')
+    expect(adultFeed.series.find((s) => s.ref === 'series:ms:srv2:px-s1')?.art).toBe('')
 
     const kidsFeed = buildHomeFeed({ ...baseInputs, isKidsMode: true })
     expect(kidsFeed.movies.map((m) => m.ref)).toContain('movie:ms:srv1:jf-m1')

@@ -241,7 +241,7 @@ function CatalogSeriesDetailView({
     contentId: seriesContentId,
     title: s.title,
     type: 'series-backdrop',
-    providerArt: richSeriesMeta?.backdropUrl || s.backdropUrl || episodes[0]?.still || s.art,
+    providerArt: richSeriesMeta?.backdropUrl || s.backdropUrl,
     imdbId: richSeriesMeta?.imdbId || s.imdbId,
     year: firstYear,
   })
@@ -261,7 +261,7 @@ function CatalogSeriesDetailView({
     autoEnrich: false,
   })
 
-  const seasonBackdrop = resolvedBackdrop.src || episodes[0]?.still || s.backdropUrl || ''
+  const seasonBackdrop = resolvedBackdrop.src || s.backdropUrl || ''
   const effectiveSeriesPoster = resolvedPoster.src || s.posterUrl || s.art
   const effectiveSeriesGenres = richSeriesMeta?.genres?.length ? richSeriesMeta.genres : s.genres
   const effectiveSeriesSynopsis = richSeriesMeta?.overview || s.synopsis
@@ -442,7 +442,7 @@ function CatalogSeriesDetailView({
         <div className="detail-more">
           <Section icon="series" title="More Like This" viewAll={`/series?genre=${encodeURIComponent(s.genres[0] ?? '')}`} grid="grid-posters">
             {relatedSeries.slice(0, 7).map((item) => (
-              <PosterCard key={item.id} to={`/series/${item.id}`} title={item.title} art={item.art || item.backdropUrl} focus={item.focus} line={`${item.years} · ${item.genres[0]}`} />
+              <PosterCard key={item.id} to={`/series/${item.id}`} title={item.title} art={item.art} focus={item.focus} line={`${item.years} · ${item.genres[0]}`} />
             ))}
           </Section>
         </div>
@@ -485,7 +485,7 @@ function CatalogSeriesDetailView({
           onClose={() => setTrailerOpen(false)}
           title={s.title}
           trailerUrl={s.trailerUrl}
-          posterUrl={s.backdropUrl || s.art}
+          posterUrl={s.posterUrl || s.art}
           playFullUrl={`/watch/${encodeURIComponent(episodeRef(s.id, up.episode.id))}`}
         />
       )}
@@ -1073,7 +1073,7 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
                     seasonNumber={e.season}
                     episodeNumber={e.number}
                     stillUrl={e.still}
-                    seriesBackdropUrl={matchingOpenSeries.backdropUrl || matchingOpenSeries.art}
+                    seriesBackdropUrl={matchingOpenSeries.backdropUrl || ''}
                     runtimeMin={e.runtime}
                     synopsis={e.synopsis}
                     progress={prog}
@@ -1111,7 +1111,7 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
           onClose={() => setSelectedEpisodeId(null)}
           seriesId={matchingOpenSeries.id}
           seriesTitle={matchingOpenSeries.title}
-          seriesBackdropUrl={matchingOpenSeries.backdropUrl || matchingOpenSeries.art}
+          seriesBackdropUrl={matchingOpenSeries.backdropUrl || ''}
           seriesCertificate={matchingOpenSeries.certificate}
           seriesGenres={matchingOpenSeries.genres}
           seasonNumber={1}
@@ -1203,7 +1203,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
     <article className="detail">
       <header className="detail-hero">
         <Art
-          src={item.backdropUrl || item.posterUrl || ''}
+          src={item.backdropUrl || ''}
           alt={item.title}
           contentId={ref}
           fitMode="backdrop"
@@ -1215,10 +1215,10 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
         <PageHeader overlay />
         <div className="detail-hero-content">
           <div className="detail-hero-layout">
-            {(item.posterUrl || item.backdropUrl) && (
+            {item.posterUrl && (
               <div className="detail-hero-poster-wrap">
                 <Art
-                  src={item.posterUrl || item.backdropUrl || ''}
+                  src={item.posterUrl}
                   alt={`${item.title} poster`}
                   contentId={`${ref}:poster`}
                   fitMode="poster"
@@ -1316,8 +1316,8 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                         episodeTitle={ep.name}
                         seasonNumber={ep.seasonNumber}
                         episodeNumber={ep.episodeNumber}
-                        stillUrl={ep.stillUrl || item.backdropUrl || ''}
-                        seriesBackdropUrl={item.backdropUrl || item.posterUrl || ''}
+                        stillUrl={ep.stillUrl || ''}
+                        seriesBackdropUrl={item.backdropUrl || ''}
                         runtimeMin={ep.durationMs ? Math.max(1, Math.round(ep.durationMs / 60_000)) : 45}
                         synopsis={ep.overview || ''}
                         progress={prog}
@@ -1350,15 +1350,18 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
   const activeSeason = seriesItem.seasons.find((sn) => sn.seasonNumber === selectedSeasonNo) ?? seriesItem.seasons[0]
   const episodes = activeSeason?.episodes ?? []
   const firstEpRef = episodes[0] ? localEpisodeRef(episodes[0].id) : null
-  const artSrc = seriesItem.artPath ? `kstream://localhost/local-art/${seriesItem.id}` : ''
+  const localBackdrop = useArtwork({ contentId: ref, title: seriesItem.title, type: 'series-backdrop', localMediaId: seriesItem.id, localArt: seriesItem.backdropPath, autoEnrich: false })
+  const localPoster = useArtwork({ contentId: ref, title: seriesItem.title, type: 'series-poster', localMediaId: seriesItem.id, localArt: seriesItem.artPath, autoEnrich: false })
 
   return (
     <article className="detail">
       <header className="detail-hero">
         <Art
-          src={artSrc}
+          src={localBackdrop.src ?? ''}
           alt={seriesItem.title}
           contentId={ref}
+          artworkType="series-backdrop"
+          candidateSrcs={localBackdrop.candidateSrcs}
           fitMode="backdrop"
           eager
           className="detail-backdrop"
@@ -1370,9 +1373,11 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
           <div className="detail-hero-layout">
             <div className="detail-hero-poster-wrap">
               <Art
-                src={artSrc}
+                src={localPoster.src ?? ''}
                 alt={`${seriesItem.title} poster`}
-                contentId={`${ref}:poster`}
+                contentId={ref}
+                artworkType="series-poster"
+                candidateSrcs={localPoster.candidateSrcs}
                 fitMode="poster"
                 eager
                 fallbackIcon="series"
@@ -1459,8 +1464,8 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
                   episodeTitle={ep.title || `Episode ${ep.episodeNumber}`}
                   seasonNumber={ep.seasonNumber}
                   episodeNumber={ep.episodeNumber}
-                  stillUrl={ep.artPath ? `kstream://localhost/local-art/${ep.id}` : artSrc}
-                  seriesBackdropUrl={artSrc}
+                  stillUrl={ep.artPath ? `kstream://localhost/local-art/${ep.id}` : ''}
+                  seriesBackdropUrl={localBackdrop.src ?? ''}
                   runtimeMin={ep.durationSecs ? Math.max(1, Math.round(ep.durationSecs / 60)) : 45}
                   synopsis={[ep.resolution, ep.container?.toUpperCase()].filter(Boolean).join(' · ') || 'Local episode file'}
                   progress={prog}

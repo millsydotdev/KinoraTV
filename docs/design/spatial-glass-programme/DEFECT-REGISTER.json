@@ -677,6 +677,31 @@
       "correction": "Use the current channel-card link, obtain the value setter from the selected input element prototype, assert the player fullscreen state driven by Tauri, and send real WebDriver Escape key actions while allowing overlays to unwind one layer at a time.",
       "verification": "On 2026-12-06, isolated native dev smoke passed fresh setup 15/15, playback 18/18, and fullscreen 5/5 with local generated HLS, AES-128 HLS, DRM, MP4, missing-segment, and slow-stream fixtures. No CSP violations were reported.",
       "limits": "This verifies a Linux debug build under Vite with local fixtures only. Packaged release behavior, physical remote controls, and other platforms were not tested."
+    },
+    {
+      "findingId": "LOCAL-BUNDLED-ARTWORK-ROLE-AND-ID-COLLISION",
+      "status": "corrected",
+      "category": "artwork role and identity correctness",
+      "evidence": [
+        "src/lib/artworkResolver.ts",
+        "src/lib/artworkIntegration.test.tsx",
+        "src/data/artworkEngine.ts",
+        "src/data/artworkEngine.test.ts",
+        "src-tauri/src/local_media.rs",
+        "src/data/refs.ts",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/SeriesDetail.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/GenreBrowseScreen.tsx",
+        "src/screens/DiscoverScreen.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/components/Tiles.tsx"
+      ],
+      "observation": "The resolver reused curated poster art as backdrop and matched bundled art by title without exact identity. The artwork engine seeded posters as backdrops, enriched posters from backdrop URLs, and restored stale incorrectly seeded backdrops. Home, search, genre, discovery and detail surfaces also passed artwork between mismatched roles. The native local-media reader and route fell back from missing backdrops to posters and missing episode stills to series art.",
+      "correction": "Resolve bundled artwork by exact movie or series identity and the requested poster/backdrop field. Seed and enrich only matching roles, filter stale embedded backdrops on restore, remove cross-role fallbacks from catalogue, media-server, search, discovery and detail surfaces, and use variant-aware local artwork IPC. The native local-media read and serve paths now return artwork only for the requested role; missing roles use the existing fallback.",
+      "verification": "A regression test failed before the change because a curated poster was selected for a backdrop. Tests cover exact-ID role selection, same-title cross-identity rejection, rendered Movie and Series detail roles, engine restore cleanup, candidate recovery, local poster-only versus poster-plus-backdrop libraries, and episodes with or without stills. The full frontend suite passed (201 files, 1,537 tests), TypeScript passed, and Rust passed (298 tests, 1 ignored, plus 3 updater verifier tests). `cargo deny` passed; `cargo audit` reports one allowed unmaintained-chrono advisory (RUSTSEC-2026-0543).",
+      "limits": "External source artwork dimensions, provider-account behavior, and download/decode failure fallback are not verified by this correction."
     }
   ],
   "openFindings": [

@@ -852,18 +852,21 @@ impl LocalMediaEngine {
         variant: &str,
     ) -> Option<crate::artwork::Artwork> {
         const MAX_LOCAL_ART_BYTES: u64 = 5 * 1024 * 1024;
+        if !matches!(variant, "poster" | "backdrop" | "still") {
+            return None;
+        }
         let cat = self.get_catalogue();
         let art_path = if let Some(m) = cat.movies.iter().find(|m| m.id == media_id) {
-            if variant == "backdrop" {
-                m.backdrop_path.as_deref().or(m.art_path.as_deref())
-            } else {
-                m.art_path.as_deref()
+            match variant {
+                "poster" => m.art_path.as_deref(),
+                "backdrop" => m.backdrop_path.as_deref(),
+                _ => None,
             }
         } else if let Some(s) = cat.series.iter().find(|s| s.id == media_id) {
-            if variant == "backdrop" {
-                s.backdrop_path.as_deref().or(s.art_path.as_deref())
-            } else {
-                s.art_path.as_deref()
+            match variant {
+                "poster" => s.art_path.as_deref(),
+                "backdrop" => s.backdrop_path.as_deref(),
+                _ => None,
             }
         } else if let Some(e) = cat
             .series
@@ -872,12 +875,9 @@ impl LocalMediaEngine {
             .flat_map(|sn| &sn.episodes)
             .find(|e| e.id == media_id)
         {
-            e.art_path.as_deref().or_else(|| {
-                cat.series
-                    .iter()
-                    .find(|s| s.id == e.series_id)
-                    .and_then(|s| s.backdrop_path.as_deref().or(s.art_path.as_deref()))
-            })
+            (variant == "still")
+                .then_some(e.art_path.as_deref())
+                .flatten()
         } else {
             None
         }?;
@@ -922,13 +922,13 @@ impl LocalMediaEngine {
         if file_type == "art" || file_type == "poster" || file_type == "backdrop" {
             let art_path_opt = if let Some(m) = cat.movies.iter().find(|m| m.id == media_id) {
                 if file_type == "backdrop" {
-                    m.backdrop_path.as_deref().or(m.art_path.as_deref())
+                    m.backdrop_path.as_deref()
                 } else {
                     m.art_path.as_deref()
                 }
             } else if let Some(s) = cat.series.iter().find(|s| s.id == media_id) {
                 if file_type == "backdrop" {
-                    s.backdrop_path.as_deref().or(s.art_path.as_deref())
+                    s.backdrop_path.as_deref()
                 } else {
                     s.art_path.as_deref()
                 }
@@ -939,12 +939,9 @@ impl LocalMediaEngine {
                 .flat_map(|sn| &sn.episodes)
                 .find(|e| e.id == media_id)
             {
-                e.art_path.as_deref().or_else(|| {
-                    cat.series
-                        .iter()
-                        .find(|s| s.id == e.series_id)
-                        .and_then(|s| s.art_path.as_deref())
-                })
+                (file_type == "art")
+                    .then_some(e.art_path.as_deref())
+                    .flatten()
             } else {
                 None
             };
@@ -1817,6 +1814,162 @@ mod tests {
 
             let _ = fs::remove_dir_all(&temp_dir);
         });
+    }
+
+    #[test]
+    fn local_artwork_roles_do_not_fall_back_between_poster_and_backdrop() {
+        let temp_dir = std::env::temp_dir().join(format!("kinora_test_art_roles_{}", now_secs()));
+        let poster_only = temp_dir.join("Poster Only");
+        let with_backdrop = temp_dir.join("With Backdrop");
+        fs::create_dir_all(&poster_only).unwrap();
+        fs::create_dir_all(&with_backdrop).unwrap();
+        let poster_bytes = b"\xFF\xD8\xFF\xE0\x00\x10JFIF_POSTER";
+        let backdrop_bytes = b"\xFF\xD8\xFF\xE0\x00\x10JFIF_BACKDROP";
+        for folder in [&poster_only, &with_backdrop] {
+            fs::write(folder.join("Film.2024.mp4"), b"video").unwrap();
+            fs::write(folder.join("poster.jpg"), poster_bytes).unwrap();
+        }
+        fs::write(with_backdrop.join("backdrop.jpg"), backdrop_bytes).unwrap();
+
+        let engine = LocalMediaEngine::new(Some(temp_dir.clone()));
+        engine
+            .save_library(LocalLibrary {
+                id: "lib_art_roles".into(),
+                name: "Artwork roles".into(),
+                media_type: LocalMediaType::Movies,
+                folders: vec![temp_dir.to_string_lossy().to_string()],
+                last_scanned_at: None,
+                auto_scan: false,
+                scan_interval_hours: 24,
+            })
+            .unwrap();
+        engine.scan_library("lib_art_roles").unwrap();
+
+        let catalogue = engine.get_catalogue();
+        assert_eq!(catalogue.movies.len(), 2);
+        let poster_only_id = &catalogue
+            .movies
+            .iter()
+            .find(|movie| movie.backdrop_path.is_none())
+            .unwrap()
+            .id;
+        let with_backdrop_id = &catalogue
+            .movies
+            .iter()
+            .find(|movie| movie.backdrop_path.is_some())
+            .unwrap()
+            .id;
+
+        assert_eq!(
+            engine
+                .read_local_artwork(poster_only_id, "poster")
+                .unwrap()
+                .bytes,
+            poster_bytes
+        );
+        assert!(engine
+            .read_local_artwork(poster_only_id, "backdrop")
+            .is_none());
+        assert!(engine.read_local_artwork(poster_only_id, "still").is_none());
+        assert!(engine.read_local_artwork(poster_only_id, "logo").is_none());
+        assert_eq!(
+            engine
+                .read_local_artwork(with_backdrop_id, "backdrop")
+                .unwrap()
+                .bytes,
+            backdrop_bytes
+        );
+
+        tauri::async_runtime::block_on(async {
+            let missing_backdrop = engine
+                .serve(
+                    "GET",
+                    &format!("/local/{poster_only_id}/backdrop"),
+                    None,
+                    &[],
+                )
+                .await;
+            assert_eq!(missing_backdrop.status, 404);
+            let backdrop = engine
+                .serve(
+                    "GET",
+                    &format!("/local/{with_backdrop_id}/backdrop"),
+                    None,
+                    &[],
+                )
+                .await;
+            assert_eq!(backdrop.status, 200);
+            assert_eq!(backdrop.body, backdrop_bytes);
+        });
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn missing_episode_still_does_not_fall_back_to_series_art() {
+        let temp_dir = std::env::temp_dir().join(format!("kinora_test_episode_art_{}", now_secs()));
+        let show = temp_dir.join("Sample Show");
+        let episode_with_art = show.join("Season 01/Episode 01");
+        let episode_without_art = show.join("Season 01/Episode 02");
+        fs::create_dir_all(&episode_with_art).unwrap();
+        fs::create_dir_all(&episode_without_art).unwrap();
+        let poster_bytes = b"\xFF\xD8\xFF\xE0\x00\x10JFIF_SHOW_POSTER";
+        let backdrop_bytes = b"\xFF\xD8\xFF\xE0\x00\x10JFIF_SHOW_BACKDROP";
+        let still_bytes = b"\xFF\xD8\xFF\xE0\x00\x10JFIF_EPISODE_STILL";
+        fs::write(show.join("poster.jpg"), poster_bytes).unwrap();
+        fs::write(show.join("backdrop.jpg"), backdrop_bytes).unwrap();
+        fs::write(episode_with_art.join("S01E01.mkv"), b"video").unwrap();
+        fs::write(episode_with_art.join("still.jpg"), still_bytes).unwrap();
+        fs::write(episode_without_art.join("S01E02.mkv"), b"video").unwrap();
+
+        let engine = LocalMediaEngine::new(Some(temp_dir.clone()));
+        engine
+            .save_library(LocalLibrary {
+                id: "lib_episode_art".into(),
+                name: "Episode artwork".into(),
+                media_type: LocalMediaType::Tv,
+                folders: vec![temp_dir.to_string_lossy().to_string()],
+                last_scanned_at: None,
+                auto_scan: false,
+                scan_interval_hours: 24,
+            })
+            .unwrap();
+        engine.scan_library("lib_episode_art").unwrap();
+
+        let catalogue = engine.get_catalogue();
+        let episodes = &catalogue.series[0].seasons[0].episodes;
+        let episode_with_art = episodes
+            .iter()
+            .find(|episode| episode.episode_number == 1)
+            .unwrap();
+        let episode_without_art = episodes
+            .iter()
+            .find(|episode| episode.episode_number == 2)
+            .unwrap();
+        assert_eq!(
+            engine
+                .read_local_artwork(&episode_with_art.id, "still")
+                .unwrap()
+                .bytes,
+            still_bytes
+        );
+        assert!(engine
+            .read_local_artwork(&episode_without_art.id, "still")
+            .is_none());
+
+        tauri::async_runtime::block_on(async {
+            let missing_still = engine
+                .serve(
+                    "GET",
+                    &format!("/local/{}/art", episode_without_art.id),
+                    None,
+                    &[],
+                )
+                .await;
+            assert_eq!(missing_still.status, 404);
+        });
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

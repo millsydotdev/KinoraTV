@@ -723,9 +723,7 @@ class ContentArtworkEngine {
 
       let storedAny = false
       for (const res of results) {
-        const url = res.artworkType.includes('backdrop')
-          ? res.backdropUrl
-          : res.posterUrl || res.backdropUrl
+        const url = res.artworkType.includes('backdrop') ? res.backdropUrl : res.posterUrl
         if (!url) continue
         const key = `${res.artworkType}:${item.id}`
         this.upsertEnrichedRecord({
@@ -785,24 +783,26 @@ class ContentArtworkEngine {
         attribution: 'Kinora Original Artwork',
       })
 
-      const backdropId = `movie:backdrop:${m.id}`
-      this.registry.set(backdropId, {
-        id: backdropId,
-        contentId: `movie:${m.id}`,
-        artworkType: 'movie-backdrop',
-        title: m.title,
-        year: m.year,
-        sourceUrl: m.backdropUrl || m.art,
-        sourceProvider: 'embedded',
-        sourceIdentifier: m.id,
-        aspectRatio: '16:9',
-        orientation: 'landscape',
-        retrievalTime: Date.now(),
-        verificationStatus: 'verified',
-        confidence: 1.0,
-        cacheKey: `movie:backdrop:${m.id}`,
-        attribution: 'Kinora Original Artwork',
-      })
+      if (m.backdropUrl) {
+        const backdropId = `movie:backdrop:${m.id}`
+        this.registry.set(backdropId, {
+          id: backdropId,
+          contentId: `movie:${m.id}`,
+          artworkType: 'movie-backdrop',
+          title: m.title,
+          year: m.year,
+          sourceUrl: m.backdropUrl,
+          sourceProvider: 'embedded',
+          sourceIdentifier: m.id,
+          aspectRatio: '16:9',
+          orientation: 'landscape',
+          retrievalTime: Date.now(),
+          verificationStatus: 'verified',
+          confidence: 1.0,
+          cacheKey: `movie:backdrop:${m.id}`,
+          attribution: 'Kinora Original Artwork',
+        })
+      }
     }
 
     // 2. Seed demo series (posters, backdrops, season artwork, and episode stills)
@@ -825,23 +825,25 @@ class ContentArtworkEngine {
         attribution: 'Kinora Original Artwork',
       })
 
-      const backdropId = `series:backdrop:${s.id}`
-      this.registry.set(backdropId, {
-        id: backdropId,
-        contentId: `series:${s.id}`,
-        artworkType: 'series-backdrop',
-        title: s.title,
-        sourceUrl: s.backdropUrl || s.art,
-        sourceProvider: 'embedded',
-        sourceIdentifier: s.id,
-        aspectRatio: '16:9',
-        orientation: 'landscape',
-        retrievalTime: Date.now(),
-        verificationStatus: 'verified',
-        confidence: 1.0,
-        cacheKey: `series:backdrop:${s.id}`,
-        attribution: 'Kinora Original Artwork',
-      })
+      if (s.backdropUrl) {
+        const backdropId = `series:backdrop:${s.id}`
+        this.registry.set(backdropId, {
+          id: backdropId,
+          contentId: `series:${s.id}`,
+          artworkType: 'series-backdrop',
+          title: s.title,
+          sourceUrl: s.backdropUrl,
+          sourceProvider: 'embedded',
+          sourceIdentifier: s.id,
+          aspectRatio: '16:9',
+          orientation: 'landscape',
+          retrievalTime: Date.now(),
+          verificationStatus: 'verified',
+          confidence: 1.0,
+          cacheKey: `series:backdrop:${s.id}`,
+          attribution: 'Kinora Original Artwork',
+        })
+      }
 
       // Seasons and episodes
       s.seasons.forEach((seasonEps, sIdx) => {
@@ -946,6 +948,12 @@ class ContentArtworkEngine {
       if (stored) {
         const parsed = JSON.parse(stored) as Record<string, ArtworkRecord>
         for (const [k, v] of Object.entries(parsed)) {
+          if (v.sourceProvider === 'embedded' && (v.artworkType === 'movie-backdrop' || v.artworkType === 'series-backdrop')) {
+            const backdrop = v.artworkType === 'movie-backdrop'
+              ? demoMovies.find((m) => m.id === v.sourceIdentifier)?.backdropUrl
+              : demoSeries.find((s) => s.id === v.sourceIdentifier)?.backdropUrl
+            if (!backdrop || v.sourceUrl !== backdrop) continue
+          }
           if (!this.registry.has(k) || (v.sourceProvider !== 'embedded' && v.sourceUrl)) {
             this.registry.set(k, v)
           }
@@ -1957,9 +1965,7 @@ class ContentArtworkEngine {
             if (results.length > 0) {
               let stored = false
               for (const res of results) {
-                const url = res.artworkType.includes('backdrop')
-                  ? res.backdropUrl
-                  : res.posterUrl || res.backdropUrl
+                const url = res.artworkType.includes('backdrop') ? res.backdropUrl : res.posterUrl
                 if (!url) continue
                 const key = `${res.artworkType}:${item.id}`
                 const record: ArtworkRecord = {

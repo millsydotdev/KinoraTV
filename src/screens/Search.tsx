@@ -450,7 +450,7 @@ export function Search() {
         to: `/movies/${encodeURIComponent(`ms:${it.serverId}:${it.id}`)}`,
         thumb: (
           <Art
-            src={it.posterUrl || it.backdropUrl || ''}
+            src={it.posterUrl || ''}
             alt={it.title}
             contentId={mediaServerMovieRef(it.serverId, it.id)}
             fitMode="poster"
@@ -481,7 +481,7 @@ export function Search() {
         to: `/series/${encodeURIComponent(`ms:${it.serverId}:${it.id}`)}`,
         thumb: (
           <Art
-            src={it.posterUrl || it.backdropUrl || ''}
+            src={it.posterUrl || ''}
             alt={it.title}
             contentId={mediaServerSeriesRef(it.serverId, it.id)}
             fitMode="poster"
@@ -648,7 +648,7 @@ export function Search() {
       s.seasons.flat().filter((e) => has(e.title, e.synopsis)).map((e) => {
         const epKey = `episode:still:${s.id}:${e.season || 1}:${e.number || 1}`
         const enrichedStill = artworkEngine.getArtwork(epKey, 'episode-still')?.sourceUrl
-        const still = enrichedStill || e.still || s.backdropUrl || ''
+        const still = enrichedStill || e.still || ''
         return {
           key: `${s.id}/${e.id}`,
           ref: episodeRef(s.id, e.id),

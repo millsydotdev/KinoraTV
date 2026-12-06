@@ -217,7 +217,7 @@ function MovieDetailView({
     contentId: ref,
     title: movie.title,
     type: 'movie-backdrop',
-    providerArt: richMeta?.backdropUrl || movie.backdropUrl || movie.art,
+    providerArt: richMeta?.backdropUrl || movie.backdropUrl,
     imdbId: richMeta?.imdbId || movie.imdbId,
     year: movie.year,
   })
@@ -232,7 +232,7 @@ function MovieDetailView({
 
   const effectiveGenres = richMeta?.genres?.length ? richMeta.genres : movie.genres
   const effectiveSynopsis = richMeta?.overview || movie.synopsis
-  const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || movie.art
+  const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || ''
   const effectivePoster = resolvedPoster.src || richMeta?.posterUrl || movie.posterUrl || movie.art
 
   return (
@@ -475,7 +475,7 @@ function MovieDetailView({
             </h2>
             <div style={{ position: 'relative', isolation: 'isolate', width: '100%', maxWidth: 760, aspectRatio: '16 / 9', background: '#000', borderRadius: 'var(--r-l)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-subtle)', marginTop: 8 }}>
               <Art
-                src={movie.backdropUrl || movie.art}
+                src={movie.backdropUrl || ''}
                 alt={movie.title}
                 contentId={ref}
                 focus={movie.focus}
@@ -531,7 +531,7 @@ function MovieDetailView({
           onClose={() => setTrailerOpen(false)}
           title={movie.title}
           trailerUrl={movie.trailerUrl}
-          posterUrl={movie.art || movie.backdropUrl}
+          posterUrl={movie.posterUrl || movie.art}
           playFullUrl={`/watch/${encodeURIComponent(ref)}`}
         />
       )}
@@ -1041,7 +1041,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
         item.title,
         'movie',
         ext,
-        item.posterUrl || item.backdropUrl || null,
+        item.posterUrl || null,
       )
       if (downloaded) {
         toast(`Download started: ${item.title}`, {
@@ -1062,7 +1062,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
     <article className="detail">
       <header className="detail-hero">
         <Art
-          src={item.backdropUrl || item.posterUrl || ''}
+          src={item.backdropUrl || ''}
           alt={item.title}
           contentId={ref}
           fitMode="backdrop"
@@ -1074,10 +1074,10 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
         <PageHeader overlay />
         <div className="detail-hero-content">
           <div className="detail-hero-layout">
-            {(item.posterUrl || item.backdropUrl) && (
+            {item.posterUrl && (
               <div className="detail-hero-poster-wrap">
                 <Art
-                  src={item.posterUrl || item.backdropUrl || ''}
+                  src={item.posterUrl}
                   alt={`${item.title} poster`}
                   contentId={`${ref}:poster`}
                   fitMode="poster"
@@ -1185,7 +1185,8 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
   const isFav = store.library.favourites.includes(ref)
   const inWatchlist = store.library.watchlist.includes(ref)
   const watchPath = `/watch/${encodeURIComponent(ref)}`
-  const artSrc = movie.artPath ? `kstream://localhost/local-art/${movie.id}` : ''
+  const localBackdrop = useArtwork({ contentId: ref, title: movie.title, type: 'movie-backdrop', localMediaId: movie.id, localArt: movie.backdropPath, autoEnrich: false })
+  const localPoster = useArtwork({ contentId: ref, title: movie.title, type: 'movie-poster', localMediaId: movie.id, localArt: movie.artPath, autoEnrich: false })
   const sizeLabel = movie.fileSizeBytes
     ? movie.fileSizeBytes >= 1024 ** 3
       ? `${(movie.fileSizeBytes / 1024 ** 3).toFixed(2)} GB`
@@ -1196,9 +1197,11 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
     <article className="detail">
       <header className="detail-hero">
         <Art
-          src={artSrc}
+          src={localBackdrop.src ?? ''}
           alt={movie.title}
           contentId={ref}
+          artworkType="movie-backdrop"
+          candidateSrcs={localBackdrop.candidateSrcs}
           fitMode="backdrop"
           eager
           className="detail-backdrop"
@@ -1210,9 +1213,11 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
           <div className="detail-hero-layout">
             <div className="detail-hero-poster-wrap">
               <Art
-                src={artSrc}
+                src={localPoster.src ?? ''}
                 alt={`${movie.title} poster`}
-                contentId={`${ref}:poster`}
+                contentId={ref}
+                artworkType="movie-poster"
+                candidateSrcs={localPoster.candidateSrcs}
                 fitMode="poster"
                 eager
                 fallbackIcon="film"

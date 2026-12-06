@@ -120,7 +120,7 @@ export function StreamingHero({
     contentId: current?.itemRef,
     title: current?.title || '',
     type: heroArtType,
-    providerArt: current?.backdropUrl || current?.art,
+    providerArt: current?.backdropUrl,
     year: current && typeof current.year === 'number' ? current.year : Number(current?.year) || null,
     autoEnrich: Boolean(current),
   })
@@ -146,7 +146,7 @@ export function StreamingHero({
           />
         ) : (
           <Art
-            src={resolvedHero.src || current.backdropUrl || current.art || ''}
+            src={resolvedHero.src || current.backdropUrl || ''}
             alt={current.title}
             contentId={current.itemRef}
             artworkType={toCustomArtworkType(heroArtType)}

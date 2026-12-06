@@ -173,7 +173,7 @@ export function DiscoverScreen() {
                   key={item.ref}
                   to={genreEntryHref(item)}
                   title={item.title}
-                  art={item.posterUrl || item.backdropUrl || undefined}
+                  art={item.posterUrl || undefined}
                   artworkKey={item.artworkKey ?? undefined}
                   line={`${item.year || 'Title'} · ${item.genres[0] || 'Media'}`}
                 />

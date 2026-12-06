@@ -319,7 +319,8 @@ export function SeriesBrowse() {
         kicker: 'FEATURED SERIES',
         title: s.title,
         synopsis: s.synopsis,
-        art: s.backdropUrl || s.art,
+        art: s.posterUrl || s.art,
+        backdropUrl: s.backdropUrl,
         posterUrl: s.posterUrl || s.art,
         year: s.years.split(' ')[0] || 'Series',
         genre: s.genres[0] || 'Drama',
@@ -387,7 +388,7 @@ export function SeriesBrowse() {
               episodeTitle: lastEp.title,
               season: lastEp.season,
               number: lastEp.number,
-              art: lastEp.still || s.backdropUrl || '',
+              art: lastEp.still || '',
             })
           }
         }
@@ -635,7 +636,7 @@ export function SeriesBrowse() {
                 open: true,
                 title: slide.title,
                 trailerUrl: slide.trailerUrl,
-                posterUrl: slide.backdropUrl || slide.art,
+                posterUrl: slide.art,
                 playFullUrl: slide.playUrl,
               })
             }

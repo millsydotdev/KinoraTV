@@ -734,7 +734,7 @@ export function EpisodeCard({
  * Landscape card. Text sits over a soft scrim by default; `captionBelow` moves it under the image
  * (series rows); `playable` shows a play affordance on hover/focus (continue watching).
  */
-export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus = 50, progress, flag, captionBelow = false, playable = false, eager = false, itemRef, onDismiss }: {
+export function WideCard({ to, title, sub, backdropUrl, artworkKey, focus = 50, progress, flag, captionBelow = false, playable = false, eager = false, itemRef, onDismiss }: {
   to: string; title: string; sub?: string; art?: string; backdropUrl?: string; artworkKey?: string; focus?: number; progress?: number | null; flag?: ReactNode; captionBelow?: boolean; playable?: boolean; eager?: boolean; itemRef?: string; onDismiss?: () => void
 }) {
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
@@ -745,9 +745,9 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, focus =
     contentId: resolvedId,
     title,
     type: artType,
-    providerArt: backdropUrl || art,
+    providerArt: backdropUrl,
   })
-  const effectiveArt = resolved.src || backdropUrl || art || ''
+  const effectiveArt = resolved.src || backdropUrl || ''
   return (
     <>
       <article className="card card-wide" onContextMenu={onContextMenu} {...touchProps}>

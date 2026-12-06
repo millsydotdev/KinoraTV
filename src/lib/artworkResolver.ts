@@ -60,17 +60,10 @@ export interface ResolveArtworkOptions {
   episodeNumber?: number | null
 }
 
-const BUNDLED_MOVIE_MAP = new Map<string, string>()
-for (const m of curatedMovies) {
-  if (m.art) BUNDLED_MOVIE_MAP.set(m.id, m.art)
-  if (m.art) BUNDLED_MOVIE_MAP.set(m.title.toLowerCase().trim(), m.art)
-}
-
-const BUNDLED_SERIES_MAP = new Map<string, string>()
-for (const s of curatedSeries) {
-  if (s.art) BUNDLED_SERIES_MAP.set(s.id, s.art)
-  if (s.art) BUNDLED_SERIES_MAP.set(s.title.toLowerCase().trim(), s.art)
-}
+const BUNDLED_MOVIE_POSTERS = new Map(curatedMovies.filter((m) => m.art).map((m) => [m.id, m.posterUrl || m.art]))
+const BUNDLED_MOVIE_BACKDROPS = new Map(curatedMovies.filter((m) => m.backdropUrl).map((m) => [m.id, m.backdropUrl!]))
+const BUNDLED_SERIES_POSTERS = new Map(curatedSeries.filter((s) => s.art).map((s) => [s.id, s.posterUrl || s.art]))
+const BUNDLED_SERIES_BACKDROPS = new Map(curatedSeries.filter((s) => s.backdropUrl).map((s) => [s.id, s.backdropUrl!]))
 
 export function getExpectedAspectRatio(type: ArtworkType): '2:3' | '16:9' | '1:1' {
   switch (type) {
@@ -340,12 +333,14 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
       : null
 
   // Verified bundled curated artwork (for Kinora original titles)
-  const normTitle = title.toLowerCase().trim()
-  const cleanId = (contentId || '').replace(/^(movie:|series:|res:)/, '').trim()
+  const curatedId = (prefix: 'movie' | 'series') => {
+    return contentId?.startsWith(`${prefix}:`) ? contentId.slice(prefix.length + 1) : undefined
+  }
 
   let bundledResult: ArtworkResolution | null = null
   if (type === 'movie-poster' || type === 'movie-backdrop') {
-    const bundled = BUNDLED_MOVIE_MAP.get(cleanId) || BUNDLED_MOVIE_MAP.get(normTitle)
+    const id = curatedId('movie')
+    const bundled = id && (type === 'movie-poster' ? BUNDLED_MOVIE_POSTERS : BUNDLED_MOVIE_BACKDROPS).get(id)
     if (bundled) {
       bundledResult = {
         src: bundled,
@@ -366,7 +361,8 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
       }
     }
   } else if (type === 'series-poster' || type === 'series-backdrop') {
-    const bundled = BUNDLED_SERIES_MAP.get(cleanId) || BUNDLED_SERIES_MAP.get(normTitle)
+    const id = curatedId('series')
+    const bundled = id && (type === 'series-poster' ? BUNDLED_SERIES_POSTERS : BUNDLED_SERIES_BACKDROPS).get(id)
     if (bundled) {
       bundledResult = {
         src: bundled,

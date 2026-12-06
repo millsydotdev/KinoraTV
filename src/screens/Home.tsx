@@ -62,7 +62,7 @@ function HomeHero({
     contentId: currentSlide?.ref,
     title: currentSlide?.title || '',
     type: heroArtType,
-    providerArt: currentSlide?.backdropUrl || currentSlide?.art,
+    providerArt: currentSlide?.backdropUrl,
     imdbId: currentSlide?.imdbId,
     year: typeof currentSlide?.yearOrYears === 'number' ? currentSlide.yearOrYears : Number(String(currentSlide?.yearOrYears ?? '').slice(0, 4)) || null,
     autoEnrich: Boolean(currentSlide && (currentSlide.kind === 'movie' || currentSlide.kind === 'series' || (currentSlide.kind === 'live' && currentSlide.title))),
@@ -74,7 +74,7 @@ function HomeHero({
   const liveBroadcasterStill = (currentSlide?.kind === 'live' && currentSlide?.backdropUrl && !isGenericOrPromoGraphic(currentSlide.backdropUrl, currentSlide.title))
     ? currentSlide.backdropUrl
     : null
-  const candidateHeroArt = liveBroadcasterStill || resolvedHero.src || currentSlide?.backdropUrl || currentSlide?.art
+  const candidateHeroArt = liveBroadcasterStill || resolvedHero.src || currentSlide?.backdropUrl
   const isInvalidBackdrop = Boolean(
     candidateHeroArt && (
       /\/logos?\/|title[-_]logo|wordmark|clearart|ncisverse/i.test(candidateHeroArt) ||

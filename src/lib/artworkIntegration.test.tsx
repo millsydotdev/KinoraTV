@@ -418,6 +418,28 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(sameTitleDifferentIdentity.provider).not.toBe('custom')
   })
 
+  it('keeps bundled artwork role-specific and tied to the exact curated identity', () => {
+    const curatedPoster = resolveArtwork({
+      contentId: 'movie:northern-trace',
+      title: 'Northern Trace',
+      type: 'movie-poster',
+    })
+    const posterAsBackdrop = resolveArtwork({
+      contentId: 'movie:northern-trace',
+      title: 'Northern Trace',
+      type: 'movie-backdrop',
+    })
+    const unrelatedSameTitle = resolveArtwork({
+      contentId: 'movie:tmdb:999',
+      title: 'Northern Trace',
+      type: 'movie-poster',
+    })
+
+    expect(curatedPoster.provider).toBe('bundled')
+    expect(posterAsBackdrop.provider).toBe('fallback')
+    expect(unrelatedSameTitle.provider).toBe('fallback')
+  })
+
   it('tracks playback yielding state in artworkEngine', () => {
     expect(artworkEngine.isPlaybackActive()).toBe(false)
     artworkEngine.setPlaybackActive(true)
@@ -465,6 +487,9 @@ describe('Artwork Screen Integration Across Application Routes', () => {
     expect(movieDetailHtml).toContain('detail-backdrop')
     expect(movieDetailHtml).toContain('detail-hero-poster-wrap')
     expect(movieDetailHtml).toContain('/art/low-orbit.jpg')
+    const movieDetailDoc = document.createElement('div')
+    movieDetailDoc.innerHTML = movieDetailHtml
+    expect(movieDetailDoc.querySelector('.detail-backdrop img')).toBeNull()
 
     const seriesDetailHtml = wrap(
       <Routes>
@@ -475,6 +500,9 @@ describe('Artwork Screen Integration Across Application Routes', () => {
     expect(seriesDetailHtml).toContain('detail-backdrop')
     expect(seriesDetailHtml).toContain('detail-hero-poster-wrap')
     expect(seriesDetailHtml).toContain('season-poster-strip')
+    const seriesDetailDoc = document.createElement('div')
+    seriesDetailDoc.innerHTML = seriesDetailHtml
+    expect(seriesDetailDoc.querySelector('.detail-backdrop img')).toBeNull()
 
     const searchHtml = wrap(<Search />, '/search?q=Harbour')
     expect(searchHtml).toContain('Harbour Lights')

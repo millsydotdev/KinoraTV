@@ -396,7 +396,7 @@ export function Movies() {
           title: m.title,
           synopsis: m.synopsis,
           art: m.art,
-          backdropUrl: m.backdropUrl || m.art,
+          backdropUrl: m.backdropUrl,
           year: m.year,
           genre: m.genres[0] || 'Drama',
           runtime: `${hours}h ${mins}m`,
@@ -417,7 +417,6 @@ export function Movies() {
         title: r.name,
         synopsis: r.description,
         art: r.artworkUrl,
-        backdropUrl: r.artworkUrl,
         year: 'Public Archive',
         genre: r.subcategory.replace(/-/g, ' ').toUpperCase(),
         runtime: undefined,
@@ -854,7 +853,7 @@ export function Movies() {
                   open: true,
                   title: slide.title,
                   trailerUrl: slide.trailerUrl,
-                  posterUrl: slide.backdropUrl || slide.art,
+                  posterUrl: slide.art,
                   playFullUrl: slide.playUrl,
                 })
               }

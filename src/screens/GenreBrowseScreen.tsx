@@ -328,7 +328,7 @@ export function GenreBrowseScreen() {
                   key={it.ref}
                   to={genreEntryHref(it)}
                   title={it.title}
-                  art={it.posterUrl || it.backdropUrl || undefined}
+                  art={it.posterUrl || undefined}
                   artworkKey={it.artworkKey ?? undefined}
                   line={`${it.year || 'Title'} · ${it.genres[0] || effectiveName}`}
                 />

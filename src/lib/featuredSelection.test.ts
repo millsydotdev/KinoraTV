@@ -67,6 +67,8 @@ describe('featuredSelection', () => {
       expect(slides[1]?.id).toBe('ninth-ward')
       expect(slides[1]?.kind).toBe('series')
       expect(slides[1]?.kicker).toBe('FEATURED SERIES')
+      expect(slides[0]?.art).toBe('/art/low-orbit.jpg')
+      expect(slides[0]?.backdropUrl).toBeUndefined()
     })
 
     it('filters for kid safe content when isKidsMode is true', () => {
