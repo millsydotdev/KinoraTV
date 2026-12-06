@@ -217,6 +217,7 @@ export function PodcastsScreen() {
             value={feedUrl}
             onChange={(e) => setFeedUrl(e.target.value)}
             aria-label="Podcast RSS feed URL"
+            data-tour="podcast-feed"
             style={{ flex: 1, minWidth: '240px', padding: '7px 10px', fontSize: '0.875rem' }}
           />
           <button type="submit" className="btn btn-primary btn-small" disabled={subscribing || !feedUrl.trim()}>

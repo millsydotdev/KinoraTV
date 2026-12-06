@@ -733,6 +733,7 @@ export function Movies() {
               setProviderLimit(100)
             }}
             placeholder="Search movies..."
+            data-tour="movies-search"
           />
         </label>
 

@@ -228,6 +228,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="media-search-input"
+              data-tour="media-search"
             />
           </div>
 

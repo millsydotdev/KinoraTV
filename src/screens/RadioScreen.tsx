@@ -69,6 +69,7 @@ export function RadioScreen() {
             type="button"
             className="btn btn-secondary btn-small"
             onClick={() => setCustomOpen((o) => !o)}
+            data-tour="radio-custom"
           >
             <Icon name="plus" size={15} />
             <span>{customOpen ? 'Close Custom Stream' : 'Tune Custom Radio URL'}</span>

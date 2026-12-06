@@ -20,6 +20,21 @@ describe('Help and Learning Centre content', () => {
     expect(getGuidedTour('first-run', [])?.steps.map(({ id }) => id)).toEqual(['home', 'search', 'help'])
   })
 
+  it('guides selected media areas to useful controls instead of their page headings', () => {
+    const steps = getGuidedTour('first-run', ['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'])?.steps
+    const targets = Object.fromEntries(steps?.filter(({ id }) => id?.startsWith('explore-')).map(({ id, targets }) => [id, targets]) ?? [])
+
+    expect(targets).toMatchObject({
+      'explore-tv': ['[data-tour="live-filter"]'],
+      'explore-films': ['[data-tour="movies-search"]', '[data-tour="global-search"]'],
+      'explore-music': ['[data-tour="media-search"]'],
+      'explore-radio': ['[data-tour="radio-custom"]'],
+      'explore-podcasts': ['[data-tour="podcast-feed"]'],
+      'explore-books': ['[data-tour="book-open"]'],
+      'explore-audiobooks': ['[data-tour="media-search"]'],
+    })
+  })
+
   it('does not resume a dynamic first-run tour after its selected interests change', () => {
     saveGuidedTourProgress('profile_a', 'first-run', { step: 2, status: 'paused', context: 'tv,podcasts' })
     expect(loadGuidedTourProgress('profile_a', 'first-run', 'tv,podcasts')?.step).toBe(2)

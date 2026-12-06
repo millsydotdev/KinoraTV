@@ -67,6 +67,18 @@ The optional Setup review action starts a resumable tour from Home. The tour exp
 
 The focused tour, onboarding-learning and Setup suites pass (27 tests). Playwright confirmed the mobile menu-to-Live TV route transition and no browser console errors. Physical remote, assistive technology and native behavior still require their own verification.
 
+### Action-target refinement (2026-12-06)
+
+Selected media steps now spotlight a useful live control instead of the page heading: channel and catalogue search, the podcast feed field, Radio's custom-stream control, or the Books local-open action. No source is submitted and no book is selected automatically. The captured state uses only synthetic interests `tv` and `podcasts` in an isolated browser context.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| First-run tour | 1440×900 | [Home action step](first-run-tour-action-home-1440x900.png) | Real Home navigation target with a nearby coachmark. |
+| First-run tour | 1440×900 | [Podcast action step](first-run-tour-podcast-action-1440x900.png) | Podcast feed field receives the spotlight; the coachmark explains that entry is optional. |
+| First-run tour | 375×812 | [Podcast action step](first-run-tour-podcast-action-375x812.png) | Callout remains below the highlighted field and within the viewport; no horizontal overflow. |
+
+The focused tour suites pass (11 tests), TypeScript and repo guard pass, the browser error console is empty, and the mobile document width matches its 375 px viewport. Other selected-interest routes were checked through target-map tests but were not individually browser-rendered. Keyboard-only, screen-reader, remote, native-window and zoom behavior remain unverified.
+
 ## Interactive coachmark refinement (2026-12-06)
 
 The step callout now points directly to its target, including when a mobile-width callout spans most of the viewport. The highlighted target pulses twice, then settles. Route-changing actions remain clickable; the primary alternate is labelled "Skip this step". This keeps the tour under user control without implying that the action was completed.

@@ -206,6 +206,7 @@ export function BooksScreen() {
             type="button"
             className="btn btn-primary btn-small"
             onClick={() => fileInputRef.current?.click()}
+            data-tour="book-open"
           >
             <Icon name="folder" size={15} />
             <span>Open a local book</span>

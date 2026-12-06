@@ -74,14 +74,14 @@ export const GUIDED_TOURS: GuidedTour[] = [
   })),
 ]
 
-const firstRunAreas: Record<OnboardingInterest, { label: string; route: string; parentTarget: string; linkTarget: string; description: string }> = {
-  tv: { label: 'TV Guide', route: '/live', parentTarget: 'nav-group-live', linkTarget: 'nav-live', description: 'The TV Guide brings your channels and programme schedule together. A saved source does not confirm playback.' },
-  films: { label: 'Films', route: '/movies', parentTarget: 'nav-group-films', linkTarget: 'nav-films', description: 'Browse films and open a title for its details. Content comes from your own connected sources or supported catalogues.' },
-  music: { label: 'Music', route: '/music', parentTarget: 'nav-group-audio', linkTarget: 'nav-music', description: 'Explore the music area. Available playback depends on sources already supported and configured in this build.' },
-  radio: { label: 'Radio', route: '/radio', parentTarget: 'nav-group-audio', linkTarget: 'nav-radio', description: 'Browse stations or try a custom stream. A listing does not verify that its stream will play.' },
-  podcasts: { label: 'Podcasts', route: '/podcasts', parentTarget: 'nav-group-audio', linkTarget: 'nav-podcasts', description: 'Manage profile-scoped RSS subscriptions and import OPML from the Podcasts screen.' },
-  books: { label: 'Books', route: '/books', parentTarget: 'nav-group-reading', linkTarget: 'nav-books', description: 'Open supported local books or browse an OPDS catalogue from the Books screen.' },
-  audiobooks: { label: 'Audiobooks', route: '/audiobooks', parentTarget: 'nav-group-audio', linkTarget: 'nav-audiobooks', description: 'Review the Audiobooks area. Sources and playback depend on supported content already available in Kinora.' },
+const firstRunAreas: Record<OnboardingInterest, { label: string; route: string; parentTarget: string; linkTarget: string; description: string; exploreTargets: string[] }> = {
+  tv: { label: 'TV Guide', route: '/live', parentTarget: 'nav-group-live', linkTarget: 'nav-live', description: 'Filter channels or programme names here. A saved source does not confirm playback.', exploreTargets: ['[data-tour="live-filter"]'] },
+  films: { label: 'Films', route: '/movies', parentTarget: 'nav-group-films', linkTarget: 'nav-films', description: 'Search available films here. Content depends on your connected sources or supported catalogues.', exploreTargets: ['[data-tour="movies-search"]', '[data-tour="global-search"]'] },
+  music: { label: 'Music', route: '/music', parentTarget: 'nav-group-audio', linkTarget: 'nav-music', description: 'Search the music catalogue here. Playback depends on sources supported and configured in this build.', exploreTargets: ['[data-tour="media-search"]'] },
+  radio: { label: 'Radio', route: '/radio', parentTarget: 'nav-group-audio', linkTarget: 'nav-radio', description: 'Open the custom stream form here. You can leave it empty and use Next; a station listing does not verify playback.', exploreTargets: ['[data-tour="radio-custom"]'] },
+  podcasts: { label: 'Podcasts', route: '/podcasts', parentTarget: 'nav-group-audio', linkTarget: 'nav-podcasts', description: 'Enter an RSS or Atom feed here. You can leave it empty and use Next; subscriptions are saved to this profile.', exploreTargets: ['[data-tour="podcast-feed"]'] },
+  books: { label: 'Books', route: '/books', parentTarget: 'nav-group-reading', linkTarget: 'nav-books', description: 'Open a supported local book here. The file picker only opens if you choose the button; use Next to continue without selecting a file.', exploreTargets: ['[data-tour="book-open"]'] },
+  audiobooks: { label: 'Audiobooks', route: '/audiobooks', parentTarget: 'nav-group-audio', linkTarget: 'nav-audiobooks', description: 'Search the audiobook area here. Sources and playback depend on supported content available in Kinora.', exploreTargets: ['[data-tour="media-search"]'] },
 }
 
 export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = []): GuidedTour | undefined {
@@ -104,7 +104,8 @@ export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = 
         title: `Explore ${area.label}`,
         description: area.description,
         route: area.route,
-        targets: ['[data-tour="page-heading"]'],
+        targets: area.exploreTargets,
+        fallbackDescription: 'This action is unavailable in the current layout. Use Next to continue or return to setup later.',
       },
     ]
   })

@@ -155,6 +155,14 @@ The Films step now opens the existing Local Media tab through `/library?tab=loca
 
 Native folder picker, actual filesystem validation, scan results, media-server auth, screen reader, remote and device behavior remain unverified. For the current published branch tip and checkpoint hashes, inspect `git log` and the remote `v0.6.2` ref.
 
+## First-run tour action-target continuation (2026-12-06)
+
+The first-run tour now spotlights a useful live action in each selected media area instead of stopping at the page heading: TV channel filter, movie search, shared media-category search for Music and Audiobooks, Radio custom-stream control, Podcast feed field, and Books local-open action. These actions are not triggered automatically. Copy tells users when an action is optional, and Next remains available. Missing controls receive a clear fallback.
+
+`onboardingLearning.test.ts` verifies every selected-area target. The focused tour suites passed (11 tests); TypeScript and the repository guard passed. Browser review used an isolated synthetic `tv` + `podcasts` profile. At 1440×900 and 375×812, the Podcast feed field was highlighted with a nearby callout; mobile document width matched 375 px and the browser error console was empty. The three captures and current details are indexed in `onboarding-phase01-evidence/README.md`.
+
+This does not complete guided-tour acceptance: other selected-area routes were not individually browser-rendered, and screen reader, keyboard-only, physical remote/gamepad, native shell, zoom/large text, forced colors, and real first-run startup remain unverified. Phase 01 remains active; all requirement groups remain unaccepted. The full local quality gate passed after this change. It explicitly skipped isolated native smoke because the fixture runtime was offline; the normal pre-push hook is still required before publication. App version remains 0.6.2 on `v0.6.2`.
+
 ## Guided tour coachmark refinement (2026-12-06)
 
 Option 2 was applied to the existing guided tour: the highlighted target gets a brief two-pulse cue, and a compact coachmark sits beside it with a pointer aligned to the target. The mobile callout offset is computed from the real target and callout bounds, so it points to the menu button even when the coachmark spans the viewport. Route-changing target actions remain the primary path; bypass copy explicitly says "Skip this step". Existing route handling, progress persistence and tour targeting are reused.
