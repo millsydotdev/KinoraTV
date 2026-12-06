@@ -78,3 +78,14 @@ This update supersedes the prior paragraph's `98f3c97` branch tip; it is retaine
 - The mobile TV card description no longer overlaps its right-arrow control after reserving right padding. Fresh room/TV mobile renders are recorded at 390×844.
 - Current captures and comparison: `docs/design/spatial-glass-programme/onboarding-phase01-evidence/README.md`. Source changes are limited to `src/screens/Setup.css` and `src/styles/global.css`; ledger and handover report the detailed 01A–01Q status and known gaps.
 - Full product and responsive acceptance remains open. Tablet, 4K, native shell, physical TV, remote/touch behavior, accessibility technology, live provider authorization and real restoration were not verified in this visual pass.
+
+## Music onboarding continuation (2026-12-06)
+
+The selected Music setup step now opens `/music?onboarding=music`; Music shows a return link to the paused setup step. Copy accurately describes the existing profile-scoped My Sources catalogue reference and says explicitly that this does not establish connectivity or playback. Returning to setup remains an explicit action; the user manually confirms the step. The setup state remains profile-scoped and no new provider integration was added.
+
+- Focused tests: `npx vitest run src/screens/Setup.test.tsx src/screens/MediaCategoryScreens.test.tsx` passed (2 files, 32 tests); `npm run typecheck` passed before documentation updates.
+- Browser flow was exercised using an isolated synthetic Playwright context. Captures at 1440×900 and 375×812 are indexed in `onboarding-phase01-evidence/README.md`; at 375 px, document width remained 375 px and the return link was present.
+- Browser preview logged a blocked cross-origin Musopen logo image request. No application exception or warning was observed. Native source operations, actual connectivity/playback, screen reader, remote and profile-switch behavior remain unverified.
+- Phase 01 remains active. See the 01E row in `ONBOARDING-PHASE-01-LEDGER.md` for the remaining supported source journeys and verification gaps.
+- The repository `npm run test:gate` passed: repo guard, version/changelog, typecheck, performance checks, 210 frontend files / 1,607 tests, London/New York/Auckland timezone checks, and Rust tests (302 passed, 1 ignored). Native smoke was skipped because its fixture runtime was offline. `npm audit --audit-level=moderate` reported 0 vulnerabilities. The printed release-verifier failures were expected negative-fixture assertions within the passing suite.
+- Before checkpointing, local `HEAD` and independently queried `origin/v0.6.2` were both `630f1e54bea245966b74aa120483c34b4ac75847`; no remote movement was observed.

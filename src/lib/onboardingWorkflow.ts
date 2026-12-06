@@ -29,7 +29,7 @@ const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
     description: 'Connect a local folder to complete this step automatically, or configure a media server in Sources and use Back to confirm it.',
     destinations: [{ label: 'Connect a local media folder', to: '/library?tab=local&onboarding=films' }, { label: 'Connect a media server', to: '/sources' }],
   },
-  music: { id: 'music', title: 'Music', description: 'Explore the music catalogue and its available sources. Playback and source support depend on each item.', destinations: [{ label: 'Open Music', to: '/music' }] },
+  music: { id: 'music', title: 'Music', description: 'Save a catalogue or archive to My Sources, then return to confirm. Saving adds a profile-scoped reference; it does not confirm that the source is connected or playable.', destinations: [{ label: 'Choose a music catalogue or archive', to: '/music?onboarding=music' }] },
   radio: { id: 'radio', title: 'Radio', description: 'Browse station directories or try a custom stream. A listing is not proof that playback will work.', destinations: [{ label: 'Open Radio', to: '/radio' }] },
   podcasts: { id: 'podcasts', title: 'Podcasts', description: 'Add an RSS or Atom feed, or import OPML. Kinora validates the feed before saving the subscription to this profile.', destinations: [{ label: 'Open Podcasts', to: '/podcasts?onboarding=podcasts' }] },
   books: { id: 'books', title: 'Books', description: 'Open a local book or connect an OPDS catalogue. Kinora saves your bookshelf and reading progress to this profile.', destinations: [{ label: 'Open Books', to: '/books?onboarding=books' }] },

@@ -99,6 +99,12 @@ describe('Media Category Screens', () => {
     expect(filterGroup?.querySelector('[role="tab"]')).toBeNull()
   })
 
+  it('offers a direct return to setup only on the Music onboarding route', async () => {
+    await mount(<MusicScreen />, '/music?onboarding=music')
+    const link = [...document.querySelectorAll<HTMLAnchorElement>('a')].find((item) => item.textContent?.includes('Return to setup'))
+    expect(link?.getAttribute('href')).toBe('/setup')
+  })
+
   it('renders Podcasts screen with play buttons for audio items', async () => {
     await mount(<PodcastsScreen />)
     const text = document.body.textContent ?? ''

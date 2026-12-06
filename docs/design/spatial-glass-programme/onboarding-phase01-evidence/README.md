@@ -105,6 +105,19 @@ The selected Books workflow now opens the real Books screen with a return link. 
 
 The Bookshelf, reading progress and onboarding completion remain profile-scoped. Existing unscoped cached files migrate only when exactly one profile bookshelf owns the matching book id. OPDS catalogue configuration and its validation timestamp remain device-wide, but the shared timestamp does not count as another profile's setup completion. Authenticated OPDS feeds are explicitly unsupported. Tests use a mocked native bridge; native OPDS requests, real file persistence/quota failure, ambiguous legacy cache recovery, screen reader, remote and native GUI behavior remain unverified.
 
+## Music catalogue step (2026-12-06)
+
+The Music step now opens the existing Music Discovery & Archives screen and provides a direct return to the paused setup checkpoint. The explanation says that the user can save a catalogue or archive to profile-scoped My Sources, then manually confirm. It explicitly does not claim that saving proves connectivity or playback. The current screen is a discovery catalogue, not a verified personal music library or streaming integration.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Easy Setup | 1440×900 | [Music handoff](setup-music-step-current-1440x900.png) | Music step explains profile-scoped catalogue references and offers the existing discovery screen. |
+| Easy Setup | 375×812 | [Mobile Music handoff](setup-music-step-375x812.png) | Checklist, explanation, destination and manual completion controls reflow vertically. |
+| Music | 1440×900 | [Onboarding destination](setup-music-destination-1440x900.png) | Existing discovery catalogue with a return link to setup. |
+| Music | 375×812 | [Mobile destination](setup-music-destination-375x812.png) | Return link and catalogue filters remain within the 375 px viewport. |
+
+The focused workflow and media-screen tests cover navigation, return, and manual confirmation. Browser preview found a cross-origin Musopen logo request blocked by the remote server; this is catalogue artwork, not a Kinora app exception. No live source connection, native import, music playback, provider account, profile-switch race, screen reader, remote, or native-shell behavior was verified.
+
 ## Films and series source step (2026-12-06)
 
 The selected Films and series step now opens the Local Media tab through `/library?tab=local&onboarding=films`. Saving a local folder in Kinora's native service marks the step complete for the same profile and paused setup checkpoint; a failed save does not. The existing media-server screen remains an explicit alternate path; browser Back returns to setup for manual confirmation. Browser preview states that local folder setup requires the desktop app. The local folder header now wraps its action on narrow screens.
