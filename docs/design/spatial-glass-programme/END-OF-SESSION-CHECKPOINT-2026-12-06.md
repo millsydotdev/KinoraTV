@@ -62,3 +62,9 @@ Verify the source archive with `zstd -t source-v0.6.2.tar.zst`, verify history w
 ## Resume tomorrow
 
 Start on `v0.6.2` and read this document, `ONBOARDING-PHASE-01-LEDGER.md`, `ONBOARDING-RESTORATION-HANDOVER.md`, and the Phase 01 evidence gallery. The first blocker to resolve is the existing loopback-fixtures artwork test, because the full CI workflow will fail on it. Then let the owner review the saved red-brand screenshots and decide whether to preserve or refine the direction. Do not infer visual acceptance from passing code checks. Continue only within Phase 01 after the owner chooses the next direction; do not start Phase 02.
+
+## Recovery follow-up (2026-12-06)
+
+This follow-up supersedes the stale publication and test status above, which accurately describe the earlier checkpoint only. The artwork diagnostic test was corrected, credential migrations now fail safely without deleting their source data, and onboarding storage failures are recoverable. Full `NPM_CONFIG_USERCONFIG=/dev/null npm run ci` passed: 203 frontend files / 1,563 tests, timezone checks, standard Rust tests (302 passed, 1 ignored), and loopback-fixtures Rust tests (295 passed, 8 expected ignores). npm audit found no vulnerabilities; cargo audit reported the repository's allowed unmaintained-chrono advisory; cargo deny passed.
+
+The palette has been restored to the selected theme accent. The owner has confirmed that current onboarding screens still do not match the mock; visual fidelity is explicitly unfinished. Local commits at the start of this follow-up were `fccfc1c` and `d1a8149`; `origin/v0.6.2` was rechecked at `49b4e35152a1f213fb9aecbaa59fbc08566ec5aa`. Recovery implementation and documentation changes await their checkpoint commit and normal publication. Recheck the remote immediately before pushing. No Phase 01 requirement is accepted by these tests.
