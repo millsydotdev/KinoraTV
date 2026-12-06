@@ -39,7 +39,7 @@
       "category": "visual/interaction",
       "evidence": [],
       "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
-      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: \u201cDemo mode: some titles and media specifications are illustrative.\u201d",
       "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
       "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
     },
@@ -702,6 +702,24 @@
       "correction": "Resolve bundled artwork by exact movie or series identity and the requested poster/backdrop field. Seed and enrich only matching roles, filter stale embedded backdrops on restore, remove cross-role fallbacks from catalogue, media-server, search, discovery and detail surfaces, and use variant-aware local artwork IPC. The native local-media read and serve paths now return artwork only for the requested role; missing roles use the existing fallback.",
       "verification": "A regression test failed before the change because a curated poster was selected for a backdrop. Tests cover exact-ID role selection, same-title cross-identity rejection, rendered Movie and Series detail roles, engine restore cleanup, candidate recovery, local poster-only versus poster-plus-backdrop libraries, and episodes with or without stills. The full frontend suite passed (201 files, 1,537 tests), TypeScript passed, and Rust passed (298 tests, 1 ignored, plus 3 updater verifier tests). `cargo deny` passed; `cargo audit` reports one allowed unmaintained-chrono advisory (RUSTSEC-2026-0543).",
       "limits": "External source artwork dimensions, provider-account behavior, and download/decode failure fallback are not verified by this correction."
+    },
+    {
+      "findingId": "LOCAL-ARTWORK-FAILURE-DETAILS-DROPPED",
+      "status": "corrected",
+      "category": "artwork failure diagnostics and recovery",
+      "evidence": [
+        "src-tauri/src/artwork.rs",
+        "src-tauri/src/lib.rs",
+        "src/lib/native.ts",
+        "src/lib/native.test.ts",
+        "src/components/ArtworkDiagnosticsModal.test.tsx",
+        "src/components/ArtworkDiagnosticsModal.tsx",
+        "docs/RELEASE-READINESS.md"
+      ],
+      "observation": "Typed artwork fetch failures were collapsed to null, so the existing Artwork Diagnostics modal could not explain the failure or offer a targeted retry.",
+      "correction": "Return an allowlisted failure reason and bounded remaining retry delay from the existing fetch_artwork command. Validate that result at the native boundary and show it with a forced retry action in the existing diagnostics modal. Keep URLs and raw transport messages out of the failure payload.",
+      "verification": "The full Rust suite passed 300 tests with 1 ignored, plus 3 updater verifier tests; the artwork subset passed 13/13, including a blocked-address response serialization check that asserts host and query token are absent. The full frontend suite passed 202 files and 1,540 tests; modal rendering tests passed 2/2; native boundary tests passed 57/57, including bounded reason validation and no URL in the exposed diagnostic. TypeScript passed.",
+      "limits": "No live provider request was made. Disk cache read/write failures, webview decode errors, channel-logo diagnostics, and programme-art diagnostics are not covered by this correction."
     }
   ],
   "openFindings": [
@@ -1356,11 +1374,11 @@
     }
   ],
   "countSummary": {
-    "localCorrectedFindings": 36,
+    "localCorrectedFindings": 37,
     "confirmedVisualOpen": 3,
     "unverifiedSourceRisks": 3,
-    "functionalFindingsConfirmed": 4,
-    "functionalCoverage": "Four concrete integration state defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
+    "functionalFindingsConfirmed": 5,
+    "functionalCoverage": "Five concrete integration and artwork-diagnostic defects were reproduced and corrected; no exhaustive integration audit was performed, so other behavior is not established as defect-free.",
     "stage01bFindings": 6,
     "independentOriginal66": "unavailable and unclassified; none reconciled",
     "geometryFindings": 17,

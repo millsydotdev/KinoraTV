@@ -1479,6 +1479,58 @@ export interface ArtworkCacheStats {
   failedCount: number
 }
 
+const ARTWORK_FAILURE_REASONS = [
+  'blocked-address', 'authentication-required', 'request-rejected', 'http-error', 'timeout', 'too-large',
+  'provider-unreachable', 'region-restricted', 'invalid-image', 'invalid-url',
+] as const
+export type ArtworkFailureReason = (typeof ARTWORK_FAILURE_REASONS)[number]
+export interface ArtworkFailureStatus {
+  reason: ArtworkFailureReason
+  retryAt: number
+  artworkKey: string
+  url: string | null
+}
+const artworkFailures = new Map<string, ArtworkFailureStatus>()
+
+export function getArtworkFailure(artworkKey: string, url: string | null): { reason: ArtworkFailureReason; retryAfterMs: number } | null {
+  const failure = artworkFailures.get(`${artworkKey}|${url ?? ''}`)
+  if (!failure) return null
+  const retryAfterMs = Math.max(0, failure.retryAt - Date.now())
+  if (!retryAfterMs) artworkFailures.delete(`${artworkKey}|${url ?? ''}`)
+  return retryAfterMs ? { reason: failure.reason, retryAfterMs } : null
+}
+
+export function getArtworkFailureForItem(itemRef: string): { reason: ArtworkFailureReason; retryAfterMs: number } | null {
+  const prefix = `art:${itemRef}:`
+  for (const [cacheKey, failure] of [...artworkFailures].reverse()) {
+    if (!cacheKey.startsWith(prefix)) continue
+    const retryAfterMs = Math.max(0, failure.retryAt - Date.now())
+    if (!retryAfterMs) artworkFailures.delete(cacheKey)
+    else return { reason: failure.reason, retryAfterMs }
+  }
+  return null
+}
+
+export async function retryArtworkForItem(itemRef: string): Promise<void> {
+  const prefix = `art:${itemRef}:`
+  for (const [cacheKey, failure] of [...artworkFailures].reverse()) {
+    if (!cacheKey.startsWith(prefix)) continue
+    await loadCachedArtwork(failure.artworkKey, failure.url, true)
+    return
+  }
+}
+
+function parseArtworkFailure(raw: unknown): { reason: ArtworkFailureReason; retryAfterMs: number } | null {
+  if (raw === null) return null
+  const value = raw as Record<string, unknown> | null
+  if (typeof value !== 'object' || value === null ||
+    !ARTWORK_FAILURE_REASONS.includes(value.reason as ArtworkFailureReason) ||
+    typeof value.retryAfterMs !== 'number' || !Number.isInteger(value.retryAfterMs) || value.retryAfterMs < 0 || value.retryAfterMs > 30_000) {
+    throw new Error('The native shell returned artwork failure information in an unexpected shape.')
+  }
+  return { reason: value.reason as ArtworkFailureReason, retryAfterMs: value.retryAfterMs }
+}
+
 export interface MetadataCredentials {
   tmdbApiKey: string
   tvdbApiKey: string
@@ -1545,18 +1597,33 @@ export async function loadCachedArtwork(
   const cacheMapKey = `${artworkKey}|${url ?? ''}`
   if (forceRefresh) {
     typedArtworkCache.delete(cacheMapKey)
+    artworkFailures.delete(cacheMapKey)
   }
   let pending = typedArtworkCache.get(cacheMapKey)
   if (!pending) {
-    pending = invoke('fetch_artwork', {
+    const request = invoke('fetch_artwork', {
       artworkKey,
       url: url ?? null,
       forceRefresh,
     }).then((raw) => {
-      const art = parseArtwork(raw)
+      const value = raw as Record<string, unknown> | null
+      if (typeof value !== 'object' || value === null || !('artwork' in value) || !('failure' in value)) {
+        throw new Error('The native shell returned artwork in an unexpected shape.')
+      }
+      const art = parseArtwork(value.artwork)
+      const failure = parseArtworkFailure(value.failure)
+      if (typedArtworkCache.get(cacheMapKey) === request) {
+        if (failure) {
+          artworkFailures.delete(cacheMapKey)
+          artworkFailures.set(cacheMapKey, { reason: failure.reason, retryAt: Date.now() + failure.retryAfterMs, artworkKey, url })
+          if (artworkFailures.size > 512) artworkFailures.delete(artworkFailures.keys().next().value!)
+        }
+        else artworkFailures.delete(cacheMapKey)
+      }
       if (!art) return null
       return bytesToDataUri(art.mimeType, art.bytes)
     })
+    pending = request
     typedArtworkCache.set(cacheMapKey, pending)
     if (typedArtworkCache.size > 4096) {
       const oldest = typedArtworkCache.keys().next().value
@@ -1568,6 +1635,7 @@ export async function loadCachedArtwork(
     if (!resolved && typedArtworkCache.get(cacheMapKey) === pending) typedArtworkCache.delete(cacheMapKey)
     return resolved
   } catch {
+    artworkFailures.delete(cacheMapKey)
     if (typedArtworkCache.get(cacheMapKey) === pending) typedArtworkCache.delete(cacheMapKey)
     return null
   }
@@ -1625,6 +1693,7 @@ export async function clearArtworkCache(): Promise<number> {
   programmeArtCache.clear()
   typedArtworkCache.clear()
   localArtworkCache.clear()
+  artworkFailures.clear()
   if (!isTauri()) return 0
   try {
     const freed = await invoke('clear_artwork_cache', {})
@@ -1637,6 +1706,7 @@ export async function clearArtworkCache(): Promise<number> {
 export async function retryFailedArtwork(): Promise<void> {
   programmeArtCache.clear()
   typedArtworkCache.clear()
+  artworkFailures.clear()
   if (!isTauri()) return
   try {
     await invoke('retry_failed_artwork', {})

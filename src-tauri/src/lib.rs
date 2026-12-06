@@ -66,6 +66,13 @@ mod desktop {
         bytes: Vec<u8>,
     }
 
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ArtworkFetchResponse {
+        artwork: Option<ChannelLogo>,
+        failure: Option<artwork::ArtworkFailure>,
+    }
+
     #[cfg(test)]
     pub(crate) use artwork::{detect_raster_mime as logo_mime, is_region_block};
 
@@ -108,14 +115,21 @@ mod desktop {
         url: Option<String>,
         force_refresh: Option<bool>,
         artwork: tauri::State<'_, artwork::ArtworkStore>,
-    ) -> Result<Option<ChannelLogo>, ingest::IngestError> {
+    ) -> Result<ArtworkFetchResponse, ingest::IngestError> {
         let res = artwork
-            .get_or_fetch_artwork_opts(&artwork_key, url.as_deref(), force_refresh.unwrap_or(false))
+            .get_or_fetch_artwork_diagnostic_opts(
+                &artwork_key,
+                url.as_deref(),
+                force_refresh.unwrap_or(false),
+            )
             .await?;
-        Ok(res.map(|a| ChannelLogo {
-            mime_type: a.mime_type,
-            bytes: a.bytes,
-        }))
+        Ok(ArtworkFetchResponse {
+            artwork: res.artwork.map(|a| ChannelLogo {
+                mime_type: a.mime_type,
+                bytes: a.bytes,
+            }),
+            failure: res.failure,
+        })
     }
 
     #[tauri::command]

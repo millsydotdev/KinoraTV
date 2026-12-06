@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
-  loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
+  loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
@@ -124,23 +124,43 @@ describe('native boundary', () => {
     shell.invoke
       .mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveRefresh = resolve }))
-      .mockResolvedValue({ mimeType: 'image/jpeg', bytes: [255, 216, 255, 224] })
+      .mockResolvedValue({ artwork: { mimeType: 'image/jpeg', bytes: [255, 216, 255, 224] }, failure: null })
 
     const key = `refresh-race-${Math.random()}`
     const url = 'https://img.example/race.jpg'
     const oldRequest = loadCachedArtwork(key, url)
     const refreshRequest = loadCachedArtwork(key, url, true)
 
-    resolveOld(null)
+    resolveOld({ artwork: null, failure: null })
     await expect(oldRequest).resolves.toBeNull()
 
     const sharedRefresh = loadCachedArtwork(key, url)
     expect(shell.invoke).toHaveBeenCalledTimes(2)
 
-    resolveRefresh({ mimeType: 'image/jpeg', bytes: [255, 216, 255, 224] })
+    resolveRefresh({ artwork: { mimeType: 'image/jpeg', bytes: [255, 216, 255, 224] }, failure: null })
     const refreshed = await refreshRequest
     await expect(sharedRefresh).resolves.toBe(refreshed)
     expect(refreshed).toContain('data:image/jpeg;base64,')
+  })
+
+  it('retains only typed, bounded artwork failure details for the diagnostics UI', async () => {
+    shell.inside = true
+    const key = `failure-${Math.random()}`
+    const url = 'https://art.example/image.jpg?token=private'
+    shell.invoke.mockResolvedValueOnce({
+      artwork: null,
+      failure: { reason: 'authentication-required', retryAfterMs: 30_000 },
+    })
+    await expect(loadCachedArtwork(key, url)).resolves.toBeNull()
+    expect(getArtworkFailure(key, url)).toMatchObject({ reason: 'authentication-required', retryAfterMs: 30_000 })
+    expect(JSON.stringify(getArtworkFailure(key, url))).not.toContain('private')
+
+    shell.invoke.mockResolvedValueOnce({
+      artwork: null,
+      failure: { reason: 'provider-unreachable', retryAfterMs: 30_001 },
+    })
+    await expect(loadCachedArtwork(`${key}-bad`, url)).resolves.toBeNull()
+    expect(getArtworkFailure(`${key}-bad`, url)).toBeNull()
   })
 })
 

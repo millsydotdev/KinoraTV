@@ -15,11 +15,27 @@ import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
+import { getArtworkFailure, getArtworkFailureForItem, inNativeShell, loadCachedArtwork, retryArtworkForItem, type ArtworkFailureReason } from '../lib/native'
 import { saveCustomArtwork, deleteCustomArtwork, getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
 import { artworkEngine, type ArtworkRecord, type ArtworkType } from '../data/artworkEngine'
 import { resolveArtwork } from '../lib/artworkResolver'
 import { classifyMediaKind } from '../data/mediaAssetModel'
 import './ArtworkDiagnosticsModal.css'
+
+function artworkFailureLabel(reason: ArtworkFailureReason): string {
+  switch (reason) {
+    case 'blocked-address': return 'Source address was blocked by the network safety check.'
+    case 'authentication-required': return 'The image host requires authentication.'
+    case 'request-rejected': return 'The image host rejected the request.'
+    case 'http-error': return 'The image host returned an error.'
+    case 'timeout': return 'The image host did not respond in time.'
+    case 'too-large': return 'The image exceeded the download limit.'
+    case 'provider-unreachable': return 'The image host could not be reached.'
+    case 'region-restricted': return 'The image is unavailable in this region.'
+    case 'invalid-image': return 'The response was not a supported image.'
+    case 'invalid-url': return 'The image address is invalid.'
+  }
+}
 
 export interface ArtworkDiagnosticsModalProps {
   open: boolean
@@ -42,14 +58,31 @@ export function ArtworkDiagnosticsModal({
   currentUrl,
   year,
 }: ArtworkDiagnosticsModalProps) {
+  const toast = useToast()
+  const [isRetryingArtwork, setIsRetryingArtwork] = useState(false)
+  const [artworkRetry, setArtworkRetry] = useState(0)
+  const [customInputUrl, setCustomInputUrl] = useState('')
+  const [isRefreshing, setIsRefreshing] = useState(false)
   if (!open) return null
 
-  const toast = useToast()
   const mediaKind = itemRef ? classifyMediaKind(itemRef) : 'programme'
   const customKey = itemRef || title
   const existingCustom = getCustomArtwork(customKey, role as CustomArtworkType)
-  const [customInputUrl, setCustomInputUrl] = useState('')
-  const [isRefreshing, setIsRefreshing] = useState(false)
+  const failure = currentUrl
+    ? getArtworkFailure(itemRef ? `art:${itemRef}:${currentUrl}` : `url:${currentUrl}`, currentUrl)
+    : itemRef ? getArtworkFailureForItem(itemRef) : null
+
+  const handleRetryArtwork = async () => {
+    if (!failure || !inNativeShell()) return
+    setIsRetryingArtwork(true)
+    if (currentUrl) {
+      await loadCachedArtwork(itemRef ? `art:${itemRef}:${currentUrl}` : `url:${currentUrl}`, currentUrl, true)
+    } else if (itemRef) {
+      await retryArtworkForItem(itemRef)
+    }
+    setIsRetryingArtwork(false)
+    setArtworkRetry((value) => value + 1)
+  }
 
   // Compute live resolution and diagnostics
   const resolution = resolveArtwork({
@@ -169,6 +202,18 @@ export function ArtworkDiagnosticsModal({
               <span className="art-diag-label">Selected Provider:</span>
               <span className="art-diag-val art-diag-pill">{resolution.provider.toUpperCase()}</span>
             </div>
+            {failure && (
+              <div className="art-diag-meta-row" key={artworkRetry}>
+                <span className="art-diag-label">Artwork fetch:</span>
+                <span className="art-diag-val">
+                  {artworkFailureLabel(failure.reason)}{failure.retryAfterMs > 0 ? ` · retry in ${Math.ceil(failure.retryAfterMs / 1000)}s` : ''}
+                  {' '}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={handleRetryArtwork} disabled={isRetryingArtwork}>
+                    <Icon name="refresh" size={14} /> {isRetryingArtwork ? 'Retrying...' : 'Retry now'}
+                  </button>
+                </span>
+              </div>
+            )}
             <div className="art-diag-meta-row">
               <span className="art-diag-label">Aspect Ratio:</span>
               <span className="art-diag-val">{resolution.aspectRatio}</span>

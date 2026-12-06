@@ -54,6 +54,40 @@ pub struct ArtworkCacheStats {
     pub failed_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ArtworkFailureReason {
+    BlockedAddress,
+    AuthenticationRequired,
+    RequestRejected,
+    HttpError,
+    Timeout,
+    TooLarge,
+    ProviderUnreachable,
+    RegionRestricted,
+    InvalidImage,
+    InvalidUrl,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtworkFailure {
+    pub reason: ArtworkFailureReason,
+    pub retry_after_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtworkFetchResult {
+    pub artwork: Option<Artwork>,
+    pub failure: Option<ArtworkFailure>,
+}
+
+struct CachedFailure {
+    at: Instant,
+    reason: ArtworkFailureReason,
+}
+
 pub fn detect_raster_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -357,7 +391,7 @@ pub struct ArtworkStore {
     pruning: Mutex<()>,
     writes_since_prune: AtomicUsize,
     mem_cache: Mutex<MemCache>,
-    failed: Mutex<HashMap<String, Instant>>,
+    failed: Mutex<HashMap<String, CachedFailure>>,
 }
 
 impl ArtworkStore {
@@ -380,26 +414,40 @@ impl ArtworkStore {
         }
     }
 
-    fn is_failed(&self, key: &str) -> bool {
+    fn failed_status(&self, key: &str) -> Option<ArtworkFailure> {
         let mut map = self.failed.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(failed_at) = map.get(key) {
-            if failed_at.elapsed() < FAILED_RETRY_TTL {
-                return true;
+        if let Some(failure) = map.get(key) {
+            let elapsed = failure.at.elapsed();
+            if elapsed < FAILED_RETRY_TTL {
+                return Some(ArtworkFailure {
+                    reason: failure.reason,
+                    retry_after_ms: FAILED_RETRY_TTL.saturating_sub(elapsed).as_millis() as u64,
+                });
             }
             map.remove(key);
         }
-        false
+        None
     }
 
-    fn mark_failed(&self, key: String) {
+    fn is_failed(&self, key: &str) -> bool {
+        self.failed_status(key).is_some()
+    }
+
+    fn mark_failed(&self, key: String, reason: ArtworkFailureReason) {
         let mut map = self.failed.lock().unwrap_or_else(|p| p.into_inner());
         if map.len() > 8192 {
-            map.retain(|_, t| t.elapsed() < FAILED_RETRY_TTL);
+            map.retain(|_, failure| failure.at.elapsed() < FAILED_RETRY_TTL);
             if map.len() > 8192 {
                 map.clear();
             }
         }
-        map.insert(key, Instant::now());
+        map.insert(
+            key,
+            CachedFailure {
+                at: Instant::now(),
+                reason,
+            },
+        );
     }
 
     pub fn clear_failed(&self) {
@@ -412,7 +460,7 @@ impl ArtworkStore {
     pub fn cache_stats(&self) -> ArtworkCacheStats {
         let failed_count = {
             let mut map = self.failed.lock().unwrap_or_else(|p| p.into_inner());
-            map.retain(|_, t| t.elapsed() < FAILED_RETRY_TTL);
+            map.retain(|_, failure| failure.at.elapsed() < FAILED_RETRY_TTL);
             map.len()
         };
         let mut file_count = 0usize;
@@ -615,7 +663,7 @@ impl ArtworkStore {
                         }
                     }
                 }
-                self.mark_failed(cache_key);
+                self.mark_failed(cache_key, ArtworkFailureReason::InvalidImage);
             }
         }
 
@@ -647,26 +695,49 @@ impl ArtworkStore {
         remote_url: Option<&str>,
         force_refresh: bool,
     ) -> Result<Option<Artwork>, IngestError> {
+        self.get_or_fetch_artwork_diagnostic_opts(artwork_key, remote_url, force_refresh)
+            .await
+            .map(|result| result.artwork)
+    }
+
+    pub async fn get_or_fetch_artwork_diagnostic_opts(
+        &self,
+        artwork_key: &str,
+        remote_url: Option<&str>,
+        force_refresh: bool,
+    ) -> Result<ArtworkFetchResult, IngestError> {
         let url_key = remote_url.map(|u| format!("url:{u}"));
 
         if !force_refresh {
             if let Some(cached) = self.read_cached(artwork_key) {
-                return Ok(Some(cached));
+                return Ok(ArtworkFetchResult {
+                    artwork: Some(cached),
+                    failure: None,
+                });
             }
             if let Some(ref uk) = url_key {
                 if uk != artwork_key {
                     if let Some(cached) = self.read_cached(uk) {
                         self.write_cached(artwork_key, &cached.bytes);
-                        return Ok(Some(cached));
+                        return Ok(ArtworkFetchResult {
+                            artwork: Some(cached),
+                            failure: None,
+                        });
                     }
                 }
             }
-            if self.is_failed(artwork_key) {
-                return Ok(None);
+            if let Some(failure) = self.failed_status(artwork_key) {
+                return Ok(ArtworkFetchResult {
+                    artwork: None,
+                    failure: Some(failure),
+                });
             }
             if let Some(ref uk) = url_key {
-                if self.is_failed(uk) {
-                    return Ok(None);
+                if let Some(failure) = self.failed_status(uk) {
+                    return Ok(ArtworkFetchResult {
+                        artwork: None,
+                        failure: Some(failure),
+                    });
                 }
             }
         } else {
@@ -677,16 +748,22 @@ impl ArtworkStore {
             }
         }
 
-        let Some(u) = remote_url else { return Ok(None) };
+        let Some(u) = remote_url else {
+            return Ok(ArtworkFetchResult {
+                artwork: None,
+                failure: None,
+            });
+        };
         let policy = Policy::artwork();
         let checked = match fetch::check_url(u, &policy) {
             Ok(url) => url,
-            Err(_) => {
-                self.mark_failed(artwork_key.to_string());
+            Err(error) => {
+                let reason = failure_reason(&error);
+                self.mark_failed(artwork_key.to_string(), reason);
                 if let Some(uk) = url_key {
-                    self.mark_failed(uk);
+                    self.mark_failed(uk, reason);
                 }
-                return Ok(None);
+                return Ok(self.failed_result(artwork_key, remote_url));
             }
         };
         let _permit = REQUESTS.acquire().await.map_err(|_| {
@@ -696,20 +773,24 @@ impl ArtworkStore {
             fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await;
         let (raw_bytes, _) = match download_result {
             Ok(res) => res,
-            Err(_) => {
-                self.mark_failed(artwork_key.to_string());
+            Err(error) => {
+                let reason = failure_reason(&error);
+                self.mark_failed(artwork_key.to_string(), reason);
                 if let Some(uk) = url_key {
-                    self.mark_failed(uk);
+                    self.mark_failed(uk, reason);
                 }
-                return Ok(None);
+                return Ok(self.failed_result(artwork_key, remote_url));
             }
         };
         if is_region_block(checked.host_str(), &raw_bytes) {
-            self.mark_failed(artwork_key.to_string());
+            self.mark_failed(
+                artwork_key.to_string(),
+                ArtworkFailureReason::RegionRestricted,
+            );
             if let Some(uk) = url_key {
-                self.mark_failed(uk);
+                self.mark_failed(uk, ArtworkFailureReason::RegionRestricted);
             }
-            return Ok(None);
+            return Ok(self.failed_result(artwork_key, remote_url));
         }
         let (bytes, mime_type) = if let Some(raster_mime) = detect_raster_mime(&raw_bytes) {
             (raw_bytes, raster_mime)
@@ -718,18 +799,21 @@ impl ArtworkStore {
                 Ok(svg_str) => match rasterize_svg_to_png(svg_str, 512) {
                     Some(png_bytes) => (png_bytes, "image/png"),
                     None => {
-                        self.mark_failed(artwork_key.to_string());
-                        return Ok(None);
+                        self.mark_failed(
+                            artwork_key.to_string(),
+                            ArtworkFailureReason::InvalidImage,
+                        );
+                        return Ok(self.failed_result(artwork_key, remote_url));
                     }
                 },
                 Err(_) => {
-                    self.mark_failed(artwork_key.to_string());
-                    return Ok(None);
+                    self.mark_failed(artwork_key.to_string(), ArtworkFailureReason::InvalidImage);
+                    return Ok(self.failed_result(artwork_key, remote_url));
                 }
             }
         } else {
-            self.mark_failed(artwork_key.to_string());
-            return Ok(None);
+            self.mark_failed(artwork_key.to_string(), ArtworkFailureReason::InvalidImage);
+            return Ok(self.failed_result(artwork_key, remote_url));
         };
         self.write_cached(artwork_key, &bytes);
         if let Some(ref uk) = url_key {
@@ -737,7 +821,49 @@ impl ArtworkStore {
                 self.write_cached(uk, &bytes);
             }
         }
-        Ok(Some(Artwork { mime_type, bytes }))
+        if let Some(ref uk) = url_key {
+            self.failed
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(uk);
+        }
+        self.failed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(artwork_key);
+        Ok(ArtworkFetchResult {
+            artwork: Some(Artwork { mime_type, bytes }),
+            failure: None,
+        })
+    }
+
+    fn failed_result(&self, artwork_key: &str, remote_url: Option<&str>) -> ArtworkFetchResult {
+        let failure = self
+            .failed_status(artwork_key)
+            .or_else(|| remote_url.and_then(|url| self.failed_status(&format!("url:{url}"))));
+        ArtworkFetchResult {
+            artwork: None,
+            failure,
+        }
+    }
+}
+
+fn failure_reason(error: &IngestError) -> ArtworkFailureReason {
+    match error.code {
+        ErrorCode::Blocked => ArtworkFailureReason::BlockedAddress,
+        ErrorCode::InvalidUrl => ArtworkFailureReason::InvalidUrl,
+        ErrorCode::TooLarge => ArtworkFailureReason::TooLarge,
+        ErrorCode::Timeout => ArtworkFailureReason::Timeout,
+        ErrorCode::Network => ArtworkFailureReason::ProviderUnreachable,
+        ErrorCode::HttpStatus if error.message.contains("HTTP 401") => {
+            ArtworkFailureReason::AuthenticationRequired
+        }
+        ErrorCode::HttpStatus if error.message.contains("HTTP 403") => {
+            ArtworkFailureReason::RequestRejected
+        }
+        ErrorCode::HttpStatus => ArtworkFailureReason::HttpError,
+        ErrorCode::TooManyRedirects | ErrorCode::WebPage => ArtworkFailureReason::RequestRejected,
+        _ => ArtworkFailureReason::HttpError,
     }
 }
 
@@ -1029,7 +1155,10 @@ mod tests {
 
         let png = b"\x89PNG\r\n\x1a\nfake-png-body";
         store.write_cached("movie-poster:test-1", png);
-        store.mark_failed("url:https://example.invalid/bad.jpg".to_string());
+        store.mark_failed(
+            "url:https://example.invalid/bad.jpg".to_string(),
+            ArtworkFailureReason::ProviderUnreachable,
+        );
 
         let populated = store.cache_stats();
         assert_eq!(populated.file_count, 1);
@@ -1044,5 +1173,47 @@ mod tests {
         assert_eq!(store.cache_stats().file_count, 0);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn artwork_failure_diagnostics_are_typed_and_do_not_include_source_urls() {
+        let store = ArtworkStore::new(None);
+        let result = tauri::async_runtime::block_on(store.get_or_fetch_artwork_diagnostic_opts(
+            "art:movie:private",
+            Some("http://127.0.0.1:9/image.jpg?token=private"),
+            false,
+        ))
+        .expect("blocked artwork is a handled diagnostic result");
+        assert_eq!(result.artwork, None);
+        assert_eq!(
+            result.failure.as_ref().map(|failure| failure.reason),
+            Some(ArtworkFailureReason::BlockedAddress)
+        );
+        let json = serde_json::to_string(&result).expect("failure result serializes");
+        assert!(!json.contains("127.0.0.1"));
+        assert!(!json.contains("token"));
+        assert!(json.contains("blocked-address"));
+    }
+
+    #[test]
+    fn artwork_http_failures_distinguish_authentication_from_rejection() {
+        assert_eq!(
+            failure_reason(&IngestError::new(
+                ErrorCode::HttpStatus,
+                "image host refused access (HTTP 401).",
+            )),
+            ArtworkFailureReason::AuthenticationRequired
+        );
+        assert_eq!(
+            failure_reason(&IngestError::new(
+                ErrorCode::HttpStatus,
+                "image host refused access (HTTP 403).",
+            )),
+            ArtworkFailureReason::RequestRejected
+        );
+        assert_eq!(
+            failure_reason(&IngestError::new(ErrorCode::Network, "safe network error")),
+            ArtworkFailureReason::ProviderUnreachable
+        );
     }
 }
