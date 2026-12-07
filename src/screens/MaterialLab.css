@@ -70,6 +70,7 @@
 .material-lab-capability, .material-lab-note, .material-lab-disclaimer { color: var(--text-muted); font-size: 12px; line-height: 1.55; }
 .material-lab-constraints { color: var(--text-muted); padding-left: 18px; font-size: 12px; }
 .material-lab-component-surface { display: grid; gap: 16px; padding: 18px; border-radius: var(--radius-lg); }
+.material-lab-component-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .material-lab-component-surface .ds-checkbox-wrapper { align-items: center; }
 .material-lab-component-surface > .ds-btn { justify-self: start; }
 .material-lab-disclaimer { margin: 0; }

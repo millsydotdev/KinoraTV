@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { PageHeader } from '../components/PageHeader'
-import { Button, Card, Checkbox, Input } from '../components/design-system'
+import { Button, Card, Checkbox, Input, Modal, RadioGroup, SliderControl, SwitchControl, Tabs, Tooltip } from '../components/design-system'
+import { ContextMenu, type ContextMenuItem } from '../components/design-system/ContextMenu'
 import { MATERIAL_PRESETS, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, sanitizeMaterial, type MaterialConfig, type MaterialPreset, type MaterialProperty } from '../lib/material'
 import { useStore } from '../state/store'
 import harbourLightsArtwork from './material-lab-assets/harbour-lights.jpg'
@@ -62,6 +63,12 @@ export function MaterialLab() {
   const [artTone, setArtTone] = useState<'accent' | 'ok' | 'warn' | 'bad'>('accent')
   const [systemEnvironment, setSystemEnvironment] = useState(() => readMaterialEnvironment(prefs.reduceTransparency))
   const [importMessage, setImportMessage] = useState('')
+  const [componentLevel, setComponentLevel] = useState(64)
+  const [componentEnabled, setComponentEnabled] = useState(true)
+  const [componentMode, setComponentMode] = useState('spatial')
+  const [componentTab, setComponentTab] = useState('surfaces')
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   useEffect(() => {
     const queries = ['(prefers-reduced-transparency: reduce)', '(forced-colors: active)', '(prefers-contrast: more)']
     const media = queries.map((query) => window.matchMedia?.(query)).filter((item): item is MediaQueryList => Boolean(item))
@@ -83,6 +90,12 @@ export function MaterialLab() {
     setLayers({ fill: true, backdrop: true, edge: true, highlight: true, reflection: true, shadow: true })
     setLabOptics({ thickness: 1, curvature: 16, lightAngle: 150 })
     setArtTone('accent')
+    setComponentLevel(64)
+    setComponentEnabled(true)
+    setComponentMode('spatial')
+    setComponentTab('surfaces')
+    setDialogOpen(false)
+    setContextMenu(null)
   }
   const exportConfig = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' }))
@@ -208,10 +221,50 @@ export function MaterialLab() {
       </Card>
       <Card className="material-lab-component-sample" header={<><h2>Production components</h2><p>Real design-system controls over the same test environment.</p></>}>
         <div className="material-lab-component-surface material-surface" data-material-surface="settings" style={resolved.tokens as CSSProperties}>
+          <Tabs
+            items={[{ id: 'surfaces', label: 'Surfaces' }, { id: 'controls', label: 'Controls' }]}
+            activeId={componentTab}
+            onChange={setComponentTab}
+            variant="pills"
+            size="small"
+            ariaLabel="Material Lab component examples"
+          />
+          <section role="tabpanel" aria-label={componentTab === 'surfaces' ? 'Surface examples' : 'Control examples'}>
+            {componentTab === 'surfaces' ? <>
+              <SwitchControl checked={componentEnabled} onChange={setComponentEnabled} label="Surface lighting" description="Production switch, preview-only state." />
+              <SliderControl label="Control intensity" value={componentLevel} min={0} max={100} unit="%" onChange={setComponentLevel} />
+            </> : <>
+              <RadioGroup name="material-lab-mode" value={componentMode} onChange={setComponentMode} orientation="horizontal" ariaLabel="Preview mode" options={[{ value: 'spatial', label: 'Spatial' }, { value: 'classic', label: 'Classic' }]} />
+              <Input label="Sample input" placeholder="Enter a value" />
+              <Checkbox checked={componentEnabled} label="Use preview setting" onChange={(event) => setComponentEnabled(event.target.checked)} />
+            </>}
+          </section>
+          <div className="material-lab-component-actions">
+            <Tooltip content="This button opens a production design-system dialog." position="top">
+              <Button variant="secondary" onClick={() => setDialogOpen(true)}>Open sample dialog</Button>
+            </Tooltip>
+            <Button variant="secondary" onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              setContextMenu({ x: rect.left, y: rect.bottom + 6 })
+            }}>Open sample menu</Button>
+          </div>
+          <Modal isOpen={dialogOpen} onClose={() => setDialogOpen(false)} title="Production dialog" description="This is the real shared dialog rendered in the Material Lab." size="small">
+            <p>Dialog material, focus handling and dismissal are owned by the production component.</p>
+          </Modal>
+          <ContextMenu
+            open={Boolean(contextMenu)}
+            x={contextMenu?.x ?? 0}
+            y={contextMenu?.y ?? 0}
+            onClose={() => setContextMenu(null)}
+            items={[
+              { id: 'open', label: 'Open sample action', run: () => setContextMenu(null) },
+              { id: 'more', label: 'More options', children: [{ id: 'nested', label: 'Nested sample action', run: () => setContextMenu(null) }] } satisfies ContextMenuItem,
+            ]}
+          />
           <Button variant="primary" onClick={() => setSelectedPreset('spatial')}>Select Spatial Glass</Button>
           <Button variant="secondary" onClick={() => setConfig(structuredClone(defaultSpatialMaterial))}>Reset preview values</Button>
         </div>
-        <p className="material-lab-note">Buttons, cards, inputs and checkboxes are imported from the production design system. The shell sidebar and page header above are the live production components.</p>
+        <p className="material-lab-note">Buttons, cards, inputs, checkboxes, switches, sliders, radio groups, tabs, tooltips, menus and dialogs are production components. The shell sidebar and page header above are also live production components. All Lab-only control state resets locally and does not persist to appearance preferences.</p>
       </Card>
     </div>
     <p className="material-lab-disclaimer">The moving environment is a CSS test pattern. It is not video, and the gradient highlight is not physically accurate refraction. Native WebView and television performance still require separate measurement.</p>

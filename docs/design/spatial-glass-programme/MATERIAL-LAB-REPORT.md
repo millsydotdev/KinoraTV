@@ -84,3 +84,9 @@ The current gallery includes Chromium captures at 1440×900, 1024×768 and 375×
 ## Guided-tour material role (2026-12-07)
 
 Phase 01's tour surface now uses the dedicated `tourGuidance` role with a higher legibility floor and floating-surface blur/elevation values. The production tour consumes its resolver tokens; reduced transparency and unsupported-filter fallbacks continue through `.material-surface`. Desktop and mobile tour captures are in the [onboarding evidence gallery](onboarding-phase01-evidence/README.md). No material candidate or fallback was evaluated in a native WebView or with assistive technology.
+
+## Production component fixture follow-up (2026-12-07)
+
+The Material Lab now mounts production `Tabs`, `SwitchControl`, `SliderControl`, `RadioGroup`, `Input`, `Checkbox`, `Tooltip`, `Modal` and `ContextMenu` components beside the existing `Card`, `Button`, `PageHeader` and shell. The Controls tab exposes radio, input and checkbox fixtures; state stays local to the Lab. Chromium inspection verified the dialog opens with `role=dialog` and closes on Escape, and that the context menu exposes its nested submenu. Screenshots are in the [component fixture gallery](material-lab-evidence/README.md).
+
+At 1440×900, 1024×768 and 375×812, document widths matched viewport widths. Full-page captures measured 1440×2628, 1024×2911 and 375×6693. Chromium reported zero errors. Tooltip hover, menu boundary collision, assistive technology and native focus restoration, player/notification/tour fixtures, native WebViews, video compositing and target-device performance remain unverified. This is not a complete overlay or responsive acceptance matrix.

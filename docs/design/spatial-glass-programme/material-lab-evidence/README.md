@@ -25,6 +25,16 @@ The warm room scene is the recommended visual environment for the Phase 01 Spati
 
 All three viewport sizes showed 13 preview cards, matching document and viewport widths, and zero browser errors. The Harbour Lights preview image loaded at 1672px wide. The captures do not claim native rendering, physical TV, accessibility-tool or performance results.
 
+## Production component fixtures (2026-12-07)
+
+The development-only Material Lab now mounts live production tabs, switches, sliders, radio groups, inputs, checkboxes, tooltip, dialog and context menu with a nested submenu. Browser inspection verified the Controls tab, sample dialog open/Escape dismissal, nested submenu visibility, zero console errors and no horizontal overflow at 1440, 1024 and 375px. Player, tour and notification fixtures are not included.
+
+- [Production components, desktop 1440×900](material-lab-components-1440x900.png)
+- [Production components, compact 1024×768](material-lab-components-1024x768.png)
+- [Production components, mobile 375×812](material-lab-components-375x812.png)
+
+The full-page captures measure 1440×2628, 1024×2911 and 375×6693. The tooltip hover, collision handling, native focus restoration, assistive technology, WebViews and physical-device performance remain unverified.
+
 - [1440×900 desktop](material-lab-1440x900.png)
 - [1024×768 compact](material-lab-1024x768.png)
 - [375×812 mobile](material-lab-375x812.png)
