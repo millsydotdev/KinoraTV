@@ -54,3 +54,11 @@ The viewport images are [desktop](material-lab-1440x900.png), [compact](material
 The isolated native smoke stage was skipped because its fixture environment was offline. No tests bypassed or excluded.
 
 This is a first usable engineering tool, not a complete Material Lab or Phase 01 acceptance.
+
+## Preview-layer checkpoint (2026-12-07)
+
+The existing production-resolver comparison now exposes five independent, Lab-only preview switches: surface fill, backdrop sampling, edge definition, highlights/reflection, and contact shadow. The switches change only the sample cards; they do not modify production styles or saved user preferences. A live Chromium interaction confirmed that turning backdrop sampling off sets computed `backdrop-filter` to `none`.
+
+Updated screenshots and the evidence limits are recorded in the [Material Lab gallery](material-lab-evidence/README.md). At 1440px, 1024px and 375px, 11 presets rendered, document width matched the viewport, and the browser reported zero errors.
+
+Still open: true photographic comparison art, separate edge-curvature and optical-thickness candidates, actual refraction, video/media coexistence, dialog/menu/tour/player scenarios, repeatable performance measurements, native WebViews, television-class hardware, and the full renderer scenario matrix. The Lab still compares production presets; it does not validate a new material preset or establish performance. Rendering research is recorded in [RENDERING-ARCHITECTURE-DECISION.md](RENDERING-ARCHITECTURE-DECISION.md).

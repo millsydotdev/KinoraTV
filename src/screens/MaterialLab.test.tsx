@@ -11,5 +11,8 @@ describe('MaterialLab', () => {
     expect(html.toLowerCase()).toContain('requested and effective')
     expect(html).toContain('production design system')
     expect(html).toContain('do not alter saved appearance preferences')
+    expect(html).toContain('Preview layers')
+    expect(html).toContain('data-lab-layer-backdrop="on"')
+    expect(html).toContain('data-lab-layer-shadow="on"')
   })
 })

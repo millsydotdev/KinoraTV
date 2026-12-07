@@ -31,6 +31,8 @@ const opticalControls: { key: MaterialProperty; label: string; min: number; max:
   { key: 'depth', label: 'Depth', min: 0, max: 100, step: 1, unit: '%' },
   { key: 'ambient', label: 'Ambient light', min: 0, max: 100, step: 1, unit: '%' },
 ]
+const previewLayers = ['fill', 'backdrop', 'edge', 'light', 'shadow'] as const
+type PreviewLayer = (typeof previewLayers)[number]
 
 function previewConfig(preset: MaterialPreset, config: MaterialConfig): MaterialConfig {
   return { ...config, preset, values: { ...materialPresetValues(preset), tier: config.values.tier }, surfaces: {} }
@@ -44,6 +46,7 @@ export function MaterialLab() {
   const [selectedPreset, setSelectedPreset] = useState<MaterialPreset>('spatial')
   const [filter, setFilter] = useState('')
   const [showConstraints, setShowConstraints] = useState(true)
+  const [layers, setLayers] = useState<Record<PreviewLayer, boolean>>({ fill: true, backdrop: true, edge: true, light: true, shadow: true })
   const [systemEnvironment, setSystemEnvironment] = useState(() => readMaterialEnvironment(prefs.reduceTransparency))
   const [importMessage, setImportMessage] = useState('')
   useEffect(() => {
@@ -106,9 +109,14 @@ export function MaterialLab() {
     </section>
     {importMessage && <p className="material-lab-message" role="status">{importMessage}</p>}
 
+    <fieldset className="material-lab-layers">
+      <legend>Preview layers</legend>
+      {previewLayers.map((layer) => <Checkbox key={layer} checked={layers[layer]} label={{ fill: 'Surface fill', backdrop: 'Backdrop sampling', edge: 'Edge definition', light: 'Highlights and reflection', shadow: 'Contact shadow' }[layer]} onChange={(event) => setLayers((current) => ({ ...current, [layer]: event.target.checked }))} />)}
+    </fieldset>
+
     <section className={`material-lab-environment is-${environment}${motion ? ' is-moving' : ''}`} aria-label={`${environments.find(([id]) => id === environment)?.[1]} material environment`}>
       <div className="material-lab-backdrop" aria-hidden="true" />
-      <div className="material-lab-card-grid">
+      <div className="material-lab-card-grid" {...Object.fromEntries(previewLayers.map((layer) => [`data-lab-layer-${layer}`, layers[layer] ? 'on' : 'off']))}>
         {(Object.keys(MATERIAL_PRESETS) as MaterialPreset[]).map((preset) => {
           if (!MATERIAL_PRESETS[preset].label.toLowerCase().includes(filter.trim().toLowerCase())) return null
           const candidate = previewConfig(preset, config)
