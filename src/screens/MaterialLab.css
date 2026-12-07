@@ -33,6 +33,7 @@
 .material-lab-environment.is-artwork .material-lab-backdrop { background: linear-gradient(135deg, rgb(var(--scrim) / .38), color-mix(in srgb, var(--lab-art-tone) 12%, transparent)), url('./material-lab-assets/harbour-lights.jpg') center / cover; }
 .material-lab-environment.is-amber-room .material-lab-backdrop { background: linear-gradient(135deg, rgb(var(--scrim) / .42), rgb(var(--scrim) / .2)), url('./material-lab-assets/amber-room.jpg') center / cover; }
 .material-lab-environment.is-blue-hour-room .material-lab-backdrop { background: linear-gradient(135deg, rgb(var(--scrim) / .42), rgb(var(--scrim) / .2)), url('./material-lab-assets/blue-hour-room.jpg') center / cover; }
+.material-lab-environment.is-overlap .material-lab-backdrop { background: radial-gradient(ellipse at 25% 25%, color-mix(in srgb, var(--accent) 54%, transparent), transparent 35%), linear-gradient(135deg, var(--surface-3), var(--bg) 55%, var(--surface-1)); }
 .material-lab-environment[data-art-tone='ok'] { --lab-art-tone: var(--ok); }
 .material-lab-environment[data-art-tone='warn'] { --lab-art-tone: var(--warn); }
 .material-lab-environment[data-art-tone='bad'] { --lab-art-tone: var(--bad); }
@@ -55,8 +56,9 @@
 .material-lab-empty { grid-column: 1 / -1; margin: 0; color: var(--text-muted); }
 .material-lab-sample-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
 .material-lab-index { color: var(--text-muted); font-size: 10px; font-weight: 550; text-transform: uppercase; }
-.material-lab-art { min-height: 102px; overflow: hidden; border-radius: var(--radius-md); background: var(--surface-2); }
+.material-lab-art { position: relative; min-height: 102px; overflow: hidden; border-radius: var(--radius-md); background: var(--surface-2); }
 .material-lab-art img { display: block; width: 100%; height: 102px; object-fit: cover; }
+.material-lab-art::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: var(--lab-art-tone); mix-blend-mode: color; opacity: .32; }
 .material-lab-caption { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--radius-md); font-size: 11px; }
 .material-lab-caption span { color: var(--text-muted); }
 .material-lab-controls-row { display: flex; gap: 8px; align-items: center; }
@@ -73,6 +75,13 @@
 .material-lab-component-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .material-lab-component-surface .ds-checkbox-wrapper { align-items: center; }
 .material-lab-component-surface > .ds-btn { justify-self: start; }
+.material-lab-media-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; align-items: start; }
+.material-lab-media-samples > p { grid-column: 1 / -1; margin: 0; color: var(--text-muted); font-size: 12px; }
+.material-lab-media-samples > div { min-width: 0; }
+.material-lab-media-samples .card-poster { max-width: 180px; }
+.material-lab-nested { grid-column: 1 / -1; min-height: 140px; position: relative; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); padding: 12px; }
+.material-lab-nested-back { width: min(100%, 320px); padding: 16px !important; }
+.material-lab-nested-front { position: absolute; width: min(80%, 250px); right: 12%; bottom: 12px; padding: 18px !important; box-shadow: var(--shadow-lg); }
 .material-lab-disclaimer { margin: 0; }
 @keyframes material-lab-light-drift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 1%, 0) scale(1.04); } }
 @media (max-width: 900px) { .material-lab-lower-grid { grid-template-columns: 1fr; } }

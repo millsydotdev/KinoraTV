@@ -1,0 +1,431 @@
+- generic [ref=f3e2]:
+  - link "Skip to content" [ref=f3e3] [cursor=pointer]:
+    - /url: "#main"
+  - generic [ref=f3e4]:
+    - complementary "Main navigation" [ref=f3e5]:
+      - generic [ref=f3e6]:
+        - link "Kinora home" [ref=f3e7] [cursor=pointer]:
+          - /url: /
+          - generic [ref=f3e115]:
+            - generic [ref=f3e116]: KINORA
+            - generic [ref=f3e117]: TV
+        - button "Collapse sidebar (Ctrl+B)" [ref=f3e18] [cursor=pointer]
+      - navigation "Primary navigation" [ref=f3e21]:
+        - generic [ref=f3e23]:
+          - link "Home" [ref=f3e25] [cursor=pointer]:
+            - /url: /
+          - generic [ref=f3e31]:
+            - button "Live TV" [expanded] [ref=f3e33] [cursor=pointer]
+            - generic [ref=f3e122]:
+              - link "TV Guide" [ref=f3e123] [cursor=pointer]:
+                - /url: /live
+              - link "Channels" [ref=f3e127] [cursor=pointer]:
+                - /url: /live?view=channels
+              - link "Catch-Up" [ref=f3e134] [cursor=pointer]:
+                - /url: /live?tab=catchup
+              - link "Recordings" [ref=f3e138] [cursor=pointer]:
+                - /url: /recordings
+          - generic [ref=f3e38]:
+            - button "Movies & Series" [expanded] [ref=f3e40] [cursor=pointer]
+            - generic [ref=f3e145]:
+              - link "Movies" [ref=f3e146] [cursor=pointer]:
+                - /url: /movies
+              - link "TV Shows" [ref=f3e150] [cursor=pointer]:
+                - /url: /series
+          - link "Media Library" [ref=f3e45] [cursor=pointer]:
+            - /url: /library
+          - link "Sources" [ref=f3e727] [cursor=pointer]:
+            - /url: /sources
+          - link "Help & Learning" [ref=f3e59] [cursor=pointer]:
+            - /url: /help
+        - generic [ref=f3e64]:
+          - generic [ref=f3e159]: Audio & Books
+          - generic [ref=f3e66]:
+            - button "Audio" [ref=f3e69] [cursor=pointer]
+            - link "Books" [ref=f3e76] [cursor=pointer]:
+              - /url: /books
+        - generic [ref=f3e81]:
+          - generic [ref=f3e164]: Discover
+          - generic [ref=f3e83]:
+            - link "Browse Genres" [ref=f3e85] [cursor=pointer]:
+              - /url: /discover
+            - button "Discover" [ref=f3e92] [cursor=pointer]
+      - link "Settings" [ref=f3e100] [cursor=pointer]:
+        - /url: /settings
+    - main [ref=f3e105]:
+      - generic [ref=f3e170]:
+        - generic [ref=f3e172]:
+          - generic [ref=f3e173]:
+            - button "Go back" [ref=f3e174] [cursor=pointer]
+            - button "Go forward" [ref=f3e177] [cursor=pointer]
+          - heading "Material Lab" [level=1] [ref=f3e181]
+          - generic [ref=f3e182]:
+            - search [ref=f3e184]:
+              - generic [ref=f3e185]: Search
+              - searchbox "Search" [ref=f3e189]
+              - button "Open Quick Search Modal" [ref=f3e190] [cursor=pointer]: /
+            - generic [ref=f3e191]:
+              - button "Notifications and reminders, 1 unread" [ref=f3e192] [cursor=pointer]:
+                - generic [aria-hidden] [ref=f3e196]: "1"
+              - button "Switch to TV Box Mode (Ctrl+Shift+T)" [ref=f3e197] [cursor=pointer]
+              - button "Command Palette (Ctrl+K)" [ref=f3e200] [cursor=pointer]
+            - 'button "Profile: Primary User" [ref=f3e207] [cursor=pointer]':
+              - generic [ref=f3e212]: Primary User
+            - time [ref=f3e215]: 05:04
+        - region "Compare the same surface in different light" [ref=f3e216]:
+          - generic [ref=f3e217]:
+            - paragraph [ref=f3e218]: SPATIAL GLASS / COMPOSITION STUDY
+            - heading "Compare the same surface in different light" [level=2] [ref=f3e219]
+            - paragraph [ref=f3e220]: Use the production material resolver and design-system components. Preview values stay local to this screen, do not alter saved appearance preferences, and respect this browser's accessibility and rendering limits.
+          - button "Reset preview" [ref=f3e221] [cursor=pointer]
+        - region "Material Lab controls" [ref=f3e223]:
+          - generic [ref=f3e224]:
+            - generic [ref=f3e225]: Filter presets
+            - textbox "Filter presets" [ref=f3e227]:
+              - /placeholder: Search materials
+          - generic [ref=f3e228]:
+            - text: Test environment
+            - combobox "Test environment" [ref=f3e229]:
+              - option "Graphite"
+              - option "Mineral"
+              - option "Smoked"
+              - option "Warm cinema"
+              - option "Cool cinema"
+              - option "Light"
+              - option "OLED"
+              - option "Artwork detail"
+              - option "Fine texture"
+              - option "Bright highlights"
+              - option "Dark gradient"
+              - option "Owned artwork"
+              - option "Warm glass room" [selected]
+              - option "Blue hour glass room"
+              - option "Overlapping glass layers"
+          - generic [ref=f3e230]:
+            - text: Rendering tier
+            - combobox "Rendering tier" [ref=f3e231]:
+              - option "Full" [selected]
+              - option "Balanced"
+              - option "Lightweight"
+              - option "Solid"
+          - button "Pause environment motion" [pressed] [ref=f3e232] [cursor=pointer]
+          - button "Export scenario" [ref=f3e234] [cursor=pointer]
+          - generic [ref=f3e236]:
+            - text: Import scenario
+            - button "Import scenario" [ref=f3e237]
+          - generic [ref=f3e238]:
+            - text: Artwork color
+            - combobox "Artwork color" [ref=f3e239]:
+              - option "Theme accent" [selected]
+              - option "Success"
+              - option "Warning"
+              - option "Alert"
+        - group "Lab-only optical geometry" [ref=f3e240]:
+          - generic [ref=f3e242]:
+            - generic [ref=f3e243]: Surface thickness
+            - slider "Surface thickness" [ref=f3e244]: "1"
+            - status [ref=f3e245]: 1px
+          - generic [ref=f3e246]:
+            - generic [ref=f3e247]: Edge curvature
+            - slider "Edge curvature" [ref=f3e248]: "16"
+            - status [ref=f3e249]: 16px
+          - generic [ref=f3e250]:
+            - generic [ref=f3e251]: Directional light
+            - slider "Directional light" [ref=f3e252]: "150"
+            - status [ref=f3e253]: 150°
+          - generic [ref=f3e254]:
+            - generic [ref=f3e255]: Shadow softness
+            - slider "Shadow softness" [ref=f3e256]: "48"
+            - status [ref=f3e257]: 48px
+        - group "Preview layers" [ref=f3e258]:
+          - generic [ref=f3e261] [cursor=pointer]:
+            - generic [ref=f3e262]:
+              - checkbox "Surface fill" [checked]
+            - generic [ref=f3e266]: Surface fill
+          - generic [ref=f3e269] [cursor=pointer]:
+            - generic [ref=f3e270]:
+              - checkbox "Backdrop sampling" [checked]
+            - generic [ref=f3e274]: Backdrop sampling
+          - generic [ref=f3e277] [cursor=pointer]:
+            - generic [ref=f3e278]:
+              - checkbox "Edge definition" [checked]
+            - generic [ref=f3e282]: Edge definition
+          - generic [ref=f3e285] [cursor=pointer]:
+            - generic [ref=f3e286]:
+              - checkbox "Highlight" [checked]
+            - generic [ref=f3e290]: Highlight
+          - generic [ref=f3e293] [cursor=pointer]:
+            - generic [ref=f3e294]:
+              - checkbox "Reflection cue" [checked]
+            - generic [ref=f3e298]: Reflection cue
+          - generic [ref=f3e301] [cursor=pointer]:
+            - generic [ref=f3e302]:
+              - checkbox "Contact shadow" [checked]
+            - generic [ref=f3e306]: Contact shadow
+        - region "Warm glass room material environment" [ref=f3e308]:
+          - generic [ref=f3e310]:
+            - generic [ref=f3e311]:
+              - heading "Controlled Spatial Glass comparison" [level=3] [ref=f3e312]
+              - paragraph [ref=f3e313]: Same role, artwork, title and geometry. The candidate adds edge and highlight strength through the production resolver plus a directional light cue.
+            - generic [ref=f3e315]:
+              - generic [ref=f3e316]:
+                - generic [ref=f3e317]: Spatial Glass baseline
+                - generic [ref=f3e318]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e319]
+              - generic [ref=f3e320]:
+                - strong [ref=f3e321]: Harbour Lights
+                - generic [ref=f3e322]: Fictional demonstration title
+              - button "Baseline reference" [disabled] [ref=f3e324]
+            - generic [ref=f3e327]:
+              - generic [ref=f3e328]:
+                - generic [ref=f3e329]: Spatial directional-light candidate
+                - generic [ref=f3e330]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e331]
+              - generic [ref=f3e332]:
+                - strong [ref=f3e333]: Harbour Lights
+                - generic [ref=f3e334]: Fictional demonstration title
+              - button "Candidate preview" [disabled] [ref=f3e336]
+            - generic [ref=f3e339]:
+              - generic [ref=f3e340]:
+                - generic [ref=f3e341]: Liquid Glass baseline
+                - generic [ref=f3e342]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e343]
+              - generic [ref=f3e344]:
+                - strong [ref=f3e345]: Harbour Lights
+                - generic [ref=f3e346]: Fictional demonstration title
+              - button "Baseline reference" [disabled] [ref=f3e348]
+            - generic [ref=f3e351]:
+              - generic [ref=f3e352]:
+                - generic [ref=f3e353]: Liquid Glass light candidate
+                - generic [ref=f3e354]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e355]
+              - generic [ref=f3e356]:
+                - strong [ref=f3e357]: Harbour Lights
+                - generic [ref=f3e358]: Fictional demonstration title
+              - button "Candidate preview" [disabled] [ref=f3e360]
+            - generic [ref=f3e363]:
+              - generic [ref=f3e364]:
+                - generic [ref=f3e365]: Frosted Glass
+                - generic [ref=f3e366]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e367]
+              - generic [ref=f3e368]:
+                - strong [ref=f3e369]: Harbour Lights
+                - generic [ref=f3e370]: Fictional demonstration title
+              - button "Select preset" [ref=f3e372] [cursor=pointer]
+            - generic [ref=f3e375]:
+              - generic [ref=f3e376]:
+                - generic [ref=f3e377]: Crystal Glass
+                - generic [ref=f3e378]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e379]
+              - generic [ref=f3e380]:
+                - strong [ref=f3e381]: Harbour Lights
+                - generic [ref=f3e382]: Fictional demonstration title
+              - button "Select preset" [ref=f3e384] [cursor=pointer]
+            - generic [ref=f3e387]:
+              - generic [ref=f3e388]:
+                - generic [ref=f3e389]: Smoked Glass
+                - generic [ref=f3e390]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e391]
+              - generic [ref=f3e392]:
+                - strong [ref=f3e393]: Harbour Lights
+                - generic [ref=f3e394]: Fictional demonstration title
+              - button "Select preset" [ref=f3e396] [cursor=pointer]
+            - generic [ref=f3e399]:
+              - generic [ref=f3e400]:
+                - generic [ref=f3e401]: Satin Glass
+                - generic [ref=f3e402]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e403]
+              - generic [ref=f3e404]:
+                - strong [ref=f3e405]: Harbour Lights
+                - generic [ref=f3e406]: Fictional demonstration title
+              - button "Select preset" [ref=f3e408] [cursor=pointer]
+            - generic [ref=f3e411]:
+              - generic [ref=f3e412]:
+                - generic [ref=f3e413]: Matte
+                - generic [ref=f3e414]: Floating · solid
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e415]
+              - generic [ref=f3e416]:
+                - strong [ref=f3e417]: Harbour Lights
+                - generic [ref=f3e418]: Fictional demonstration title
+              - button "Select preset" [ref=f3e420] [cursor=pointer]
+            - generic [ref=f3e423]:
+              - generic [ref=f3e424]:
+                - generic [ref=f3e425]: Minimal
+                - generic [ref=f3e426]: Floating · full
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e427]
+              - generic [ref=f3e428]:
+                - strong [ref=f3e429]: Harbour Lights
+                - generic [ref=f3e430]: Fictional demonstration title
+              - button "Select preset" [ref=f3e432] [cursor=pointer]
+            - generic [ref=f3e435]:
+              - generic [ref=f3e436]:
+                - generic [ref=f3e437]: OLED-oriented material
+                - generic [ref=f3e438]: Floating · lightweight
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e439]
+              - generic [ref=f3e440]:
+                - strong [ref=f3e441]: Harbour Lights
+                - generic [ref=f3e442]: Fictional demonstration title
+              - button "Select preset" [ref=f3e444] [cursor=pointer]
+            - generic [ref=f3e447]:
+              - generic [ref=f3e448]:
+                - generic [ref=f3e449]: High Contrast
+                - generic [ref=f3e450]: Floating · solid
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e451]
+              - generic [ref=f3e452]:
+                - strong [ref=f3e453]: Harbour Lights
+                - generic [ref=f3e454]: Fictional demonstration title
+              - button "Select preset" [ref=f3e456] [cursor=pointer]
+            - generic [ref=f3e459]:
+              - generic [ref=f3e460]:
+                - generic [ref=f3e461]: Performance
+                - generic [ref=f3e462]: Floating · lightweight
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e463]
+              - generic [ref=f3e464]:
+                - strong [ref=f3e465]: Harbour Lights
+                - generic [ref=f3e466]: Fictional demonstration title
+              - button "Select preset" [ref=f3e468] [cursor=pointer]
+            - generic [ref=f3e471]:
+              - generic [ref=f3e472]:
+                - generic [ref=f3e473]: Classic (solid)
+                - generic [ref=f3e474]: Floating · solid
+              - img "Theme accent shifted Harbour Lights demonstration artwork" [ref=f3e475]
+              - generic [ref=f3e476]:
+                - strong [ref=f3e477]: Harbour Lights
+                - generic [ref=f3e478]: Fictional demonstration title
+              - button "Solid baseline" [disabled] [ref=f3e480]
+        - generic [ref=f3e482]:
+          - generic [ref=f3e483]:
+            - generic [ref=f3e484]:
+              - heading "Requested and effective" [level=2] [ref=f3e485]
+              - paragraph [ref=f3e486]: The production resolver applies roles, tier limits and accessibility fallbacks.
+            - generic [ref=f3e487]:
+              - generic [ref=f3e488]:
+                - generic [ref=f3e489]:
+                  - generic [ref=f3e490]: Fill opacity
+                  - slider "Fill opacity" [ref=f3e491]: "70"
+                  - status [ref=f3e492]: 70%
+                - generic [ref=f3e493]:
+                  - generic [ref=f3e494]: Backdrop blur
+                  - slider "Backdrop blur" [ref=f3e495]: "20"
+                  - status [ref=f3e496]: 20px
+                - generic [ref=f3e497]:
+                  - generic [ref=f3e498]: Backdrop saturation
+                  - slider "Backdrop saturation" [ref=f3e499]: "128"
+                  - status [ref=f3e500]: 128%
+                - generic [ref=f3e501]:
+                  - generic [ref=f3e502]: Tint
+                  - slider "Tint" [ref=f3e503]: "12"
+                  - status [ref=f3e504]: 12%
+                - generic [ref=f3e505]:
+                  - generic [ref=f3e506]: Edge light
+                  - slider "Edge light" [ref=f3e507]: "48"
+                  - status [ref=f3e508]: 48%
+                - generic [ref=f3e509]:
+                  - generic [ref=f3e510]: Highlight
+                  - slider "Highlight" [ref=f3e511]: "42"
+                  - status [ref=f3e512]: 42%
+                - generic [ref=f3e513]:
+                  - generic [ref=f3e514]: Reflection cue
+                  - slider "Reflection cue" [ref=f3e515]: "16"
+                  - status [ref=f3e516]: 16%
+                - generic [ref=f3e517]:
+                  - generic [ref=f3e518]: Shadow
+                  - slider "Shadow" [ref=f3e519]: "54"
+                  - status [ref=f3e520]: 54%
+                - generic [ref=f3e521]:
+                  - generic [ref=f3e522]: Elevation
+                  - slider "Elevation" [ref=f3e523]: "62"
+                  - status [ref=f3e524]: 62%
+                - generic [ref=f3e525]:
+                  - generic [ref=f3e526]: Depth
+                  - slider "Depth" [ref=f3e527]: "58"
+                  - status [ref=f3e528]: 58%
+                - generic [ref=f3e529]:
+                  - generic [ref=f3e530]: Ambient light
+                  - slider "Ambient light" [ref=f3e531]: "22"
+                  - status [ref=f3e532]: 22%
+              - paragraph [ref=f3e533]: "Requested tier: full. Effective tier: full. Preview role: Floating. Renderer: CSS backdrop filter."
+              - generic [ref=f3e535] [cursor=pointer]:
+                - generic [ref=f3e536]:
+                  - checkbox "Show resolver constraints" [checked]
+                - generic [ref=f3e540]: Show resolver constraints
+          - generic [ref=f3e542]:
+            - generic [ref=f3e543]:
+              - heading "Production components" [level=2] [ref=f3e544]
+              - paragraph [ref=f3e545]: Real design-system controls over the same test environment.
+            - generic [ref=f3e546]:
+              - generic [ref=f3e547]:
+                - tablist "Material Lab component examples" [ref=f3e548]:
+                  - tab "Surfaces" [ref=f3e549] [cursor=pointer]
+                  - tab "Controls" [ref=f3e551] [cursor=pointer]
+                  - tab "Media & player" [active] [selected] [ref=f3e553] [cursor=pointer]
+                - tabpanel "Media and player examples" [ref=f3e589]:
+                  - generic [ref=f3e590]:
+                    - paragraph [ref=f3e591]: Preview only. These real components are isolated from library actions and live playback.
+                    - link "Harbour Lights, Fictional demonstration title" [ref=f3e593] [cursor=pointer]:
+                      - /url: /movies/harbour-lights
+                      - img "Harbour Lights" [ref=f3e595]
+                      - generic [aria-hidden] [ref=f3e596]:
+                        - strong [ref=f3e597]: Harbour Lights
+                        - generic [ref=f3e598]: Fictional demonstration title
+                    - generic [ref=f3e600]:
+                      - generic [ref=f3e601]:
+                        - heading "Playback Control Hub (11)" [level=3] [ref=f3e603]
+                        - button "Close Playback Control Hub" [ref=f3e604] [cursor=pointer]
+                      - group "Player control categories" [ref=f3e609]:
+                        - button "Video & Picture Calibration, No stream" [ref=f3e610] [cursor=pointer]:
+                          - generic [ref=f3e615]:
+                            - generic [ref=f3e616]: Picture
+                            - generic [ref=f3e617]: No stream
+                        - button "Audio, 5-Band EQ & Lip-Sync, No stream" [ref=f3e620] [cursor=pointer]:
+                          - generic [ref=f3e626]:
+                            - generic [ref=f3e627]: Audio
+                            - generic [ref=f3e628]: No stream
+                        - button "Subtitles & Live Style Studio, 100%" [ref=f3e631] [cursor=pointer]:
+                          - generic [ref=f3e637]:
+                            - generic [ref=f3e638]: Subtitles
+                            - generic [ref=f3e639]: 100%
+                        - button "Playback, Chapters, A-B & Sleep, No stream" [ref=f3e642] [cursor=pointer]:
+                          - generic [ref=f3e646]:
+                            - generic [ref=f3e647]: Playback
+                            - generic [ref=f3e648]: No stream
+                        - button "Live TV, Timeshift & Catch-Up, VOD" [ref=f3e651] [cursor=pointer]:
+                          - generic [ref=f3e656]:
+                            - generic [ref=f3e657]: Live TV
+                            - generic [ref=f3e658]: VOD
+                        - button "DVR Recording & Schedule, Unavailable" [ref=f3e661] [cursor=pointer]:
+                          - generic [ref=f3e665]:
+                            - generic [ref=f3e666]: Recording
+                            - generic [ref=f3e667]: Unavailable
+                        - button "Stream Sources & Ping Test, 0 sources" [ref=f3e670] [cursor=pointer]:
+                          - generic [ref=f3e676]:
+                            - generic [ref=f3e677]: Sources
+                            - generic [ref=f3e678]: 0 sources
+                        - button "Display, PiP & Overlay Prefs, Standard" [ref=f3e681] [cursor=pointer]:
+                          - generic [ref=f3e692]:
+                            - generic [ref=f3e693]: Display
+                            - generic [ref=f3e694]: Standard
+                        - button "Audio Routing & Video Casting, Unavailable" [ref=f3e697] [cursor=pointer]:
+                          - generic [ref=f3e703]:
+                            - generic [ref=f3e704]: Devices
+                            - generic [ref=f3e705]: Unavailable
+                        - button "Tools, Snapshot & SyncPlay, Tools available" [ref=f3e708] [cursor=pointer]:
+                          - generic [ref=f3e712]:
+                            - generic [ref=f3e713]: Tools
+                            - generic [ref=f3e714]: Tools available
+                        - button "Accessibility & Conflict-Free Keys, Shortcuts" [ref=f3e717] [cursor=pointer]:
+                          - generic [ref=f3e722]:
+                            - generic [ref=f3e723]: Accessibility
+                            - generic [ref=f3e724]: Shortcuts
+                - generic [ref=f3e566]:
+                  - button "Open sample dialog" [ref=f3e567] [cursor=pointer]
+                  - button "Open sample menu" [ref=f3e569] [cursor=pointer]
+                - button "Select Spatial Glass" [ref=f3e571] [cursor=pointer]
+                - combobox "Sample popover surface" [ref=f3e574] [cursor=pointer]:
+                  - generic [ref=f3e575]: Floating popover
+                - button "Toggle resolver constraints" [ref=f3e578] [cursor=pointer]
+                - button "Reset preview values" [ref=f3e582] [cursor=pointer]
+                - button "Start Appearance tour" [ref=f3e584] [cursor=pointer]
+              - paragraph [ref=f3e586]: Buttons, cards, inputs, checkboxes, switches, sliders, radio groups, tabs, tooltips, menus and dialogs are production components. The shell sidebar and page header above are also live production components. All Lab-only control state resets locally and does not persist to appearance preferences.
+        - paragraph [ref=f3e587]: The moving environment is a CSS test pattern. It is not video, and the gradient highlight is not physically accurate refraction. Native WebView and television performance still require separate measurement.
+  - status

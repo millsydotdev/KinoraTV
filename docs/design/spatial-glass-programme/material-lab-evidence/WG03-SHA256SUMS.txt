@@ -1,0 +1,9 @@
+a6c8d914e29a8f295d07500e2e3aae0d7af60bc8135ff656e850752f1bbc3f16  docs/design/spatial-glass-programme/material-lab-evidence/wg03-material-lab-desktop-1440x900.png
+b6edba3926321a63380e421d28856f45b34dde34ae19b7008f7d8bd4ddc32df8  docs/design/spatial-glass-programme/material-lab-evidence/wg03-material-lab-compact-overlap.png
+c7a6b9423a13919de34ccfafd129f6f9e5841335185b5efb8c4102ccd5978aef  docs/design/spatial-glass-programme/material-lab-evidence/wg03-material-lab-mobile-375x812.png
+04b61a2487707897924a53545449fce401207d48c64c946103dfc756737257d3  docs/design/spatial-glass-programme/material-lab-evidence/wg03-production-media-controls.png
+1376bdaf1c21eb930495bd82d91af1e58432199a866ec974870566365d549091  docs/design/spatial-glass-programme/material-lab-evidence/wg03-production-media-controls.yml
+9c257ce698ce3753b8224c4c4dfc29121e522da187351da231cc1039bba6cdc3  docs/design/spatial-glass-programme/material-lab-evidence/wg03-appearance-tour.png
+ebd7fc3e1f006da317ca434c40e90de3c6a1120218526baaa78268ebb1410c6b  docs/design/spatial-glass-programme/material-lab-evidence/wg03-overlap-scenario.json
+b1448cad278e780561ff1f09a29f546089c2c3a636a3a0907cd0dc3c739884df  docs/design/spatial-glass-programme/material-lab-evidence/wg03-material-lab-desktop.png
+bd810b3122320a5bda3ba2501dde3399ad141a5a574b29bb7eef4abb3b718087  docs/design/spatial-glass-programme/material-lab-evidence/wg03-material-lab-mobile.png

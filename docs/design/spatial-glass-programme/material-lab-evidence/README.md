@@ -2,6 +2,32 @@
 
 These current-run images were captured from the development-only `/dev/material-lab` route with an isolated Chromium profile, labelled Kinora demonstration content, and no external media source.
 
+## Workgroup 03 completion evidence (2026-12-07)
+
+The development Lab now compares the existing Spatial Glass and Liquid Glass baselines beside controlled candidates using the same artwork, dimensions, role and environment. The registered Frosted, Crystal, Smoked, Satin, Matte, Minimal, OLED, High Contrast and Performance presets remain in the same grid; Classic is a separate solid baseline. The artwork tone switch uses the current theme accent or semantic theme tokens, so comparisons retain a stable selected tone.
+
+Lab-only controls now include real shadow softness (mapped to the production popover depth token), thickness, curvature and directional-light angle, plus independent fill, backdrop, edge, highlight, reflection and shadow layers. The overlap environment renders nested production `Card` surfaces. The component panel mounts `PosterCard` and the real `PlayerControlHub` with no stream and inert interaction, so its controls cannot change user playback or library data. The existing shell supplies the real Sidebar, PageHeader, navigation, notification drawer and tooltips; the Lab includes real design-system buttons, icon buttons, inputs, switches, sliders, segmented tabs, dropdowns, menus, nested submenu, dialog and tooltip. Its tour button launches the real Appearance guided tour with its live spotlight target.
+
+Scenario JSON now round-trips the full local Lab state; imported values are validated before any state update. The baseline/candidate and scenario identifiers are visible in the rendered DOM for reproducible captures. A real browser download followed by file re-import restored the scenario. The [overlap scenario file](wg03-overlap-scenario.json) reproduces the nested-surface view. No Lab state was written to appearance preferences.
+
+| Capture | Viewport | Full document | Verified |
+|---|---:|---:|---|
+| [Desktop Lab](wg03-material-lab-desktop-1440x900.png) | 1440×900 | 1440×2798 | 14 comparison cards, artwork loaded, no horizontal overflow |
+| [Compact overlap environment](wg03-material-lab-compact-overlap.png) | 1024×768 | 1024×3326 | Nested surfaces shown, no horizontal overflow |
+| [Mobile Lab](wg03-material-lab-mobile-375x812.png) | 375×812 | 375×7124 | 14 cards, artwork loaded, no horizontal overflow |
+| [Production media and player](wg03-production-media-controls.png) | 1440×1000 | 1440×3548 | PosterCard and real PlayerControlHub rendered, no stream |
+| [Appearance tour and spotlight](wg03-appearance-tour.png) | 1440×1000 | viewport capture | Appearance tour opened the live target; step 1 of 5 |
+
+The [production media and player accessibility snapshot](wg03-production-media-controls.yml) names the no-stream state and visible component controls.
+
+Chromium interaction also verified scenario export and re-import, shadow-softness changes to the effective resolver depth token, dialog dismissal on Escape, nested submenu visibility, and the sample player fixture. Current-console errors were zero. The screen uses owned fictional artwork and test gradients; this evidence evaluates Chromium rendering and does not establish that the candidate is visually accepted or that it improves physical optical fidelity.
+
+The Lab implementation and browser evidence are complete for Workgroup 03 handoff. Native WebViews, TV devices, physical displays, assistive-technology interaction and repeatable performance benchmarks belong to the later verification workgroup; no performance or multi-engine claim is made here.
+
+Capture and scenario checksums: [WG03-SHA256SUMS.txt](WG03-SHA256SUMS.txt).
+
+The generic [earlier desktop capture](wg03-material-lab-desktop.png) and [earlier mobile capture](wg03-material-lab-mobile.png) are retained from before the shadow-softness control was added. Use the dimensioned final captures above for current review.
+
 ## Independent preview layer comparison (2026-12-07)
 
 The Lab has independent preview switches for surface fill, backdrop sampling, edge definition, highlight, reflection cue, and contact shadow. These switches affect only the comparative cards. Chromium interaction confirmed that disabling backdrop sampling resolves the card's computed `backdrop-filter` to `none`; disabling highlight sets its effective value to zero while reflection remains enabled. All 11 preset cards rendered with the default layers enabled.
