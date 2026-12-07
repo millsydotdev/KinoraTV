@@ -3,6 +3,7 @@ import { Icon } from './Icon'
 import { Art } from './ui'
 import { AgeRatingBadge } from './AgeRatingBadge'
 import { useToast } from './Toast'
+import { writeClipboardText } from '../lib/clipboard'
 import './ShareModal.css'
 
 export interface ShareItem {
@@ -103,39 +104,24 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
 
   const copyImdb = async () => {
     if (!imdbUrl) return
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(imdbUrl)
-        setCopiedType('imdb')
-        toast('IMDb link copied to clipboard')
-      }
-    } catch {
-      toast('Failed to copy to clipboard')
-    }
+    const copied = await writeClipboardText(imdbUrl)
+    if (!copied) return toast('Could not access clipboard')
+    setCopiedType('imdb')
+    toast('IMDb link copied to clipboard')
   }
 
   const copyKinora = async () => {
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(webUrl)
-        setCopiedType('kinora')
-        toast('Kinora web link copied to clipboard')
-      }
-    } catch {
-      toast('Failed to copy to clipboard')
-    }
+    const copied = await writeClipboardText(webUrl)
+    if (!copied) return toast('Could not access clipboard')
+    setCopiedType('kinora')
+    toast('Kinora web link copied to clipboard')
   }
 
   const copyAppScheme = async () => {
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(appSchemeUrl)
-        setCopiedType('app')
-        toast('Kinora app link (kinora://) copied to clipboard')
-      }
-    } catch {
-      toast('Failed to copy to clipboard')
-    }
+    const copied = await writeClipboardText(appSchemeUrl)
+    if (!copied) return toast('Could not access clipboard')
+    setCopiedType('app')
+    toast('Kinora app link (kinora://) copied to clipboard')
   }
 
   const handleNativeShare = async () => {

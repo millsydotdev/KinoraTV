@@ -65,6 +65,24 @@ const nextProg: Programme = {
 }
 
 describe('ZappingOverlay component', () => {
+  it('exposes current programme progress through the progressbar track', () => {
+    act(() => {
+      root.render(
+        <ZappingOverlay
+          channel={sampleChannel}
+          nowProgramme={nowProg}
+          visible={true}
+          onClose={() => {}}
+        />,
+      )
+    })
+
+    const progress = container.querySelector<HTMLElement>('[role="progressbar"]')
+    expect(progress?.getAttribute('aria-label')).toBe('Current programme progress')
+    expect(Number(progress?.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(0)
+    expect(Number(progress?.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(100)
+  })
+
   it('renders clean title, channel number, badges, and now/next programme information', () => {
     act(() => {
       root.render(

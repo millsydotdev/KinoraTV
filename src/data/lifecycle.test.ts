@@ -96,6 +96,33 @@ describe('lifecycle module', () => {
     expect(archiveLife.badges).toContain('Portal Reference')
   })
 
+  it('does not claim an unverified audio resource is playable', () => {
+    const resource: MediaResource = {
+      id: 'res-unverified-audio',
+      name: 'Unverified station',
+      description: 'A station awaiting source verification.',
+      category: 'radio',
+      subcategory: 'ambient',
+      url: 'https://example.com/stream',
+      provider: 'Example',
+      discoveryUrl: 'https://example.com',
+      dateDiscovered: '2026-01-01',
+      lastVerified: '2026-01-01',
+      provides: 'Audio stream',
+      supportedByKinora: true,
+      resourceType: 'stream',
+      tags: [],
+      playbackType: 'audio',
+      verificationStatus: 'discovered',
+    }
+
+    const lifecycle = getResourceLifecycle(resource)
+    expect(lifecycle.state).toBe('indexed')
+    expect(lifecycle.metrics.isPlayable).toBe(false)
+    expect(lifecycle.badges).not.toContain('Direct Stream')
+    expect(lifecycle.badges).toContain('Portal Reference')
+  })
+
   it('audits catalogue health accurately across multiple channels and reasons', () => {
     const channels: Channel[] = [
       dummyChannel,

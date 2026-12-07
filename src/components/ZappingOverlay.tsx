@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { ChannelMark } from './ui'
 import { Icon } from './Icon'
+import { normalizeProgressPercent } from './design-system/Feedback'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import './ZappingOverlay.css'
 
@@ -49,7 +50,7 @@ export function ZappingOverlay({
     const now = Date.now()
     if (stop <= start) return 0
     const pct = ((now - start) / (stop - start)) * 100
-    return Math.max(0, Math.min(100, Math.round(pct)))
+    return Math.round(normalizeProgressPercent(pct))
   }, [nowProgramme])
 
   const formatTime = (time?: number | string) => {
@@ -97,13 +98,10 @@ export function ZappingOverlay({
           )}
 
           {nowProgramme && (
-            <div className="zapping-progress-track">
+            <div className="zapping-progress-track" role="progressbar" aria-label="Current programme progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={nowProgress}>
               <div
                 className="zapping-progress-fill"
                 style={{ width: `${nowProgress}%` }}
-                aria-valuenow={nowProgress}
-                aria-valuemin={0}
-                aria-valuemax={100}
               />
             </div>
           )}

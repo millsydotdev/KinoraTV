@@ -97,6 +97,18 @@ describe('RemoteControlModal', () => {
     expect(host.textContent).toContain('Copied')
   })
 
+  it('reports when clipboard access is unavailable', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    await act(async () => {
+      root.render(<RemoteControlModal open={true} onClose={() => {}} />)
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[title="Copy URL"]')?.click()
+    })
+    expect(host.textContent).toContain('Clipboard access unavailable')
+    expect(host.textContent).not.toContain('Copied')
+  })
+
   it('allows stopping the server', async () => {
     await act(async () => {
       root.render(<RemoteControlModal open={true} onClose={() => {}} />)

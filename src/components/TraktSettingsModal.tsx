@@ -4,6 +4,7 @@
 
 import { useEffect, useState, useRef } from 'react'
 import { Icon } from './Icon'
+import { writeClipboardText } from '../lib/clipboard'
 import {
   loadTraktConfig,
   saveTraktConfig,
@@ -39,6 +40,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [syncing, setSyncing] = useState(false)
   const [syncSummary, setSyncSummary] = useState<TraktSyncSummary | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [customClientId, setCustomClientId] = useState('')
   const [customClientSecret, setCustomClientSecret] = useState('')
@@ -238,13 +240,10 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
 
   const handleCopyCode = async () => {
     if (!pairingCode?.userCode) return
-    try {
-      await navigator.clipboard.writeText(pairingCode.userCode)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Ignore clipboard failure
-    }
+    const success = await writeClipboardText(pairingCode.userCode)
+    setCopied(success)
+    setCopyFailed(!success)
+    if (success) setTimeout(() => setCopied(false), 2000)
   }
 
   const isConnected = Boolean(config.enabled && config.accessToken)
@@ -369,6 +368,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                   {copied ? 'Copied' : 'Copy Code'}
                 </button>
               </div>
+              {copyFailed && <div role="status" style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Clipboard access unavailable</div>}
 
               <div className="trakt-poll-indicator">
                 <span className="trakt-spinner" />

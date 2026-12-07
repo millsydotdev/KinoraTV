@@ -4,6 +4,7 @@ import { useToast } from './Toast'
 import { useStore } from '../state/store'
 import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
 import { ContextMenu, type ContextMenuItem } from './design-system/ContextMenu'
+import { writeClipboardText } from '../lib/clipboard'
 
 export interface MediaContextMenuProps {
   isOpen: boolean
@@ -58,7 +59,7 @@ export function MediaContextMenu({
   }
   items.push({
     id: 'watchlist',
-    label: inWatchlist ? 'In Watchlist' : 'Add to Watchlist',
+    label: inWatchlist ? 'Remove from Watchlist' : 'Add to Watchlist',
     icon: inWatchlist ? 'check' : 'plus',
     run: () => {
       store.toggleWatchlist(itemRef)
@@ -69,7 +70,7 @@ export function MediaContextMenu({
     },
   }, {
     id: 'favourite',
-    label: isFavourite ? 'Favourited' : 'Add to Favourites',
+    label: isFavourite ? 'Remove from Favourites' : 'Add to Favourites',
     icon: 'heart',
     run: () => {
       store.toggleFavourite(itemRef)
@@ -110,10 +111,7 @@ export function MediaContextMenu({
     icon: 'link',
     run: () => {
       const link = detailUrl ? `${window.location.origin}${detailUrl}` : playUrl ? `${window.location.origin}${playUrl}` : itemRef
-      void navigator.clipboard?.writeText(link).then(
-        () => toast('Link copied to clipboard'),
-        () => toast('Could not access clipboard'),
-      )
+      void writeClipboardText(link).then((copied) => toast(copied ? 'Link copied to clipboard' : 'Could not access clipboard'))
     },
   }, {
     id: 'diagnostics',

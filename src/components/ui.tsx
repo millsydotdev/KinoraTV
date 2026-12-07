@@ -6,6 +6,7 @@ import { getCustomArtwork } from '../state/customArtwork'
 import { artworkEngine, isGenericOrPromoGraphic } from '../data/artworkEngine'
 import { clock } from '../lib/time'
 import type { CustomArtworkType } from '../state/customArtwork'
+import { normalizeProgressPercent } from './design-system/Feedback'
 
 /** Artwork with explicit loading and failed states, so a missing image never leaves a blank hole. */
 export function Art({
@@ -627,9 +628,10 @@ export function DemoNote({ children }: { children: ReactNode }) {
 }
 
 export function ProgressBar({ value, label }: { value: number; label?: string }) {
+  const percent = normalizeProgressPercent(value * 100)
   return (
-    <div className="progress" role="progressbar" aria-label={label ?? 'Progress'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}>
-      <i style={{ width: `${Math.max(2, value * 100)}%` }} />
+    <div className="progress" role="progressbar" aria-label={label ?? 'Progress'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
+      <i style={{ width: `${percent}%` }} />
     </div>
   )
 }

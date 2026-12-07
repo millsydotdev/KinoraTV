@@ -1,4 +1,5 @@
 import { Icon } from './Icon'
+import { normalizeProgressPercent } from './design-system/Feedback'
 import { useOptionalUpdater } from '../state/updater'
 import { describeUpdaterStage, formatDownloadSize } from '../lib/updaterState'
 import { inNativeShell } from '../lib/native'
@@ -28,6 +29,7 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
       ? `${downloadedLabel} / ${totalLabel}`
       : null
   const releaseDateShort = state.releaseDate ? state.releaseDate.slice(0, 10) : null
+  const updatePercent = state.percent === null ? null : normalizeProgressPercent(state.percent)
   const summaryLine =
     state.stage === 'available' && !canSelfInstall && state.installHint
       ? state.installHint
@@ -77,15 +79,15 @@ export function UpdateNotificationBanner({ onViewReleaseNotes }: UpdateNotificat
               {transferLabel ? <span className="tnum"> ({transferLabel})</span> : null}
             </p>
           )}
-          {state.stage === 'downloading' && state.percent !== null && (
+          {state.stage === 'downloading' && updatePercent !== null && (
             <div
               className="update-banner-progress"
               role="progressbar"
-              aria-valuenow={state.percent}
+              aria-valuenow={Math.round(updatePercent)}
               aria-valuemin={0}
               aria-valuemax={100}
             >
-              <div className="update-banner-progress-fill" style={{ width: `${state.percent}%` }} />
+              <div className="update-banner-progress-fill" style={{ width: `${updatePercent}%` }} />
             </div>
           )}
         </div>

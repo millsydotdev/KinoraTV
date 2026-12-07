@@ -39,7 +39,7 @@
       "category": "visual/interaction",
       "evidence": [],
       "observation": "Fictional catalogue entries and illustrative audio/subtitle details appeared on the movie detail page without a visible demonstration label.",
-      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: \u201cDemo mode: some titles and media specifications are illustrative.\u201d",
+      "correction": "Used the existing DemoNote component on demo and sample-provider movie detail pages: “Demo mode: some titles and media specifications are illustrative.”",
       "verification": "Production Chromium on /movies/low-orbit displayed the note below the title actions at 1440x900; matching accessibility snapshot includes the disclosure.",
       "limits": "Verified one demo title in Light theme. Other demo surfaces and themes remain to be reviewed."
     },
@@ -720,6 +720,93 @@
       "correction": "Return an allowlisted failure reason and bounded remaining retry delay from the existing fetch_artwork command. Validate that result at the native boundary and show it with a forced retry action in the existing diagnostics modal. Keep URLs and raw transport messages out of the failure payload.",
       "verification": "The full Rust suite passed 300 tests with 1 ignored, plus 3 updater verifier tests; the artwork subset passed 13/13, including a blocked-address response serialization check that asserts host and query token are absent. The full frontend suite passed 202 files and 1,540 tests; modal rendering tests passed 2/2; native boundary tests passed 57/57, including bounded reason validation and no URL in the exposed diagnostic. TypeScript passed.",
       "limits": "No live provider request was made. Disk cache read/write failures, webview decode errors, channel-logo diagnostics, and programme-art diagnostics are not covered by this correction."
+    },
+    {
+      "findingId": "LOCAL-LIFECYCLE-UNVERIFIED-PLAYBACK",
+      "status": "corrected",
+      "category": "functional integrity",
+      "evidence": [
+        "src/data/lifecycle.ts",
+        "src/data/lifecycle.test.ts"
+      ],
+      "observation": "getResourceLifecycle classified resources as playable from playbackType alone, even when verificationStatus was discovered.",
+      "correction": "Require imported/verified lifecycle state before reporting audio or HLS as playable.",
+      "verification": "Regression test asserts discovered audio is indexed, not playable, and not labelled Direct Stream; focused suite and TypeScript passed.",
+      "limits": "The lifecycle helper currently has no production screen caller. This corrects its contract but does not verify live source playback."
+    },
+    {
+      "findingId": "LOCAL-CLIPBOARD-RESULT-FEEDBACK",
+      "status": "corrected",
+      "category": "functional integrity and accessibility feedback",
+      "evidence": [
+        "src/lib/clipboard.ts",
+        "src/lib/clipboard.test.ts",
+        "src/components/VirtualKeyboard.test.tsx",
+        "src/components/RemoteControlModal.test.tsx"
+      ],
+      "observation": "Text clipboard writes could silently fail when the API was unavailable or permission was rejected; some controls reported success before the write completed.",
+      "correction": "Centralize guarded text read/write results and show failure feedback in affected copy/paste controls.",
+      "verification": "Clipboard helper success/failure tests and unavailable-access component tests pass; the full repository quality gate passed.",
+      "limits": "Native WebView permissions and real clipboard integration were not exercised. Screenshot image-copy remains on its separate capability path."
+    },
+    {
+      "findingId": "LOCAL-CONTEXT-MENU-TOGGLE-LABELS",
+      "status": "corrected",
+      "category": "interaction clarity",
+      "evidence": [
+        "src/components/MediaContextMenu.tsx"
+      ],
+      "observation": "The active Watchlist and Favourites context-menu items said “In Watchlist” and “Favourited” while invoking toggle actions.",
+      "correction": "Use action labels “Remove from Watchlist” and “Remove from Favourites” while active.",
+      "verification": "Source inspection confirms active labels now state the operation; focused component suite and full repository quality gate passed.",
+      "limits": "No dedicated visual screenshot of this menu state was captured."
+    },
+    {
+      "findingId": "LOCAL-PROGRESS-ARIA-NORMALIZATION",
+      "status": "corrected",
+      "category": "accessibility and functional integrity",
+      "evidence": [
+        "src/components/design-system/Feedback.tsx",
+        "src/components/design-system/Feedback.test.tsx",
+        "src/components/ui.tsx",
+        "src/components/ZappingOverlay.tsx",
+        "src/components/ZappingOverlay.test.tsx",
+        "src/components/UpdateNotificationBanner.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "observation": "Shared progress values could be announced outside the 0–100 range while their visual fill was clamped, and the zapping overlay put progress ARIA values on its decorative fill without a progressbar role.",
+      "correction": "Normalize non-finite and out-of-range values once for shared progress UI and expose a labelled progressbar track in the zapping overlay.",
+      "verification": "Tests cover negative, fractional, over-range and non-finite values, rendered ARIA/fill agreement, and a bounded labelled zapping progressbar.",
+      "limits": "Native screen-reader output and assistive-technology behavior were not tested."
+    },
+    {
+      "findingId": "LOCAL-READER-PREFERENCES-PROFILE-SCOPE",
+      "status": "corrected",
+      "category": "profile data isolation and migration",
+      "evidence": [
+        "src/lib/readerPreferences.ts",
+        "src/lib/readerPreferences.test.ts",
+        "src/components/BookReaderModal.tsx",
+        "src/state/profiles.tsx"
+      ],
+      "observation": "Book Reader theme and typography preferences were written to one global localStorage record and shared across user profiles.",
+      "correction": "Store reader preferences per profile, migrate the existing global value only into the default profile, and retain the legacy value if the scoped migration write fails.",
+      "verification": "Tests cover profile separation, default-only migration, and failed-write preservation. Existing profile deletion removes keys with the profile-ID suffix.",
+      "limits": "Native GUI testing with multiple real user profiles was not performed."
+    },
+    {
+      "findingId": "LOCAL-GENRE-CARD-PORTRAIT-GEOMETRY",
+      "status": "corrected",
+      "category": "component contract",
+      "evidence": [
+        "src/components/GenreCard.tsx",
+        "src/components/GenreCard.css",
+        "src/components/GenreCard.test.tsx"
+      ],
+      "observation": "GenreCard exposed a portrait variant that selected portrait artwork but continued to render a fixed 16:9 media region.",
+      "correction": "Add a portrait modifier with 2:3 artwork geometry while retaining landscape defaults.",
+      "verification": "SSR regression test checks the portrait modifier; TypeScript passes.",
+      "limits": "No production screen currently selects the portrait variant, so its live composition remains dormant and visually unverified."
     }
   ],
   "openFindings": [

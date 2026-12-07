@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
+import { writeClipboardText } from '../lib/clipboard'
 import {
   syncPlayManager,
   type SyncRoom,
@@ -37,6 +38,7 @@ export function SyncPlayModal({
   const [roomCode, setRoomCode] = useState('')
   const [userName, setUserName] = useState(() => syncPlayManager.getPeerName())
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -84,14 +86,12 @@ export function SyncPlayModal({
     syncPlayManager.leaveRoom()
   }
 
-  const handleCopyCode = () => {
-    if (room?.id) {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        navigator.clipboard.writeText(room.id)
-      }
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    }
+  const handleCopyCode = async () => {
+    if (!room?.id) return
+    const success = await writeClipboardText(room.id)
+    setCopied(success)
+    setCopyFailed(!success)
+    if (success) setTimeout(() => setCopied(false), 2000)
   }
 
   const handleBroadcastSync = () => {
@@ -148,6 +148,7 @@ export function SyncPlayModal({
                     <Icon name={copied ? 'check' : 'layers'} size={14} />
                     {copied ? 'Copied' : 'Copy Code'}
                   </button>
+                  {copyFailed && <span role="status">Clipboard access unavailable</span>}
                 </div>
                 <div className="syncplay-media-title">
                   Watching: <strong>{room.mediaTitle || mediaTitle || 'Live Stream'}</strong>

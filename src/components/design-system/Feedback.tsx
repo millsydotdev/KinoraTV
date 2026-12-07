@@ -2,6 +2,10 @@ import type { ReactNode } from 'react'
 import { Icon, type IconName } from '../Icon'
 import './design-system.css'
 
+export function normalizeProgressPercent(value: number): number {
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
+}
+
 export function ProgressBar({
   progress,
   className = '',
@@ -12,18 +16,19 @@ export function ProgressBar({
   label?: string
 }) {
   const isIndeterminate = progress === undefined
+  const valueNow = isIndeterminate ? undefined : normalizeProgressPercent(progress)
   return (
     <div
       className={`ds-progress-bar ${isIndeterminate ? 'is-indeterminate' : ''} ${className}`}
       role="progressbar"
-      aria-valuenow={isIndeterminate ? undefined : Math.round(progress)}
+      aria-valuenow={valueNow === undefined ? undefined : Math.round(valueNow)}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-label={label ?? 'Progress'}
     >
       <div
         className="ds-progress-fill"
-        style={isIndeterminate ? undefined : { width: `${Math.min(100, Math.max(0, progress))}%` }}
+        style={valueNow === undefined ? undefined : { width: `${valueNow}%` }}
       />
     </div>
   )

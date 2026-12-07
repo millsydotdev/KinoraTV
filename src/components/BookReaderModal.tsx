@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
 import { useProfiles } from '../state/profiles'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
+import { loadReaderPreferences, saveReaderPreferences, type ReaderPreferences } from '../lib/readerPreferences'
 import {
   loadAllBookProgress,
   parseLocalBookFile,
@@ -58,42 +59,25 @@ export function BookReaderModal({
 
   const [currentPage, setCurrentPage] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
-  const [theme, setTheme] = useState<ReaderTheme>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
-      if (saved.theme === 'dark' || saved.theme === 'sepia' || saved.theme === 'light') return saved.theme
-    } catch {}
-    return 'dark'
-  })
-  const [fontFamily, setFontFamily] = useState<ReaderFont>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
-      if (saved.fontFamily === 'serif' || saved.fontFamily === 'sans' || saved.fontFamily === 'mono') return saved.fontFamily
-    } catch {}
-    return 'serif'
-  })
-  const [fontSize, setFontSize] = useState<number>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
-      if (typeof saved.fontSize === 'number' && saved.fontSize >= 12 && saved.fontSize <= 32) return saved.fontSize
-    } catch {}
-    return 18
-  })
-  const [lineHeight, setLineHeight] = useState<number>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('kinora.reader_prefs.v1') || '{}')
-      if (typeof saved.lineHeight === 'number' && saved.lineHeight >= 1.2 && saved.lineHeight <= 2.4) return saved.lineHeight
-    } catch {}
-    return 1.75
-  })
+  const [readerPreferences, setReaderPreferences] = useState<ReaderPreferences>(() => loadReaderPreferences(profileId))
+  const [readerPreferencesProfile, setReaderPreferencesProfile] = useState(profileId)
+  const { theme, fontFamily, fontSize, lineHeight } = readerPreferences
+  const setTheme = (theme: ReaderTheme) => setReaderPreferences((current) => ({ ...current, theme }))
+  const setFontFamily = (fontFamily: ReaderFont) => setReaderPreferences((current) => ({ ...current, fontFamily }))
+  const setFontSize: Dispatch<SetStateAction<number>> = (value) => setReaderPreferences((current) => ({ ...current, fontSize: typeof value === 'function' ? value(current.fontSize) : value }))
+  const setLineHeight: Dispatch<SetStateAction<number>> = (value) => setReaderPreferences((current) => ({ ...current, lineHeight: typeof value === 'function' ? value(current.lineHeight) : value }))
   const [showSettings, setShowSettings] = useState(false)
   const [showToc, setShowToc] = useState(false)
 
   useEffect(() => {
-    try {
-      localStorage.setItem('kinora.reader_prefs.v1', JSON.stringify({ theme, fontFamily, fontSize, lineHeight }))
-    } catch {}
-  }, [theme, fontFamily, fontSize, lineHeight])
+    if (readerPreferencesProfile === profileId) return
+    setReaderPreferences(loadReaderPreferences(profileId))
+    setReaderPreferencesProfile(profileId)
+  }, [profileId, readerPreferencesProfile])
+
+  useEffect(() => {
+    if (readerPreferencesProfile === profileId) saveReaderPreferences(profileId, readerPreferences)
+  }, [profileId, readerPreferences, readerPreferencesProfile])
 
   useEffect(() => {
     setLoadedBook(initialBook)

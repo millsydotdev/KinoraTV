@@ -10,6 +10,7 @@ import { Art, ChannelMark, ProgressBar, ProgrammeArt } from './ui'
 import { StoreContext, useStore } from '../state/store'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useToast } from './Toast'
+import { writeClipboardText } from '../lib/clipboard'
 import { ContextMenu, type ContextMenuItem } from './design-system/ContextMenu'
 import { CollectionDialog } from './CollectionDialog'
 import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
@@ -235,10 +236,9 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
     label: 'Copy Link',
     icon: 'link',
     run: () => {
-      try {
-        void navigator.clipboard.writeText(`${window.location.origin}${to}`)
-        toast(`Copied link to ${title}`)
-      } catch {}
+      void writeClipboardText(`${window.location.origin}${to}`).then((copied) => {
+        toast(copied ? `Copied link to ${title}` : 'Could not access clipboard')
+      })
     },
   })
   items.push({
@@ -246,10 +246,9 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
     label: 'Copy Title',
     icon: 'edit',
     run: () => {
-      try {
-        void navigator.clipboard.writeText(title)
-        toast(`Copied “${title}”`)
-      } catch {}
+      void writeClipboardText(title).then((copied) => {
+        toast(copied ? `Copied “${title}”` : 'Could not access clipboard')
+      })
     },
   })
   items.push({

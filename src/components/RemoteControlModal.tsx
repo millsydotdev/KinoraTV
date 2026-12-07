@@ -4,6 +4,7 @@
 
 import { useEffect, useState, useMemo } from 'react'
 import { Icon } from './Icon'
+import { writeClipboardText } from '../lib/clipboard'
 import {
   getRemoteServerStatus,
   startRemoteServer,
@@ -30,6 +31,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const [auditLog, setAuditLog] = useState<AuditedAction[]>([])
   const [activeTab, setActiveTab] = useState<'pairing' | 'devices' | 'audit'>('pairing')
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [loading, setLoading] = useState(false)
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
@@ -133,13 +135,10 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
 
   const handleCopyUrl = async () => {
     if (!status?.serverUrl) return
-    try {
-      await navigator.clipboard.writeText(status.serverUrl)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Ignore clipboard write failure
-    }
+    const success = await writeClipboardText(status.serverUrl)
+    setCopied(success)
+    setCopyFailed(!success)
+    if (success) setTimeout(() => setCopied(false), 2000)
   }
 
   const handleRevokeDevice = async (deviceId: string) => {
@@ -269,6 +268,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
                           {copied ? 'Copied' : 'Copy'}
                         </button>
                       </div>
+                      {copyFailed && <span role="status">Clipboard access unavailable</span>}
                     </div>
                     <div className="remote-url-block">
                       <span className="remote-pin-label">TLS SHA-256 Fingerprint</span>

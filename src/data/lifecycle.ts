@@ -164,7 +164,7 @@ export function getResourceLifecycle(resource: MediaResource): ItemLifecycleDeta
   const isIndexed = true
   const hasMetadata = Boolean(resource.name && resource.description && resource.category)
   const hasArtwork = Boolean(resource.artworkUrl || resource.artworkFallbackIcon)
-  const isPlayable = resource.playbackType === 'audio' || resource.playbackType === 'hls'
+  const isPlayable = isImported && (resource.playbackType === 'audio' || resource.playbackType === 'hls')
 
   const badges: string[] = ['Curated Resource', 'Indexed']
   if (isImported) badges.push('Active')

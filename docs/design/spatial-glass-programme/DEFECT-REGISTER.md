@@ -85,3 +85,25 @@ The production entry is 1,715,237 bytes raw and 462,630 bytes in Vite's gzip rep
 ## Artwork fetch diagnostics (2026-12-06)
 
 `LOCAL-ARTWORK-FAILURE-DETAILS-DROPPED` is corrected for typed artwork requests. Before the change, Rust collapsed guarded fetch, HTTP, format and region failures to `null`, leaving Artwork Diagnostics unable to explain or retry a failed candidate. The existing `fetch_artwork` response now carries an allowlisted reason and the remaining bounded retry delay; the diagnostics modal renders that status and can force a retry. URLs, query strings, and raw transport messages are not part of the status. Rust artwork tests passed 13/13, native boundary tests passed 57/57, and TypeScript passed. Live network/provider failures, disk cache I/O failure reporting, webview image decode failure, and logo/programme artwork diagnostics were not verified or covered by this correction.
+
+## Source-level functional integrity follow-up (2026-12-07)
+
+Three local findings are corrected, with their limits retained in `DEFECT-REGISTER.json`:
+
+- `LOCAL-LIFECYCLE-UNVERIFIED-PLAYBACK`: `getResourceLifecycle` no longer labels discovered, unverified audio/HLS resources playable or directly streamable. The helper currently has no production screen caller, so this is a corrected contract defect, not evidence of changed runtime playback.
+- `LOCAL-CLIPBOARD-RESULT-FEEDBACK`: shared text clipboard operations now return failure when the API is absent or rejects. Share, card actions, podcast feed copy, SyncPlay, remote control, Trakt pairing, and virtual keyboard paste report unavailable access instead of silently failing or claiming success. Screenshot image-copy remains on its separate image clipboard API and capability check.
+- `LOCAL-CONTEXT-MENU-TOGGLE-LABELS`: active Watchlist and Favourites actions now say “Remove from …” to match their toggle behavior.
+
+Verification: focused tests passed (9 files, 43 tests) and TypeScript passed. The full `npm run test:gate` passed: guard, Markdown, version/changelog, TypeScript, performance-budget tests, 213 frontend files / 1,626 tests, timezone suites (23 each in London, New York and Auckland), Rust format/Clippy, 304 Rust tests plus 1 ignored, and 3 updater-verifier tests. Native smoke was skipped because the isolated fixture runtime was offline. Invalid release-fixture diagnostics are expected negative-test output. No live service, native clipboard, or real Trakt pairing was exercised. These corrections do not complete Workgroup 01 or accept any Phase 01 group.
+
+## Accessibility and profile-isolation audit follow-up (2026-12-07)
+
+Three more source-level issues are corrected in the same register:
+
+- `LOCAL-PROGRESS-ARIA-NORMALIZATION`: shared progress components now clamp both visual and announced values to 0–100, invalid numbers resolve to zero, and the zapping overlay exposes its track as a labelled progressbar.
+- `LOCAL-READER-PREFERENCES-PROFILE-SCOPE`: reader theme and typography preferences now use a per-profile storage key. Existing global preferences migrate to the default profile only; failed migration writes preserve the old value and continue using it.
+- `LOCAL-GENRE-CARD-PORTRAIT-GEOMETRY`: the exposed portrait variant now renders portrait artwork geometry. No production call site currently selects this dormant variant.
+
+Focused regression tests and TypeScript passed. Profile deletion already removes keys ending in the deleted profile ID, so the new reader-preference key participates in its existing cleanup path. Native screen-reader behavior and a production portrait-card route remain unverified.
+
+The full `npm run test:gate` subsequently passed on this combined source checkpoint: 216 frontend test files / 1,633 tests, 23 schedule tests each in London, New York and Auckland, 304 Rust tests plus one ignored, and 3 updater-verifier tests. Native smoke skipped because its isolated fixture runtime was offline.

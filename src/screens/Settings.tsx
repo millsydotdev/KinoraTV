@@ -30,6 +30,7 @@ import { defaultTypography } from '../lib/typography'
 import { defaultMotion } from '../lib/motion'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
+import { normalizeProgressPercent } from '../components/design-system/Feedback'
 import { Input } from '../components/design-system/Input'
 import { Button } from '../components/design-system/Button'
 import { DropdownSelect } from '../components/design-system/DropdownSelect'
@@ -3887,6 +3888,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
   const toast = useToast()
 
   const upd = sharedUpdater ? sharedUpdater.state : localUpd
+  const updatePercent = upd.percent === null ? null : normalizeProgressPercent(upd.percent)
 
   const serverCompat = clientSync.serverInfo
     ? evaluateServerCompatibility(APP_VERSION, clientSync.serverInfo)
@@ -4134,9 +4136,9 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
               </button>
             )}
           </div>
-          {(upd.stage === 'downloading' || upd.stage === 'verifying' || upd.stage === 'installing') && upd.percent !== null && (
-            <div style={{ width: '240px', height: '6px', borderRadius: '4px', background: 'var(--surface-3, rgba(255,255,255,0.1))', overflow: 'hidden' }} role="progressbar" aria-valuenow={upd.percent} aria-valuemin={0} aria-valuemax={100}>
-              <div style={{ width: `${upd.percent}%`, height: '100%', background: 'var(--accent)' }} />
+          {(upd.stage === 'downloading' || upd.stage === 'verifying' || upd.stage === 'installing') && updatePercent !== null && (
+            <div style={{ width: '240px', height: '6px', borderRadius: '4px', background: 'var(--surface-3, rgba(255,255,255,0.1))', overflow: 'hidden' }} role="progressbar" aria-valuenow={Math.round(updatePercent)} aria-valuemin={0} aria-valuemax={100}>
+              <div style={{ width: `${updatePercent}%`, height: '100%', background: 'var(--accent)' }} />
             </div>
           )}
         </div>

@@ -6,6 +6,7 @@ import { Art } from './ui'
 import { useToast } from './Toast'
 import { useStore } from '../state/store'
 import { startDownload } from '../lib/native'
+import { writeClipboardText } from '../lib/clipboard'
 import { fetchPodcastFeed, type PodcastEpisode as RealPodcastEpisode } from '../lib/podcast'
 import {
   getEpisodePlaybackProgress,
@@ -249,13 +250,9 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     }
   }
 
-  const copyFeedUrl = () => {
-    try {
-      void navigator.clipboard.writeText(podcast.url)
-      toast('Copied RSS Feed URL')
-    } catch {
-      toast('Failed to copy URL')
-    }
+  const copyFeedUrl = async () => {
+    const copied = await writeClipboardText(podcast.url)
+    toast(copied ? 'Copied RSS Feed URL' : 'Could not access clipboard')
   }
 
   if (!isOpen) return null

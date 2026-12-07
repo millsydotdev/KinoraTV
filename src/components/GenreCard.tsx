@@ -80,7 +80,7 @@ export function GenreCard({
     return (
       <button
         type="button"
-        className={`genre-card ${className}`.trim()}
+        className={`genre-card ${variant === 'portrait' ? 'genre-card--portrait' : ''} ${className}`.trim()}
         onClick={onClick}
         aria-label={`Browse ${effectiveName} genre`}
       >
@@ -92,7 +92,7 @@ export function GenreCard({
   return (
     <Link
       to={targetUrl}
-      className={`genre-card ${className}`.trim()}
+      className={`genre-card ${variant === 'portrait' ? 'genre-card--portrait' : ''} ${className}`.trim()}
       aria-label={`Browse ${effectiveName} genre`}
     >
       {content}

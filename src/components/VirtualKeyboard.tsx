@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Icon } from './Icon'
+import { readClipboardText } from '../lib/clipboard'
 import './VirtualKeyboard.css'
 
 export interface VirtualKeyboardProps {
@@ -42,6 +43,7 @@ export function VirtualKeyboard({
   urlMode = true,
 }: VirtualKeyboardProps) {
   const [isShift, setIsShift] = useState(false)
+  const [pasteUnavailable, setPasteUnavailable] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Escape key listener to close keyboard
@@ -93,16 +95,9 @@ export function VirtualKeyboard({
   }, [onChange])
 
   const handlePaste = useCallback(async () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        const text = await navigator.clipboard.readText()
-        if (text) {
-          onChange(value + text)
-        }
-      }
-    } catch {
-      // Clipboard read unavailable or rejected
-    }
+    const text = await readClipboardText()
+    setPasteUnavailable(text === null)
+    if (text) onChange(value + text)
   }, [value, onChange])
 
   if (!open) return null
@@ -270,6 +265,7 @@ export function VirtualKeyboard({
               <Icon name="copy" size={15} />
               <span>Paste</span>
             </button>
+            {pasteUnavailable && <span role="status">Clipboard access unavailable</span>}
 
             <button
               type="button"

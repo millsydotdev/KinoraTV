@@ -70,6 +70,17 @@ describe('VirtualKeyboard component', () => {
     expect(keys.length).toBeGreaterThan(30)
   })
 
+  it('reports when paste access is unavailable', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    await act(async () => {
+      root!.render(<VirtualKeyboard open value="" onChange={vi.fn()} onSubmit={vi.fn()} onClose={vi.fn()} />)
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')?.click()
+    })
+    expect(container.textContent).toContain('Clipboard access unavailable')
+  })
+
   it('appends characters on key click', () => {
     const onChange = vi.fn()
     act(() => {
