@@ -21,10 +21,9 @@ test('inventory refresh preserves curated register and per-surface evidence', ()
   }
 
   assert.deepEqual(preserveMaterialRoleMetadata(previous, generated), {
-    sourceCommit: 'curated-source-commit',
     stage03InteractionCascade: { runtimeStatus: 'review remains open' },
     package01Evidence: 'evidence bundle',
-    sourceCommit: 'curated-source-commit',
+    sourceCommit: 'generated-commit',
     surfaces: [
       { id: 'sidebar', consumerStatus: 'fully-integrated-and-runtime-verified', stage03cEvidence: ['sidebar.png'], ownerNote: 'reviewed' },
       { id: 'header', consumerStatus: 'unverified' },
