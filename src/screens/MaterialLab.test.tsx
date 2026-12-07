@@ -13,6 +13,8 @@ describe('MaterialLab', () => {
     expect(html).toContain('do not alter saved appearance preferences')
     expect(html).toContain('Preview layers')
     expect(html).toContain('data-lab-layer-backdrop="on"')
+    expect(html).toContain('data-lab-layer-highlight="on"')
+    expect(html).toContain('data-lab-layer-reflection="on"')
     expect(html).toContain('data-lab-layer-shadow="on"')
   })
 })

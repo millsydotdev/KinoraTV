@@ -31,7 +31,7 @@ const opticalControls: { key: MaterialProperty; label: string; min: number; max:
   { key: 'depth', label: 'Depth', min: 0, max: 100, step: 1, unit: '%' },
   { key: 'ambient', label: 'Ambient light', min: 0, max: 100, step: 1, unit: '%' },
 ]
-const previewLayers = ['fill', 'backdrop', 'edge', 'light', 'shadow'] as const
+const previewLayers = ['fill', 'backdrop', 'edge', 'highlight', 'reflection', 'shadow'] as const
 type PreviewLayer = (typeof previewLayers)[number]
 
 function previewConfig(preset: MaterialPreset, config: MaterialConfig): MaterialConfig {
@@ -46,7 +46,7 @@ export function MaterialLab() {
   const [selectedPreset, setSelectedPreset] = useState<MaterialPreset>('spatial')
   const [filter, setFilter] = useState('')
   const [showConstraints, setShowConstraints] = useState(true)
-  const [layers, setLayers] = useState<Record<PreviewLayer, boolean>>({ fill: true, backdrop: true, edge: true, light: true, shadow: true })
+  const [layers, setLayers] = useState<Record<PreviewLayer, boolean>>({ fill: true, backdrop: true, edge: true, highlight: true, reflection: true, shadow: true })
   const [systemEnvironment, setSystemEnvironment] = useState(() => readMaterialEnvironment(prefs.reduceTransparency))
   const [importMessage, setImportMessage] = useState('')
   useEffect(() => {
@@ -111,7 +111,7 @@ export function MaterialLab() {
 
     <fieldset className="material-lab-layers">
       <legend>Preview layers</legend>
-      {previewLayers.map((layer) => <Checkbox key={layer} checked={layers[layer]} label={{ fill: 'Surface fill', backdrop: 'Backdrop sampling', edge: 'Edge definition', light: 'Highlights and reflection', shadow: 'Contact shadow' }[layer]} onChange={(event) => setLayers((current) => ({ ...current, [layer]: event.target.checked }))} />)}
+      {previewLayers.map((layer) => <Checkbox key={layer} checked={layers[layer]} label={{ fill: 'Surface fill', backdrop: 'Backdrop sampling', edge: 'Edge definition', highlight: 'Highlight', reflection: 'Reflection cue', shadow: 'Contact shadow' }[layer]} onChange={(event) => setLayers((current) => ({ ...current, [layer]: event.target.checked }))} />)}
     </fieldset>
 
     <section className={`material-lab-environment is-${environment}${motion ? ' is-moving' : ''}`} aria-label={`${environments.find(([id]) => id === environment)?.[1]} material environment`}>

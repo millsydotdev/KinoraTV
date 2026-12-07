@@ -31,7 +31,8 @@
 .material-lab-card-grid[data-lab-layer-fill='off'] .material-lab-sample { --material-opacity-effective: 0% !important; }
 .material-lab-card-grid[data-lab-layer-backdrop='off'] .material-lab-sample { --material-filter-effective: none !important; }
 .material-lab-card-grid[data-lab-layer-edge='off'] .material-lab-sample { --material-edge-effective: 0 !important; border-color: transparent !important; }
-.material-lab-card-grid[data-lab-layer-light='off'] .material-lab-sample { --material-highlight-effective: 0 !important; --material-reflection-effective: 0% !important; background-image: none !important; }
+.material-lab-card-grid[data-lab-layer-highlight='off'] .material-lab-sample { --material-highlight-effective: 0 !important; }
+.material-lab-card-grid[data-lab-layer-reflection='off'] .material-lab-sample { --material-reflection-effective: 0% !important; }
 .material-lab-card-grid[data-lab-layer-shadow='off'] .material-lab-sample { --material-shadow: none !important; }
 .material-lab-sample { position: relative; min-width: 0; overflow: hidden; padding: 12px !important; display: flex; flex-direction: column; gap: 10px; }
 .material-lab-sample.is-selected { outline: 2px solid var(--accent); outline-offset: 2px; }

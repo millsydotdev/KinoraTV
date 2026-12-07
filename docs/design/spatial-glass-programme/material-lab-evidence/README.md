@@ -2,13 +2,13 @@
 
 These current-run images were captured from the development-only `/dev/material-lab` route with an isolated Chromium profile, labelled Kinora demonstration content, and no external media source.
 
-## Preview layer comparison (2026-12-07)
+## Independent preview layer comparison (2026-12-07)
 
-The Lab now has independent preview switches for surface fill, backdrop sampling, edge definition, highlights/reflection, and contact shadow. These switches affect only the comparative cards. Chromium interaction confirmed that disabling backdrop sampling resolves the card's computed `backdrop-filter` to `none`. The initial layer controls and all 11 preset cards rendered with the default layers enabled.
+The Lab has independent preview switches for surface fill, backdrop sampling, edge definition, highlight, reflection cue, and contact shadow. These switches affect only the comparative cards. Chromium interaction confirmed that disabling backdrop sampling resolves the card's computed `backdrop-filter` to `none`; disabling highlight sets its effective value to zero while reflection remains enabled. All 11 preset cards rendered with the default layers enabled.
 
-- [Layer comparison, desktop 1440×900](material-lab-layers-1440x900.png)
-- [Layer comparison, compact 1024×768](material-lab-layers-1024x768.png)
-- [Layer comparison, mobile 375×812](material-lab-layers-375x812.png)
+- [Independent layers, desktop 1440×900](material-lab-independent-layers-1440x900.png)
+- [Independent layers, compact 1024×768](material-lab-independent-layers-1024x768.png)
+- [Independent layers, mobile 375×812](material-lab-independent-layers-375x812.png)
 
 All three renders showed 11 preset cards; at 1440px, 1024px and 375px the document width matched the viewport. Browser errors: zero. This verifies the Chromium UI and one live layer toggle only. It does not test every toggle combination, native WebViews, assistive technology, video, or performance.
 

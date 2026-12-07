@@ -57,7 +57,7 @@ This is a first usable engineering tool, not a complete Material Lab or Phase 01
 
 ## Preview-layer checkpoint (2026-12-07)
 
-The existing production-resolver comparison now exposes five independent, Lab-only preview switches: surface fill, backdrop sampling, edge definition, highlights/reflection, and contact shadow. The switches change only the sample cards; they do not modify production styles or saved user preferences. A live Chromium interaction confirmed that turning backdrop sampling off sets computed `backdrop-filter` to `none`.
+The existing production-resolver comparison now exposes six independent, Lab-only preview switches: surface fill, backdrop sampling, edge definition, highlight, reflection cue, and contact shadow. The switches change only the sample cards; they do not modify production styles or saved user preferences. Chromium interactions confirmed that turning backdrop sampling off sets computed `backdrop-filter` to `none` and turning highlight off zeroes the effective highlight while leaving reflection enabled.
 
 Updated screenshots and the evidence limits are recorded in the [Material Lab gallery](material-lab-evidence/README.md). At 1440px, 1024px and 375px, 11 presets rendered, document width matched the viewport, and the browser reported zero errors.
 
