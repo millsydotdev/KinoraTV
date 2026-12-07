@@ -815,7 +815,11 @@ function useStoreValue(
     return () => window.clearTimeout(timer)
   }, [today])
   const queries = useMemo(() => guideQueries(allChannels, guides, mappings), [allChannels, guides, mappings])
-  const epgKey = useMemo(() => JSON.stringify([queries, guides.map((g) => g.summary?.fetchedAt ?? null)]), [queries, guides])
+  // Two playlists may share a TVG ID: changing their guide associations can change the
+  // winner without changing the deduplicated native query. Invalidate those cached matches too.
+  const epgKey = useMemo(() => JSON.stringify([
+    queries, guides.map((g) => [g.id, g.summary?.fetchedAt ?? null, [...g.playlists].sort()]),
+  ]), [queries, guides])
   const currentKey = useRef(epgKey)
   currentKey.current = epgKey
   const [requested] = useState(createGuideRequestTracker)

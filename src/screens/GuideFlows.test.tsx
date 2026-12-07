@@ -488,6 +488,50 @@ describe('adding a guide', () => {
 })
 
 describe('managing a guide', () => {
+  it('updates programme selection when a playlist leaves a guide but native query IDs do not change', async () => {
+    const primary = { ...playlist, channels: playlist.channels.slice(0, 1) }
+    const other: SavedSource = {
+      ...primary, id: 'pl-other', name: 'Sibling lineup', origin: 'file', url: null, label: 'sibling.m3u',
+      channels: primary.channels.map((channel) => ({ ...channel, name: 'Sibling channel' })),
+    }
+    const guideA = { ...savedGuide, playlists: [primary.id, other.id] }
+    const guideB = { ...savedGuide, id: 'gd-g2', name: 'Second guide', playlists: [primary.id] }
+    native.loadSources.mockResolvedValue({ sources: [primary, other], guides: [guideA, guideB], mappings: [], notice: null })
+    native.fetchPlaylist.mockResolvedValue({ ...fresh, channels: fresh.channels.slice(0, 1) })
+    native.fetchGuide.mockResolvedValue(summary())
+    native.guideProgrammes.mockImplementation(async (queries: GuideQuery[], from: number, to: number): Promise<GuideAnswer[]> =>
+      queries.map(({ guide, ids }) => {
+        const firstGuide = guide === guideA.id
+        const xmlId = firstGuide ? 'Station.First' : 'Station.Second'
+        return {
+          guide, loaded: true, matches: ids.map((id) => ({ id, channel: xmlId })),
+          programmes: ids.length > 0 && from <= now && now < to
+            ? [show(firstGuide ? 'First guide listing' : 'Second guide listing', -20, 20, { channel: xmlId })] : [],
+        }
+      }),
+    )
+    await mount('/sources')
+
+    const primaryChannelId = channelId('tvg:one')
+    const otherChannelId = primaryChannelId.replace(primary.id, other.id)
+    const title = (id: string) => activeStore.programmeAt(activeStore.findChannel(id)!, now)?.title
+    const currentDayQueries = () => native.guideProgrammes.mock.calls
+      .filter(([, from, to]) => from <= now && now < to).at(-1)?.[0]
+    const unchangedQueries = [{ guide: guideA.id, ids: ['One.uk'] }, { guide: guideB.id, ids: ['One.uk'] }]
+    expect(currentDayQueries()).toEqual(unchangedQueries)
+    expect(title(primaryChannelId)).toBe('First guide listing')
+    expect(title(otherChannelId)).toBe('First guide listing')
+    native.guideProgrammes.mockClear()
+
+    await act(async () => activeStore.setGuidePlaylists(guideA.id, [other.id]))
+    await settle()
+
+    expect(lastState().guides.find((guide) => guide.id === guideA.id)?.playlists).toEqual([other.id])
+    expect(title(primaryChannelId)).toBe('Second guide listing')
+    expect(title(otherChannelId)).toBe('First guide listing')
+    expect(currentDayQueries()).toEqual(unchangedQueries)
+  })
+
   it('matching a channel by hand: searched, chosen, saved and used', async () => {
     listings['gone.real'] = { id: 'Gone.Real', programmes: [show('Found Show', -10, 50)] }
     await mount('/sources')
