@@ -112,6 +112,11 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   const handlePlay = (res: MediaResource) => {
     if (res.playbackUrl || res.playbackType === 'audio') {
       const streamUrl = res.playbackUrl ?? res.url
+      const current = store.mediaLibrary.currentAudio
+      if (current?.id === res.id && current.streamUrl === streamUrl) {
+        store.mediaLibrary.toggleAudioPlay()
+        return
+      }
       store.mediaLibrary.playAudio({
         id: res.id,
         name: res.name,

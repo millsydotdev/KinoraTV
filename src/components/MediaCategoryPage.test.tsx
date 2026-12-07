@@ -99,6 +99,25 @@ describe('MediaCategoryPage discovery result groups', () => {
     expect(sources?.querySelector('button[aria-label="Open details for Station Index"]')).toBeTruthy()
   })
 
+  it('pauses and resumes the current stream from its card and detail actions', async () => {
+    const cardAction = (label: string) =>
+      section('Direct media')!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+
+    await act(async () => { cardAction('Play stream')!.click() })
+    expect(cardAction('Pause')).toBeTruthy()
+    await act(async () => { cardAction('Pause')!.click() })
+    expect(cardAction('Play stream')).toBeTruthy()
+    await act(async () => { cardAction('Play stream')!.click() })
+
+    await act(async () => {
+      section('Direct media')!.querySelector<HTMLButtonElement>('button[aria-label="Open details for Morning Signal"]')!.click()
+    })
+    const detailAction = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')]
+      .find((button) => button.textContent?.trim() === label)
+    await act(async () => { detailAction('Pause Audio')!.click() })
+    expect(detailAction('Play Stream')).toBeTruthy()
+  })
+
   it('keeps search and favourites working for both types without merging their sections', async () => {
     await setSearch('Morning')
     expect(section('Direct media')?.textContent).toContain('Morning Signal')
