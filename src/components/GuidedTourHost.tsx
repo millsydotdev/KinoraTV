@@ -92,6 +92,7 @@ export function GuidedTourHost() {
         .find((candidate) => {
           if (!candidate || candidate.getClientRects().length === 0) return false
           if (candidate.closest('[inert], [aria-hidden="true"]')) return false
+          if (candidate.closest('details:not([open]) > :not(summary)')) return false
           const rect = candidate.getBoundingClientRect()
           const style = window.getComputedStyle(candidate)
           return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
@@ -126,7 +127,7 @@ export function GuidedTourHost() {
       frame = requestAnimationFrame(findTarget)
     }
     const observer = new MutationObserver(scheduleFindTarget)
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'hidden', 'inert'] })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'hidden', 'inert', 'open'] })
     const measure = (reveal = false) => {
       setViewport({ width: window.innerWidth, height: window.innerHeight })
       if (targetRef.current) {

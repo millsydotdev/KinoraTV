@@ -35,6 +35,10 @@ describe('Help and Learning Centre content', () => {
     expect(configured.filter((step) => step.interaction === 'activate').every((step) => !step.nextRoute)).toBe(true)
   })
 
+  it('uses the visible appearance preset for the first-run look step', () => {
+    expect(getGuidedTour('getting-started')?.steps.find(({ id }) => id === 'choose-look')?.targets).toEqual(['[data-tour="appearance-product-preset"]'])
+  })
+
   it('guides selected media areas to useful controls instead of their page headings', () => {
     const steps = getGuidedTour('first-run', ['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'])?.steps
     const targets = Object.fromEntries(steps?.filter(({ id }) => id?.startsWith('explore-')).map(({ id, targets }) => [id, targets]) ?? [])
@@ -72,6 +76,7 @@ describe('Help and Learning Centre content', () => {
     expect(HELP_ARTICLES.map(({ id }) => id)).toEqual(expect.arrayContaining([
       'getting-started', 'sources', 'live-tv', 'films-series', 'music', 'radio', 'podcasts', 'books', 'audiobooks',
       'profiles', 'appearance', 'accessibility', 'devices', 'backup', 'privacy', 'whats-new', 'first-run-tour', 'tours',
+      'tour-appearance',
     ]))
     expect(HELP_ARTICLES.find(({ id }) => id === 'audiobooks')?.summary).toContain('depend on content available')
   })

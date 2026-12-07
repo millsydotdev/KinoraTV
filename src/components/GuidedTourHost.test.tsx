@@ -31,7 +31,7 @@ function TourPages() {
     </>}
     {path === '/sources' && <Link to="/sources/add" data-tour="source-add">Add Source</Link>}
     {path === '/sources/add' && <div data-tour="source-type"><div className="type-picker"><button type="button">M3U Playlist</button></div></div>}
-    {path === '/settings/appearance' && <div data-tour="appearance-theme"><button type="button" role="radio">Spatial Glass</button></div>}
+    {path === '/settings/appearance' && <><button type="button" data-tour="appearance-product-preset">Classic</button><select aria-label="Spatial environment" data-tour="appearance-environment" /><details><summary data-tour="appearance-fine-tune">Fine tune</summary><div><input type="range" aria-label="Global text scale" data-tour="appearance-text-scale" /><select aria-label="Motion intensity" data-tour="appearance-motion" /></div></details></>}
     {(path === '/live' || path === '/podcasts') && <h1 data-tour="page-heading">{path === '/live' ? 'Live TV' : 'Podcasts'}</h1>}
     {path === '/help' && <Link to="/help" data-tour="nav-help">Help &amp; Learning</Link>}
     {path === '/setup' && <button type="button" data-tour="setup-current-action">Next setup action</button>}
@@ -173,5 +173,25 @@ describe('guided tour', () => {
     expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
     await click('Next setup action')
     expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+  })
+
+  it('walks through real Appearance and accessibility controls without changing them automatically', async () => {
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+    await settle()
+    expect(document.querySelector('output')?.textContent).toBe('/settings/appearance')
+    expect(document.querySelector('[data-tour="appearance-product-preset"]')).not.toBeNull()
+    await click('Next')
+    expect(document.querySelector('[data-tour="appearance-environment"]')).not.toBeNull()
+    await click('Next')
+    expect(document.querySelector('[data-tour="appearance-fine-tune"]')).not.toBeNull()
+    await act(async () => document.querySelector<HTMLElement>('[data-tour="appearance-fine-tune"]')?.click())
+    await settle()
+    expect(document.querySelector('[data-tour="appearance-fine-tune"]')?.parentElement?.hasAttribute('open')).toBe(true)
+    await click('Next')
+    expect(document.querySelector('[data-tour="appearance-text-scale"]')).not.toBeNull()
+    await click('Next')
+    expect(document.querySelector('[data-tour="appearance-motion"]')).not.toBeNull()
+    await click('Finish tour')
   })
 })

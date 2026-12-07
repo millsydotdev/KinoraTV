@@ -65,6 +65,17 @@ Each step declares whether it presents information, invites exploration, navigat
 
 Vitest: 13 guided-tour and Help tests passed. TypeScript passed. Chromium was reloaded after HMR changes; the policy renders showed zero console errors and document width matched 375 px. Native, TV remote, keyboard-only, screen-reader and forced-colour policy behavior still needs direct verification.
 
+## Appearance and accessibility tour (2026-12-07)
+
+The optional Appearance tour moves from the visible Spatial Glass/Classic presets and Spatial environment to the collapsed Fine-tune disclosure, then text scale and motion. It does not change settings automatically. Closed `<details>` descendants are excluded from target selection, so the Getting Started tour also uses the visible presets instead of hidden theme radios. The Fine-tune panel stays closed until the user opens its highlighted summary.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Appearance tour | 1440×900 | [Text scale step](guided-tour-appearance-1440x900.png) | Fine-tune is open and the callout sits beside the real text-scale slider. |
+| Appearance tour | 375×812 | [Motion step](guided-tour-appearance-375x812.png) | The real motion selector is highlighted above the compact coachmark; no horizontal overflow. |
+
+Chromium verified all five step targets, opening Fine-tune only when its summary is clicked, 1440×900 and 375×812 bounds, and no horizontal overflow. The browser reported zero errors and warnings. Focused Vitest passed 22 tests; TypeScript passed. `npm run test:gate` and `bash scripts/ci-local.sh` passed; the latter includes dependency and loopback-fixture checks. The release-verifier error output during Vitest is expected negative-fixture coverage. Isolated native UI smoke was skipped because the local debug/fixture environment is offline. Native, keyboard-only, screen-reader, remote/gamepad, zoom, forced-colour, and reduced-motion behavior are not established by these browser captures.
+
 ## First-run tour (2026-12-06)
 
 The optional Setup review action starts a resumable tour from Home. The tour explains Home and Search, visits only the profile's selected media areas, then points to Help. Each step highlights a live control, places the callout near it, and advances after a real navigation click. On compact screens, the menu opens first and the selected area link receives the highlight. Test state uses synthetic interests `tv` and `podcasts`; no connected source is implied.

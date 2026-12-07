@@ -611,7 +611,7 @@ function AppearanceSection({
               appearance: spatial ? (prefs.material.preset !== 'matte' ? prefs.appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
             })
             const material = resolveMaterial(spatial ? (prefs.material.preset !== 'matte' ? prefs.material : defaultSpatialMaterial) : classicMaterial, readMaterialEnvironment(prefs.reduceTransparency))
-            return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
+            return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
               <span className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true" style={{ ...preview.tokens, ...material.tokens } as CSSProperties}>
                 <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
                   <Icon name="home" size={14} /><Icon name="live" size={14} /><Icon name="film" size={14} />
@@ -628,7 +628,7 @@ function AppearanceSection({
         </div>
         <div className="appearance-environment-row">
           <label htmlFor="appearance-environment">Spatial environment</label>
-          <select id="appearance-environment" className="input" value={SPATIAL_ENVIRONMENTS.find(({ tint, secondary }) => prefs.appearance.environmentTint === tint && prefs.appearance.secondaryAccent === secondary)?.tint ?? ''} onChange={(event) => {
+          <select id="appearance-environment" className="input" data-tour="appearance-environment" value={SPATIAL_ENVIRONMENTS.find(({ tint, secondary }) => prefs.appearance.environmentTint === tint && prefs.appearance.secondaryAccent === secondary)?.tint ?? ''} onChange={(event) => {
             const environment = SPATIAL_ENVIRONMENTS.find(({ tint }) => tint === event.target.value)
             if (!environment) return
             setPref('appearance', { ...prefs.appearance, environmentTint: environment.tint, secondaryAccent: environment.secondary, secondaryAccentMode: 'custom' })
@@ -640,7 +640,7 @@ function AppearanceSection({
         </div>
       </section>
       <details className="appearance-customize">
-        <summary>Fine-tune colours, surfaces, type, motion and layout</summary>
+        <summary data-tour="appearance-fine-tune">Fine-tune colours, surfaces, type, motion and layout</summary>
         <div className="appearance-customize-content">
       <section className="settings-section-card material-surface appearance-foundations" data-material-surface="settings" aria-labelledby="appearance-foundations-title">
         <div className="appearance-foundations-heading">
@@ -679,7 +679,7 @@ function AppearanceSection({
           </details>
           <label className="appearance-foundation-control">
             <span>Text scale <small>{Math.round(prefs.typography.textScale)}%</small></span>
-            <input aria-label="Global text scale" type="range" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} />
+            <input aria-label="Global text scale" type="range" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} data-tour="appearance-text-scale" />
           </label>
           <details className="appearance-foundation-advanced">
             <summary>Typography details</summary>
@@ -712,7 +712,7 @@ function AppearanceSection({
           </details>
           <label className="appearance-foundation-control">
             <span>Motion</span>
-            <select aria-label="Motion intensity" value={prefs.motion.intensity} onChange={(event) => setPref('motion', { ...prefs.motion, intensity: event.target.value as Prefs['motion']['intensity'] })}>
+            <select aria-label="Motion intensity" value={prefs.motion.intensity} onChange={(event) => setPref('motion', { ...prefs.motion, intensity: event.target.value as Prefs['motion']['intensity'] })} data-tour="appearance-motion">
               <option value="full">Full</option><option value="refined">Refined</option><option value="minimal">Minimal</option><option value="reduced">Reduced</option>
             </select>
             <small>System reduced-motion preference always takes priority.</small>
