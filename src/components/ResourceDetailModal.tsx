@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
 import { VERIFICATION_STATUS_META } from '../data/personalLibrary'
-import { classifyMediaResource } from '../data/provenance'
+import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { BookReaderModal } from './BookReaderModal'
@@ -77,7 +77,7 @@ export function ResourceDetailModal({
   if (!resource) return null
 
   const statusMeta = VERIFICATION_STATUS_META[resource.verificationStatus] ?? VERIFICATION_STATUS_META.discovered
-  const isPlayable = Boolean(resource.playbackUrl) && (resource.playbackType === 'audio' || resource.playbackType === 'hls')
+  const isPlayable = hasDirectResourcePlayback(resource)
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
 
   const handleVerify = () => {

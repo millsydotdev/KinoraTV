@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
-import { classifyMediaResource } from '../data/provenance'
+import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { inNativeShell, loadProgrammeArtwork } from '../lib/native'
 import { Icon, type IconName } from './Icon'
 import { MediaContextMenu } from './MediaContextMenu'
@@ -73,8 +73,9 @@ export function getRoleLabel(res: MediaResource): string {
   if (res.resourceType === 'opds') return 'Book Collection'
   if (res.resourceType === 'directory') return 'Directory'
   if (res.resourceType === 'api') return 'Metadata API'
+  if (res.resourceType === 'dataset') return 'Metadata Dataset'
   if (res.resourceType === 'xmltv') return 'EPG Schedule'
-  if (res.playbackUrl) return 'Live Audio'
+  if (hasDirectResourcePlayback(res)) return res.playbackType === 'hls' ? 'Live Stream' : 'Audio Stream'
   return 'Open Catalogue'
 }
 
@@ -96,7 +97,7 @@ export function ResourceCard({
   const hue = resource.accentHue ?? 215
   const iconName = resource.artworkFallbackIcon ?? getCategoryIcon(resource.category)
   const computedVariant = variant ?? getDefaultVariant(resource.category)
-  const isPlayable = Boolean(resource.playbackUrl) && (resource.playbackType === 'audio' || resource.playbackType === 'hls')
+  const isPlayable = hasDirectResourcePlayback(resource)
   const { capability } = classifyMediaResource(resource, inLibrary)
   const isLogo = isLogoArtwork(resource)
   const roleLabel = getRoleLabel(resource)

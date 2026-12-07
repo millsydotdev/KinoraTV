@@ -3,18 +3,24 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
+import type { MediaResource } from '../data/personalLibrary'
 import { ResourceDetailModal } from './ResourceDetailModal'
+import { getRoleLabel } from './ResourceCard'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root | null = null
-async function mount(onVerifyNow: (id: string) => void | Promise<void>) {
+async function mount(
+  onVerifyNow: (id: string) => void | Promise<void>,
+  resource = DISCOVERED_RESOURCES[0]!,
+  onPlay?: (resource: MediaResource) => void,
+) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => root!.render(
     <ResourceDetailModal
-      resource={DISCOVERED_RESOURCES[0]!}
+      resource={resource}
       inLibrary={false}
       isFavourite={false}
       userNotes=""
@@ -23,6 +29,7 @@ async function mount(onVerifyNow: (id: string) => void | Promise<void>) {
       onToggleFavourite={() => {}}
       onSaveNotes={() => {}}
       onVerifyNow={onVerifyNow}
+      onPlay={onPlay}
     />,
   ))
 }
@@ -57,5 +64,56 @@ describe('ResourceDetailModal availability checks', () => {
     await act(async () => button.click())
     expect(await document.querySelector('[role="alert"]')?.textContent).toBe('Availability check failed. Try again.')
     expect(button.disabled).toBe(false)
+  })
+})
+
+describe('ResourceDetailModal media and provider boundary', () => {
+  const sample: MediaResource = {
+    id: 'synthetic-station-index',
+    name: 'Station Index',
+    description: 'Directory of stations with a sample URL',
+    resourceType: 'directory',
+    category: 'radio',
+    subcategory: 'directories',
+    url: 'https://example.test/directory',
+    provider: 'Example',
+    discoveryUrl: 'https://example.test/about',
+    dateDiscovered: '2026-12-07',
+    lastVerified: '2026-12-07',
+    verificationStatus: 'discovered',
+    provides: 'Station catalogue',
+    supportedByKinora: true,
+    playbackUrl: 'https://example.test/sample.mp3',
+    playbackType: 'audio',
+    tags: [],
+  }
+
+  const buttonWithLabel = (text: string) => [...document.querySelectorAll('button')]
+    .find((button) => button.textContent?.includes(text))
+
+  it.each([
+    ['directory', 'External Web Resource', 'Directory'],
+    ['api', 'Metadata Database', 'Metadata API'],
+    ['dataset', 'Metadata Database', 'Metadata Dataset'],
+    ['rss', 'Podcast Show', 'Podcast Show'],
+  ] as const)('does not promote a %s that links to a sample to a direct stream', async (resourceType, badge, cardLabel) => {
+    const resource = { ...sample, resourceType }
+    await mount(vi.fn(), resource, vi.fn())
+    expect(getRoleLabel(resource)).toBe(cardLabel)
+
+    expect(document.querySelector('.res-cap-pill')?.textContent).toBe(badge)
+    expect(buttonWithLabel('Play Stream')).toBeUndefined()
+    expect(buttonWithLabel('Open Resource Portal')).toBeTruthy()
+    if (resourceType === 'rss') expect(buttonWithLabel('Browse Episodes')).toBeTruthy()
+  })
+
+  it('still plays an individual direct audio stream', async () => {
+    const resource: MediaResource = { ...sample, resourceType: 'stream', name: 'Example FM' }
+    const onPlay = vi.fn()
+    await mount(vi.fn(), resource, onPlay)
+
+    expect(document.querySelector('.res-cap-pill')?.textContent).toBe('Live Audio Stream')
+    await act(async () => { buttonWithLabel('Play Stream')!.click() })
+    expect(onPlay).toHaveBeenCalledExactlyOnceWith(resource)
   })
 })

@@ -192,6 +192,13 @@ export const CAPABILITY_REGISTRY: Record<ResourceCapability, CapabilityMeta> = {
   },
 }
 
+/** A playback sample does not turn a provider or collection into an individual stream. */
+export function hasDirectResourcePlayback(resource: MediaResource): boolean {
+  return (resource.resourceType === 'stream' || resource.resourceType === 'web')
+    && Boolean(resource.playbackUrl)
+    && (resource.playbackType === 'hls' || resource.playbackType === 'audio')
+}
+
 /**
  * Classifies a MediaResource to determine its exact provenance and operational capability.
  */
@@ -212,9 +219,9 @@ export function classifyMediaResource(
 
   // 2. Capability Classification
   let capKey: ResourceCapability = 'other'
-  if (resource.playbackUrl && resource.playbackType === 'hls') {
+  if (hasDirectResourcePlayback(resource) && resource.playbackType === 'hls') {
     capKey = 'playable-stream'
-  } else if (resource.playbackUrl && resource.playbackType === 'audio') {
+  } else if (hasDirectResourcePlayback(resource) && resource.playbackType === 'audio') {
     capKey = 'live-audio'
   } else if (resource.resourceType === 'rss') {
     capKey = 'podcast'
