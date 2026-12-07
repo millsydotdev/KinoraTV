@@ -5345,7 +5345,7 @@
       "requiredPermissions": "none",
       "capabilityDependencies": "route navigation, DOM target registration and persisted tour progress",
       "availableInteractionStates": [
-        "target found, target missing, route change, paused, completed, skipped and reduced motion need matrix coverage"
+        "Current production preview: target found at Home, mobile navigation target, measured tour callout, progress announcement"
       ],
       "responsiveVariants": [
         "1440x900 captured",
@@ -5354,15 +5354,17 @@
       "appearanceSettings": [
         "must respect active theme, geometry, motion and contrast preferences"
       ],
-      "existingTestCoverage": "GuidedTourHost.test.tsx and onboardingLearning.test.tsx cover selected paths",
+      "existingTestCoverage": "GuidedTourHost.test.tsx and onboardingLearning.test.tsx cover selected paths; current-source browser capture checks desktop/mobile geometry and console output",
       "screenshotCoverage": [
         "docs/design/spatial-glass-programme/onboarding-phase01-evidence/guided-tour-option-2-spotlight-1440x900.png",
-        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/guided-tour-option-2-spotlight-375x812.png"
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/guided-tour-option-2-spotlight-375x812.png",
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/wg01-current-tour-1440x900.png",
+        "docs/design/spatial-glass-programme/onboarding-phase01-evidence/wg01-current-tour-375x812.png"
       ],
-      "knownVisualDefects": [],
+      "knownVisualDefects": ["KUI-AUD-015"],
       "knownFunctionalDefects": [],
       "plannedRedesignStage": "Phase 01 Workgroup 10",
-      "verificationStatus": "Component and route targets exist; full target/state, focus, keyboard, screen-reader and device coverage is not verified.",
+      "verificationStatus": "Current 1440x900 and 375x812 production-preview renders and computed styles are recorded. Full target/state, focus, keyboard, screen-reader, reduced-transparency and device coverage is not verified.",
       "directImporters": [
         "src/App.tsx"
       ],
@@ -8419,6 +8421,7 @@
     }
   ],
   "canonicalChecklistFile": "UI-STATE-CHECKLIST.json",
+  "accessibilityRegisterFile": "ACCESSIBILITY-REGISTER.json",
   "stage01bReview": {
     "captureId": "kinora-stage-01b-2026-12-04",
     "sourceCommit": "29ac5c2761679d001bd5381b95f9157e9ac4db8b",
@@ -8805,7 +8808,7 @@
       "All 99 component modules now have source records and relative importers are traced for 97; route-family ancestry, individual exported primitives, conditional mounts and runtime reachability remain unresolved. PlayerNowNextBar and ZappingOverlay have no static or literal dynamic source import and require an owner disposition before removal.",
       "Conditional and nested states, permissions and runtime capabilities are not statically resolved.",
       "Historical evidence counts and capture statuses remain tied to their recorded capture commit and are not updated by this source census.",
-      "Integration, media compatibility, platform capability, accessibility and performance matrices require cross-link review against their owning source and runtime evidence."
+      "Integration, media compatibility, platform capability, and performance matrices require cross-link review against their owning source and runtime evidence. Cross-surface accessibility criteria are listed in ACCESSIBILITY-REGISTER.json but remain largely partial or unverified."
     ],
     "coverageFindings": [
       {
@@ -8814,11 +8817,11 @@
         "status": "partial",
         "severity": "medium",
         "sourceLocation": "docs/design/spatial-glass-programme/UI-INVENTORY.json:interfaces",
-        "explanation": "Current-source relative import tracing records 447 direct import edges for 97 of 99 component modules. Route-family ancestry, generated/conditional mounts and runtime reachability are not established. PlayerNowNextBar and ZappingOverlay have no static or literal dynamic importer; references are legacy-only comments, so removal still requires an explicit disposition.",
+      "explanation": "Current-source relative import tracing records 447 direct import edges for 97 of 99 component modules. Route-family ancestry, generated/conditional mounts and runtime reachability are not established. ZappingOverlay is explicitly retired and replaced by the Player Broadcast Hub, with a test for the retired behavior. PlayerNowNextBar has no production importer and only isolated component tests; its product disposition remains open.",
         "affectedSurfaces": "All shared, overlay, navigation, player and screen components.",
         "dependency": "Workgroup 01 source graph and Workgroup 05 shared material/component ownership.",
         "proposedPhase": "Phase 01 Workgroups 01, 05 and 12.",
-        "acceptanceRequirement": "Trace every production component to direct callers and route families, identify conditions and intentional dev-only/orphan status, then connect mounted surfaces to tests and current rendered evidence."
+      "acceptanceRequirement": "Trace every production component to direct callers and route families, identify conditions and intentional dev-only/retired/orphan status, record an explicit disposition for PlayerNowNextBar, then connect mounted surfaces to tests and current rendered evidence."
       },
       {
         "id": "KUI-INV-002",
@@ -8835,14 +8838,14 @@
       {
         "id": "KUI-INV-003",
         "classification": "accessibility-register-gap",
-        "status": "open",
+        "status": "partial",
         "severity": "high",
-        "sourceLocation": "docs/design/spatial-glass-programme/UI-STATE-CHECKLIST.json and captured accessibility snapshots",
-        "explanation": "Accessibility snapshots and unverified notes exist, but no consolidated current register maps WCAG requirements and native input modes to source owners, findings and acceptance evidence.",
+        "sourceLocation": "docs/design/spatial-glass-programme/ACCESSIBILITY-REGISTER.json and UI-STATE-CHECKLIST.json",
+        "explanation": "A consolidated register now defines 13 cross-surface accessibility and input criteria with sources, affected surfaces, dependencies, proposed phases and acceptance requirements. It is not yet mapped to every mounted control or verified outcome, so keyboard, native input and assistive-technology evidence remains incomplete.",
         "affectedSurfaces": "Shared components, screen routes, dialogs, drawers, menus, guided tours, responsive layouts and native controls.",
-        "dependency": "Component mount graph and supported input/platform inventory.",
-        "proposedPhase": "Phase 01 Workgroups 01, 10, 14 and 15.",
-        "acceptanceRequirement": "Map relevant WCAG 2.2 AA and platform input requirements to actual mounted controls, record source owner and result, and retain failures or platform limits as explicit findings."
+        "dependency": "Component mount graph, supported input/platform inventory, and direct current runtime evidence.",
+        "proposedPhase": "Phase 01 Workgroups 01, 05, 08, 10, 12, 14 and 15.",
+        "acceptanceRequirement": "Map relevant WCAG 2.2 AA and platform input requirements to actual mounted controls, record source owner and direct result, and retain failures or platform limits as explicit findings."
       },
       {
         "id": "KUI-INV-004",

@@ -58,6 +58,31 @@ The stage IDs above remain the engineering and findings references.
 
 See [Package 01 evidence and findings](PACKAGE-01-REPORT.md) for the current implementation and outstanding verification.
 
+## Expanded Phase 01 completion workgroups
+
+The owner-authorized Phase 01 completion programme uses Workgroups 01-16 as an execution sequence. They do not renumber, replace, or close the existing roadmap stages, packages, historical design stages, or Phase 01 requirements 01A-01Q. The mapping below places the expanded workgroups inside the existing roadmap:
+
+| Workgroup | Scope | Existing roadmap mapping |
+|---|---|---|
+| 01 | Full repository investigation, source inventory, defect reconciliation, accessibility register, baseline evidence | Stage 00; all existing source, state, defect, integration, media, platform, and verification registers |
+| 02 | Spatial Glass rendering research and architecture decision | Stages 02, 02B, and 04A; `RENDERING-ARCHITECTURE-DECISION.md` |
+| 03 | Production-component Material Lab and reproducible comparisons | Stages 02, 04A, and 04B |
+| 04 | Optical material engine, rendering tiers, environment and measured performance | Stages 02, 02B, 04A, and 23 |
+| 05 | Shared material ownership and control/overlay consolidation | Stages 04B and 05 |
+| 06 | Typography, geometry, spacing, iconography, motion, and development design tools | Stages 01, 03, and 03B |
+| 07 | Appearance workspace, live previews, preference migration | Stages 01, 17, 17A, and 17B |
+| 08 | Shared shell, navigation, overlays, feedback, and common experience | Stages 05, 06, 07, and 20 |
+| 09 | Onboarding refinement on the accepted shared foundations | Stages 06B and 07; retain requirements 01A-01Q |
+| 10 | Guided-tour architecture, focus, placement, presentation, and persistence | Stages 05, 06B, 07, and 23 |
+| 11 | What's New, returning users, Help & Learning, contextual guidance | Stages 06B, 07, 17A, and 23 |
+| 12 | Shared component/material adoption across production consumers | Stages 04B-20, respecting the page-specific boundaries of Packages 02-08 |
+| 13 | Complete frontend jobs, future features, media and integration inventories | Stages 13-24 and existing capability/media/platform matrices; inventory now, implementation in its authorized phase |
+| 14 | Responsive, accessibility, native and physical-device verification | Every applicable stage; especially Stages 21-24 |
+| 15 | Visual inspection, regression quality gates, independent acceptance evidence | Every implementation batch; especially Stages 23-24 |
+| 16 | Checkpoints, backups, publication, roadmap and final handover | Every workgroup and the final Stage 24 evidence package |
+
+Workgroup order is governed by the owner-provided Phase 01 completion programme. Investigation, register updates, and verification continue throughout. Workgroup 01 is in progress; its current reconciliation is recorded in `WORKGROUP-01-RECONCILIATION.md`. Workgroup 02 remains the next required dependency before substantial onboarding or tour visual implementation.
+
 ## Comprehensive frontend refinement, in progress
 
 The owner authorised a repository-wide implementation pass on `v0.6.2` on 2026-12-05. The branch and application version remain unchanged. Work is being mapped to the existing stages and the existing `DEFECT-REGISTER.json`; this pass does not supersede Packages 01-08 or claim independent acceptance.

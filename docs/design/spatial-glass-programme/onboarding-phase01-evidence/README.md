@@ -126,6 +126,19 @@ The step callout now points directly to its target, including when a mobile-widt
 
 Focused `GuidedTourHost` tests passed (5 tests), and TypeScript passed. Browser inspection found no console errors or warnings. The mobile pointer position was checked against the menu button's rendered bounds. Full keyboard-only, screen-reader, remote, native-window and all-tour-route behavior remain unverified.
 
+## Current-source Workgroup 01 tour capture (2026-12-07)
+
+The current published source was opened at `http://127.0.0.1:5199` in an isolated Playwright context. Setup was deferred only in that context, then the existing Getting Started tour was started. No personal source, profile data, credential, or real service was used.
+
+| Surface | Viewport | Capture | Inspection |
+|---|---:|---|---|
+| Getting Started tour, Open Sources | 1440×900 | [Current production-preview render](wg01-current-tour-1440x900.png) | Callout anchored at the highlighted navigation area. Current broad dim and accent ring are visible. |
+| Getting Started tour, Open Sources | 375×812 | [Current production-preview render](wg01-current-tour-375x812.png) | Callout is within the viewport; target measures 44×44 CSS pixels. No horizontal overflow was visible. |
+
+The browser reported zero console errors and warnings. At 375×812 the callout measured 351×338px with a 16px radius, 0.76 background alpha and `saturate(1.26) blur(22px)`; the scrim computed to 40% black and the target ring used the accent color with an approximately 3px animated stroke. The accessibility snapshot exposed a labelled tour region, progressbar, heading and polite live description. These are browser observations only; they do not prove native composition, keyboard-only completion, screen-reader behavior, remote operation or reduced-transparency fallback.
+
+SHA-256: desktop `d7c917f53b8097a3eb82e1bc89b932c47a74f9f5246b847320b3dfcf95dea9b1`; mobile `5dea83df91ef04929f9b193ec8f37c7131d3d4756b1376c08eb0cbf419a68888`.
+
 ## Podcasts source step (2026-12-06)
 
 The selected Podcasts setup step now opens the production Podcasts screen through a named onboarding route and offers a direct return to the exact paused step. Successful RSS/Atom subscription or at least one successfully persisted OPML feed completes the step; opening the page alone does not. Existing profile subscriptions count as configured. Browser preview cannot access external feeds, so the screen states that limit and uses no direct browser network request.

@@ -17,6 +17,12 @@
     "P3": "Polish or verification improvement that should follow higher-impact truth and composition work.",
     "unverified": "Evidence is insufficient to assert a defect; retain as an explicit verification item."
   },
+  "currentSourceReview": {
+    "baselineCommit": "4cb0122aeea3a3be6ef470bfb3f3d8509623e87f",
+    "sourceCommit": "dc31a9a40394e87edc35e1941b6136cd3a0dafbf",
+    "capturedAt": "2026-12-07",
+    "note": "This supplements the original 2026-12-05 visual audit without rewriting its evidence. Current source and rendered tour evidence supersede stale source claims called out in WORKGROUP-01-RECONCILIATION.md."
+  },
   "findings": [
     {
       "id": "KUI-AUD-001",
@@ -255,6 +261,23 @@
       "recommendation": "Use semantic category tokens with labels/non-color encoding; stage metrics after content identity and mark sample values at the point of use.",
       "owner": "Package 04 / Stage 16C; token alignment in Package 01 / Stages 01-03",
       "acceptanceEvidence": "Capture light/dark, custom accents and sample/real library states; verify labels and non-color differentiation."
+    },
+    {
+      "id": "KUI-AUD-015",
+      "title": "Guided-tour spotlight remains a broad scrim and accent ring",
+      "classification": "visual-defect",
+      "status": "current source and production-preview evidence; owner acceptance pending",
+      "priority": "P2",
+      "routes": ["/"],
+      "components": ["GuidedTourHost", "GuidedTourHost spotlight"],
+      "screenshots": ["onboarding-phase01-evidence/wg01-current-tour-1440x900.png", "onboarding-phase01-evidence/wg01-current-tour-375x812.png"],
+      "visualRegion": "The Home surface is dimmed around a single target cutout; the target is encircled by a pulsing accent-colored stroke and glow while guidance appears in an anchored card.",
+      "source": ["src/components/GuidedTourHost.tsx:302-312", "src/components/GuidedTourHost.css:1-7"],
+      "principle": "Contextual guidance should establish focus through target-specific geometry and restrained lighting while preserving useful context; color alone must not carry focus.",
+      "impact": "The broad dimming and accent ring dominate the underlying Home surface and do not yet demonstrate the varied focus treatment or presentation modes required for a flagship tour.",
+      "recommendation": "Retain the working target measurement, interaction policies, resumable progress and semantic callout. Compare target-specific soft illumination, group/navigation focus and alternative guidance presentations using the production material system before selecting the final treatment.",
+      "owner": "Phase 01 Workgroups 02-05 and 10; existing Roadmap Stages 02, 05, 06B, 07 and 23",
+      "acceptanceEvidence": "Inspect full-resolution production captures for multiple target shapes, bright and dark backgrounds, desktop and mobile; verify non-color focus cues, readable context, reduced-motion and reduced-transparency fallbacks, target interaction, keyboard focus and supported remote behavior."
     }
   ]
 }
