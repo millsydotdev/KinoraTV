@@ -6,6 +6,16 @@
 
 > **Scope note:** this document describes the isolated prototype below. The production onboarding flow is in the main application on `v0.6.2`; its current implementation, findings and 01A–01Q status are tracked in [the Phase 01 ledger](ONBOARDING-PHASE-01-LEDGER.md) and [current production evidence](onboarding-phase01-evidence/README.md). Do not treat prototype fixtures as production capability.
 
+## Latest published checkpoint (2026-12-07)
+
+- Local `v0.6.2` and a fresh fetch of `origin/v0.6.2` both resolve to `dc31a9a40394e87edc35e1941b6136cd3a0dafbf`; the tree is clean. The app remains version `0.6.2`.
+- The Material Lab's component sample now binds `popover`, `menu` and `dialog` roles to the production resolver, switches between Spatial Glass and solid fallback, and makes the directional-highlight switch and strength slider affect the rendered sample. Current viewport captures and interaction evidence are indexed in [`material-lab-evidence/README.md`](material-lab-evidence/README.md).
+- The warm room at `src/screens/material-lab-assets/amber-room.jpg` is the recommended environment for evaluating the Phase 01 card; `blue-hour-room.jpg` is the alternate. `harbour-lights.jpg` is clean sample artwork for the development-only Material Lab. These assets do not change production onboarding or movie catalogue artwork.
+- `npm run test:gate` passed: 1,633 frontend tests, three timezone runs (23 each), 304 Rust tests plus one ignored, and 3 updater-verifier tests. Repository guard, version, changelog, TypeScript, formatting, Clippy and performance-budget gates passed. The normal pre-push hook also passed. Native smoke skipped because its isolated fixture runtime was offline.
+- Recovery archive `/home/millsy/dev/Kinora-v0.6.2-phase01-20261207-dc31a9a/` contains the all-ref bundle and tracked source archive. `git bundle verify`, `zstd -t` and every SHA-256 manifest entry passed.
+
+This is a published Material Lab checkpoint, not Phase 01 acceptance. Workgroup 03 remains partial: notifications, player controls, tour panel/spotlight fixtures, automated scenario capture and full accessibility/native matrices are still open. The 01A–01Q ledger remains authoritative for onboarding status.
+
 ## Current production state (2026-12-06)
 
 - `v0.6.2` is the existing development branch and the app version remains `0.6.2`. The recovered implementation and migration fixes are published through `fb60476f437a9224a2a641b98ac0d3893746e800`; visual correction and evidence are checkpointed in `030a12a`. The normal pre-push gate passed and published both commits through `1b31d6e`.
