@@ -33,13 +33,15 @@ A fresh production-preview browser run used `http://127.0.0.1:5199` in isolated 
 
 The source inventory distinguishes route aliases, nested Library/Sources tabs, the development-only Material Lab, and inline Add Source UI. It does not prove conditional mounts or runtime reachability. `ZappingOverlay` is intentionally retired and replaced by the Player Broadcast Hub, with a player test covering the retired behavior. `PlayerNowNextBar` has no production importer and only isolated component tests; its intended product disposition remains open. Direct import edges are not proof that a component is rendered.
 
+The source-to-route closure is now recorded in `SOURCE-ROUTE-MOUNT-MAP.json`: 43 route elements (41 explicit production paths including the `/guide` redirect, one development-only Material Lab route, and one fallback); 87 of 99 component modules are transitively reachable from a production route source; 10 more are reachable from App shell/global sources; `ZappingOverlay` is retired; and `PlayerNowNextBar` is the sole unresolved unreferenced component. This resolves static route-family ancestry, but not conditional mount rules, dynamic capability paths, or runtime reachability.
+
 ## Existing register map
 
 | Required register | Existing authority | Reconciliation |
 |---|---|---|
-| Frontend and route inventory | `UI-INVENTORY.json`, `UI-INVENTORY.md` | Source counts, routes, nested screens, components, and imports are present; conditional mount and route-family ancestry remain partial. |
+| Frontend and route inventory | `UI-INVENTORY.json`, `UI-INVENTORY.md`, `SOURCE-ROUTE-MOUNT-MAP.json` | Route-family source closure and module disposition are mapped; conditional mount and runtime reachability remain partial. |
 | Material adoption | `MATERIAL-ROLE-REGISTER.json`, `MATERIAL-SURFACE-INVENTORY.json` | 35 roles: 6 runtime-verified, 20 integrated but runtime-unverified, 5 partial, 4 prepared for future. The declaration census has 4,242 candidates, of which 1 is individually reviewed. |
-| Component adoption | Component records in `UI-INVENTORY.json` | 447 static relative import edges and source callers are mapped for 97/99 modules; individual primitive exports and runtime ownership remain open. |
+| Component adoption | Component records in `UI-INVENTORY.json`; `SOURCE-ROUTE-MOUNT-MAP.json` | 447 direct import edges, 87 route-reachable components, 10 App-shell/global components, one retired component and one unresolved component are recorded; individual primitive exports, conditional mounts and runtime ownership remain open. |
 | Screen and interaction inventory | `UI-INVENTORY.json`, `UI-STATE-CHECKLIST.json` | 779 canonical items and historical evidence are retained; evidence provenance is explicit. |
 | Visual defects | `VISUAL-REMEDIATION-REGISTER.json`, visual items in `DEFECT-REGISTER.json` | Existing findings remain authoritative. This reconciliation adds KUI-AUD-015 for the current rendered tour treatment. |
 | Functional defects | `DEFECT-REGISTER.json` | Corrected, partial, source-risk, and open findings are separated; the original independent 66 remain unavailable and unreconciled. |
@@ -76,4 +78,4 @@ This demonstrates current browser rendering and several useful semantics. It als
 
 ## Workgroup 01 disposition
 
-**Partial, in progress.** The repository has extensive existing inventories and evidence, and this reconciliation updates stale claims at the present source baseline. Workgroup 01 is not complete because route-family ancestry and conditional state coverage remain partial, the original 66 are unavailable, native/physical and assistive input evidence is incomplete, and the registered accessibility criteria are not yet verified. The next dependency is Workgroup 02 rendering research and an updated architecture decision, not another onboarding or tour implementation pass.
+**Partial, in progress.** The repository has extensive existing inventories and evidence, and this reconciliation updates stale claims at the present source baseline. Static route-family ancestry is now mapped, but conditional state coverage, current verification coverage, accessibility outcomes and cross-register reconciliation remain incomplete. The original 66 findings are unavailable and remain unreconstructed. Native/physical and assistive input evidence is also incomplete. Workgroup 02 rendering research remains the next dependency before substantial onboarding or tour visual implementation.

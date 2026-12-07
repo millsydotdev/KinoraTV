@@ -26,6 +26,8 @@ The figures above belong to the historical Stage 00 capture baseline. They must 
 
 The current route trace distinguishes aliases from independent screens: `/genres` reuses Discover, `/guide` redirects to `/live`, `/tv-shows` reuses the Series screen family, and `/manage/artwork` reuses Artwork. `AddSource` is defined inline in Sources. The five nested Library/Sources screens are reached through their parent interface and query-tab state. `MaterialLab` exists only in development builds.
 
+The [source route/mount map](SOURCE-ROUTE-MOUNT-MAP.json) traces all 43 route elements and all 99 component TSX modules. Static imports connect 87 components to production route source closures, 10 more to App shell/global source closure, one component is retired (`ZappingOverlay`, replaced by the Broadcast Hub), and one remains unresolved (`PlayerNowNextBar`). This improves route-family ancestry only; source reachability does not prove conditional rendering, runtime use or interaction.
+
 ## Register coverage and ownership
 
 Keep findings in their existing authorities. This map records where each requested programme register lives and where its current evidence is incomplete; it does not create a second defect list.
@@ -34,7 +36,7 @@ Keep findings in their existing authorities. This map records where each request
 |---|---|---|
 | Frontend, routes and screen inventory | `UI-INVENTORY.json` and this file | Current source counts are recorded separately from the older capture baseline. Conditional mounts and complete state space remain open. |
 | Material adoption | `MATERIAL-ROLE-REGISTER.json`, `MATERIAL-SURFACE-INVENTORY.json` | 35 roles are registered; 31 are active at the current source census. Most consumers lack current per-surface runtime evidence. |
-| Component adoption | Component records in `UI-INVENTORY.json`; design-system source under `src/components/design-system/` | 447 direct import edges are mapped for 97/99 component modules. Route-family ancestry, conditional runtime mounts, individual primitive exports and usage evidence remain open. |
+| Component adoption | Component records in `UI-INVENTORY.json`, `SOURCE-ROUTE-MOUNT-MAP.json`, and design-system source under `src/components/design-system/` | 447 direct import edges, route source closure for 87/99 modules, App shell/global closure for 10, one retired module and one unresolved module. Conditional runtime mounts, individual primitive exports and usage evidence remain open. |
 | Screen and interaction inventory | `UI-INVENTORY.json` and `UI-STATE-CHECKLIST.json` | 779 requested-surface items and 203 historical captured-state records; statuses remain tied to their capture provenance. |
 | Visual defects | `VISUAL-REMEDIATION-REGISTER.json` and visual findings in `DEFECT-REGISTER.json` | Findings remain open or partial until matched production evidence satisfies their acceptance criteria. |
 | Functional defects | `DEFECT-REGISTER.json` | Existing observations are preserved; source hypotheses and runtime-confirmed defects remain distinct. |

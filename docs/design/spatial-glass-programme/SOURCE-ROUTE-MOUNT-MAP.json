@@ -1,0 +1,2852 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "dc31a9a40394e87edc35e1941b6136cd3a0dafbf",
+  "branch": "v0.6.2",
+  "applicationVersion": "0.6.2",
+  "capturedAt": "2026-12-07",
+  "method": "Static source-graph snapshot from literal relative imports, re-exports and import() references. Route declarations were extracted from src/App.tsx and each screen root traced transitively. This is not runtime proof.",
+  "counts": {
+    "sourceModules": 274,
+    "productionComponentModules": 99,
+    "routeElements": 43,
+    "explicitProductionPaths": 41,
+    "developmentOnlyRoutes": 1,
+    "routeReachableComponents": 87,
+    "appSourceReachableComponents": 97,
+    "appShellOrGlobalComponents": 10,
+    "retiredComponents": 1,
+    "unresolvedUnreferenced": 1,
+    "developmentRouteReachableComponents": 0
+  },
+  "routes": [
+    {
+      "path": "/",
+      "component": "Home",
+      "source": "src/screens/Home.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/discover",
+      "component": "DiscoverScreen",
+      "source": "src/screens/DiscoverScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/genres",
+      "component": "DiscoverScreen",
+      "source": "src/screens/DiscoverScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/genres/:genreId",
+      "component": "GenreBrowseScreen",
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/genres/:genreId/:subgenreId",
+      "component": "GenreBrowseScreen",
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/live",
+      "component": "LiveTV",
+      "source": "src/screens/LiveTV.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/guide",
+      "component": "Navigate",
+      "source": null,
+      "kind": "redirect",
+      "condition": null,
+      "redirectTo": "/live"
+    },
+    {
+      "path": "/recordings",
+      "component": "Recordings",
+      "source": "src/screens/Recordings.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/movies",
+      "component": "Movies",
+      "source": "src/screens/Movies.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/movies/:id",
+      "component": "MovieDetail",
+      "source": "src/screens/MovieDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/series",
+      "component": "SeriesBrowse",
+      "source": "src/screens/SeriesBrowse.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/series/:id",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/series/:id/episode/:epId",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/tv-shows",
+      "component": "SeriesBrowse",
+      "source": "src/screens/SeriesBrowse.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/tv-shows/:id",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/tv-shows/:id/episode/:epId",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/radio",
+      "component": "RadioScreen",
+      "source": "src/screens/RadioScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/music",
+      "component": "MusicScreen",
+      "source": "src/screens/MusicScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/podcasts",
+      "component": "PodcastsScreen",
+      "source": "src/screens/PodcastsScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/audiobooks",
+      "component": "AudiobooksScreen",
+      "source": "src/screens/AudiobooksScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/documentaries",
+      "component": "DocumentariesScreen",
+      "source": "src/screens/DocumentariesScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/education",
+      "component": "EducationScreen",
+      "source": "src/screens/EducationScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/news",
+      "component": "NewsScreen",
+      "source": "src/screens/NewsScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/sports",
+      "component": "SportsScreen",
+      "source": "src/screens/SportsScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/books",
+      "component": "BooksScreen",
+      "source": "src/screens/BooksScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/culture",
+      "component": "CultureScreen",
+      "source": "src/screens/CultureScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/gaming",
+      "component": "GamingScreen",
+      "source": "src/screens/GamingScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/nature-science",
+      "component": "NatureScienceScreen",
+      "source": "src/screens/NatureScienceScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/language",
+      "component": "LanguageScreen",
+      "source": "src/screens/LanguageScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/archives",
+      "component": "ArchivesScreen",
+      "source": "src/screens/ArchivesScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/search",
+      "component": "Search",
+      "source": "src/screens/Search.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/library",
+      "component": "Library",
+      "source": "src/screens/Library.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/artwork",
+      "component": "ArtworkLibraryScreen",
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/manage/artwork",
+      "component": "ArtworkLibraryScreen",
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/sources",
+      "component": "Sources",
+      "source": "src/screens/Sources.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/sources/add",
+      "component": "AddSource",
+      "source": "src/screens/Sources.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/settings",
+      "component": "Settings",
+      "source": "src/screens/Settings.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/settings/:section",
+      "component": "Settings",
+      "source": "src/screens/Settings.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/watch/:ref",
+      "component": "Player",
+      "source": "src/screens/Player.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/setup",
+      "component": "Setup",
+      "source": "src/screens/Setup.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/help",
+      "component": "HelpCentre",
+      "source": "src/screens/HelpCentre.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null
+    },
+    {
+      "path": "/dev/material-lab",
+      "component": "MaterialLab",
+      "source": null,
+      "kind": "development-only",
+      "condition": "import.meta.env.DEV",
+      "redirectTo": null
+    },
+    {
+      "path": "*",
+      "component": "NotFound",
+      "source": null,
+      "kind": "fallback",
+      "condition": null,
+      "redirectTo": null
+    }
+  ],
+  "components": [
+    {
+      "source": "src/components/AgeRatingBadge.tsx",
+      "uiId": "component:components.AgeRatingBadge",
+      "routePaths": [
+        "/",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/BroadcastHub.tsx",
+        "src/components/EpisodeDetailModal.tsx",
+        "src/components/ShareModal.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/AmbientScreensaver.tsx",
+      "uiId": "component:components.AmbientScreensaver",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ArtworkDiagnosticsModal.tsx",
+      "uiId": "component:components.ArtworkDiagnosticsModal",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/language",
+        "/library",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/MediaContextMenu.tsx",
+        "src/components/Tiles.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ArtworkLightboxModal.tsx",
+      "uiId": "component:components.ArtworkLightboxModal",
+      "routePaths": [
+        "/movies/:id"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/MovieDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/AudioNowPlayingModal.tsx",
+      "uiId": "component:components.AudioNowPlayingModal",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/components/AudioPlayerBar.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/AudioPlayerBar.tsx",
+      "uiId": "component:components.AudioPlayerBar",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/AudioVisualizer.tsx",
+      "uiId": "component:components.AudioVisualizer",
+      "routePaths": [
+        "/radio"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/AudioNowPlayingModal.tsx",
+        "src/screens/RadioScreen.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/BackgroundTaskCenter.tsx",
+      "uiId": "component:components.BackgroundTaskCenter",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/PageHeader.tsx",
+        "src/screens/LocalMediaTab.tsx",
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/BingeCountdownOverlay.tsx",
+      "uiId": "component:components.BingeCountdownOverlay",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/BookReaderModal.tsx",
+      "uiId": "component:components.BookReaderModal",
+      "routePaths": [
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/ResourceDetailModal.tsx",
+        "src/screens/BooksScreen.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/BouquetManagerModal.tsx",
+      "uiId": "component:components.BouquetManagerModal",
+      "routePaths": [
+        "/live"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Breadcrumbs.tsx",
+      "uiId": "component:components.Breadcrumbs",
+      "routePaths": [
+        "/movies/:id",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/MovieDetail.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/BroadcastHub.tsx",
+      "uiId": "component:components.BroadcastHub",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/CastModal.tsx",
+      "uiId": "component:components.CastModal",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/PageHeader.tsx",
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/CatchupBrowserModal.tsx",
+      "uiId": "component:components.CatchupBrowserModal",
+      "routePaths": [
+        "/live"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/CategoryDrawer.tsx",
+      "uiId": "component:components.CategoryDrawer",
+      "routePaths": [
+        "/live"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ChapterTicks.tsx",
+      "uiId": "component:components.ChapterTicks",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/CollapsibleSection.tsx",
+      "uiId": "component:components.CollapsibleSection",
+      "routePaths": [
+        "/settings",
+        "/settings/:section",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/CollectionCoverMontage.tsx",
+      "uiId": "component:components.CollectionCoverMontage",
+      "routePaths": [
+        "/library"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Library.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/CollectionDialog.tsx",
+      "uiId": "component:components.CollectionDialog",
+      "routePaths": [
+        "/",
+        "/discover",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/library",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/Tiles.tsx",
+        "src/components/TitleActions.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ContentRail.tsx",
+      "uiId": "component:components.ContentRail",
+      "routePaths": [
+        "/",
+        "/discover",
+        "/genres"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/DiscoverScreen.tsx",
+        "src/screens/Home.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Dialog.tsx",
+      "uiId": "component:components.Dialog",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/language",
+        "/library",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/ArtworkDiagnosticsModal.tsx",
+        "src/components/BouquetManagerModal.tsx",
+        "src/components/CollectionDialog.tsx",
+        "src/components/DislikeModal.tsx",
+        "src/components/GenreArtworkSettings.tsx",
+        "src/components/HomeCustomizeModal.tsx",
+        "src/components/MediaServerModal.tsx",
+        "src/components/OpdsCatalogModal.tsx",
+        "src/components/PodcastFeedModal.tsx",
+        "src/components/ResourceDetailModal.tsx",
+        "src/components/SmartCollectionModal.tsx",
+        "src/components/design-system/ShortcutsModal.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/LocalMediaTab.tsx",
+        "src/screens/Settings.tsx",
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/DislikeModal.tsx",
+      "uiId": "component:components.DislikeModal",
+      "routePaths": [
+        "/library",
+        "/movies/:id",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/RatingControls.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/DownloadsModal.tsx",
+      "uiId": "component:components.DownloadsModal",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/EncryptedBackupModal.tsx",
+      "uiId": "component:components.EncryptedBackupModal",
+      "routePaths": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/EpgMappingModal.tsx",
+      "uiId": "component:components.EpgMappingModal",
+      "routePaths": [
+        "/live"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/EpgStatusModal.tsx",
+      "uiId": "component:components.EpgStatusModal",
+      "routePaths": [
+        "/live"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/EpisodeDetailModal.tsx",
+      "uiId": "component:components.EpisodeDetailModal",
+      "routePaths": [
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ErrorBoundary.tsx",
+      "uiId": "component:components.ErrorBoundary",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/GenreArtworkSettings.tsx",
+      "uiId": "component:components.GenreArtworkSettings",
+      "routePaths": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/GenreCard.tsx",
+      "uiId": "component:components.GenreCard",
+      "routePaths": [
+        "/",
+        "/discover",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/movies",
+        "/series",
+        "/tv-shows"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/DiscoverScreen.tsx",
+        "src/screens/GenreBrowseScreen.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/SeriesBrowse.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/GuidedTourHost.tsx",
+      "uiId": "component:components.GuidedTourHost",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/HomeCustomizeModal.tsx",
+      "uiId": "component:components.HomeCustomizeModal",
+      "routePaths": [
+        "/"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Home.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Icon.tsx",
+      "uiId": "component:components.Icon",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/setup",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/ArtworkDiagnosticsModal.tsx",
+        "src/components/ArtworkLightboxModal.tsx",
+        "src/components/AudioNowPlayingModal.tsx",
+        "src/components/AudioPlayerBar.tsx",
+        "src/components/BackgroundTaskCenter.tsx",
+        "src/components/BingeCountdownOverlay.tsx",
+        "src/components/BookReaderModal.tsx",
+        "src/components/BouquetManagerModal.tsx",
+        "src/components/Breadcrumbs.tsx",
+        "src/components/BroadcastHub.tsx",
+        "src/components/CastModal.tsx",
+        "src/components/CatchupBrowserModal.tsx",
+        "src/components/CategoryDrawer.tsx",
+        "src/components/CollapsibleSection.tsx",
+        "src/components/CollectionCoverMontage.tsx",
+        "src/components/CollectionDialog.tsx",
+        "src/components/ContentRail.tsx",
+        "src/components/Dialog.tsx",
+        "src/components/DislikeModal.tsx",
+        "src/components/DownloadsModal.tsx",
+        "src/components/EncryptedBackupModal.tsx",
+        "src/components/EpgMappingModal.tsx",
+        "src/components/EpgStatusModal.tsx",
+        "src/components/EpisodeDetailModal.tsx",
+        "src/components/ErrorBoundary.tsx",
+        "src/components/GenreArtworkSettings.tsx",
+        "src/components/GenreCard.tsx",
+        "src/components/HomeCustomizeModal.tsx",
+        "src/components/InactivityPromptOverlay.tsx",
+        "src/components/InputControllerSettings.tsx",
+        "src/components/LiveMosaicGrid.tsx",
+        "src/components/LyricsViewer.tsx",
+        "src/components/MediaCategoryPage.tsx",
+        "src/components/MediaServerModal.tsx",
+        "src/components/Notifications.tsx",
+        "src/components/OfflineBanner.tsx",
+        "src/components/OpdsCatalogModal.tsx",
+        "src/components/PageHeader.tsx",
+        "src/components/PdfCanvasViewer.tsx",
+        "src/components/PersistentPlayerDock.tsx",
+        "src/components/PlayerControlHub.tsx",
+        "src/components/PlayerNowNextBar.tsx",
+        "src/components/PlayerRecoveryStage.tsx",
+        "src/components/PodcastFeedModal.tsx",
+        "src/components/QuickChannelDrawer.tsx",
+        "src/components/QuickSearchModal.tsx",
+        "src/components/RatingControls.tsx",
+        "src/components/RemoteControlModal.tsx",
+        "src/components/RemoteHintBar.tsx",
+        "src/components/ResourceCard.tsx",
+        "src/components/ResourceDetailModal.tsx",
+        "src/components/SetupChecklist.tsx",
+        "src/components/ShareModal.tsx",
+        "src/components/Sidebar.tsx",
+        "src/components/SmartCollectionModal.tsx",
+        "src/components/SourceIndexDiscovery.tsx",
+        "src/components/StalkerServerModal.tsx",
+        "src/components/StreamCheckerModal.tsx",
+        "src/components/StreamTelemetry.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/components/SubtitleSearchModal.tsx",
+        "src/components/SyncPlayModal.tsx",
+        "src/components/Tiles.tsx",
+        "src/components/TitleActions.tsx",
+        "src/components/TrailerPlayerModal.tsx",
+        "src/components/TraktSettingsModal.tsx",
+        "src/components/UpdateNotificationBanner.tsx",
+        "src/components/VirtualKeyboard.tsx",
+        "src/components/VoiceSearchButton.tsx",
+        "src/components/WhatsNewModal.tsx",
+        "src/components/XtreamServerModal.tsx",
+        "src/components/ZappingOverlay.tsx",
+        "src/components/design-system/Badge.tsx",
+        "src/components/design-system/Button.tsx",
+        "src/components/design-system/Checkbox.tsx",
+        "src/components/design-system/CommandPalette.tsx",
+        "src/components/design-system/ContextMenu.tsx",
+        "src/components/design-system/DropdownSelect.tsx",
+        "src/components/design-system/Feedback.tsx",
+        "src/components/design-system/Input.tsx",
+        "src/components/design-system/Modal.tsx",
+        "src/components/design-system/Primitives.tsx",
+        "src/components/design-system/Select.tsx",
+        "src/components/design-system/Tabs.tsx",
+        "src/components/ui.tsx",
+        "src/data/channelCategories.ts",
+        "src/data/genreTaxonomy.ts",
+        "src/data/personalLibrary.ts",
+        "src/data/provenance.ts",
+        "src/data/sourceCompatibility.ts",
+        "src/screens/ArchivesScreen.tsx",
+        "src/screens/ArtworkLibraryScreen.tsx",
+        "src/screens/BooksScreen.tsx",
+        "src/screens/CultureScreen.tsx",
+        "src/screens/DiscoverScreen.tsx",
+        "src/screens/DocumentariesScreen.tsx",
+        "src/screens/EducationScreen.tsx",
+        "src/screens/GamingScreen.tsx",
+        "src/screens/GenreBrowseScreen.tsx",
+        "src/screens/HelpCentre.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/LanguageScreen.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/LocalMediaTab.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/NatureScienceScreen.tsx",
+        "src/screens/NewsScreen.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/PodcastsScreen.tsx",
+        "src/screens/RadioScreen.tsx",
+        "src/screens/Recordings.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SeriesBrowse.tsx",
+        "src/screens/SeriesDetail.tsx",
+        "src/screens/Settings.tsx",
+        "src/screens/Setup.tsx",
+        "src/screens/Sources.tsx",
+        "src/screens/SourcesMasterDiscovery.tsx",
+        "src/screens/SourcesPersonalTab.tsx",
+        "src/screens/SourcesTechnicalTab.tsx",
+        "src/screens/SportsScreen.tsx",
+        "src/screens/ViewingHabitsTab.tsx",
+        "src/state/profiles.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/InactivityPromptOverlay.tsx",
+      "uiId": "component:components.InactivityPromptOverlay",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/InputControllerSettings.tsx",
+      "uiId": "component:components.InputControllerSettings",
+      "routePaths": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/KPlayMark.tsx",
+      "uiId": "component:components.KPlayMark",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/setup",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/Sidebar.tsx",
+        "src/screens/Settings.tsx",
+        "src/state/store.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/LiveMosaicGrid.tsx",
+      "uiId": "component:components.LiveMosaicGrid",
+      "routePaths": [
+        "/live",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx",
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/LyricsViewer.tsx",
+      "uiId": "component:components.LyricsViewer",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/components/AudioNowPlayingModal.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/MediaCategoryPage.tsx",
+      "uiId": "component:components.MediaCategoryPage",
+      "routePaths": [
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/ArchivesScreen.tsx",
+        "src/screens/AudiobooksScreen.tsx",
+        "src/screens/BooksScreen.tsx",
+        "src/screens/CultureScreen.tsx",
+        "src/screens/DocumentariesScreen.tsx",
+        "src/screens/EducationScreen.tsx",
+        "src/screens/GamingScreen.tsx",
+        "src/screens/LanguageScreen.tsx",
+        "src/screens/MusicScreen.tsx",
+        "src/screens/NatureScienceScreen.tsx",
+        "src/screens/NewsScreen.tsx",
+        "src/screens/PodcastsScreen.tsx",
+        "src/screens/RadioScreen.tsx",
+        "src/screens/SportsScreen.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/MediaContextMenu.tsx",
+      "uiId": "component:components.MediaContextMenu",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/live",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/search",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/ResourceCard.tsx",
+        "src/screens/LiveTV.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/MediaServerModal.tsx",
+      "uiId": "component:components.MediaServerModal",
+      "routePaths": [
+        "/sources",
+        "/sources/add"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Notifications.tsx",
+      "uiId": "component:components.Notifications",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/PageHeader.tsx",
+        "src/components/Toast.tsx",
+        "src/state/updater.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/NumericZapHUD.tsx",
+      "uiId": "component:components.NumericZapHUD",
+      "routePaths": [
+        "/live",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx",
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/OfflineBanner.tsx",
+      "uiId": "component:components.OfflineBanner",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/OpdsCatalogModal.tsx",
+      "uiId": "component:components.OpdsCatalogModal",
+      "routePaths": [
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/ResourceDetailModal.tsx",
+        "src/screens/BooksScreen.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PageHeader.tsx",
+      "uiId": "component:components.PageHeader",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/MediaCategoryPage.tsx",
+        "src/screens/ArtworkLibraryScreen.tsx",
+        "src/screens/DiscoverScreen.tsx",
+        "src/screens/GenreBrowseScreen.tsx",
+        "src/screens/HelpCentre.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/MaterialLab.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/Recordings.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SeriesBrowse.tsx",
+        "src/screens/SeriesDetail.tsx",
+        "src/screens/Settings.tsx",
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PdfCanvasViewer.tsx",
+      "uiId": "component:components.PdfCanvasViewer",
+      "routePaths": [
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/BookReaderModal.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PersistentPlayerDock.tsx",
+      "uiId": "component:components.PersistentPlayerDock",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/setup",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/state/playbackContext.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PlayerControlHub.tsx",
+      "uiId": "component:components.PlayerControlHub",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PlayerNowNextBar.tsx",
+      "uiId": "component:components.PlayerNowNextBar",
+      "routePaths": [],
+      "appSourceReachability": false,
+      "classification": "unresolved-unreferenced",
+      "directImporters": [],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PlayerRecoveryStage.tsx",
+      "uiId": "component:components.PlayerRecoveryStage",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/PodcastFeedModal.tsx",
+      "uiId": "component:components.PodcastFeedModal",
+      "routePaths": [
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/ResourceDetailModal.tsx",
+        "src/screens/PodcastsScreen.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/QuickChannelDrawer.tsx",
+      "uiId": "component:components.QuickChannelDrawer",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/QuickSearchModal.tsx",
+      "uiId": "component:components.QuickSearchModal",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/PageHeader.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/RatingControls.tsx",
+      "uiId": "component:components.RatingControls",
+      "routePaths": [
+        "/library",
+        "/movies/:id",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/TitleActions.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/RemoteControlModal.tsx",
+      "uiId": "component:components.RemoteControlModal",
+      "routePaths": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/RemoteHintBar.tsx",
+      "uiId": "component:components.RemoteHintBar",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ResourceCard.tsx",
+      "uiId": "component:components.ResourceCard",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/search",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/MediaCategoryPage.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SourcesMasterDiscovery.tsx",
+        "src/screens/SourcesPersonalTab.tsx",
+        "src/screens/SourcesTechnicalTab.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ResourceDetailModal.tsx",
+      "uiId": "component:components.ResourceDetailModal",
+      "routePaths": [
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/language",
+        "/library",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/sources",
+        "/sources/add",
+        "/sports"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/MediaCategoryPage.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/SourcesMasterDiscovery.tsx",
+        "src/screens/SourcesPersonalTab.tsx",
+        "src/screens/SourcesTechnicalTab.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/SetupChecklist.tsx",
+      "uiId": "component:components.SetupChecklist",
+      "routePaths": [
+        "/",
+        "/setup"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Home.tsx",
+        "src/screens/Setup.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ShareModal.tsx",
+      "uiId": "component:components.ShareModal",
+      "routePaths": [
+        "/movies",
+        "/movies/:id",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/TitleActions.tsx",
+        "src/screens/Movies.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Sidebar.tsx",
+      "uiId": "component:components.Sidebar",
+      "routePaths": [
+        "/setup"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/screens/Setup.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/SmartCollectionModal.tsx",
+      "uiId": "component:components.SmartCollectionModal",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Library.tsx",
+        "src/screens/Search.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/SourceIndexDiscovery.tsx",
+      "uiId": "component:components.SourceIndexDiscovery",
+      "routePaths": [
+        "/sources",
+        "/sources/add"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/StalkerServerModal.tsx",
+      "uiId": "component:components.StalkerServerModal",
+      "routePaths": [
+        "/sources",
+        "/sources/add"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/StreamCheckerModal.tsx",
+      "uiId": "component:components.StreamCheckerModal",
+      "routePaths": [
+        "/live",
+        "/sources",
+        "/sources/add"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/LiveTV.tsx",
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/StreamTelemetry.tsx",
+      "uiId": "component:components.StreamTelemetry",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/StreamingComponents.tsx",
+      "uiId": "component:components.StreamingComponents",
+      "routePaths": [
+        "/movies",
+        "/series",
+        "/tv-shows"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Movies.tsx",
+        "src/screens/SeriesBrowse.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/SubtitleSearchModal.tsx",
+      "uiId": "component:components.SubtitleSearchModal",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/SyncPlayModal.tsx",
+      "uiId": "component:components.SyncPlayModal",
+      "routePaths": [
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Player.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/TechnicalBadges.tsx",
+      "uiId": "component:components.TechnicalBadges",
+      "routePaths": [
+        "/",
+        "/discover",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/library",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/BroadcastHub.tsx",
+        "src/components/EpisodeDetailModal.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/components/Tiles.tsx",
+        "src/lib/homeFeed.ts",
+        "src/lib/qualityBadges.ts",
+        "src/screens/Home.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Tiles.tsx",
+      "uiId": "component:components.Tiles",
+      "routePaths": [
+        "/",
+        "/discover",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/library",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/CollectionCoverMontage.tsx",
+        "src/components/EpisodeDetailModal.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/screens/DiscoverScreen.tsx",
+        "src/screens/GenreBrowseScreen.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/LocalMediaTab.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SeriesBrowse.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/TitleActions.tsx",
+      "uiId": "component:components.TitleActions",
+      "routePaths": [
+        "/movies/:id",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/MovieDetail.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/Toast.tsx",
+      "uiId": "component:components.Toast",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/ArtworkDiagnosticsModal.tsx",
+        "src/components/BookReaderModal.tsx",
+        "src/components/BouquetManagerModal.tsx",
+        "src/components/CollectionDialog.tsx",
+        "src/components/EncryptedBackupModal.tsx",
+        "src/components/EpisodeDetailModal.tsx",
+        "src/components/GenreArtworkSettings.tsx",
+        "src/components/HomeCustomizeModal.tsx",
+        "src/components/MediaContextMenu.tsx",
+        "src/components/MediaServerModal.tsx",
+        "src/components/OpdsCatalogModal.tsx",
+        "src/components/PodcastFeedModal.tsx",
+        "src/components/RatingControls.tsx",
+        "src/components/ShareModal.tsx",
+        "src/components/SmartCollectionModal.tsx",
+        "src/components/SourceIndexDiscovery.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/components/Tiles.tsx",
+        "src/components/TitleActions.tsx",
+        "src/screens/ArtworkLibraryScreen.tsx",
+        "src/screens/BooksScreen.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/LocalMediaTab.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/PodcastsScreen.tsx",
+        "src/screens/RadioScreen.tsx",
+        "src/screens/Recordings.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SeriesDetail.tsx",
+        "src/screens/Settings.tsx",
+        "src/screens/Sources.tsx",
+        "src/screens/SourcesMasterDiscovery.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/TrailerPlayerModal.tsx",
+      "uiId": "component:components.TrailerPlayerModal",
+      "routePaths": [
+        "/movies",
+        "/movies/:id",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/SeriesBrowse.tsx",
+        "src/screens/SeriesDetail.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/TraktSettingsModal.tsx",
+      "uiId": "component:components.TraktSettingsModal",
+      "routePaths": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/UpdateNotificationBanner.tsx",
+      "uiId": "component:components.UpdateNotificationBanner",
+      "routePaths": [],
+      "appSourceReachability": true,
+      "classification": "app-shell-or-global-source-closure",
+      "directImporters": [
+        "src/App.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/VirtualKeyboard.tsx",
+      "uiId": "component:components.VirtualKeyboard",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/setup",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/PageHeader.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/Setup.tsx",
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/VoiceSearchButton.tsx",
+      "uiId": "component:components.VoiceSearchButton",
+      "routePaths": [
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Search.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/WhatsNewModal.tsx",
+      "uiId": "component:components.WhatsNewModal",
+      "routePaths": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/XtreamServerModal.tsx",
+      "uiId": "component:components.XtreamServerModal",
+      "routePaths": [
+        "/sources",
+        "/sources/add"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/screens/Sources.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ZappingOverlay.tsx",
+      "uiId": "component:components.ZappingOverlay",
+      "routePaths": [],
+      "appSourceReachability": false,
+      "classification": "retired-replaced-by-BroadcastHub",
+      "directImporters": [],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Badge.tsx",
+      "uiId": "component:components.design-system.Badge",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts",
+        "src/screens/Library.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Button.tsx",
+      "uiId": "component:components.design-system.Button",
+      "routePaths": [
+        "/library",
+        "/search",
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Card.tsx",
+      "uiId": "component:components.design-system.Card",
+      "routePaths": [
+        "/",
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts",
+        "src/screens/Home.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Checkbox.tsx",
+      "uiId": "component:components.design-system.Checkbox",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/CommandPalette.tsx",
+      "uiId": "component:components.design-system.CommandPalette",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/ContextMenu.tsx",
+      "uiId": "component:components.design-system.ContextMenu",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/language",
+        "/library",
+        "/live",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/MediaContextMenu.tsx",
+        "src/components/Tiles.tsx",
+        "src/components/design-system/index.ts",
+        "src/screens/MaterialLab.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/DropdownSelect.tsx",
+      "uiId": "component:components.design-system.DropdownSelect",
+      "routePaths": [
+        "/library",
+        "/live",
+        "/search",
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts",
+        "src/screens/LiveTV.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Feedback.tsx",
+      "uiId": "component:components.design-system.Feedback",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/setup",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/BackgroundTaskCenter.tsx",
+        "src/components/ZappingOverlay.tsx",
+        "src/components/design-system/index.ts",
+        "src/components/ui.tsx",
+        "src/screens/DiscoverScreen.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Input.tsx",
+      "uiId": "component:components.design-system.Input",
+      "routePaths": [
+        "/library",
+        "/search",
+        "/settings",
+        "/settings/:section"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts",
+        "src/screens/Settings.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Modal.tsx",
+      "uiId": "component:components.design-system.Modal",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Primitives.tsx",
+      "uiId": "component:components.design-system.Primitives",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Select.tsx",
+      "uiId": "component:components.design-system.Select",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/ShortcutsModal.tsx",
+      "uiId": "component:components.design-system.ShortcutsModal",
+      "routePaths": [
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Tabs.tsx",
+      "uiId": "component:components.design-system.Tabs",
+      "routePaths": [
+        "/discover",
+        "/genres",
+        "/library",
+        "/search"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/design-system/index.ts",
+        "src/screens/DiscoverScreen.tsx"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/design-system/Tooltip.tsx",
+      "uiId": "component:components.design-system.Tooltip",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/components/PageHeader.tsx",
+        "src/components/design-system/index.ts"
+      ],
+      "developmentRoutePaths": []
+    },
+    {
+      "source": "src/components/ui.tsx",
+      "uiId": "component:components.ui",
+      "routePaths": [
+        "/",
+        "/archives",
+        "/artwork",
+        "/audiobooks",
+        "/books",
+        "/culture",
+        "/discover",
+        "/documentaries",
+        "/education",
+        "/gaming",
+        "/genres",
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId",
+        "/help",
+        "/language",
+        "/library",
+        "/live",
+        "/manage/artwork",
+        "/movies",
+        "/movies/:id",
+        "/music",
+        "/nature-science",
+        "/news",
+        "/podcasts",
+        "/radio",
+        "/recordings",
+        "/search",
+        "/series",
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/settings",
+        "/settings/:section",
+        "/setup",
+        "/sources",
+        "/sources/add",
+        "/sports",
+        "/tv-shows",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId",
+        "/watch/:ref"
+      ],
+      "appSourceReachability": true,
+      "classification": "production-route-source-closure",
+      "directImporters": [
+        "src/App.tsx",
+        "src/components/AudioNowPlayingModal.tsx",
+        "src/components/AudioPlayerBar.tsx",
+        "src/components/BroadcastHub.tsx",
+        "src/components/CollectionCoverMontage.tsx",
+        "src/components/EpisodeDetailModal.tsx",
+        "src/components/LiveMosaicGrid.tsx",
+        "src/components/MediaCategoryPage.tsx",
+        "src/components/NumericZapHUD.tsx",
+        "src/components/PersistentPlayerDock.tsx",
+        "src/components/PlayerRecoveryStage.tsx",
+        "src/components/PodcastFeedModal.tsx",
+        "src/components/QuickChannelDrawer.tsx",
+        "src/components/ShareModal.tsx",
+        "src/components/SourceIndexDiscovery.tsx",
+        "src/components/StreamingComponents.tsx",
+        "src/components/Tiles.tsx",
+        "src/components/XtreamServerModal.tsx",
+        "src/components/ZappingOverlay.tsx",
+        "src/screens/GenreBrowseScreen.tsx",
+        "src/screens/Home.tsx",
+        "src/screens/Library.tsx",
+        "src/screens/LiveTV.tsx",
+        "src/screens/MovieDetail.tsx",
+        "src/screens/Movies.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/Recordings.tsx",
+        "src/screens/Search.tsx",
+        "src/screens/SeriesBrowse.tsx",
+        "src/screens/SeriesDetail.tsx",
+        "src/screens/Settings.tsx",
+        "src/screens/Setup.tsx",
+        "src/screens/Sources.tsx",
+        "src/screens/SourcesMasterDiscovery.tsx",
+        "src/screens/SourcesPersonalTab.tsx"
+      ],
+      "developmentRoutePaths": []
+    }
+  ],
+  "limitations": [
+    "Static imports and literal dynamic imports do not prove a component is mounted; conditions, capability checks, profile state, loading, or route interactions can prevent rendering.",
+    "The source scan resolves relative import paths and does not evaluate TypeScript control flow, dynamically constructed paths, reflection, generated code, external packages, or CSS-only states.",
+    "App-shell/global source reachability is distinct from a production route and may remain conditional.",
+    "The fallback NotFound view is defined inside src/App.tsx rather than a separate module.",
+    "The development Material Lab route is guarded by import.meta.env.DEV.",
+    "ZappingOverlay is retained as retired and replaced by BroadcastHub. PlayerNowNextBar remains unresolved and has not been removed."
+  ],
+  "inspectionCommit": "bd7eb22746ad1c08f0d16e75366da73286600483",
+  "generatedAt": "2026-12-07"
+}

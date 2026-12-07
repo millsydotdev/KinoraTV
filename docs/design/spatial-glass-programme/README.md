@@ -7,7 +7,7 @@ Stage 00B's engineering baseline is conditionally accepted; its exhaustive visua
 - [Roadmap](PROGRAMME-ROADMAP.md)
 - [Baseline](BASELINE.md)
 - [UI source inventory](UI-INVENTORY.md) and [machine-readable inventory](UI-INVENTORY.json)
-- [Workgroup 01 repository reconciliation](WORKGROUP-01-RECONCILIATION.md) and [accessibility register](ACCESSIBILITY-REGISTER.json)
+- [Workgroup 01 repository reconciliation](WORKGROUP-01-RECONCILIATION.md), [accessibility register](ACCESSIBILITY-REGISTER.json), and [source route/mount map](SOURCE-ROUTE-MOUNT-MAP.json)
 - [Captured-state and requested-surface checklist](UI-STATE-CHECKLIST.json)
 - [Defect register](DEFECT-REGISTER.md) and [machine-readable register](DEFECT-REGISTER.json)
 - [Design standard](DESIGN-STANDARD.md)
