@@ -14,9 +14,9 @@ Direct evidence covers seven theme modes, nine curated accents in Dark and Light
 
 The capture was made before the source commit. The post-commit Vite build hash was compared with the latest capture hash to verify frontend build equivalence. Native Tauri current-build recapture, real stream states, physical controllers, every menu/dialog/hover/focus path, full Broadcast Hub space, credentials/network variants and the full breakpoint matrix remain unverified.
 
-## Current source census (2026-12-06)
+## Current source census (2026-12-07)
 
-The figures above belong to the historical Stage 00 capture baseline. They must not be read as current source counts or current runtime evidence. `UI-INVENTORY.json.currentSourceAudit` records a fresh static census at commit `983d12491d655cc53e9dee38d154f0008b6a0a91` on `v0.6.2` and the route, nested-screen and shared-component records reconciled from that source.
+The figures above belong to the historical Stage 00 capture baseline. They must not be read as current source counts or current runtime evidence. `UI-INVENTORY.json.currentSourceAudit` records a fresh static census at commit `0a9567ae2704c311b2bbe62dd850ced4077a9b97` on `v0.6.2` and the route, nested-screen and shared-component records reconciled from that source.
 
 - The router declares 43 route elements: 42 non-development elements including the catch-all, 41 explicit production path patterns, and one development-only Material Lab route.
 - There are 37 screen TSX modules: 36 production modules and the development-only Material Lab. These include nested Library and Sources tabs, not only URL routes.
@@ -33,8 +33,8 @@ Keep findings in their existing authorities. This map records where each request
 | Register | Current authority | Current coverage boundary |
 |---|---|---|
 | Frontend, routes and screen inventory | `UI-INVENTORY.json` and this file | Current source counts are recorded separately from the older capture baseline. Conditional mounts and complete state space remain open. |
-| Material adoption | `MATERIAL-ROLE-REGISTER.json`, `MATERIAL-SURFACE-INVENTORY.json` | 34 roles are registered; 30 are active at the recorded census. Most consumers lack current per-surface runtime evidence. |
-| Component adoption | Component records in `UI-INVENTORY.json`; design-system source under `src/components/design-system/` | Caller-to-screen, shared primitive usage, exceptions and evidence are not yet traced for every component. |
+| Material adoption | `MATERIAL-ROLE-REGISTER.json`, `MATERIAL-SURFACE-INVENTORY.json` | 35 roles are registered; 31 are active at the current source census. Most consumers lack current per-surface runtime evidence. |
+| Component adoption | Component records in `UI-INVENTORY.json`; design-system source under `src/components/design-system/` | 443 direct import edges are mapped for 97/99 component modules. Route-family ancestry, conditional runtime mounts, individual primitive exports and usage evidence remain open. |
 | Screen and interaction inventory | `UI-INVENTORY.json` and `UI-STATE-CHECKLIST.json` | 779 requested-surface items and 203 historical captured-state records; statuses remain tied to their capture provenance. |
 | Visual defects | `VISUAL-REMEDIATION-REGISTER.json` and visual findings in `DEFECT-REGISTER.json` | Findings remain open or partial until matched production evidence satisfies their acceptance criteria. |
 | Functional defects | `DEFECT-REGISTER.json` | Existing observations are preserved; source hypotheses and runtime-confirmed defects remain distinct. |

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "ab0b564fa7d89620730058c49a43e1fd1b38bbea",
+  "sourceCommit": "0a9567ae2704c311b2bbe62dd850ced4077a9b97",
   "note": "Automated declaration inventory. Context categories are candidates and do not mean each declaration has been individually reviewed.",
   "summary": {
     "declarations": 4242,

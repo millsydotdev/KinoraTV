@@ -2,7 +2,7 @@
 
 Date: 2026-12-07
 
-Baseline: `b53d2bf` (`v0.6.2`)
+Baseline: `0a9567ae2704c311b2bbe62dd850ced4077a9b97` (`v0.6.2`)
 Status: provisional engineering decision; production visual acceptance remains with the owner.
 
 ## Decision
@@ -46,7 +46,9 @@ The WebGPU specification restricts cross-origin image access to origin-clean sou
 - Components own shape, geometry, content and interaction; production components opt into named material roles.
 - Tauri video remains a native media element surface. No material code may capture, sample or read protected video pixels.
 
-The repository already has a role-aware resolver, surface tokens, fallback tiers and 34 registered surfaces. Keep those useful foundations. A development-only `/dev/material-lab` now compares the 11 existing presets on a shared synthetic environment using production design-system cards, buttons, fields and checkboxes. It is not available as a production route. Existing presets describe optical parameter sets; the new laboratory starts comparative, reproducible browser evidence but does not yet cover every requested surface or platform.
+The repository already has a role-aware resolver, surface tokens, fallback tiers and 35 registered surfaces, of which 31 are active. Four roles remain registered for future use. Keep those useful foundations. A development-only `/dev/material-lab` compares the 11 existing presets on a shared synthetic environment using production design-system cards, buttons, fields and checkboxes. It is not available as a production route. Existing presets describe optical parameter sets; the laboratory starts comparative, reproducible browser evidence but does not yet cover every requested surface or platform.
+
+The previously raised Home setup-banner material concern does not match the current source: `Home.tsx` renders the shared design-system `Card` with `variant="surface"`, and `Card.tsx` applies the shared `content` material role. `Home.css` adds geometry and an accent strip but does not define a separate background, border or shadow. This is a source-level reconciliation only; it is not visual acceptance or proof of the banner's rendered appearance across WebViews.
 
 ## Required evidence before replacing the compositor
 
