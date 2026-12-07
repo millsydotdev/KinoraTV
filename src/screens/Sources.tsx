@@ -177,7 +177,14 @@ export function Sources() {
         )}
 
         {tab === 'my-sources' ? (
-          <SourcesPersonalTab />
+          <SourcesPersonalTab
+            linkedResourceId={params.get('select')}
+            onDismissLinkedResource={() => setParams((current) => {
+              const next = new URLSearchParams(current)
+              next.delete('select')
+              return next
+            }, { replace: true })}
+          />
         ) : tab === 'technical' ? (
           <SourcesTechnicalTab />
         ) : tab === 'discovery' ? (

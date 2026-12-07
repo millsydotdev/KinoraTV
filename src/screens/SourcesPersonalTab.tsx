@@ -7,7 +7,13 @@ import { StateBlock } from '../components/ui'
 import { useStore } from '../state/store'
 import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
 
-export function SourcesPersonalTab() {
+export function SourcesPersonalTab({
+  linkedResourceId = null,
+  onDismissLinkedResource,
+}: {
+  linkedResourceId?: string | null
+  onDismissLinkedResource?: () => void
+} = {}) {
   const store = useStore()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -50,15 +56,14 @@ export function SourcesPersonalTab() {
     return list
   }, [mySources, selectedCategory, statusFilter, favouriteOnly, query])
 
-  const detailResource = useMemo(() => {
-    if (!detailResourceId) return null
-    return store.mediaLibrary.allResources.find((r) => r.id === detailResourceId) ?? null
-  }, [detailResourceId, store.mediaLibrary.allResources])
-
-  const selectedItem = useMemo(() => {
-    if (!detailResourceId) return null
-    return mySources.find((i) => i.resourceId === detailResourceId) ?? null
-  }, [detailResourceId, mySources])
+  // A deep link is only allowed to open an item already saved in this profile.
+  const selectedId = detailResourceId ?? linkedResourceId
+  const selectedItem = mySources.find((item) => item.resourceId === selectedId)
+  const detailResource = selectedItem?.resource
+  const closeDetails = () => {
+    setDetailResourceId(null)
+    if (linkedResourceId) onDismissLinkedResource?.()
+  }
 
   const handleExport = () => {
     const json = store.mediaLibrary.exportPersonalLibrary()
@@ -261,7 +266,7 @@ export function SourcesPersonalTab() {
           checkStatus={selectedItem?.checkStatus}
           lastChecked={selectedItem?.lastChecked}
           isCustomResource={!!selectedItem?.customResource}
-          onClose={() => setDetailResourceId(null)}
+          onClose={closeDetails}
           onToggleLibrary={() => store.mediaLibrary.removeFromPersonalLibrary(detailResource.id)}
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(detailResource.id)}
           onToggleEnabled={() => store.mediaLibrary.toggleSourceEnabled(detailResource.id)}
