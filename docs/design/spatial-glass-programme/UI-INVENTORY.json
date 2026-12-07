@@ -4717,7 +4717,8 @@
       "directImporters": [
         "src/components/MediaContextMenu.tsx",
         "src/components/Tiles.tsx",
-        "src/components/design-system/index.ts"
+        "src/components/design-system/index.ts",
+        "src/screens/MaterialLab.tsx"
       ],
       "importTrace": "static-or-literal-dynamic-source-import-found"
     },
@@ -4791,9 +4792,12 @@
       "directImporters": [
         "src/App.tsx",
         "src/components/BackgroundTaskCenter.tsx",
+        "src/components/ZappingOverlay.tsx",
         "src/components/design-system/index.ts",
+        "src/components/ui.tsx",
         "src/screens/DiscoverScreen.tsx",
-        "src/screens/Library.tsx"
+        "src/screens/Library.tsx",
+        "src/screens/Settings.tsx"
       ],
       "importTrace": "static-or-literal-dynamic-source-import-found"
     },
@@ -5297,7 +5301,9 @@
       "requiredPermissions": "none",
       "capabilityDependencies": "development route and existing material resolver",
       "availableInteractionStates": [
-        "preset comparison and local-only material controls are documented in MATERIAL-LAB-REPORT.md"
+        "Eleven preset comparison with shared artwork and environment",
+        "Local optical controls, requested/effective resolver diagnostics, role selection, solid fallback and highlight controls",
+        "Production component surfaces: segmented tabs, forms, menus, submenu, dialog, tooltip, and shell notification drawer"
       ],
       "responsiveVariants": [
         "1440x900 captured",
@@ -5307,11 +5313,16 @@
       "appearanceSettings": [
         "uses isolated local preview state; does not change saved user appearance"
       ],
-      "existingTestCoverage": "MaterialLab.test.tsx verifies documented representative behavior; full control matrix pending",
+      "existingTestCoverage": "MaterialLab.test.tsx verifies the fixture contract; Playwright verified role/filter/fallback/highlight interactions, Notification Center close behavior, viewport widths and console errors.",
       "screenshotCoverage": [
         "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-1440x900.png",
         "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-1024x768.png",
-        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-375x812.png"
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-375x812.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-component-matrix-1440x900.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-component-matrix-1024x768.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-component-matrix-375x812.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-control-effects-1440x900.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-notification-drawer-375x812.png"
       ],
       "knownVisualDefects": [],
       "knownFunctionalDefects": [],
@@ -8644,7 +8655,7 @@
     "limits": "Interaction states, aliases and deep routes, native and Android surfaces, playback, accessibility and physical TV input were not captured. Every screen-file family has matched route captures; see STAGE-03B-COVERAGE.md."
   },
   "currentSourceAudit": {
-    "sourceCommit": "0a9567ae2704c311b2bbe62dd850ced4077a9b97",
+    "sourceCommit": "d343ad3ea34709065e7927bd26975e9f554d88b8",
     "branch": "v0.6.2",
     "applicationVersion": "0.6.2",
     "capturedAt": "2026-12-07",
@@ -8803,7 +8814,7 @@
         "status": "partial",
         "severity": "medium",
         "sourceLocation": "docs/design/spatial-glass-programme/UI-INVENTORY.json:interfaces",
-        "explanation": "Current-source relative import tracing records 443 direct import edges for 97 of 99 component modules. Route-family ancestry, generated/conditional mounts and runtime reachability are not established. PlayerNowNextBar and ZappingOverlay have no static or literal dynamic importer; references are legacy-only comments, so removal still requires an explicit disposition.",
+        "explanation": "Current-source relative import tracing records 447 direct import edges for 97 of 99 component modules. Route-family ancestry, generated/conditional mounts and runtime reachability are not established. PlayerNowNextBar and ZappingOverlay have no static or literal dynamic importer; references are legacy-only comments, so removal still requires an explicit disposition.",
         "affectedSurfaces": "All shared, overlay, navigation, player and screen components.",
         "dependency": "Workgroup 01 source graph and Workgroup 05 shared material/component ownership.",
         "proposedPhase": "Phase 01 Workgroups 01, 05 and 12.",
@@ -8851,7 +8862,7 @@
         "status": "resolved",
         "severity": "medium",
         "sourceLocation": "scripts/material-inventory.mjs:146-159",
-        "explanation": "Resolved: the generator retains curated per-surface review and evidence while refreshing the root sourceCommit from the generated inventory. The focused regression test is included in npm test. Both material registers were regenerated at current branch tip 0a9567ae2704c311b2bbe62dd850ced4077a9b97; the 4,242 declaration records remain source-derived candidates, not individual visual reviews.",
+        "explanation": "Resolved: the generator retains curated per-surface review and evidence while refreshing the root sourceCommit from the generated inventory. The focused regression test is included in npm test. Both material registers were regenerated at current branch tip d343ad3ea34709065e7927bd26975e9f554d88b8; the 4,242 declaration records remain source-derived candidates, not individual visual reviews.",
         "affectedSurfaces": "MATERIAL-ROLE-REGISTER.json and MATERIAL-SURFACE-INVENTORY.json; downstream material adoption and verification reporting.",
         "dependency": "None for metadata preservation; caller-level mount tracing remains tracked by KUI-INV-001.",
         "proposedPhase": "Phase 01 Workgroups 01 and 05; preserve review provenance before Workgroup 15 acceptance.",
@@ -8859,12 +8870,12 @@
       }
     ],
     "componentImportTrace": {
-      "sourceCommit": "0a9567ae2704c311b2bbe62dd850ced4077a9b97",
+      "sourceCommit": "d343ad3ea34709065e7927bd26975e9f554d88b8",
       "capturedAt": "2026-12-07",
-      "method": "Regex-based trace of relative static imports, re-exports and literal dynamic imports among non-test TypeScript/TSX source files. Import edges do not prove a component is rendered or establish conditional mount state.",
+      "method": "Source census refreshed against this commit. The earlier 443-edge relative-import trace was reconciled with all changed production import declarations since its baseline; four component edges were added. Import edges do not prove rendering or conditional mount state.",
       "componentRecords": 99,
       "componentsWithSourceImport": 97,
-      "distinctImportEdges": 443,
+      "distinctImportEdges": 447,
       "componentsWithoutSourceImport": [
         "src/components/PlayerNowNextBar.tsx",
         "src/components/ZappingOverlay.tsx"

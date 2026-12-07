@@ -16,7 +16,7 @@ The capture was made before the source commit. The post-commit Vite build hash w
 
 ## Current source census (2026-12-07)
 
-The figures above belong to the historical Stage 00 capture baseline. They must not be read as current source counts or current runtime evidence. `UI-INVENTORY.json.currentSourceAudit` records a fresh static census at commit `0a9567ae2704c311b2bbe62dd850ced4077a9b97` on `v0.6.2` and the route, nested-screen and shared-component records reconciled from that source.
+The figures above belong to the historical Stage 00 capture baseline. They must not be read as current source counts or current runtime evidence. `UI-INVENTORY.json.currentSourceAudit` records a fresh static census at commit `d343ad3ea34709065e7927bd26975e9f554d88b8` on `v0.6.2` and the route, nested-screen and shared-component records reconciled from that source.
 
 - The router declares 43 route elements: 42 non-development elements including the catch-all, 41 explicit production path patterns, and one development-only Material Lab route.
 - There are 37 screen TSX modules: 36 production modules and the development-only Material Lab. These include nested Library and Sources tabs, not only URL routes.
@@ -34,7 +34,7 @@ Keep findings in their existing authorities. This map records where each request
 |---|---|---|
 | Frontend, routes and screen inventory | `UI-INVENTORY.json` and this file | Current source counts are recorded separately from the older capture baseline. Conditional mounts and complete state space remain open. |
 | Material adoption | `MATERIAL-ROLE-REGISTER.json`, `MATERIAL-SURFACE-INVENTORY.json` | 35 roles are registered; 31 are active at the current source census. Most consumers lack current per-surface runtime evidence. |
-| Component adoption | Component records in `UI-INVENTORY.json`; design-system source under `src/components/design-system/` | 443 direct import edges are mapped for 97/99 component modules. Route-family ancestry, conditional runtime mounts, individual primitive exports and usage evidence remain open. |
+| Component adoption | Component records in `UI-INVENTORY.json`; design-system source under `src/components/design-system/` | 447 direct import edges are mapped for 97/99 component modules. Route-family ancestry, conditional runtime mounts, individual primitive exports and usage evidence remain open. |
 | Screen and interaction inventory | `UI-INVENTORY.json` and `UI-STATE-CHECKLIST.json` | 779 requested-surface items and 203 historical captured-state records; statuses remain tied to their capture provenance. |
 | Visual defects | `VISUAL-REMEDIATION-REGISTER.json` and visual findings in `DEFECT-REGISTER.json` | Findings remain open or partial until matched production evidence satisfies their acceptance criteria. |
 | Functional defects | `DEFECT-REGISTER.json` | Existing observations are preserved; source hypotheses and runtime-confirmed defects remain distinct. |
@@ -46,7 +46,7 @@ Keep findings in their existing authorities. This map records where each request
 | Accessibility | `UI-STATE-CHECKLIST.json`, captured accessibility snapshots, and defect acceptance criteria | There is no consolidated current WCAG/platform accessibility register; keyboard, assistive technology and physical input are not proven by source snapshots. |
 | Production verification | `UI-STATE-CHECKLIST.json`, workgroup reports and evidence galleries | Historical captures do not prove the current branch or native behavior. Current-build recapture and state-specific evidence remain required. |
 
-The highest-priority inventory gaps are component-to-caller tracing, nested and conditional interaction states, a consolidated accessibility register, a current production verification map, and fixing the material inventory generator so regeneration preserves curated evidence. Existing integration and media compatibility matrices must be reconciled before expanding them, to avoid duplicate authorities.
+The highest-priority inventory gaps are route-family ancestry, nested and conditional interaction states, a consolidated accessibility register, a current production verification map, and cross-register reconciliation. The material inventory generator preservation issue is resolved and covered by a regression test. Existing integration and media compatibility matrices must be reconciled before expanding them, to avoid duplicate authorities.
 
 The canonical checklist keeps the Movie and Series detail records as directly captured because their item-specific evidence proves those static screens. It downgrades Reduced motion to not captured because the retained closed-drawer image does not verify motion behavior; the image remains listed as related context. The source archive was not rewritten.
 

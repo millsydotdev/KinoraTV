@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "0a9567ae2704c311b2bbe62dd850ced4077a9b97",
+  "sourceCommit": "d343ad3ea34709065e7927bd26975e9f554d88b8",
   "note": "Automated declaration inventory. Context categories are candidates and do not mean each declaration has been individually reviewed.",
   "summary": {
     "declarations": 4242,
@@ -2831,7 +2831,7 @@
     {
       "id": "16b2d8f2867f7416",
       "source": "src/components/BookReaderModal.tsx",
-      "line": 438,
+      "line": 422,
       "consumer": "<div> inline style",
       "property": "border",
       "value": "'1px solid var(--red",
@@ -2845,7 +2845,7 @@
     {
       "id": "febe2b068225e6b4",
       "source": "src/components/BookReaderModal.tsx",
-      "line": 483,
+      "line": 467,
       "consumer": "<p> inline style",
       "property": "opacity",
       "value": "0.8",
@@ -13303,7 +13303,7 @@
     {
       "id": "5babe9ed9f5d232b",
       "source": "src/components/GenreCard.css",
-      "line": 38,
+      "line": 40,
       "consumer": ".genre-card-img",
       "property": "transition",
       "value": "transform 0.3s ease",
@@ -13317,7 +13317,7 @@
     {
       "id": "f980e42dd61d1053",
       "source": "src/components/GenreCard.css",
-      "line": 49,
+      "line": 51,
       "consumer": ".genre-card-overlay",
       "property": "background",
       "value": "linear-gradient(\n    to top,\n    rgba(2, 4, 8, 0.94) 0%,\n    rgba(2, 4, 8, 0.6) 26%,\n    rgba(2, 4, 8, 0.12) 55%,\n    transparent 100%\n  )",
@@ -13331,7 +13331,7 @@
     {
       "id": "6feea34b65175ab5",
       "source": "src/components/GenreCard.css",
-      "line": 78,
+      "line": 80,
       "consumer": ".genre-card-badge",
       "property": "background",
       "value": "rgba(0, 0, 0, 0.78)",
@@ -13345,7 +13345,7 @@
     {
       "id": "d51d2e48c2b8d5f4",
       "source": "src/components/GenreCard.css",
-      "line": 79,
+      "line": 81,
       "consumer": ".genre-card-badge",
       "property": "border",
       "value": "1px solid rgba(255, 255, 255, 0.15)",
@@ -13359,7 +13359,7 @@
     {
       "id": "b161556898b88dc0",
       "source": "src/components/GenreCard.css",
-      "line": 84,
+      "line": 86,
       "consumer": ".genre-card-badge.badge-count",
       "property": "background",
       "value": "rgba(0, 0, 0, 0.65)",
@@ -13373,7 +13373,7 @@
     {
       "id": "7685e241ac87c7a9",
       "source": "src/components/GenreCard.css",
-      "line": 124,
+      "line": 126,
       "consumer": ".genre-hero-banner",
       "property": "background",
       "value": "#080a10",
@@ -13387,7 +13387,7 @@
     {
       "id": "cb2285557ef66884",
       "source": "src/components/GenreCard.css",
-      "line": 125,
+      "line": 127,
       "consumer": ".genre-hero-banner",
       "property": "border",
       "value": "1px solid rgba(255, 255, 255, 0.12)",
@@ -13401,7 +13401,7 @@
     {
       "id": "03ba23eddd958164",
       "source": "src/components/GenreCard.css",
-      "line": 126,
+      "line": 128,
       "consumer": ".genre-hero-banner",
       "property": "box-shadow",
       "value": "0 16px 40px rgba(0, 0, 0, 0.6)",
@@ -13415,7 +13415,7 @@
     {
       "id": "8a84160bc3da6bcf",
       "source": "src/components/GenreCard.css",
-      "line": 135,
+      "line": 137,
       "consumer": ".genre-hero-banner-bg",
       "property": "filter",
       "value": "brightness(0.65) saturate(1.1)",
@@ -13429,7 +13429,7 @@
     {
       "id": "58b513539b1f0231",
       "source": "src/components/GenreCard.css",
-      "line": 141,
+      "line": 143,
       "consumer": ".genre-hero-banner-overlay",
       "property": "background",
       "value": "linear-gradient(\n    90deg,\n    rgba(3, 4, 7, 0.96) 0%,\n    rgba(3, 4, 7, 0.82) 45%,\n    rgba(3, 4, 7, 0.2) 100%\n  )",
@@ -20667,7 +20667,7 @@
     {
       "id": "4603e6d8094e794d",
       "source": "src/components/PodcastFeedModal.tsx",
-      "line": 346,
+      "line": 343,
       "consumer": "<div> inline style",
       "property": "border",
       "value": "'1px solid var(--red",
@@ -25077,7 +25077,7 @@
     {
       "id": "74aada0e4fb08baa",
       "source": "src/components/ShareModal.tsx",
-      "line": 214,
+      "line": 200,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "'#01b4e4'",
@@ -30355,7 +30355,7 @@
     {
       "id": "99c94cce12e43d07",
       "source": "src/components/ui.tsx",
-      "line": 490,
+      "line": 491,
       "consumer": "<div> inline style",
       "property": "background",
       "value": "'radial-gradient(ellipse at center",
@@ -30369,7 +30369,7 @@
     {
       "id": "56a473d460ac3d26",
       "source": "src/components/ui.tsx",
-      "line": 553,
+      "line": 554,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "channel.mark.tone",
@@ -51859,7 +51859,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 247,
+      "line": 248,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -51873,7 +51873,7 @@
     {
       "id": "f89d551910522127",
       "source": "src/screens/Settings.tsx",
-      "line": 249,
+      "line": 250,
       "consumer": "<span> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -51887,7 +51887,7 @@
     {
       "id": "48995e92609e33c8",
       "source": "src/screens/Settings.tsx",
-      "line": 873,
+      "line": 874,
       "consumer": "<button> inline style",
       "property": "background",
       "value": "hex",
@@ -51901,7 +51901,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 1301,
+      "line": 1302,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "sw.color",
@@ -51915,7 +51915,7 @@
     {
       "id": "f89d551910522127",
       "source": "src/screens/Settings.tsx",
-      "line": 1301,
+      "line": 1302,
       "consumer": "<span> inline style",
       "property": "border",
       "value": "'1px solid rgba(0",
@@ -51929,7 +51929,7 @@
     {
       "id": "deca6ad21f95e6fd",
       "source": "src/screens/Settings.tsx",
-      "line": 1330,
+      "line": 1331,
       "consumer": "<span> inline style",
       "property": "backgroundColor",
       "value": "prefs.subtitleStyle === 'boxed' ? `rgba(0",
@@ -51943,7 +51943,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1419,
+      "line": 1420,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -51957,7 +51957,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1419,
+      "line": 1420,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -51971,7 +51971,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1423,
+      "line": 1424,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -51985,7 +51985,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1423,
+      "line": 1424,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -51999,7 +51999,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1425,
+      "line": 1426,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52013,7 +52013,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1425,
+      "line": 1426,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52027,7 +52027,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1429,
+      "line": 1430,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52041,35 +52041,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1429,
-      "consumer": "<kbd> inline style",
-      "property": "border",
-      "value": "'1px solid var(--line)'",
-      "category": "appearance-review",
-      "surfaceId": "settings",
-      "role": null,
-      "fallback": "inherited or static value",
-      "customization": "not-yet-migrated",
-      "review": "classified-by-context-candidate"
-    },
-    {
-      "id": "1092d6455a8f9ad1",
-      "source": "src/screens/Settings.tsx",
-      "line": 1433,
-      "consumer": "<kbd> inline style",
-      "property": "background",
-      "value": "'var(--surface-3)'",
-      "category": "material-surface",
-      "surfaceId": "settings",
-      "role": "surface-specific material",
-      "fallback": "inherited or static value",
-      "customization": "not-yet-migrated",
-      "review": "needs-context-review"
-    },
-    {
-      "id": "1f8cfbea63b7e6f4",
-      "source": "src/screens/Settings.tsx",
-      "line": 1433,
+      "line": 1430,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52111,7 +52083,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1439,
+      "line": 1435,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52125,7 +52097,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1439,
+      "line": 1435,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52167,7 +52139,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1444,
+      "line": 1441,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52181,7 +52153,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1444,
+      "line": 1441,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52195,7 +52167,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1450,
+      "line": 1445,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52209,7 +52181,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1450,
+      "line": 1445,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52223,7 +52195,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1454,
+      "line": 1451,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52237,7 +52209,7 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1454,
+      "line": 1451,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52279,7 +52251,7 @@
     {
       "id": "1092d6455a8f9ad1",
       "source": "src/screens/Settings.tsx",
-      "line": 1462,
+      "line": 1456,
       "consumer": "<kbd> inline style",
       "property": "background",
       "value": "'var(--surface-3)'",
@@ -52293,7 +52265,35 @@
     {
       "id": "1f8cfbea63b7e6f4",
       "source": "src/screens/Settings.tsx",
-      "line": 1462,
+      "line": 1456,
+      "consumer": "<kbd> inline style",
+      "property": "border",
+      "value": "'1px solid var(--line)'",
+      "category": "appearance-review",
+      "surfaceId": "settings",
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "1092d6455a8f9ad1",
+      "source": "src/screens/Settings.tsx",
+      "line": 1463,
+      "consumer": "<kbd> inline style",
+      "property": "background",
+      "value": "'var(--surface-3)'",
+      "category": "material-surface",
+      "surfaceId": "settings",
+      "role": "surface-specific material",
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "needs-context-review"
+    },
+    {
+      "id": "1f8cfbea63b7e6f4",
+      "source": "src/screens/Settings.tsx",
+      "line": 1463,
       "consumer": "<kbd> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52307,7 +52307,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 1469,
+      "line": 1470,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "'#ef4444'",
@@ -52321,7 +52321,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 1475,
+      "line": 1476,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "'#10b981'",
@@ -52335,7 +52335,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 1481,
+      "line": 1482,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "'#f59e0b'",
@@ -52349,7 +52349,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 1487,
+      "line": 1488,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "'#3b82f6'",
@@ -52363,7 +52363,7 @@
     {
       "id": "6037debc7e92b901",
       "source": "src/screens/Settings.tsx",
-      "line": 1992,
+      "line": 1993,
       "consumer": "<div> inline style",
       "property": "background",
       "value": "'var(--surface-2)'",
@@ -52377,7 +52377,7 @@
     {
       "id": "3b7ecaf5d6037905",
       "source": "src/screens/Settings.tsx",
-      "line": 2177,
+      "line": 2178,
       "consumer": "<div> inline style",
       "property": "border",
       "value": "'1px solid var(--line)'",
@@ -52391,7 +52391,7 @@
     {
       "id": "6037debc7e92b901",
       "source": "src/screens/Settings.tsx",
-      "line": 2177,
+      "line": 2178,
       "consumer": "<div> inline style",
       "property": "background",
       "value": "'var(--surface-2)'",
@@ -52405,7 +52405,7 @@
     {
       "id": "a0f7a8b23414944b",
       "source": "src/screens/Settings.tsx",
-      "line": 2694,
+      "line": 2695,
       "consumer": "<span> inline style",
       "property": "background",
       "value": "p.avatarColor",
@@ -52419,7 +52419,7 @@
     {
       "id": "83fae65e5d4b6bbc",
       "source": "src/screens/Settings.tsx",
-      "line": 2703,
+      "line": 2704,
       "consumer": "<span> inline style",
       "property": "borderColor",
       "value": "'rgba(16",
@@ -52433,7 +52433,7 @@
     {
       "id": "8c01b0800acd8ea7",
       "source": "src/screens/Settings.tsx",
-      "line": 2974,
+      "line": 2975,
       "consumer": "<unknown JSX element> inline style",
       "property": "border",
       "value": "icon === ic ? '2px solid var(--accent)' : '1px solid var(--line)'",
@@ -52447,7 +52447,7 @@
     {
       "id": "48995e92609e33c8",
       "source": "src/screens/Settings.tsx",
-      "line": 2992,
+      "line": 2993,
       "consumer": "<button> inline style",
       "property": "background",
       "value": "c",
@@ -52461,7 +52461,7 @@
     {
       "id": "c252a5c7b2174611",
       "source": "src/screens/Settings.tsx",
-      "line": 2993,
+      "line": 2994,
       "consumer": "<button> inline style",
       "property": "border",
       "value": "color === c ? '2px solid #fff' : '2px solid transparent'",
@@ -52475,7 +52475,7 @@
     {
       "id": "d3acf74acadbe294",
       "source": "src/screens/Settings.tsx",
-      "line": 3475,
+      "line": 3476,
       "consumer": "<label> inline style",
       "property": "opacity",
       "value": "voiceControl.isSpeechSupported ? 1 : 0.65",
@@ -52489,7 +52489,7 @@
     {
       "id": "6037debc7e92b901",
       "source": "src/screens/Settings.tsx",
-      "line": 4138,
+      "line": 4140,
       "consumer": "<div> inline style",
       "property": "background",
       "value": "'var(--surface-3",
@@ -52503,7 +52503,7 @@
     {
       "id": "6037debc7e92b901",
       "source": "src/screens/Settings.tsx",
-      "line": 4139,
+      "line": 4141,
       "consumer": "<div> inline style",
       "property": "background",
       "value": "'var(--accent)'",

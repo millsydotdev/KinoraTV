@@ -128,6 +128,12 @@ The durable architecture decision has been rebased to the current commit in `REN
 
 The caller trace now adds 443 direct relative-import edges to the 99 existing component interface records; 97 components have a static or literal dynamic importer. `PlayerNowNextBar` and `ZappingOverlay` are currently unreferenced by production imports and only appear in legacy comments. They remain preserved pending an explicit source/roadmap disposition. This improves KUI-INV-001 but does not prove route reachability, conditional mount or runtime use.
 
+### Current-source inventory refresh (2026-12-07)
+
+The local and `origin/v0.6.2` baseline was verified at `d343ad3ea34709065e7927bd26975e9f554d88b8` before this refresh. The material surface and role registers were regenerated against that source commit: 35 roles, 31 active roles and 4,242 declaration candidates. The focused generator regression continues to preserve curated per-surface evidence. The current-source audit and component trace in `UI-INVENTORY.json` now identify `d343ad3` as their source, and the direct relative-import count is 447 across 97 of 99 component modules. The additional edges come from the current Feedback consumers and Material Lab ContextMenu use. `UI-INVENTORY.md` now distinguishes the historical screenshot census from current source facts and no longer lists the resolved generator defect as open.
+
+This refresh updates source provenance, not runtime evidence. KUI-INV-001 remains partial until route-family ancestry, conditional mounts and the disposition of `PlayerNowNextBar` and `ZappingOverlay` are established. KUI-INV-002 through 004 still require current route/state evidence, a consolidated accessibility register and reconciliation of the existing programme authorities. The regenerated role counts do not mean every material surface was individually reviewed.
+
 Publication check: on 2026-12-07, `git rev-parse HEAD` and `git ls-remote origin refs/heads/v0.6.2` both returned `0c3906752b039cb87783a792891e0f5d8b34cc77`. The normal pre-push hook passed repository guard, Markdown, version/changelog, TypeScript, all 1,620 frontend tests, Rust formatting/Clippy and 304 Rust tests plus one ignored test and three updater-verifier tests. The full `npm run test:gate` also passed; its isolated native smoke step was skipped because the fixture runtime was offline. Application version remains 0.6.2. No release was created.
 
 ## Guided-tour completion checkpoint (2026-12-07)

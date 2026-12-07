@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "0a9567ae2704c311b2bbe62dd850ced4077a9b97",
+  "sourceCommit": "d343ad3ea34709065e7927bd26975e9f554d88b8",
   "stage03InteractionCascade": {
     "stateFill": "Component interaction state uses --material-state-fill through the central material background composition.",
     "border": "Components can set --material-border-width: 0 when a material frame is not appropriate.",
