@@ -11,6 +11,11 @@ fi
 ENV=$1; KIND=$2; PHASE=$3; NS=${4:-host}; TZV=${5:-}
 REPO=$(cd "$(dirname "$0")/../.." && pwd); HERE=$REPO/scripts/native-smoke
 node "$HERE/smoke.mjs" --check-phase "$PHASE" "$KIND"
+READY_TIMEOUT=${KINORA_SMOKE_READY_TIMEOUT_S:-30}
+if [[ ! "$READY_TIMEOUT" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
+  echo "KINORA_SMOKE_READY_TIMEOUT_S must be an integer between 0 and 9999." >&2
+  exit 2
+fi
 D=${KINORA_SMOKE_DIR:-/tmp/kinora-smoke}; E=$D/env-$ENV; mkdir -p $E/data $E/cache $E/config
 BIN=$REPO/src-tauri/target/debug/kinora
 [ "$KIND" = release ] && BIN=$D/pkg/usr/bin/kinora
@@ -19,6 +24,16 @@ if [ -n "${DISPLAY:-}" ]; then unset WAYLAND_DISPLAY; else export WAYLAND_DISPLA
 export XDG_RUNTIME_DIR=/run/user/$(id -u) DISPLAY=${DISPLAY:-:0} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
 export XDG_DATA_HOME=$E/data XDG_CACHE_HOME=$E/cache XDG_CONFIG_HOME=$E/config
 [ -n "$TZV" ] && export TZ=$TZV
+wait_for_http() {
+  local address=$1 name=$2 deadline=$((SECONDS + READY_TIMEOUT))
+  until curl -fsS --max-time 1 -o /dev/null "$address" 2>/dev/null; do
+    if (( SECONDS >= deadline )); then
+      printf 'FAIL: %s was not ready at %s within %s seconds. Native driver not started.\n' "$name" "$address" "$READY_TIMEOUT" >&2
+      return 1
+    fi
+    sleep 0.5
+  done
+}
 inner() {
   cd $REPO
   VG= FX= DRV=
@@ -33,8 +48,12 @@ inner() {
     if [ "$KIND" = dev ]; then setsid npm run dev > $D/vite-ns.log 2>&1 & VG=$!; fi
     [ "$PHASE" != offline-all ] && [ "$PHASE" != release-offline ] && { python3 $HERE/server.py $D/fx 18765 $D/fixture.log & FX=$!; }
   fi
-  [ "$PHASE" != offline-all ] && [ "$PHASE" != release-offline ] && until curl -s -o /dev/null http://127.0.0.1:18765/channels.m3u; do sleep 0.5; done
-  [ "$KIND" = dev ] && until curl -s -o /dev/null http://localhost:5199/; do sleep 0.5; done
+  if [ "$PHASE" != offline-all ] && [ "$PHASE" != release-offline ]; then
+    wait_for_http http://127.0.0.1:18765/channels.m3u "Fixture server"
+  fi
+  if [ "$KIND" = dev ]; then
+    wait_for_http http://localhost:5199/ "Vite"
+  fi
   tauri-driver --port 4444 > $D/tauri-driver.log 2>&1 & DRV=$!; sleep 2
   SMOKE_TIMEOUT=${KINORA_SMOKE_TIMEOUT_S:-600}
   if [ "$PHASE" = soak ] && [ -z "${KINORA_SMOKE_TIMEOUT_S:-}" ]; then
@@ -45,5 +64,5 @@ inner() {
   cleanup_inner
   trap - EXIT
 }
-if [ "$NS" = ns ]; then export -f inner; export NS KIND PHASE BIN D REPO HERE; unshare -rn bash -euo pipefail -c inner; else inner; fi
+if [ "$NS" = ns ]; then export -f inner wait_for_http; export NS KIND PHASE BIN D REPO HERE READY_TIMEOUT; unshare -rn bash -euo pipefail -c inner; else inner; fi
 ps -eo pid,comm | awk '$2 ~ /^(kinora|tauri-driver|WebKitWebDrive)$/'; echo "process check done"

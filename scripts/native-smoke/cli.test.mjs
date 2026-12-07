@@ -85,3 +85,50 @@ test('Gate 5 propagates a failed smoke without printing a pass', (t) => {
   assert.match(result.stderr, /FAIL: Native Tauri fresh smoke did not pass \(exit 17\)/)
   assert.doesNotMatch(result.stdout, /PASS: Native|ALL KINORA/)
 })
+
+function probeRunner(t, { fixture = 0, vite = 0, phase = 'fresh' } = {}) {
+  const repo = temporaryDirectory(t)
+  const bin = join(repo, 'bin')
+  const native = join(repo, 'scripts', 'native-smoke')
+  mkdirSync(bin)
+  mkdirSync(native, { recursive: true })
+  copyFileSync(fileURLToPath(new URL('./run.sh', import.meta.url)), join(native, 'run.sh'))
+  executable(join(bin, 'node'), 'if [[ "$2" != --check-phase ]]; then echo "Reached native test phase"; fi')
+  executable(join(bin, 'tauri-driver'), 'exit 0')
+  executable(join(bin, 'sleep'), 'exit 0')
+  executable(join(bin, 'curl'), [
+    'case "${!#}" in',
+    '  *:18765/channels.m3u) state="$FIXTURE_STATUS" ;;',
+    '  *:5199/) state="$VITE_STATUS" ;;',
+    '  *) exit 99 ;;',
+    'esac',
+    'if [[ "$state" == 22 && "$*" != *"-f"* ]]; then exit 0; fi',
+    'exit "$state"',
+  ].join('\n'))
+  return spawnSync('bash', [join(native, 'run.sh'), 'probe', 'dev', phase], {
+    env: { ...process.env, PATH: bin + ':' + process.env.PATH, KINORA_SMOKE_DIR: join(repo, 'profile'),
+      KINORA_SMOKE_READY_TIMEOUT_S: '0', FIXTURE_STATUS: String(fixture), VITE_STATUS: String(vite) },
+    encoding: 'utf8', timeout: 3000,
+  })
+}
+
+test('native runner rejects a fixture HTTP error before the native test phase', (t) => {
+  const result = probeRunner(t, { fixture: 22 })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Fixture server was not ready/)
+  assert.doesNotMatch(result.stdout, /Reached native test phase/)
+})
+
+test('native runner times out absent Vite before the native test phase', (t) => {
+  const result = probeRunner(t, { vite: 7 })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Vite was not ready/)
+  assert.doesNotMatch(result.stdout, /Reached native test phase/)
+})
+
+test('native runner accepts ready services and skips the fixture for intentional offline-all', (t) => {
+  for (const result of [probeRunner(t), probeRunner(t, { fixture: 7, phase: 'offline-all' })]) {
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /Reached native test phase/)
+  }
+})

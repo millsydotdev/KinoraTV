@@ -46,6 +46,10 @@ temporary profile and driver log path are printed. If prerequisites are unavaila
 says `NOT RUN` for Gate 5 even if Gates 0-4 pass. Invalid phase names fail before starting a driver
 or creating a profile.
 
+The wrapper waits up to 30 seconds for each required HTTP service before launching the driver.
+Set `KINORA_SMOKE_READY_TIMEOUT_S` to change that startup wait independently of the test runtime
+budget. HTTP errors do not count as ready; intentionally offline phases skip their fixture check.
+
 Long profiling runs can use a hidden X server so they do not keep a desktop window open:
 
 ```bash
