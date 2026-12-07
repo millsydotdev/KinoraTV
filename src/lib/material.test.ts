@@ -70,6 +70,8 @@ describe('material configuration', () => {
     expect(resolved.surfaces.sidebar.effective.opacity).toBe(0.47)
     expect(resolved.surfaces.header.effective.opacity).toBe(0.47)
     expect(resolved.surfaces.menu.effective.opacity).toBe(0.68)
+    expect(resolved.surfaces.tourGuidance.effective.opacity).toBe(0.76)
+    expect(resolved.tokens['--material-tourGuidance-blur']).toBe('22px')
     expect(resolved.surfaces.settings.effective.opacity).toBe(0.87)
   })
 
@@ -112,7 +114,7 @@ describe('material configuration', () => {
   })
 
   it('exposes all registered surfaces to the preference editor', () => {
-    const required = ['sidebar', 'header', 'search', 'videoDock', 'broadcastHub', 'audioBar', 'contextMenu', 'dialog', 'settings']
+    const required = ['sidebar', 'header', 'search', 'videoDock', 'broadcastHub', 'audioBar', 'contextMenu', 'tourGuidance', 'dialog', 'settings']
     for (const surface of required) expect(MATERIAL_SURFACES[surface as MaterialSurface]).toBeDefined()
   })
 })

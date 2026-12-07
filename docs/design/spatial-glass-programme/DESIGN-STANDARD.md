@@ -67,7 +67,7 @@ The programme should deliver configurable environmental colour, user-selected ac
 
 ## Material foundation (Stage 02)
 
-Use `src/lib/material.ts` and `.material-surface` for integrated structural and floating surfaces. Theme tokens provide tint; material settings provide composition and alpha. Keep foregrounds independent from surface alpha. Reduced transparency and forced colours use opaque/system fills. The active integration list is in `MATERIAL-ROLE-REGISTER.json`; registered future roles are not evidence of migration.
+Use `src/lib/material.ts` and `.material-surface` for integrated structural and floating surfaces, including the guided-tour `tourGuidance` role. Theme tokens provide tint; material settings provide composition and alpha. Keep foregrounds independent from surface alpha. Reduced transparency and forced colours use opaque/system fills. The active integration list is in `MATERIAL-ROLE-REGISTER.json`; registered future roles are not evidence of migration.
 
 ## Geometry, type, spacing and motion (Stage 03)
 

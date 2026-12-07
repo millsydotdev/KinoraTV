@@ -67,5 +67,6 @@ Dial: ENERGY 2 / RHYTHM 1 / MOTION 1
 ## Motion
 
 Hover and focus transitions (150ms), artwork fade-in on load, dialog and sheet entrances, and the
-loading shimmer that stops once an image arrives. No autoplay or looping animation. "Reduce motion"
-and the OS setting both switch transitions off.
+loading shimmer that stops once an image arrives. No autoplay or decorative looping animation. The
+guided tour target may use a restrained pulse until the user advances, pauses or ends the tour.
+"Reduce motion" and the OS setting both switch transitions off.

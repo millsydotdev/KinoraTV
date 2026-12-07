@@ -320,6 +320,18 @@
       "customisation": "inherits global and role defaults; individual numeric overrides are supported"
     },
     {
+      "id": "tourGuidance",
+      "stableId": "KUI-MAT-TOUR-GUIDANCE",
+      "role": "Floating",
+      "label": "Guided tour",
+      "consumer": "src/components/GuidedTourHost.tsx",
+      "selector": ".guided-tour-callout",
+      "consumerStatus": "partially-integrated",
+      "renderingContext": "application webview",
+      "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
+      "customisation": "inherits global and role defaults; individual numeric overrides are supported"
+    },
+    {
       "id": "dialog",
       "stableId": "KUI-MAT-DIALOG",
       "role": "Modal",

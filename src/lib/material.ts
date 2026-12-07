@@ -22,13 +22,13 @@ export const MATERIAL_SURFACES = {
   guideInfo: ['Dense', 'TV Guide information'], channelDrawer: ['Modal', 'Channel drawer'], videoDock: ['Cinema', 'Video transport dock'], playbackControls: ['Interactive', 'Playback controls'],
   broadcastHub: ['Optical', 'Broadcast Hub'], miniGuide: ['Dense', 'Mini Guide'], playerHub: ['Floating', 'Player Control Hub'], playerInfo: ['Dense', 'Player information'],
   recovery: ['Floating', 'Recovery interface'], audioBar: ['Audio', 'Persistent audio player'], audioExpanded: ['Audio', 'Expanded audio player'], menu: ['Floating', 'Menu'],
-  submenu: ['Floating', 'Submenu'], contextMenu: ['Floating', 'Context menu'], popover: ['Floating', 'Popover'], dialog: ['Modal', 'Dialog'], drawer: ['Modal', 'Drawer'],
+  submenu: ['Floating', 'Submenu'], contextMenu: ['Floating', 'Context menu'], popover: ['Floating', 'Popover'], tourGuidance: ['Floating', 'Guided tour'], dialog: ['Modal', 'Dialog'], drawer: ['Modal', 'Drawer'],
   bottomSheet: ['Modal', 'Bottom sheet'], notification: ['Floating', 'Notification'], task: ['Floating', 'Background task'], settings: ['Dense', 'Settings surface'],
   microphone: ['Voice and assistant', 'Microphone HUD'], command: ['Floating', 'Command interface'], device: ['Floating', 'Device interface'], assistant: ['Voice and assistant', 'Assistant workspace'], controlCentre: ['Structural', 'Control Centre'],
 } as const satisfies Record<string, readonly [string, string]>
 export type MaterialSurface = keyof typeof MATERIAL_SURFACES
 export const MATERIAL_ACTIVE_SURFACES: readonly MaterialSurface[] = [
-  'sidebar', 'sidebarSelection', 'header', 'search', 'content', 'homeControls', 'mediaCard', 'guideToolbar', 'guideInfo', 'channelDrawer', 'videoDock', 'playbackControls', 'broadcastHub', 'miniGuide', 'playerHub', 'playerInfo', 'recovery', 'audioBar', 'audioExpanded', 'menu', 'contextMenu', 'popover', 'dialog', 'drawer', 'notification', 'task', 'settings', 'microphone', 'device', 'command',
+  'sidebar', 'sidebarSelection', 'header', 'search', 'content', 'homeControls', 'mediaCard', 'guideToolbar', 'guideInfo', 'channelDrawer', 'videoDock', 'playbackControls', 'broadcastHub', 'miniGuide', 'playerHub', 'playerInfo', 'recovery', 'audioBar', 'audioExpanded', 'menu', 'contextMenu', 'popover', 'tourGuidance', 'dialog', 'drawer', 'notification', 'task', 'settings', 'microphone', 'device', 'command',
 ]
 
 export interface MaterialValues extends Record<MaterialProperty, number> { tier: MaterialTier }
@@ -87,6 +87,7 @@ export const defaultSpatialMaterial: MaterialConfig = {
     menu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.62, reflection: 0.16 },
     contextMenu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.48, highlight: 0.64, reflection: 0.18 },
     popover: { opacity: 0.68, blur: 20, saturation: 1.30, edge: 0.46, highlight: 0.58, reflection: 0.14 },
+    tourGuidance: { opacity: 0.76, blur: 22, saturation: 1.26, tint: 0.16, edge: 0.52, highlight: 0.62, reflection: 0.16, shadow: 0.72, elevation: 0.76, depth: 0.72, ambient: 0.24 },
     settings: { opacity: 0.87, blur: 12, edge: 0.28, highlight: 0.32, reflection: 0.06 },
     content: { opacity: 0.94, edge: 0.22, highlight: 0.24 },
     dialog: { opacity: 0.88, blur: 22, saturation: 1.24, edge: 0.44, highlight: 0.52, reflection: 0.12 },
@@ -107,7 +108,7 @@ const opacityFloor: Record<MaterialSurface, number> = {
   guideInfo: 0.76, channelDrawer: 0.62, videoDock: 0.52, playbackControls: 0.56,
   broadcastHub: 0.42, miniGuide: 0.84, playerHub: 0.56, playerInfo: 0.8,
   recovery: 0.58, audioBar: 0.56, audioExpanded: 0.6, menu: 0.46,
-  submenu: 0.5, contextMenu: 0.46, popover: 0.5, dialog: 0.62,
+  submenu: 0.5, contextMenu: 0.46, popover: 0.5, tourGuidance: 0.68, dialog: 0.62,
   drawer: 0.62, bottomSheet: 0.62, notification: 0.62, task: 0.68,
   settings: 0.86, microphone: 0.58, command: 0.64, device: 0.62,
   assistant: 0.6, controlCentre: 0.7,

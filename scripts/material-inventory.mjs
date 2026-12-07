@@ -119,12 +119,13 @@ const consumerMap = {
   playerHub: 'src/components/PlayerControlHub.tsx', playerInfo: 'src/screens/Player.tsx', recovery: 'src/components/PlayerRecoveryStage.tsx, src/screens/Player.tsx',
   audioBar: 'src/components/AudioPlayerBar.tsx', audioExpanded: 'src/components/AudioNowPlayingModal.tsx', menu: 'src/screens/Player.tsx, src/components/design-system/DropdownSelect.tsx, src/screens/LiveTV.tsx',
   contextMenu: 'src/components/MediaContextMenu.tsx', popover: 'src/screens/LiveTV.tsx, src/components/design-system/Tooltip.tsx',
+  tourGuidance: 'src/components/GuidedTourHost.tsx',
   dialog: 'src/components/Dialog.tsx, src/components/design-system/Modal.tsx', drawer: 'src/components/Dialog.tsx, src/components/Notifications.tsx',
   notification: 'src/components/Notifications.tsx', task: 'src/components/BackgroundTaskCenter.tsx', settings: 'src/screens/Settings.tsx',
   microphone: 'src/components/VoiceSearchButton.tsx', device: 'src/components/PlayerControlHub.tsx', command: 'src/components/design-system/CommandPalette.tsx',
 }
 const verifiedSurfaces = new Set(['sidebar', 'header', 'search', 'settings'])
-const partialSurfaces = new Set(['mediaCard', 'guideInfo', 'playerInfo', 'audioExpanded'])
+const partialSurfaces = new Set(['mediaCard', 'guideInfo', 'playerInfo', 'audioExpanded', 'tourGuidance'])
 const futureSurfaces = new Set(['assistant', 'controlCentre', 'submenu', 'bottomSheet'])
 const selectorMap = {
   sidebar: '.sidebar', sidebarSelection: '.sidebar-root-btn.is-active', header: '.page-header', search: '.search-pill-form, .header-search-popover',
@@ -133,7 +134,7 @@ const selectorMap = {
   playbackControls: '.player-header-capsule, .player-osd-transient-hud', broadcastHub: '.broadcast-hub', miniGuide: '.bh-mini-grid',
   playerHub: '.pch-root', playerInfo: '.player-status', recovery: '.recovery-card, .player-fallback-banner', audioBar: '.audio-player-bar',
   audioExpanded: '.anp-meta', menu: '.menu-pop, .ds-dropdown-menu, .live-popover-menu', contextMenu: '.media-context-menu',
-  popover: '.live-popover, .ds-tooltip', dialog: 'dialog.dialog, .ds-modal-dialog', drawer: 'dialog.sheet, .ds-notif-drawer',
+  popover: '.live-popover, .ds-tooltip', tourGuidance: '.guided-tour-callout', dialog: 'dialog.dialog, .ds-modal-dialog', drawer: 'dialog.sheet, .ds-notif-drawer',
   notification: '.ds-toast, .toast', task: '.ds-task-pop', settings: '.settings-section-card', microphone: '.voice-hud',
   device: '[data-testid="pch-sub-devices"]', command: '.ds-command-dialog',
 }

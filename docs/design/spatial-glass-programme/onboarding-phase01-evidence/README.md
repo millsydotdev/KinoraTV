@@ -67,6 +67,20 @@ The optional Setup review action starts a resumable tour from Home. The tour exp
 
 The focused tour, onboarding-learning and Setup suites pass (27 tests). Playwright confirmed the mobile menu-to-Live TV route transition and no browser console errors. Physical remote, assistive technology and native behavior still require their own verification.
 
+## Spatial guided-tour checkpoint (2026-12-07)
+
+The Getting Started tour now uses the registered Spatial Glass `tourGuidance` material role. Its highlight follows the target's measured corner geometry, breathes gently until the user moves on, and leaves more of the application visible. The guidance panel sits beside the target where space allows and moves above or below it on compact screens. Back and the primary step action form the main row; Pause tour and End tour are secondary actions. ResizeObserver tracks target and panel dimensions, while the target observer watches route content and semantic visibility changes rather than every class mutation. The highlighted production control remains clickable.
+
+Progress now records profile-scoped stable step IDs and distinct in-progress, paused, skipped and completed states. Existing v1 index-only records remain readable and map to the current stable step list. Finishing no longer deletes the completed record; manually starting a completed tour replays it from the beginning.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Getting Started tour | 1440×900 | [Spatial guidance and Sources spotlight](guided-tour-spatial-guidance-1440x900.png) | Persistent soft target pulse and nearby floating guide panel. |
+| Getting Started tour | 375×812 | [Compact navigation spotlight](guided-tour-spatial-guidance-375x812.png) | Menu target and coachmark remain visible without horizontal overflow; panel is below its target, not fixed to the viewport bottom. |
+| Getting Started tour | 1440×900 | [Add Source spotlight](guided-tour-spatial-guidance-add-source-1440x900.png) | The second step follows the real Sources link and highlights Add Source; navigation does not submit the source form. |
+
+Focused tour, learning and material tests pass (24 tests); TypeScript passes. Playwright measured a 375 px document width on the 375 px viewport, captured both screenshots, and reported no browser errors. This verifies Chromium only. Target placement still overlays content when no unoccupied region exists; other tour routes, mobile keyboard behavior, native WebViews, television/remote and assistive technology remain unverified.
+
 ### Action-target refinement (2026-12-06)
 
 Selected media steps now spotlight a useful live control instead of the page heading: channel and catalogue search, the podcast feed field, Radio's custom-stream control, or the Books local-open action. No source is submitted and no book is selected automatically. The captured state uses only synthetic interests `tv` and `podcasts` in an isolated browser context.

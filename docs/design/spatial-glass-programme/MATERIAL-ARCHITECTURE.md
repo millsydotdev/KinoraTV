@@ -25,3 +25,5 @@ Interaction state remains component-owned. The shared material rule composes sta
 Resolver tests cover preset/tier constraints, per-surface values, legibility limits and effective tokens. Production Chromium computed styles are recorded in the Stage 02B evidence. Native WebKitGTK, WebView2, macOS WebKit, Android WebView and television hardware are not claimed as verified in that report.
 
 The development-only [Material Lab report](MATERIAL-LAB-REPORT.md) records the initial `/dev/material-lab` comparison, its current component coverage and its explicit evidence gaps. The [rendering architecture decision](RENDERING-ARCHITECTURE-DECISION.md) keeps CSS and semantic DOM as the production path while alternatives await comparative evidence.
+
+The guided-tour coachmark now uses the registered `tourGuidance` floating role, with its own opacity floor and role values. It keeps semantic DOM and the same compositor; its profile-level material overrides follow the existing appearance preference model. Chromium evidence confirms the role's effective blur, but native and accessibility fallback evidence remains open.

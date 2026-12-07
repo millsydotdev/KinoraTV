@@ -632,7 +632,7 @@
   box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 14px) calc(18px + var(--material-depth-effective) * 32px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 38%), var(--material-local-ambient)), inset 0 0 0 1px color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 10%), transparent), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
 }
 /* Keep optical accents on functional layers; CSS gradients suggest directional specular reflection. */
-.material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='search'], [data-material-surface='homeControls'], [data-material-surface='menu'], [data-material-surface='contextMenu'], [data-material-surface='popover'], [data-material-surface='notification'], [data-material-surface='dialog'], [data-material-surface='drawer'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub']) {
+.material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='search'], [data-material-surface='homeControls'], [data-material-surface='menu'], [data-material-surface='contextMenu'], [data-material-surface='popover'], [data-material-surface='tourGuidance'], [data-material-surface='notification'], [data-material-surface='dialog'], [data-material-surface='drawer'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub']) {
   background-image:
     linear-gradient(148deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, .36) * 26%), transparent) 0%, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, .36) * 6%), transparent) 22%, transparent 52%),
     linear-gradient(328deg, color-mix(in srgb, var(--material-tint-color, var(--accent)) calc(var(--material-reflection-effective, 14%) * 1.1), transparent) 0%, transparent 48%);
@@ -967,6 +967,20 @@
   --material-depth-effective: var(--material-popover-depth-effective, var(--material-depth-effective-global));
   --material-ambient-effective: var(--material-popover-ambient-effective, var(--material-ambient-effective-global));
 }
+:is(.material-surface)[data-material-surface='tourGuidance'] {
+  --material-filter-effective: var(--material-tourGuidance-filter-effective, var(--material-filter-effective-global, none));
+  --material-opacity-effective: var(--material-tourGuidance-opacity-effective, var(--material-opacity-effective-global));
+  --material-blur-effective: var(--material-tourGuidance-blur-effective, var(--material-blur-effective-global));
+  --material-saturation-effective: var(--material-tourGuidance-saturation-effective, var(--material-saturation-effective-global));
+  --material-tint-effective: var(--material-tourGuidance-tint-effective, var(--material-tint-effective-global));
+  --material-edge-effective: var(--material-tourGuidance-edge-effective, var(--material-edge-effective-global));
+  --material-highlight-effective: var(--material-tourGuidance-highlight-effective, var(--material-highlight-effective-global));
+  --material-reflection-effective: var(--material-tourGuidance-reflection-effective, var(--material-reflection-effective-global));
+  --material-shadow-effective: var(--material-tourGuidance-shadow-effective, var(--material-shadow-effective-global));
+  --material-elevation-effective: var(--material-tourGuidance-elevation-effective, var(--material-elevation-effective-global));
+  --material-depth-effective: var(--material-tourGuidance-depth-effective, var(--material-depth-effective-global));
+  --material-ambient-effective: var(--material-tourGuidance-ambient-effective, var(--material-ambient-effective-global));
+}
 :is(.material-surface)[data-material-surface='dialog'] {
   --material-filter-effective: var(--material-dialog-filter-effective, var(--material-filter-effective-global, none));
   --material-opacity-effective: var(--material-dialog-opacity-effective, var(--material-opacity-effective-global));
@@ -1300,7 +1314,7 @@ body {
   background-attachment: fixed;
 }
 :root[data-material-accessibility-fallback='active'] body { background-image: none; }
-[data-material-style='optical'] .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='settings'], [data-material-surface='notification'], [data-material-surface='contextMenu'], [data-material-surface='menu'], [data-material-surface='popover'], [data-material-surface='dialog'], [data-material-surface='drawer']) {
+[data-material-style='optical'] .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='settings'], [data-material-surface='notification'], [data-material-surface='contextMenu'], [data-material-surface='menu'], [data-material-surface='popover'], [data-material-surface='tourGuidance'], [data-material-surface='dialog'], [data-material-surface='drawer']) {
   background-image:
     linear-gradient(148deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 28%), transparent) 0%, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 6%), transparent) 24%, transparent 50%),
     linear-gradient(330deg, color-mix(in srgb, var(--material-tint-color, var(--accent)) calc(var(--material-reflection-effective, 12%) * 1.1), transparent) 0%, transparent 46%);

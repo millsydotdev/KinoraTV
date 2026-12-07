@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "e25d4336f9d6a09335bea06a95e8d6db339269d0",
+  "sourceCommit": "ab0b564fa7d89620730058c49a43e1fd1b38bbea",
   "note": "Automated declaration inventory. Context categories are candidates and do not mean each declaration has been individually reviewed.",
   "summary": {
-    "declarations": 4235,
+    "declarations": 4242,
     "byCategory": {
-      "appearance-review": 1929,
-      "component-state": 105,
-      "material-surface": 1160,
+      "appearance-review": 1934,
+      "component-state": 106,
+      "material-surface": 1161,
       "media-scrim-or-artwork": 394,
       "status-or-precision": 647
     },
@@ -13469,9 +13469,23 @@
       "review": "classified-by-context-candidate"
     },
     {
-      "id": "f6e0521813db70c6",
+      "id": "e51574462c95406d",
       "source": "src/components/GuidedTourHost.css",
       "line": 3,
+      "consumer": ".guided-tour-focus-wash",
+      "property": "filter",
+      "value": "drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 72%, transparent))",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "f6e0521813db70c6",
+      "source": "src/components/GuidedTourHost.css",
+      "line": 4,
       "consumer": ".guided-tour-ring",
       "property": "filter",
       "value": "drop-shadow(0 0 7px var(--accent))",
@@ -13483,10 +13497,10 @@
       "review": "classified-by-context-candidate"
     },
     {
-      "id": "9800db4699b6c261",
+      "id": "1f974b52a95272f2",
       "source": "src/components/GuidedTourHost.css",
-      "line": 5,
-      "consumer": "to",
+      "line": 6,
+      "consumer": "50%",
       "property": "opacity",
       "value": "1",
       "category": "appearance-review",
@@ -13497,54 +13511,12 @@
       "review": "classified-by-context-candidate"
     },
     {
-      "id": "f07c325b72b2d0aa",
+      "id": "a9ec58b944650146",
       "source": "src/components/GuidedTourHost.css",
-      "line": 5,
-      "consumer": "from",
+      "line": 6,
+      "consumer": "0%, 100%",
       "property": "opacity",
-      "value": ".65",
-      "category": "appearance-review",
-      "surfaceId": null,
-      "role": null,
-      "fallback": "inherited or static value",
-      "customization": "not-yet-migrated",
-      "review": "classified-by-context-candidate"
-    },
-    {
-      "id": "25eb6e0350214409",
-      "source": "src/components/GuidedTourHost.css",
-      "line": 6,
-      "consumer": ".guided-tour-callout",
-      "property": "background",
-      "value": "var(--glass-modal, var(--surface))",
-      "category": "material-surface",
-      "surfaceId": null,
-      "role": "surface-specific material",
-      "fallback": "CSS fallback declared",
-      "customization": "shared-token",
-      "review": "needs-context-review"
-    },
-    {
-      "id": "60d10d413d87bcdc",
-      "source": "src/components/GuidedTourHost.css",
-      "line": 6,
-      "consumer": ".guided-tour-callout",
-      "property": "box-shadow",
-      "value": "var(--glass-shadow, 0 18px 50px rgb(0 0 0 / .35))",
-      "category": "appearance-review",
-      "surfaceId": null,
-      "role": null,
-      "fallback": "CSS fallback declared",
-      "customization": "not-yet-migrated",
-      "review": "classified-by-context-candidate"
-    },
-    {
-      "id": "82efacb96350afb6",
-      "source": "src/components/GuidedTourHost.css",
-      "line": 6,
-      "consumer": ".guided-tour-callout",
-      "property": "border",
-      "value": "1px solid var(--line-strong)",
+      "value": ".72",
       "category": "appearance-review",
       "surfaceId": null,
       "role": null,
@@ -13555,21 +13527,21 @@
     {
       "id": "722fa480205c972d",
       "source": "src/components/GuidedTourHost.css",
-      "line": 8,
+      "line": 9,
       "consumer": ".guided-tour-callout::before",
       "property": "background",
-      "value": "var(--glass-modal, var(--surface))",
+      "value": "var(--surface-2)",
       "category": "material-surface",
       "surfaceId": null,
       "role": "surface-specific material",
-      "fallback": "CSS fallback declared",
-      "customization": "shared-token",
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
       "review": "needs-context-review"
     },
     {
       "id": "b8ffe09626e87241",
       "source": "src/components/GuidedTourHost.css",
-      "line": 8,
+      "line": 9,
       "consumer": ".guided-tour-callout::before",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -13583,7 +13555,7 @@
     {
       "id": "684444398c780157",
       "source": "src/components/GuidedTourHost.css",
-      "line": 9,
+      "line": 10,
       "consumer": ".guided-tour-callout[data-placement='right']::before",
       "property": "border-right",
       "value": "0",
@@ -13597,7 +13569,7 @@
     {
       "id": "d8e5c8aa6c599dbe",
       "source": "src/components/GuidedTourHost.css",
-      "line": 9,
+      "line": 10,
       "consumer": ".guided-tour-callout[data-placement='right']::before",
       "property": "border-top",
       "value": "0",
@@ -13611,7 +13583,7 @@
     {
       "id": "b2c25acf7af6d3f3",
       "source": "src/components/GuidedTourHost.css",
-      "line": 10,
+      "line": 11,
       "consumer": ".guided-tour-callout[data-placement='left']::before",
       "property": "border-bottom",
       "value": "0",
@@ -13625,7 +13597,7 @@
     {
       "id": "ed8feb623fc56f20",
       "source": "src/components/GuidedTourHost.css",
-      "line": 10,
+      "line": 11,
       "consumer": ".guided-tour-callout[data-placement='left']::before",
       "property": "border-left",
       "value": "0",
@@ -13639,7 +13611,7 @@
     {
       "id": "441e27d5b8e2d678",
       "source": "src/components/GuidedTourHost.css",
-      "line": 11,
+      "line": 12,
       "consumer": ".guided-tour-callout[data-placement='below']::before",
       "property": "border-bottom",
       "value": "0",
@@ -13653,7 +13625,7 @@
     {
       "id": "eacd491d692771f5",
       "source": "src/components/GuidedTourHost.css",
-      "line": 11,
+      "line": 12,
       "consumer": ".guided-tour-callout[data-placement='below']::before",
       "property": "border-right",
       "value": "0",
@@ -13667,7 +13639,7 @@
     {
       "id": "61fc3ed3eb58cc6a",
       "source": "src/components/GuidedTourHost.css",
-      "line": 12,
+      "line": 13,
       "consumer": ".guided-tour-callout[data-placement='above']::before",
       "property": "border-top",
       "value": "0",
@@ -13681,7 +13653,7 @@
     {
       "id": "799477da34148c1f",
       "source": "src/components/GuidedTourHost.css",
-      "line": 12,
+      "line": 13,
       "consumer": ".guided-tour-callout[data-placement='above']::before",
       "property": "border-left",
       "value": "0",
@@ -13695,7 +13667,7 @@
     {
       "id": "c0d848cdcc89ee81",
       "source": "src/components/GuidedTourHost.css",
-      "line": 15,
+      "line": 16,
       "consumer": ".guided-tour-progress",
       "property": "background",
       "value": "var(--surface-2)",
@@ -13709,7 +13681,7 @@
     {
       "id": "5be8942114252382",
       "source": "src/components/GuidedTourHost.css",
-      "line": 16,
+      "line": 17,
       "consumer": ".guided-tour-progress span",
       "property": "transition",
       "value": "width 180ms ease",
@@ -13723,7 +13695,7 @@
     {
       "id": "60901a26fba38825",
       "source": "src/components/GuidedTourHost.css",
-      "line": 16,
+      "line": 17,
       "consumer": ".guided-tour-progress span",
       "property": "background",
       "value": "var(--accent)",
@@ -13737,7 +13709,7 @@
     {
       "id": "1aae0aeb0a904aaf",
       "source": "src/components/GuidedTourHost.css",
-      "line": 17,
+      "line": 18,
       "consumer": ".guided-tour-callout.is-reduced-motion .guided-tour-progress span",
       "property": "transition",
       "value": "none",
@@ -13751,8 +13723,22 @@
     {
       "id": "994fa59ab2515e39",
       "source": "src/components/GuidedTourHost.css",
-      "line": 30,
+      "line": 32,
       "consumer": ".guided-tour-ring, .guided-tour-progress span",
+      "property": "transition",
+      "value": "none",
+      "category": "component-state",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "897bfb07eed450ed",
+      "source": "src/components/GuidedTourHost.css",
+      "line": 33,
+      "consumer": ":root[data-motion='reduce'] .guided-tour-ring, :root[data-motion='reduce'] .guided-tour-progress span",
       "property": "transition",
       "value": "none",
       "category": "component-state",
@@ -42323,9 +42309,37 @@
       "review": "classified-by-context-candidate"
     },
     {
+      "id": "d4b54bc4220912e1",
+      "source": "src/screens/MaterialLab.css",
+      "line": 14,
+      "consumer": ".material-lab-optics",
+      "property": "border",
+      "value": "1px solid var(--line)",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "5328a84266503e21",
+      "source": "src/screens/MaterialLab.css",
+      "line": 16,
+      "consumer": ".material-lab-layers",
+      "property": "border",
+      "value": "1px solid var(--line)",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
       "id": "d333520db90a6050",
       "source": "src/screens/MaterialLab.css",
-      "line": 15,
+      "line": 20,
       "consumer": ".material-lab-environment",
       "property": "isolation",
       "value": "isolate",
@@ -42339,7 +42353,7 @@
     {
       "id": "ef861f5edc1e69c0",
       "source": "src/screens/MaterialLab.css",
-      "line": 15,
+      "line": 20,
       "consumer": ".material-lab-environment",
       "property": "background",
       "value": "var(--bg)",
@@ -42353,7 +42367,7 @@
     {
       "id": "fc9729adaa1ae90a",
       "source": "src/screens/MaterialLab.css",
-      "line": 15,
+      "line": 20,
       "consumer": ".material-lab-environment",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -42367,7 +42381,7 @@
     {
       "id": "d0fe81cf16ec95fd",
       "source": "src/screens/MaterialLab.css",
-      "line": 16,
+      "line": 21,
       "consumer": ".material-lab-backdrop",
       "property": "opacity",
       "value": ".94",
@@ -42381,7 +42395,7 @@
     {
       "id": "e78344d6f22443eb",
       "source": "src/screens/MaterialLab.css",
-      "line": 16,
+      "line": 21,
       "consumer": ".material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 18% 24%, color-mix(in srgb, var(--accent) 66%, transparent), transparent 34%), radial-gradient(ellipse at 78% 70%, color-mix(in srgb, var(--surface-3) 82%, transparent), transparent 42%), linear-gradient(135deg, var(--bg), var(--surface-2) 48%, var(--bg))",
@@ -42395,7 +42409,7 @@
     {
       "id": "32d3d41958d84434",
       "source": "src/screens/MaterialLab.css",
-      "line": 18,
+      "line": 23,
       "consumer": ".material-lab-environment.is-mineral .material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 22% 18%, color-mix(in srgb, var(--text-muted) 40%, transparent), transparent 34%), linear-gradient(128deg, var(--surface-2), var(--bg) 55%, var(--surface-3))",
@@ -42407,9 +42421,23 @@
       "review": "needs-context-review"
     },
     {
+      "id": "88eee5831822b297",
+      "source": "src/screens/MaterialLab.css",
+      "line": 24,
+      "consumer": ".material-lab-environment.is-smoked .material-lab-backdrop",
+      "property": "background",
+      "value": "radial-gradient(ellipse at 72% 26%, color-mix(in srgb, var(--text) 18%, transparent), transparent 34%), linear-gradient(128deg, var(--surface-3), var(--bg) 56%, var(--surface-1))",
+      "category": "material-surface",
+      "surfaceId": null,
+      "role": "surface-specific material",
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "needs-context-review"
+    },
+    {
       "id": "8453ac449c643b34",
       "source": "src/screens/MaterialLab.css",
-      "line": 19,
+      "line": 25,
       "consumer": ".material-lab-environment.is-warm .material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 82% 15%, color-mix(in srgb, var(--accent) 70%, transparent), transparent 30%), linear-gradient(140deg, var(--bg), var(--surface-3), var(--surface-1))",
@@ -42423,7 +42451,7 @@
     {
       "id": "b2da170d3224f160",
       "source": "src/screens/MaterialLab.css",
-      "line": 20,
+      "line": 26,
       "consumer": ".material-lab-environment.is-cool .material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 78% 22%, color-mix(in srgb, var(--accent) 40%, var(--surface-3)), transparent 36%), linear-gradient(130deg, var(--surface-1), var(--bg), var(--surface-3))",
@@ -42437,7 +42465,7 @@
     {
       "id": "dcc64dd76b6a6e21",
       "source": "src/screens/MaterialLab.css",
-      "line": 21,
+      "line": 27,
       "consumer": ".material-lab-environment.is-light .material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 68% 20%, var(--surface-1), transparent 44%), linear-gradient(140deg, var(--text-muted), var(--surface-1) 54%, var(--surface-2))",
@@ -42451,7 +42479,7 @@
     {
       "id": "198349a8251fe12b",
       "source": "src/screens/MaterialLab.css",
-      "line": 22,
+      "line": 28,
       "consumer": ".material-lab-environment.is-oled .material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 74% 35%, var(--surface-2), transparent 42%), var(--bg)",
@@ -42465,7 +42493,7 @@
     {
       "id": "c8ecca8dff826a16",
       "source": "src/screens/MaterialLab.css",
-      "line": 23,
+      "line": 29,
       "consumer": ".material-lab-environment.is-detail .material-lab-backdrop",
       "property": "background",
       "value": "repeating-linear-gradient(28deg, transparent 0 16px, color-mix(in srgb, var(--accent) 14%, transparent) 17px 18px), radial-gradient(ellipse at 68% 42%, var(--surface-3), var(--bg) 68%)",
@@ -42479,7 +42507,7 @@
     {
       "id": "810ecbc1b2942f41",
       "source": "src/screens/MaterialLab.css",
-      "line": 24,
+      "line": 30,
       "consumer": ".material-lab-environment.is-texture .material-lab-backdrop",
       "property": "background",
       "value": "repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 7%, transparent) 0 1px, transparent 1px 5px), repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 6%, transparent) 0 1px, transparent 1px 7px), var(--surface-2)",
@@ -42493,7 +42521,7 @@
     {
       "id": "6e62a2cd1673aa99",
       "source": "src/screens/MaterialLab.css",
-      "line": 25,
+      "line": 31,
       "consumer": ".material-lab-environment.is-highlights .material-lab-backdrop",
       "property": "background",
       "value": "radial-gradient(ellipse at 17% 25%, var(--text), transparent 17%), radial-gradient(ellipse at 82% 74%, var(--text-muted), transparent 18%), linear-gradient(135deg, var(--bg), var(--surface-2))",
@@ -42507,7 +42535,7 @@
     {
       "id": "aee9611fbcc184e6",
       "source": "src/screens/MaterialLab.css",
-      "line": 26,
+      "line": 32,
       "consumer": ".material-lab-environment.is-gradient .material-lab-backdrop",
       "property": "background",
       "value": "linear-gradient(112deg, var(--bg), var(--surface-1) 45%, var(--bg))",
@@ -42519,9 +42547,121 @@
       "review": "needs-context-review"
     },
     {
+      "id": "d98cebed5a572de0",
+      "source": "src/screens/MaterialLab.css",
+      "line": 33,
+      "consumer": ".material-lab-environment.is-artwork .material-lab-backdrop",
+      "property": "background",
+      "value": "linear-gradient(135deg, rgb(var(--scrim) / .38), color-mix(in srgb, var(--lab-art-tone) 12%, transparent)), url('./material-lab-assets/harbour-lights.jpg') center / cover",
+      "category": "media-scrim-or-artwork",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "1889b7d745d69357",
+      "source": "src/screens/MaterialLab.css",
+      "line": 34,
+      "consumer": ".material-lab-environment.is-amber-room .material-lab-backdrop",
+      "property": "background",
+      "value": "linear-gradient(135deg, rgb(var(--scrim) / .42), rgb(var(--scrim) / .2)), url('./material-lab-assets/amber-room.jpg') center / cover",
+      "category": "media-scrim-or-artwork",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "b397ec4967592970",
+      "source": "src/screens/MaterialLab.css",
+      "line": 35,
+      "consumer": ".material-lab-environment.is-blue-hour-room .material-lab-backdrop",
+      "property": "background",
+      "value": "linear-gradient(135deg, rgb(var(--scrim) / .42), rgb(var(--scrim) / .2)), url('./material-lab-assets/blue-hour-room.jpg') center / cover",
+      "category": "media-scrim-or-artwork",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "b8a1216be1a8f38c",
+      "source": "src/screens/MaterialLab.css",
+      "line": 45,
+      "consumer": ".material-lab-card-grid[data-lab-layer-edge='off'] .material-lab-sample",
+      "property": "border-color",
+      "value": "transparent !important",
+      "category": "material-surface",
+      "surfaceId": null,
+      "role": "surface-specific material",
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "needs-context-review"
+    },
+    {
+      "id": "9bc389e0bff4ff49",
+      "source": "src/screens/MaterialLab.css",
+      "line": 49,
+      "consumer": ".material-lab-sample",
+      "property": "border-width",
+      "value": "var(--material-border-width, 1px) !important",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "CSS fallback declared",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "61d628bb2c6ecaf4",
+      "source": "src/screens/MaterialLab.css",
+      "line": 50,
+      "consumer": ".material-lab-sample.is-optical-candidate",
+      "property": "border-color",
+      "value": "color-mix(in srgb, var(--accent) 45%, var(--line-strong)) !important",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "inherited or static value",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "2c7d4d3697d243d8",
+      "source": "src/screens/MaterialLab.css",
+      "line": 51,
+      "consumer": ".material-lab-directional-light",
+      "property": "opacity",
+      "value": "var(--material-highlight-effective, .42)",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "CSS fallback declared",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
+      "id": "652a8d99c941c598",
+      "source": "src/screens/MaterialLab.css",
+      "line": 51,
+      "consumer": ".material-lab-directional-light",
+      "property": "background",
+      "value": "linear-gradient(var(--lab-light-angle, 150deg), color-mix(in srgb, var(--text) 14%, transparent), transparent 42%)",
+      "category": "appearance-review",
+      "surfaceId": null,
+      "role": null,
+      "fallback": "CSS fallback declared",
+      "customization": "not-yet-migrated",
+      "review": "classified-by-context-candidate"
+    },
+    {
       "id": "e5f866613f24abcb",
       "source": "src/screens/MaterialLab.css",
-      "line": 29,
+      "line": 54,
       "consumer": ".material-lab-sample.is-selected",
       "property": "outline",
       "value": "2px solid var(--accent)",
@@ -42535,52 +42675,10 @@
     {
       "id": "def789f7ffe364fc",
       "source": "src/screens/MaterialLab.css",
-      "line": 33,
+      "line": 58,
       "consumer": ".material-lab-art",
       "property": "background",
-      "value": "linear-gradient(165deg, color-mix(in srgb, var(--accent) 58%, var(--surface-3)), var(--surface-2) 48%, var(--bg))",
-      "category": "media-scrim-or-artwork",
-      "surfaceId": null,
-      "role": null,
-      "fallback": "inherited or static value",
-      "customization": "not-yet-migrated",
-      "review": "classified-by-context-candidate"
-    },
-    {
-      "id": "eec2e9cdcc3b67ae",
-      "source": "src/screens/MaterialLab.css",
-      "line": 34,
-      "consumer": ".material-lab-art-light",
-      "property": "background",
-      "value": "radial-gradient(ellipse at 66% 25%, var(--text) 0 3%, color-mix(in srgb, var(--accent) 46%, transparent) 4% 18%, transparent 50%)",
-      "category": "media-scrim-or-artwork",
-      "surfaceId": null,
-      "role": null,
-      "fallback": "inherited or static value",
-      "customization": "not-yet-migrated",
-      "review": "classified-by-context-candidate"
-    },
-    {
-      "id": "592625b6ff17166c",
-      "source": "src/screens/MaterialLab.css",
-      "line": 35,
-      "consumer": ".material-lab-art-horizon",
-      "property": "border-top",
-      "value": "1px solid color-mix(in srgb, var(--text) 58%, transparent)",
-      "category": "media-scrim-or-artwork",
-      "surfaceId": null,
-      "role": null,
-      "fallback": "inherited or static value",
-      "customization": "not-yet-migrated",
-      "review": "classified-by-context-candidate"
-    },
-    {
-      "id": "adeb718359d8ea1b",
-      "source": "src/screens/MaterialLab.css",
-      "line": 35,
-      "consumer": ".material-lab-art-horizon",
-      "property": "background",
-      "value": "linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, transparent), transparent)",
+      "value": "var(--surface-2)",
       "category": "media-scrim-or-artwork",
       "surfaceId": null,
       "role": null,
@@ -55819,10 +55917,10 @@
       "review": "needs-context-review"
     },
     {
-      "id": "3a8b0a60d4214bee",
+      "id": "5a1e49573cf8c5b1",
       "source": "src/styles/global.css",
       "line": 635,
-      "consumer": ".material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='search'], [data-material-surface='homeControls'], [data-material-surface='menu'], [data-material-surface='contextMenu'], [data-material-surface='popover'], [data-material-surface='notification'], [data-material-surface='dialog'], [data-material-surface='drawer'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub'])",
+      "consumer": ".material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='search'], [data-material-surface='homeControls'], [data-material-surface='menu'], [data-material-surface='contextMenu'], [data-material-surface='popover'], [data-material-surface='tourGuidance'], [data-material-surface='notification'], [data-material-surface='dialog'], [data-material-surface='drawer'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub'])",
       "property": "background-image",
       "value": "linear-gradient(148deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, .36) * 26%), transparent) 0%, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective, .36) * 6%), transparent) 22%, transparent 52%),\n    linear-gradient(328deg, color-mix(in srgb, var(--material-tint-color, var(--accent)) calc(var(--material-reflection-effective, 14%) * 1.1), transparent) 0%, transparent 48%)",
       "category": "material-surface",
@@ -55933,7 +56031,7 @@
     {
       "id": "70fe67f1e21cec56",
       "source": "src/styles/global.css",
-      "line": 1126,
+      "line": 1140,
       "consumer": ".material-surface",
       "property": "background-color",
       "value": "var(--surface-2) !important",
@@ -55947,7 +56045,7 @@
     {
       "id": "847a4d88f61f567d",
       "source": "src/styles/global.css",
-      "line": 1126,
+      "line": 1140,
       "consumer": ".material-surface",
       "property": "background-image",
       "value": "none !important",
@@ -55961,7 +56059,7 @@
     {
       "id": "046305fc66296631",
       "source": "src/styles/global.css",
-      "line": 1128,
+      "line": 1142,
       "consumer": ".sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .ds-modal-dialog, .ds-tooltip",
       "property": "backdrop-filter",
       "value": "none",
@@ -55975,7 +56073,7 @@
     {
       "id": "10ea4eb694c3d621",
       "source": "src/styles/global.css",
-      "line": 1154,
+      "line": 1168,
       "consumer": ":root[data-transparency='reduced'] .material-surface",
       "property": "background-image",
       "value": "none !important",
@@ -55989,7 +56087,7 @@
     {
       "id": "9d311a2e35e46e1b",
       "source": "src/styles/global.css",
-      "line": 1154,
+      "line": 1168,
       "consumer": ":root[data-transparency='reduced'] .material-surface",
       "property": "background-color",
       "value": "var(--surface-2) !important",
@@ -56003,7 +56101,7 @@
     {
       "id": "ce7cfeb4006d319f",
       "source": "src/styles/global.css",
-      "line": 1164,
+      "line": 1178,
       "consumer": ":root[data-transparency='reduced'] *,\n  :root[data-transparency='reduced'] *::before,\n  :root[data-transparency='reduced'] *::after,\n  :root[data-transparency='reduced'] dialog.dialog::backdrop,\n  :root[data-transparency='reduced'] dialog.sheet::backdrop",
       "property": "backdrop-filter",
       "value": "none !important",
@@ -56017,7 +56115,7 @@
     {
       "id": "7e843f9563c70d22",
       "source": "src/styles/global.css",
-      "line": 1173,
+      "line": 1187,
       "consumer": ":root[data-transparency='reduced'] *,\n  :root[data-transparency='reduced'] *::before,\n  :root[data-transparency='reduced'] *::after,\n  :root[data-transparency='reduced'] dialog.dialog::backdrop,\n  :root[data-transparency='reduced'] dialog.sheet::backdrop",
       "property": "-webkit-backdrop-filter",
       "value": "none !important",
@@ -56031,7 +56129,7 @@
     {
       "id": "70fe67f1e21cec56",
       "source": "src/styles/global.css",
-      "line": 1180,
+      "line": 1194,
       "consumer": ".material-surface",
       "property": "background-color",
       "value": "var(--surface-2) !important",
@@ -56045,7 +56143,7 @@
     {
       "id": "bd415d9e7b027e9f",
       "source": "src/styles/global.css",
-      "line": 1185,
+      "line": 1199,
       "consumer": ".sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,\n  .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,\n  .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,\n  .stream-telemetry-hud, .remote-hint-container",
       "property": "backdrop-filter",
       "value": "none",
@@ -56059,7 +56157,7 @@
     {
       "id": "0cc15804f714797b",
       "source": "src/styles/global.css",
-      "line": 1189,
+      "line": 1203,
       "consumer": ".material-surface",
       "property": "backdrop-filter",
       "value": "none !important",
@@ -56073,7 +56171,7 @@
     {
       "id": "847a4d88f61f567d",
       "source": "src/styles/global.css",
-      "line": 1189,
+      "line": 1203,
       "consumer": ".material-surface",
       "property": "background-image",
       "value": "none !important",
@@ -56087,7 +56185,7 @@
     {
       "id": "8d876260f7390a62",
       "source": "src/styles/global.css",
-      "line": 1189,
+      "line": 1203,
       "consumer": ".material-surface",
       "property": "border",
       "value": "1px solid CanvasText !important",
@@ -56101,7 +56199,7 @@
     {
       "id": "98eaf1547c33e34c",
       "source": "src/styles/global.css",
-      "line": 1189,
+      "line": 1203,
       "consumer": ".material-surface",
       "property": "-webkit-backdrop-filter",
       "value": "none !important",
@@ -56115,7 +56213,7 @@
     {
       "id": "b4c214c07debe109",
       "source": "src/styles/global.css",
-      "line": 1189,
+      "line": 1203,
       "consumer": ".material-surface",
       "property": "background",
       "value": "Canvas !important",
@@ -56129,7 +56227,7 @@
     {
       "id": "e2998c8e7525896b",
       "source": "src/styles/global.css",
-      "line": 1189,
+      "line": 1203,
       "consumer": ".material-surface",
       "property": "box-shadow",
       "value": "none !important",
@@ -56143,7 +56241,7 @@
     {
       "id": "6911fafa2471ad76",
       "source": "src/styles/global.css",
-      "line": 1190,
+      "line": 1204,
       "consumer": ":root .page-header.is-overlay.material-surface",
       "property": "border-color",
       "value": "CanvasText !important",
@@ -56157,7 +56255,7 @@
     {
       "id": "9099bd0e6792ca10",
       "source": "src/styles/global.css",
-      "line": 1190,
+      "line": 1204,
       "consumer": ":root .page-header.is-overlay.material-surface",
       "property": "background",
       "value": "Canvas !important",
@@ -56171,7 +56269,7 @@
     {
       "id": "ab6dfc0ddc169072",
       "source": "src/styles/global.css",
-      "line": 1191,
+      "line": 1205,
       "consumer": ":focus-visible",
       "property": "outline",
       "value": "3px solid Highlight",
@@ -56185,7 +56283,7 @@
     {
       "id": "1c51672f7fa89b77",
       "source": "src/styles/global.css",
-      "line": 1219,
+      "line": 1233,
       "consumer": "[data-mode='tv'] :focus-visible,\n[data-mode='tv'] [data-tv-focused='true']",
       "property": "outline",
       "value": "4px solid var(--accent, #e50914)",
@@ -56199,7 +56297,7 @@
     {
       "id": "3b558e2b8b11e866",
       "source": "src/styles/global.css",
-      "line": 1247,
+      "line": 1261,
       "consumer": "[data-mode='tv'] .card:focus,\n[data-mode='tv'] .card:focus-visible,\n[data-mode='tv'] .poster-card:focus,\n[data-mode='tv'] .poster-card:focus-visible,\n[data-mode='tv'] .wide-card:focus,\n[data-mode='tv'] .wide-card:focus-visible,\n[data-mode='tv'] .tile:focus,\n[data-mode='tv'] .tile:focus-visible,\n[data-mode='tv'] .channel-card:focus,\n[data-mode='tv'] .channel-card:focus-visible,\n[data-mode='tv'] .ds-card:focus,\n[data-mode='tv'] .ds-card:focus-visible,\n[data-mode='tv'] .res-card:focus,\n[data-mode='tv'] .res-card:focus-visible,\n.card[data-tv-focused='true'],\n.poster-card[data-tv-focused='true'],\n.wide-card[data-tv-focused='true'],\n.tile[data-tv-focused='true'],\n.channel-card[data-tv-focused='true'],\n.ds-card[data-tv-focused='true'],\n.res-card[data-tv-focused='true']",
       "property": "box-shadow",
       "value": "var(--card-shadow)",
@@ -56213,7 +56311,7 @@
     {
       "id": "693662df3fc3035e",
       "source": "src/styles/global.css",
-      "line": 1248,
+      "line": 1262,
       "consumer": "[data-mode='tv'] .card:focus,\n[data-mode='tv'] .card:focus-visible,\n[data-mode='tv'] .poster-card:focus,\n[data-mode='tv'] .poster-card:focus-visible,\n[data-mode='tv'] .wide-card:focus,\n[data-mode='tv'] .wide-card:focus-visible,\n[data-mode='tv'] .tile:focus,\n[data-mode='tv'] .tile:focus-visible,\n[data-mode='tv'] .channel-card:focus,\n[data-mode='tv'] .channel-card:focus-visible,\n[data-mode='tv'] .ds-card:focus,\n[data-mode='tv'] .ds-card:focus-visible,\n[data-mode='tv'] .res-card:focus,\n[data-mode='tv'] .res-card:focus-visible,\n.card[data-tv-focused='true'],\n.poster-card[data-tv-focused='true'],\n.wide-card[data-tv-focused='true'],\n.tile[data-tv-focused='true'],\n.channel-card[data-tv-focused='true'],\n.ds-card[data-tv-focused='true'],\n.res-card[data-tv-focused='true']",
       "property": "border-color",
       "value": "var(--accent, #e50914) !important",
@@ -56227,7 +56325,7 @@
     {
       "id": "33d8b761356a012d",
       "source": "src/styles/global.css",
-      "line": 1249,
+      "line": 1263,
       "consumer": "[data-mode='tv'] .card:focus,\n[data-mode='tv'] .card:focus-visible,\n[data-mode='tv'] .poster-card:focus,\n[data-mode='tv'] .poster-card:focus-visible,\n[data-mode='tv'] .wide-card:focus,\n[data-mode='tv'] .wide-card:focus-visible,\n[data-mode='tv'] .tile:focus,\n[data-mode='tv'] .tile:focus-visible,\n[data-mode='tv'] .channel-card:focus,\n[data-mode='tv'] .channel-card:focus-visible,\n[data-mode='tv'] .ds-card:focus,\n[data-mode='tv'] .ds-card:focus-visible,\n[data-mode='tv'] .res-card:focus,\n[data-mode='tv'] .res-card:focus-visible,\n.card[data-tv-focused='true'],\n.poster-card[data-tv-focused='true'],\n.wide-card[data-tv-focused='true'],\n.tile[data-tv-focused='true'],\n.channel-card[data-tv-focused='true'],\n.ds-card[data-tv-focused='true'],\n.res-card[data-tv-focused='true']",
       "property": "transition",
       "value": "transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1)",
@@ -56241,7 +56339,7 @@
     {
       "id": "1535f8b725a59577",
       "source": "src/styles/global.css",
-      "line": 1271,
+      "line": 1285,
       "consumer": "*::-webkit-scrollbar-track",
       "property": "background",
       "value": "transparent",
@@ -56255,7 +56353,7 @@
     {
       "id": "f0c995c522d43af6",
       "source": "src/styles/global.css",
-      "line": 1274,
+      "line": 1288,
       "consumer": "*::-webkit-scrollbar-thumb",
       "property": "background",
       "value": "var(--line-strong)",
@@ -56269,7 +56367,7 @@
     {
       "id": "99b34a2fd033e734",
       "source": "src/styles/global.css",
-      "line": 1278,
+      "line": 1292,
       "consumer": "*::-webkit-scrollbar-thumb:hover",
       "property": "background",
       "value": "var(--text-3)",
@@ -56283,7 +56381,7 @@
     {
       "id": "57c4419a66c2f210",
       "source": "src/styles/global.css",
-      "line": 1284,
+      "line": 1298,
       "consumer": "body",
       "property": "background",
       "value": "var(--glass-ambient, var(--bg))",
@@ -56297,7 +56395,7 @@
     {
       "id": "d522725639616db2",
       "source": "src/styles/global.css",
-      "line": 1286,
+      "line": 1300,
       "consumer": "body",
       "property": "transition",
       "value": "background-color 200ms var(--ease)",
@@ -56311,7 +56409,7 @@
     {
       "id": "52c1789c0d8cbb65",
       "source": "src/styles/global.css",
-      "line": 1296,
+      "line": 1310,
       "consumer": ":root[data-material-style='optical'] body",
       "property": "background-color",
       "value": "var(--bg)",
@@ -56325,7 +56423,7 @@
     {
       "id": "b1181c8af09ecdb6",
       "source": "src/styles/global.css",
-      "line": 1297,
+      "line": 1311,
       "consumer": ":root[data-material-style='optical'] body",
       "property": "background-image",
       "value": "var(--canvas-image)",
@@ -56339,7 +56437,7 @@
     {
       "id": "8496a0eda68ac04d",
       "source": "src/styles/global.css",
-      "line": 1302,
+      "line": 1316,
       "consumer": ":root[data-material-accessibility-fallback='active'] body",
       "property": "background-image",
       "value": "none",
@@ -56351,10 +56449,10 @@
       "review": "classified-by-context-candidate"
     },
     {
-      "id": "8316e86ef0d5ffb6",
+      "id": "45ac20fb2ade6e8a",
       "source": "src/styles/global.css",
-      "line": 1303,
-      "consumer": "[data-material-style='optical'] .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='settings'], [data-material-surface='notification'], [data-material-surface='contextMenu'], [data-material-surface='menu'], [data-material-surface='popover'], [data-material-surface='dialog'], [data-material-surface='drawer'])",
+      "line": 1317,
+      "consumer": "[data-material-style='optical'] .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='settings'], [data-material-surface='notification'], [data-material-surface='contextMenu'], [data-material-surface='menu'], [data-material-surface='popover'], [data-material-surface='tourGuidance'], [data-material-surface='dialog'], [data-material-surface='drawer'])",
       "property": "background-image",
       "value": "linear-gradient(148deg, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 28%), transparent) 0%, color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 6%), transparent) 24%, transparent 50%),\n    linear-gradient(330deg, color-mix(in srgb, var(--material-tint-color, var(--accent)) calc(var(--material-reflection-effective, 12%) * 1.1), transparent) 0%, transparent 46%)",
       "category": "material-surface",
@@ -56367,7 +56465,7 @@
     {
       "id": "53561b5312eddf0d",
       "source": "src/styles/global.css",
-      "line": 1308,
+      "line": 1322,
       "consumer": ":root[data-material-accessibility-fallback='active'] .material-surface",
       "property": "background-image",
       "value": "none",
@@ -56381,7 +56479,7 @@
     {
       "id": "156eb3a64574939d",
       "source": "src/styles/global.css",
-      "line": 1314,
+      "line": 1328,
       "consumer": "button",
       "property": "background",
       "value": "none",
@@ -56395,7 +56493,7 @@
     {
       "id": "97a91c176339317f",
       "source": "src/styles/global.css",
-      "line": 1314,
+      "line": 1328,
       "consumer": "button",
       "property": "border",
       "value": "0",
@@ -56409,7 +56507,7 @@
     {
       "id": "ab6dfc0ddc169072",
       "source": "src/styles/global.css",
-      "line": 1338,
+      "line": 1352,
       "consumer": ":focus-visible",
       "property": "outline",
       "value": "2px solid var(--focus)",
@@ -56423,7 +56521,7 @@
     {
       "id": "98c361dab44246ac",
       "source": "src/styles/global.css",
-      "line": 1344,
+      "line": 1358,
       "consumer": "[data-artwork-bg='hide'] .hero-bg,\n[data-artwork-bg='hide'] .detail-bg,\n[data-artwork-bg='hide'] .genre-hero-banner-bg,\n[data-artwork-bg='hide'] .home-hero-backdrop",
       "property": "opacity",
       "value": "0 !important",
@@ -56437,7 +56535,7 @@
     {
       "id": "a37edd61080eec72",
       "source": "src/styles/global.css",
-      "line": 1357,
+      "line": 1371,
       "consumer": ".skip-link",
       "property": "background",
       "value": "var(--accent)",
@@ -56451,7 +56549,7 @@
     {
       "id": "7cf98cd04eba91ab",
       "source": "src/styles/global.css",
-      "line": 1371,
+      "line": 1385,
       "consumer": ":root[data-material-style='optical'] .page-header:not(.is-overlay)",
       "property": "background",
       "value": "transparent !important",
@@ -56465,7 +56563,7 @@
     {
       "id": "71776d0027a01ca0",
       "source": "src/styles/global.css",
-      "line": 1372,
+      "line": 1386,
       "consumer": ":root[data-material-style='optical'] .page-header:not(.is-overlay)",
       "property": "border-color",
       "value": "transparent !important",
@@ -56479,7 +56577,7 @@
     {
       "id": "113a92882b6a8bba",
       "source": "src/styles/global.css",
-      "line": 1373,
+      "line": 1387,
       "consumer": ":root[data-material-style='optical'] .page-header:not(.is-overlay)",
       "property": "box-shadow",
       "value": "none !important",
@@ -56493,7 +56591,7 @@
     {
       "id": "249ab7f62cb1f4c6",
       "source": "src/styles/global.css",
-      "line": 1374,
+      "line": 1388,
       "consumer": ":root[data-material-style='optical'] .page-header:not(.is-overlay)",
       "property": "backdrop-filter",
       "value": "none !important",
@@ -56507,7 +56605,7 @@
     {
       "id": "518f032f35f3de5d",
       "source": "src/styles/global.css",
-      "line": 1375,
+      "line": 1389,
       "consumer": ":root[data-material-style='optical'] .page-header:not(.is-overlay)",
       "property": "-webkit-backdrop-filter",
       "value": "none !important",
@@ -56521,7 +56619,7 @@
     {
       "id": "e741eed3fbfa9f8e",
       "source": "src/styles/global.css",
-      "line": 1378,
+      "line": 1392,
       "consumer": ":root[data-material-style='optical'] .sidebar-top",
       "property": "background",
       "value": "transparent",
@@ -56535,7 +56633,7 @@
     {
       "id": "3a9050163158401d",
       "source": "src/styles/global.css",
-      "line": 1379,
+      "line": 1393,
       "consumer": ":root[data-material-style='optical'] .sidebar-top",
       "property": "border-color",
       "value": "transparent",
@@ -56549,7 +56647,7 @@
     {
       "id": "43f9db4366d00ca3",
       "source": "src/styles/global.css",
-      "line": 1380,
+      "line": 1394,
       "consumer": ":root[data-material-style='optical'] .sidebar-top",
       "property": "box-shadow",
       "value": "none",
@@ -56563,7 +56661,7 @@
     {
       "id": "a52cb6181862f839",
       "source": "src/styles/global.css",
-      "line": 1395,
+      "line": 1409,
       "consumer": ".cert",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -56577,7 +56675,7 @@
     {
       "id": "856cb0c8b30b6621",
       "source": "src/styles/global.css",
-      "line": 1419,
+      "line": 1433,
       "consumer": ".demo-note",
       "property": "background",
       "value": "var(--surface)",
@@ -56591,7 +56689,7 @@
     {
       "id": "a92a231969fbc040",
       "source": "src/styles/global.css",
-      "line": 1419,
+      "line": 1433,
       "consumer": ".demo-note",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -56605,7 +56703,7 @@
     {
       "id": "4b73a9563dfc91db",
       "source": "src/styles/global.css",
-      "line": 1421,
+      "line": 1435,
       "consumer": ".pending-tag",
       "property": "border",
       "value": "1px dashed var(--line-strong)",
@@ -56619,7 +56717,7 @@
     {
       "id": "2dd0fc86698c85fb",
       "source": "src/styles/global.css",
-      "line": 1427,
+      "line": 1441,
       "consumer": ".btn",
       "property": "border",
       "value": "1px solid transparent",
@@ -56633,7 +56731,7 @@
     {
       "id": "53b0036500669dde",
       "source": "src/styles/global.css",
-      "line": 1427,
+      "line": 1441,
       "consumer": ".btn",
       "property": "transition",
       "value": "background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease)",
@@ -56647,7 +56745,7 @@
     {
       "id": "a300a2ad62d64ca0",
       "source": "src/styles/global.css",
-      "line": 1430,
+      "line": 1444,
       "consumer": ".btn-primary",
       "property": "background",
       "value": "var(--role-primary-action)",
@@ -56661,7 +56759,7 @@
     {
       "id": "d21b83e8006f3418",
       "source": "src/styles/global.css",
-      "line": 1431,
+      "line": 1445,
       "consumer": ".btn-primary:hover",
       "property": "background",
       "value": "var(--role-primary-action-hover)",
@@ -56675,7 +56773,7 @@
     {
       "id": "5650d9746bc7cb46",
       "source": "src/styles/global.css",
-      "line": 1432,
+      "line": 1446,
       "consumer": ".btn-primary:active:not(:disabled)",
       "property": "background",
       "value": "var(--accent-pressed)",
@@ -56689,7 +56787,7 @@
     {
       "id": "17d95f8d32cf012a",
       "source": "src/styles/global.css",
-      "line": 1433,
+      "line": 1447,
       "consumer": ".force-dark .btn-primary",
       "property": "background",
       "value": "var(--role-primary-action)",
@@ -56703,7 +56801,7 @@
     {
       "id": "c4e468fce5f70adb",
       "source": "src/styles/global.css",
-      "line": 1434,
+      "line": 1448,
       "consumer": ".force-dark .btn-primary:hover",
       "property": "background",
       "value": "var(--role-primary-action-hover)",
@@ -56717,7 +56815,7 @@
     {
       "id": "6e5f8e01524effc4",
       "source": "src/styles/global.css",
-      "line": 1435,
+      "line": 1449,
       "consumer": ".force-dark .btn-primary:active:not(:disabled)",
       "property": "background",
       "value": "var(--cinema-role-primary-action-pressed)",
@@ -56731,7 +56829,7 @@
     {
       "id": "4dfdf7af963d5e47",
       "source": "src/styles/global.css",
-      "line": 1436,
+      "line": 1450,
       "consumer": ".btn-secondary:hover",
       "property": "border-color",
       "value": "var(--role-secondary-action-edge)",
@@ -56745,7 +56843,7 @@
     {
       "id": "e80d9d24edddb302",
       "source": "src/styles/global.css",
-      "line": 1437,
+      "line": 1451,
       "consumer": ".force-dark .btn-secondary:hover",
       "property": "border-color",
       "value": "color-mix(in oklab, var(--cinema-secondary) 32%, var(--cinema-line))",
@@ -56759,7 +56857,7 @@
     {
       "id": "165b5bd298a932e1",
       "source": "src/styles/global.css",
-      "line": 1440,
+      "line": 1454,
       "consumer": ".btn-secondary",
       "property": "box-shadow",
       "value": "inset 0 1px 0 var(--glass-highlight, transparent)",
@@ -56773,7 +56871,7 @@
     {
       "id": "96c4b46a4bcfc688",
       "source": "src/styles/global.css",
-      "line": 1440,
+      "line": 1454,
       "consumer": ".btn-secondary",
       "property": "border-color",
       "value": "var(--glass-edge, var(--line-strong))",
@@ -56787,7 +56885,7 @@
     {
       "id": "cd02c5f13eae6a87",
       "source": "src/styles/global.css",
-      "line": 1440,
+      "line": 1454,
       "consumer": ".btn-secondary",
       "property": "background",
       "value": "var(--glass-interactive, color-mix(in oklab, var(--surface) 92%, transparent))",
@@ -56801,7 +56899,7 @@
     {
       "id": "9fa1f83fdda10a64",
       "source": "src/styles/global.css",
-      "line": 1441,
+      "line": 1455,
       "consumer": ".btn-secondary:hover",
       "property": "background",
       "value": "var(--surface-2)",
@@ -56815,7 +56913,7 @@
     {
       "id": "f0bab08767a5cc1f",
       "source": "src/styles/global.css",
-      "line": 1442,
+      "line": 1456,
       "consumer": ".btn-ghost",
       "property": "border-color",
       "value": "var(--line-strong)",
@@ -56829,7 +56927,7 @@
     {
       "id": "93dab093d7e0ec30",
       "source": "src/styles/global.css",
-      "line": 1443,
+      "line": 1457,
       "consumer": ".btn-ghost:hover",
       "property": "background",
       "value": "var(--surface-2)",
@@ -56843,7 +56941,7 @@
     {
       "id": "044f6f97b361b00e",
       "source": "src/styles/global.css",
-      "line": 1444,
+      "line": 1458,
       "consumer": ".btn-danger",
       "property": "background",
       "value": "#c81e2b",
@@ -56857,7 +56955,7 @@
     {
       "id": "f363a8158ada28ff",
       "source": "src/styles/global.css",
-      "line": 1445,
+      "line": 1459,
       "consumer": ".btn-danger:hover",
       "property": "background",
       "value": "#a71622",
@@ -56871,7 +56969,7 @@
     {
       "id": "9eefa79096fd6b22",
       "source": "src/styles/global.css",
-      "line": 1448,
+      "line": 1462,
       "consumer": ".icon-btn-micro",
       "property": "transition",
       "value": "background-color 150ms var(--ease), color 150ms var(--ease)",
@@ -56885,7 +56983,7 @@
     {
       "id": "ab27dde759a981ab",
       "source": "src/styles/global.css",
-      "line": 1449,
+      "line": 1463,
       "consumer": ".icon-btn-micro:hover",
       "property": "background",
       "value": "var(--surface-2)",
@@ -56899,7 +56997,7 @@
     {
       "id": "ae725ece26184afd",
       "source": "src/styles/global.css",
-      "line": 1451,
+      "line": 1465,
       "consumer": ".btn[disabled]",
       "property": "opacity",
       "value": "0.55",
@@ -56913,7 +57011,7 @@
     {
       "id": "075c1c1e46f81d11",
       "source": "src/styles/global.css",
-      "line": 1453,
+      "line": 1467,
       "consumer": ".icon-btn",
       "property": "transition",
       "value": "background-color 150ms var(--ease), color 150ms var(--ease)",
@@ -56927,7 +57025,7 @@
     {
       "id": "1208d2c7aed9700d",
       "source": "src/styles/global.css",
-      "line": 1454,
+      "line": 1468,
       "consumer": ".icon-btn:hover",
       "property": "background",
       "value": "var(--surface-2)",
@@ -56941,7 +57039,7 @@
     {
       "id": "589bb654db07ce6a",
       "source": "src/styles/global.css",
-      "line": 1456,
+      "line": 1470,
       "consumer": ".icon-btn.ringed",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -56955,7 +57053,7 @@
     {
       "id": "7494fe8056763a98",
       "source": "src/styles/global.css",
-      "line": 1456,
+      "line": 1470,
       "consumer": ".icon-btn.ringed",
       "property": "background",
       "value": "var(--surface)",
@@ -56969,7 +57067,7 @@
     {
       "id": "aa2d502acfd1c476",
       "source": "src/styles/global.css",
-      "line": 1457,
+      "line": 1471,
       "consumer": ".icon-btn[disabled]",
       "property": "opacity",
       "value": "0.55",
@@ -56983,7 +57081,7 @@
     {
       "id": "34e2955320c84fd9",
       "source": "src/styles/global.css",
-      "line": 1463,
+      "line": 1477,
       "consumer": ".tab",
       "property": "transition",
       "value": "color 150ms var(--ease)",
@@ -56997,7 +57095,7 @@
     {
       "id": "909787cdc3a9e63d",
       "source": "src/styles/global.css",
-      "line": 1465,
+      "line": 1479,
       "consumer": ".tab[aria-selected='true'], .tab.active",
       "property": "background",
       "value": "var(--surface)",
@@ -57011,7 +57109,7 @@
     {
       "id": "237215a109062b38",
       "source": "src/styles/global.css",
-      "line": 1466,
+      "line": 1480,
       "consumer": ".tab[aria-selected='true']::after, .tab.active::after",
       "property": "background",
       "value": "var(--accent)",
@@ -57025,7 +57123,7 @@
     {
       "id": "032fb804142fe089",
       "source": "src/styles/global.css",
-      "line": 1470,
+      "line": 1484,
       "consumer": ".select, .input, .input-text, .text-input",
       "property": "background",
       "value": "var(--surface)",
@@ -57039,7 +57137,7 @@
     {
       "id": "931797c54ce1dc02",
       "source": "src/styles/global.css",
-      "line": 1471,
+      "line": 1485,
       "consumer": ".select, .input, .input-text, .text-input",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -57053,7 +57151,7 @@
     {
       "id": "8c87fcc4d09cf460",
       "source": "src/styles/global.css",
-      "line": 1474,
+      "line": 1488,
       "consumer": ".input:focus-visible, .input-text:focus-visible, .select:focus-visible",
       "property": "outline",
       "value": "2px solid var(--focus)",
@@ -57067,7 +57165,7 @@
     {
       "id": "cc01416fe1c80692",
       "source": "src/styles/global.css",
-      "line": 1475,
+      "line": 1489,
       "consumer": ".input[aria-invalid='true'], .input-text[aria-invalid='true']",
       "property": "border-color",
       "value": "var(--bad)",
@@ -57081,7 +57179,7 @@
     {
       "id": "d87c2ae19c027d61",
       "source": "src/styles/global.css",
-      "line": 1482,
+      "line": 1496,
       "consumer": ".select option",
       "property": "background",
       "value": "var(--raised)",
@@ -57095,7 +57193,7 @@
     {
       "id": "e0b9a6d33b787f1b",
       "source": "src/styles/global.css",
-      "line": 1484,
+      "line": 1498,
       "consumer": ".select:hover",
       "property": "border-color",
       "value": "var(--text-3)",
@@ -57109,7 +57207,7 @@
     {
       "id": "84a4e062058f60a0",
       "source": "src/styles/global.css",
-      "line": 1487,
+      "line": 1501,
       "consumer": ".chip",
       "property": "background",
       "value": "var(--surface)",
@@ -57123,7 +57221,7 @@
     {
       "id": "9075b2ab19884a7b",
       "source": "src/styles/global.css",
-      "line": 1487,
+      "line": 1501,
       "consumer": ".chip",
       "property": "transition",
       "value": "border-color 150ms var(--ease), color 150ms var(--ease)",
@@ -57137,7 +57235,7 @@
     {
       "id": "b4c1ce20966cc442",
       "source": "src/styles/global.css",
-      "line": 1487,
+      "line": 1501,
       "consumer": ".chip",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -57151,7 +57249,7 @@
     {
       "id": "a605c17af74f061d",
       "source": "src/styles/global.css",
-      "line": 1488,
+      "line": 1502,
       "consumer": ".chip:hover",
       "property": "border-color",
       "value": "var(--line-strong)",
@@ -57165,7 +57263,7 @@
     {
       "id": "030b148b95f8cbee",
       "source": "src/styles/global.css",
-      "line": 1489,
+      "line": 1503,
       "consumer": ".chip[aria-pressed='true']",
       "property": "background",
       "value": "var(--surface-3)",
@@ -57179,7 +57277,7 @@
     {
       "id": "b1c6b6eabf9c58b5",
       "source": "src/styles/global.css",
-      "line": 1489,
+      "line": 1503,
       "consumer": ".chip[aria-pressed='true']",
       "property": "border-color",
       "value": "var(--text-3)",
@@ -57193,7 +57291,7 @@
     {
       "id": "e1e468e0d1475695",
       "source": "src/styles/global.css",
-      "line": 1490,
+      "line": 1504,
       "consumer": ".chip .count",
       "property": "opacity",
       "value": "0.7",
@@ -57207,7 +57305,7 @@
     {
       "id": "3b35344f83f8aa6d",
       "source": "src/styles/global.css",
-      "line": 1491,
+      "line": 1505,
       "consumer": ".chip[disabled]",
       "property": "opacity",
       "value": "0.55",
@@ -57221,7 +57319,7 @@
     {
       "id": "3cc97f3b2f74542c",
       "source": "src/styles/global.css",
-      "line": 1494,
+      "line": 1508,
       "consumer": ".segmented button",
       "property": "background",
       "value": "var(--surface)",
@@ -57235,7 +57333,7 @@
     {
       "id": "fbb7275f4d9be6c4",
       "source": "src/styles/global.css",
-      "line": 1494,
+      "line": 1508,
       "consumer": ".segmented button",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -57249,7 +57347,7 @@
     {
       "id": "76ddd4c7e3354dc8",
       "source": "src/styles/global.css",
-      "line": 1496,
+      "line": 1510,
       "consumer": ".segmented button[aria-checked='true']",
       "property": "background",
       "value": "var(--accent-soft)",
@@ -57263,7 +57361,7 @@
     {
       "id": "f5b930b1339c56b2",
       "source": "src/styles/global.css",
-      "line": 1496,
+      "line": 1510,
       "consumer": ".segmented button[aria-checked='true']",
       "property": "border-color",
       "value": "var(--accent)",
@@ -57277,7 +57375,7 @@
     {
       "id": "75b6610aa13eeab9",
       "source": "src/styles/global.css",
-      "line": 1500,
+      "line": 1514,
       "consumer": ".segmented.icons button[aria-checked='true']",
       "property": "background",
       "value": "var(--accent)",
@@ -57291,7 +57389,7 @@
     {
       "id": "e31c2654a1c83995",
       "source": "src/styles/global.css",
-      "line": 1500,
+      "line": 1514,
       "consumer": ".segmented.icons button[aria-checked='true']",
       "property": "border-color",
       "value": "var(--accent)",
@@ -57305,7 +57403,7 @@
     {
       "id": "7893012b5ff0f0f8",
       "source": "src/styles/global.css",
-      "line": 1508,
+      "line": 1522,
       "consumer": ".switch",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -57319,7 +57417,7 @@
     {
       "id": "c8ddc514c306c97a",
       "source": "src/styles/global.css",
-      "line": 1508,
+      "line": 1522,
       "consumer": ".switch",
       "property": "transition",
       "value": "background-color 150ms var(--ease)",
@@ -57333,7 +57431,7 @@
     {
       "id": "eec7f378d700e675",
       "source": "src/styles/global.css",
-      "line": 1508,
+      "line": 1522,
       "consumer": ".switch",
       "property": "background",
       "value": "var(--surface-3)",
@@ -57347,7 +57445,7 @@
     {
       "id": "e39a73f79606e9b2",
       "source": "src/styles/global.css",
-      "line": 1509,
+      "line": 1523,
       "consumer": ".switch::after",
       "property": "transition",
       "value": "transform 180ms var(--ease), background-color 150ms var(--ease)",
@@ -57361,7 +57459,7 @@
     {
       "id": "eb3be32a469cf6dc",
       "source": "src/styles/global.css",
-      "line": 1509,
+      "line": 1523,
       "consumer": ".switch::after",
       "property": "background",
       "value": "var(--text-2)",
@@ -57375,7 +57473,7 @@
     {
       "id": "551f2a174272bf5e",
       "source": "src/styles/global.css",
-      "line": 1510,
+      "line": 1524,
       "consumer": ".switch[aria-checked='true']",
       "property": "border-color",
       "value": "var(--accent)",
@@ -57389,7 +57487,7 @@
     {
       "id": "9880ffe96fd0efc3",
       "source": "src/styles/global.css",
-      "line": 1510,
+      "line": 1524,
       "consumer": ".switch[aria-checked='true']",
       "property": "background",
       "value": "var(--accent)",
@@ -57403,7 +57501,7 @@
     {
       "id": "0cb7e57cf38880b5",
       "source": "src/styles/global.css",
-      "line": 1511,
+      "line": 1525,
       "consumer": ".switch[aria-checked='true']::after",
       "property": "background",
       "value": "var(--accent-ink)",
@@ -57417,7 +57515,7 @@
     {
       "id": "baa13f33d8e62568",
       "source": "src/styles/global.css",
-      "line": 1516,
+      "line": 1530,
       "consumer": ".art",
       "property": "background",
       "value": "var(--surface-2)",
@@ -57431,7 +57529,7 @@
     {
       "id": "53fefd61d1b912e1",
       "source": "src/styles/global.css",
-      "line": 1519,
+      "line": 1533,
       "consumer": ".programme-art.is-portrait > .art",
       "property": "background",
       "value": "transparent",
@@ -57445,7 +57543,7 @@
     {
       "id": "592c1b1f0dbfb950",
       "source": "src/styles/global.css",
-      "line": 1521,
+      "line": 1535,
       "consumer": ".xtream-art",
       "property": "background",
       "value": "var(--surface-2)",
@@ -57459,7 +57557,7 @@
     {
       "id": "f7e2f47d1d4af142",
       "source": "src/styles/global.css",
-      "line": 1526,
+      "line": 1540,
       "consumer": ".xtream-art-empty",
       "property": "background",
       "value": "var(--surface-2)",
@@ -57473,7 +57571,7 @@
     {
       "id": "3385f1608f360937",
       "source": "src/styles/global.css",
-      "line": 1527,
+      "line": 1541,
       "consumer": ".art img",
       "property": "transition",
       "value": "opacity 350ms var(--ease), transform 500ms var(--ease)",
@@ -57487,7 +57585,7 @@
     {
       "id": "ebe7be2b7deaf657",
       "source": "src/styles/global.css",
-      "line": 1527,
+      "line": 1541,
       "consumer": ".art img",
       "property": "opacity",
       "value": "0",
@@ -57501,7 +57599,7 @@
     {
       "id": "b287fa2c5c0e7d3f",
       "source": "src/styles/global.css",
-      "line": 1528,
+      "line": 1542,
       "consumer": ".art img.is-loaded",
       "property": "opacity",
       "value": "1",
@@ -57515,7 +57613,7 @@
     {
       "id": "afe0881ada7d199b",
       "source": "src/styles/global.css",
-      "line": 1529,
+      "line": 1543,
       "consumer": ".art.is-loading::before",
       "property": "background",
       "value": "linear-gradient(100deg, transparent 30%, var(--line) 50%, transparent 70%) var(--surface-2)",
@@ -57529,7 +57627,7 @@
     {
       "id": "ccc51e4440e01735",
       "source": "src/styles/global.css",
-      "line": 1532,
+      "line": 1546,
       "consumer": ".xtream-art-fallback",
       "property": "background",
       "value": "linear-gradient(135deg, var(--surface-3) 0%, var(--surface-2) 100%)",
@@ -57543,7 +57641,7 @@
     {
       "id": "24cb9c35fc0e051c",
       "source": "src/styles/global.css",
-      "line": 1533,
+      "line": 1547,
       "consumer": ".xtream-fallback-gradient",
       "property": "background",
       "value": "radial-gradient(circle at 50% 30%, rgb(var(--accent-rgb, 120 140 180) / 0.12), transparent 70%)",
@@ -57557,7 +57655,7 @@
     {
       "id": "10fea67a78e4649b",
       "source": "src/styles/global.css",
-      "line": 1535,
+      "line": 1549,
       "consumer": ".xtream-fallback-icon",
       "property": "opacity",
       "value": "0.7",
@@ -57571,7 +57669,7 @@
     {
       "id": "23c438848f937b6f",
       "source": "src/styles/global.css",
-      "line": 1539,
+      "line": 1553,
       "consumer": ".channel-card-media",
       "property": "background",
       "value": "var(--surface-2)",
@@ -57585,7 +57683,7 @@
     {
       "id": "527ed83da89a5b4d",
       "source": "src/styles/global.css",
-      "line": 1559,
+      "line": 1573,
       "consumer": ".art.is-aspect-contain,\n.art.is-portrait-art",
       "property": "background",
       "value": "var(--surface-2, #12151a)",
@@ -57599,7 +57697,7 @@
     {
       "id": "91ed49a095e30bf4",
       "source": "src/styles/global.css",
-      "line": 1568,
+      "line": 1582,
       "consumer": ".art-ambient-blur",
       "property": "filter",
       "value": "blur(22px) saturate(1.15) brightness(0.42)",
@@ -57613,7 +57711,7 @@
     {
       "id": "9b6415b804a1da23",
       "source": "src/styles/global.css",
-      "line": 1602,
+      "line": 1616,
       "consumer": ".channel-card-ambient",
       "property": "background",
       "value": "radial-gradient(circle at 50% 40%, color-mix(in oklab, var(--channel-tone, #3d4650) 55%, transparent) 0%, transparent 75%),\n    linear-gradient(180deg, #1e2430 0%, #0e1117 100%)",
@@ -57627,7 +57725,7 @@
     {
       "id": "6f91ecf8ec6eff42",
       "source": "src/styles/global.css",
-      "line": 1605,
+      "line": 1619,
       "consumer": ".channel-card-ambient",
       "property": "opacity",
       "value": "1",
@@ -57641,7 +57739,7 @@
     {
       "id": "48b068204b987221",
       "source": "src/styles/global.css",
-      "line": 1608,
+      "line": 1622,
       "consumer": ".channel-card-ambient-logo",
       "property": "opacity",
       "value": "0.92",
@@ -57655,7 +57753,7 @@
     {
       "id": "2e0f3ba5b2546466",
       "source": "src/styles/global.css",
-      "line": 1610,
+      "line": 1624,
       "consumer": ".channel-card-ambient-logo",
       "property": "filter",
       "value": "drop-shadow(0 6px 16px rgba(0, 0, 0, 0.6))",
@@ -57669,7 +57767,7 @@
     {
       "id": "198fcb0ed50acd35",
       "source": "src/styles/global.css",
-      "line": 1622,
+      "line": 1636,
       "consumer": ".art-fallback-branded",
       "property": "background",
       "value": "linear-gradient(145deg, #161a22 0%, #0c0e13 100%)",
@@ -57683,7 +57781,7 @@
     {
       "id": "f58a36ba43716a9f",
       "source": "src/styles/global.css",
-      "line": 1623,
+      "line": 1637,
       "consumer": ".art-fallback-branded",
       "property": "border",
       "value": "1px solid rgba(255, 255, 255, 0.06)",
@@ -57697,7 +57795,7 @@
     {
       "id": "7cb8f8d76fd31173",
       "source": "src/styles/global.css",
-      "line": 1630,
+      "line": 1644,
       "consumer": ".art-fallback-branded .fallback-icon",
       "property": "opacity",
       "value": "0.75",
@@ -57711,7 +57809,7 @@
     {
       "id": "165e0f3cc06436cf",
       "source": "src/styles/global.css",
-      "line": 1654,
+      "line": 1668,
       "consumer": ".programme-ambient-card",
       "property": "background",
       "value": "radial-gradient(ellipse at 85% 25%, color-mix(in oklab, var(--ambient-tone, #3d4650) 40%, transparent) 0%, transparent 68%),\n    linear-gradient(180deg, var(--surface-2) 0%, var(--surface-3) 100%)",
@@ -57725,7 +57823,7 @@
     {
       "id": "a0ccaa8b887af709",
       "source": "src/styles/global.css",
-      "line": 1658,
+      "line": 1672,
       "consumer": ".programme-ambient-card",
       "property": "isolation",
       "value": "isolate",
@@ -57739,7 +57837,7 @@
     {
       "id": "9fae0cd3e2f5a0b3",
       "source": "src/styles/global.css",
-      "line": 1664,
+      "line": 1678,
       "consumer": ".programme-ambient-mesh",
       "property": "background",
       "value": "radial-gradient(circle at 20% 80%, rgba(255, 255, 255, 0.02) 0%, transparent 40%),\n    linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, transparent 60%)",
@@ -57753,7 +57851,7 @@
     {
       "id": "5cafb4ec8780da2e",
       "source": "src/styles/global.css",
-      "line": 1678,
+      "line": 1692,
       "consumer": ".programme-ambient-watermark",
       "property": "opacity",
       "value": "0.06",
@@ -57767,7 +57865,7 @@
     {
       "id": "bed0512b2bec6d58",
       "source": "src/styles/global.css",
-      "line": 1706,
+      "line": 1720,
       "consumer": ".programme-ambient-pill",
       "property": "background",
       "value": "rgba(0, 0, 0, 0.72)",
@@ -57781,7 +57879,7 @@
     {
       "id": "3a3395f2db23c8f6",
       "source": "src/styles/global.css",
-      "line": 1708,
+      "line": 1722,
       "consumer": ".programme-ambient-pill",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -57795,7 +57893,7 @@
     {
       "id": "13612d5f70d91a22",
       "source": "src/styles/global.css",
-      "line": 1744,
+      "line": 1758,
       "consumer": ".card",
       "property": "transition",
       "value": "border-color 160ms var(--ease), box-shadow 160ms var(--ease), transform 160ms var(--ease)",
@@ -57809,7 +57907,7 @@
     {
       "id": "443064fb0847b76f",
       "source": "src/styles/global.css",
-      "line": 1744,
+      "line": 1758,
       "consumer": ".card",
       "property": "background",
       "value": "var(--surface)",
@@ -57823,7 +57921,7 @@
     {
       "id": "5d71c6baa72d46c6",
       "source": "src/styles/global.css",
-      "line": 1744,
+      "line": 1758,
       "consumer": ".card",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -57837,7 +57935,7 @@
     {
       "id": "273ba0da56486c28",
       "source": "src/styles/global.css",
-      "line": 1745,
+      "line": 1759,
       "consumer": ".card:hover",
       "property": "border-color",
       "value": "var(--accent)",
@@ -57851,7 +57949,7 @@
     {
       "id": "bb05c7b0a9f0c9d4",
       "source": "src/styles/global.css",
-      "line": 1745,
+      "line": 1759,
       "consumer": ".card:hover",
       "property": "box-shadow",
       "value": "var(--card-shadow)",
@@ -57865,7 +57963,7 @@
     {
       "id": "7a5a678ba347fff0",
       "source": "src/styles/global.css",
-      "line": 1746,
+      "line": 1760,
       "consumer": ".card:focus-visible",
       "property": "box-shadow",
       "value": "var(--card-shadow)",
@@ -57879,7 +57977,7 @@
     {
       "id": "d2cbb227474004c1",
       "source": "src/styles/global.css",
-      "line": 1746,
+      "line": 1760,
       "consumer": ".card:focus-visible",
       "property": "border-color",
       "value": "var(--accent)",
@@ -57893,7 +57991,7 @@
     {
       "id": "f70f9f175f3185ea",
       "source": "src/styles/global.css",
-      "line": 1746,
+      "line": 1760,
       "consumer": ".card:focus-visible",
       "property": "outline",
       "value": "2px solid var(--focus)",
@@ -57907,7 +58005,7 @@
     {
       "id": "35c70946548aabba",
       "source": "src/styles/global.css",
-      "line": 1748,
+      "line": 1762,
       "consumer": ".card.is-selected",
       "property": "box-shadow",
       "value": "inset 0 0 0 1px var(--accent)",
@@ -57921,7 +58019,7 @@
     {
       "id": "80663a7dbb72afab",
       "source": "src/styles/global.css",
-      "line": 1748,
+      "line": 1762,
       "consumer": ".card.is-selected",
       "property": "border-color",
       "value": "var(--accent)",
@@ -57935,7 +58033,7 @@
     {
       "id": "1bd3fd2046e7adc6",
       "source": "src/styles/global.css",
-      "line": 1752,
+      "line": 1766,
       "consumer": ".animated-focus-border,\n.tv-focus-border",
       "property": "border",
       "value": "2px solid var(--accent) !important",
@@ -57949,7 +58047,7 @@
     {
       "id": "ef7ac663c14fe4bc",
       "source": "src/styles/global.css",
-      "line": 1753,
+      "line": 1767,
       "consumer": ".animated-focus-border,\n.tv-focus-border",
       "property": "box-shadow",
       "value": "0 0 0 2px var(--accent-soft)",
@@ -57963,7 +58061,7 @@
     {
       "id": "07453ed96fa0156c",
       "source": "src/styles/global.css",
-      "line": 1776,
+      "line": 1790,
       "consumer": ".skeleton",
       "property": "background",
       "value": "linear-gradient(\n    90deg,\n    var(--surface-2) 0%,\n    var(--surface-3) 50%,\n    var(--surface-2) 100%\n  )",
@@ -57977,7 +58075,7 @@
     {
       "id": "31d50ecaf47c07af",
       "source": "src/styles/global.css",
-      "line": 1800,
+      "line": 1814,
       "consumer": ".empty-state, .state-block",
       "property": "background",
       "value": "var(--surface-1)",
@@ -57991,7 +58089,7 @@
     {
       "id": "968b12e11f5a7db0",
       "source": "src/styles/global.css",
-      "line": 1801,
+      "line": 1815,
       "consumer": ".empty-state, .state-block",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -58005,7 +58103,7 @@
     {
       "id": "5472bbcc83f88d29",
       "source": "src/styles/global.css",
-      "line": 1803,
+      "line": 1817,
       "consumer": ".empty-state, .state-block",
       "property": "box-shadow",
       "value": "var(--elevation-1)",
@@ -58019,7 +58117,7 @@
     {
       "id": "01ce338a61933538",
       "source": "src/styles/global.css",
-      "line": 1813,
+      "line": 1827,
       "consumer": ".card-shade::after",
       "property": "background",
       "value": "linear-gradient(to bottom, rgb(var(--scrim) / 0.78) 0%, rgb(var(--scrim) / 0.34) 32%, transparent 56%),\n    linear-gradient(to top, rgb(var(--scrim) / 0.95) 0%, rgb(var(--scrim) / 0.72) 38%, rgb(var(--scrim) / 0.22) 66%, transparent 100%)",
@@ -58033,7 +58131,7 @@
     {
       "id": "90b3907b82871fbd",
       "source": "src/styles/global.css",
-      "line": 1827,
+      "line": 1841,
       "consumer": ".card-flag",
       "property": "background",
       "value": "rgb(var(--scrim) / 0.8)",
@@ -58047,7 +58145,7 @@
     {
       "id": "871f2532ff124000",
       "source": "src/styles/global.css",
-      "line": 1829,
+      "line": 1843,
       "consumer": ".card .progress",
       "property": "background",
       "value": "rgba(255, 255, 255, 0.16)",
@@ -58061,7 +58159,7 @@
     {
       "id": "bc73b4247b0c5b91",
       "source": "src/styles/global.css",
-      "line": 1830,
+      "line": 1844,
       "consumer": ".card .progress > i",
       "property": "background",
       "value": "var(--accent)",
@@ -58075,7 +58173,7 @@
     {
       "id": "98855bab93bc50d2",
       "source": "src/styles/global.css",
-      "line": 1831,
+      "line": 1845,
       "consumer": ".card-play",
       "property": "opacity",
       "value": "0",
@@ -58089,7 +58187,7 @@
     {
       "id": "f1ceda654dc0b8b9",
       "source": "src/styles/global.css",
-      "line": 1831,
+      "line": 1845,
       "consumer": ".card-play",
       "property": "transition",
       "value": "opacity 160ms var(--ease)",
@@ -58103,7 +58201,7 @@
     {
       "id": "da047af7877bde91",
       "source": "src/styles/global.css",
-      "line": 1832,
+      "line": 1846,
       "consumer": ".card-play svg",
       "property": "background",
       "value": "rgb(var(--scrim) / 0.6)",
@@ -58117,7 +58215,7 @@
     {
       "id": "fc07ed164d18d1e2",
       "source": "src/styles/global.css",
-      "line": 1832,
+      "line": 1846,
       "consumer": ".card-play svg",
       "property": "border",
       "value": "1px solid rgb(255 255 255 / 0.35)",
@@ -58131,7 +58229,7 @@
     {
       "id": "b18e96f7577117b2",
       "source": "src/styles/global.css",
-      "line": 1833,
+      "line": 1847,
       "consumer": ".card:hover .card-play, .card:focus-visible .card-play",
       "property": "opacity",
       "value": "1",
@@ -58145,7 +58243,7 @@
     {
       "id": "818af1614fd8c8e5",
       "source": "src/styles/global.css",
-      "line": 1834,
+      "line": 1848,
       "consumer": ".badge",
       "property": "background",
       "value": "rgb(var(--scrim) / 0.75)",
@@ -58159,7 +58257,7 @@
     {
       "id": "3c2bee9cba414bc5",
       "source": "src/styles/global.css",
-      "line": 1838,
+      "line": 1852,
       "consumer": ".badge-live",
       "property": "background",
       "value": "var(--broadcast-live-bg) !important",
@@ -58173,7 +58271,7 @@
     {
       "id": "2ee1bbc262ecd6f5",
       "source": "src/styles/global.css",
-      "line": 1848,
+      "line": 1862,
       "consumer": ".badge-live::before",
       "property": "background",
       "value": "currentColor",
@@ -58187,7 +58285,7 @@
     {
       "id": "5c89a3ce5276701f",
       "source": "src/styles/global.css",
-      "line": 1852,
+      "line": 1866,
       "consumer": ".badge-rec",
       "property": "background",
       "value": "var(--broadcast-rec-bg)",
@@ -58201,7 +58299,7 @@
     {
       "id": "33693da5ee49ea81",
       "source": "src/styles/global.css",
-      "line": 1854,
+      "line": 1868,
       "consumer": ".badge-rec",
       "property": "border",
       "value": "1px solid var(--broadcast-rec-border)",
@@ -58215,7 +58313,7 @@
     {
       "id": "181f46a734071cef",
       "source": "src/styles/global.css",
-      "line": 1863,
+      "line": 1877,
       "consumer": ".badge-rec::before",
       "property": "background",
       "value": "currentColor",
@@ -58229,7 +58327,7 @@
     {
       "id": "972f8c95d518fa82",
       "source": "src/styles/global.css",
-      "line": 1867,
+      "line": 1881,
       "consumer": ".badge-delay",
       "property": "background",
       "value": "var(--broadcast-delay-bg)",
@@ -58243,7 +58341,7 @@
     {
       "id": "2fbeda5ed42c0078",
       "source": "src/styles/global.css",
-      "line": 1869,
+      "line": 1883,
       "consumer": ".badge-delay",
       "property": "border",
       "value": "1px solid var(--broadcast-delay-border)",
@@ -58257,7 +58355,7 @@
     {
       "id": "ff9dde5c1e8f320e",
       "source": "src/styles/global.css",
-      "line": 1878,
+      "line": 1892,
       "consumer": ".card-media .badge-rec",
       "property": "background",
       "value": "rgba(14, 16, 22, 0.88)",
@@ -58271,7 +58369,7 @@
     {
       "id": "e8d6660c51334c72",
       "source": "src/styles/global.css",
-      "line": 1880,
+      "line": 1894,
       "consumer": ".card-media .badge-rec",
       "property": "border-color",
       "value": "rgba(255, 110, 128, 0.52)",
@@ -58285,7 +58383,7 @@
     {
       "id": "92b20ddd12c763ba",
       "source": "src/styles/global.css",
-      "line": 1883,
+      "line": 1897,
       "consumer": ".card-media .badge-delay",
       "property": "background",
       "value": "rgba(14, 16, 22, 0.88)",
@@ -58299,7 +58397,7 @@
     {
       "id": "aaa7916bd0006649",
       "source": "src/styles/global.css",
-      "line": 1885,
+      "line": 1899,
       "consumer": ".card-media .badge-delay",
       "property": "border-color",
       "value": "rgba(246, 196, 83, 0.52)",
@@ -58313,7 +58411,7 @@
     {
       "id": "df7758af1c8aa3a5",
       "source": "src/styles/global.css",
-      "line": 1888,
+      "line": 1902,
       "consumer": ".badge-accent",
       "property": "background",
       "value": "var(--accent)",
@@ -58327,7 +58425,7 @@
     {
       "id": "50cc11f89e0c3356",
       "source": "src/styles/global.css",
-      "line": 1889,
+      "line": 1903,
       "consumer": ".badge-primary",
       "property": "border",
       "value": "1px solid color-mix(in oklab, var(--accent) 40%, transparent)",
@@ -58341,7 +58439,7 @@
     {
       "id": "5d3151b2853f890a",
       "source": "src/styles/global.css",
-      "line": 1889,
+      "line": 1903,
       "consumer": ".badge-primary",
       "property": "background",
       "value": "var(--accent-soft)",
@@ -58355,7 +58453,7 @@
     {
       "id": "77885a65c54eb2f6",
       "source": "src/styles/global.css",
-      "line": 1893,
+      "line": 1907,
       "consumer": ".badge-tech, .badge-4k, .badge-hdr, .badge-dolby",
       "property": "background",
       "value": "rgba(23, 24, 34, 0.9)",
@@ -58369,7 +58467,7 @@
     {
       "id": "f275483be8ebf684",
       "source": "src/styles/global.css",
-      "line": 1894,
+      "line": 1908,
       "consumer": ".badge-tech, .badge-4k, .badge-hdr, .badge-dolby",
       "property": "border",
       "value": "1px solid #323849",
@@ -58383,7 +58481,7 @@
     {
       "id": "855a5794b5f0af85",
       "source": "src/styles/global.css",
-      "line": 1905,
+      "line": 1919,
       "consumer": ".badge-discovery",
       "property": "background",
       "value": "var(--info-bg)",
@@ -58397,7 +58495,7 @@
     {
       "id": "272f51b2396ed91e",
       "source": "src/styles/global.css",
-      "line": 1906,
+      "line": 1920,
       "consumer": ".badge-discovery",
       "property": "border",
       "value": "1px solid color-mix(in oklab, var(--info) 40%, transparent)",
@@ -58411,7 +58509,7 @@
     {
       "id": "d8ddfc0b57274c51",
       "source": "src/styles/global.css",
-      "line": 1916,
+      "line": 1930,
       "consumer": ".badge-archive",
       "property": "background",
       "value": "var(--warn-bg)",
@@ -58425,7 +58523,7 @@
     {
       "id": "ee352eb196e645d2",
       "source": "src/styles/global.css",
-      "line": 1917,
+      "line": 1931,
       "consumer": ".badge-archive",
       "property": "border",
       "value": "1px solid color-mix(in oklab, var(--warn) 40%, transparent)",
@@ -58439,7 +58537,7 @@
     {
       "id": "125c0fbf46174459",
       "source": "src/styles/global.css",
-      "line": 1927,
+      "line": 1941,
       "consumer": ".badge-new",
       "property": "background",
       "value": "var(--accent, #e50914)",
@@ -58453,7 +58551,7 @@
     {
       "id": "14034b3c84ff165e",
       "source": "src/styles/global.css",
-      "line": 1935,
+      "line": 1949,
       "consumer": ".badge-hd",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -58467,7 +58565,7 @@
     {
       "id": "4f83a29d3b47d3a0",
       "source": "src/styles/global.css",
-      "line": 1935,
+      "line": 1949,
       "consumer": ".badge-hd",
       "property": "background",
       "value": "color-mix(in oklab, var(--surface) 70%, transparent)",
@@ -58481,7 +58579,7 @@
     {
       "id": "1c86672135574163",
       "source": "src/styles/global.css",
-      "line": 1936,
+      "line": 1950,
       "consumer": ".card-media .badge-hd",
       "property": "background",
       "value": "rgba(14, 17, 25, 0.84)",
@@ -58495,7 +58593,7 @@
     {
       "id": "cc0c9315c9593936",
       "source": "src/styles/global.css",
-      "line": 1937,
+      "line": 1951,
       "consumer": ".card-media .badge-hd",
       "property": "border",
       "value": "1px solid rgba(255, 255, 255, 0.2)",
@@ -58509,7 +58607,7 @@
     {
       "id": "07a70a47c57b07a4",
       "source": "src/styles/global.css",
-      "line": 1941,
+      "line": 1955,
       "consumer": ".badge-offline",
       "property": "border",
       "value": "1px solid color-mix(in oklab, var(--warn) 40%, transparent)",
@@ -58523,7 +58621,7 @@
     {
       "id": "c7e37ef7ebaa70f5",
       "source": "src/styles/global.css",
-      "line": 1941,
+      "line": 1955,
       "consumer": ".badge-offline",
       "property": "background",
       "value": "color-mix(in oklab, var(--warn) 20%, transparent)",
@@ -58537,7 +58635,7 @@
     {
       "id": "129a1c021058e21c",
       "source": "src/styles/global.css",
-      "line": 1956,
+      "line": 1970,
       "consumer": ".channel-card-retry-btn",
       "property": "background",
       "value": "rgb(var(--scrim) / 0.72)",
@@ -58551,7 +58649,7 @@
     {
       "id": "b1c5d15690a56884",
       "source": "src/styles/global.css",
-      "line": 1957,
+      "line": 1971,
       "consumer": ".channel-card-retry-btn",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -58565,7 +58663,7 @@
     {
       "id": "bc8ebb5a1b7495c5",
       "source": "src/styles/global.css",
-      "line": 1965,
+      "line": 1979,
       "consumer": ".channel-card-retry-btn",
       "property": "opacity",
       "value": "0.85",
@@ -58579,7 +58677,7 @@
     {
       "id": "5cf15a196118e3aa",
       "source": "src/styles/global.css",
-      "line": 1966,
+      "line": 1980,
       "consumer": ".channel-card-retry-btn",
       "property": "transition",
       "value": "opacity 0.15s ease, transform 0.15s ease",
@@ -58593,7 +58691,7 @@
     {
       "id": "dc317b4a7d80a806",
       "source": "src/styles/global.css",
-      "line": 1969,
+      "line": 1983,
       "consumer": ".channel-card-retry-btn:hover",
       "property": "opacity",
       "value": "1",
@@ -58607,7 +58705,7 @@
     {
       "id": "7eea80bd4c1304a5",
       "source": "src/styles/global.css",
-      "line": 1981,
+      "line": 1995,
       "consumer": ".neon-focus,\n.neon-focus-box,\n.focus-glow:focus-visible,\n.is-focused-glow",
       "property": "outline",
       "value": "none !important",
@@ -58621,7 +58719,7 @@
     {
       "id": "c70a604ee349275a",
       "source": "src/styles/global.css",
-      "line": 1982,
+      "line": 1996,
       "consumer": ".neon-focus,\n.neon-focus-box,\n.focus-glow:focus-visible,\n.is-focused-glow",
       "property": "border-color",
       "value": "var(--accent, #e50914) !important",
@@ -58635,7 +58733,7 @@
     {
       "id": "df26d591f7117348",
       "source": "src/styles/global.css",
-      "line": 1983,
+      "line": 1997,
       "consumer": ".neon-focus,\n.neon-focus-box,\n.focus-glow:focus-visible,\n.is-focused-glow",
       "property": "box-shadow",
       "value": "0 0 0 2px var(--accent, #e50914) !important",
@@ -58649,7 +58747,7 @@
     {
       "id": "5dba412c981a42e6",
       "source": "src/styles/global.css",
-      "line": 1987,
+      "line": 2001,
       "consumer": ".card-tv-interactive",
       "property": "transition",
       "value": "transform 160ms var(--ease), box-shadow 160ms var(--ease), border-color 160ms var(--ease)",
@@ -58663,7 +58761,7 @@
     {
       "id": "e5e60b8732f1e140",
       "source": "src/styles/global.css",
-      "line": 1992,
+      "line": 2006,
       "consumer": ".card-tv-interactive:hover,\n.card-tv-interactive:focus-visible",
       "property": "border-color",
       "value": "var(--accent, #e50914) !important",
@@ -58677,7 +58775,7 @@
     {
       "id": "a96f2781c0dce27b",
       "source": "src/styles/global.css",
-      "line": 1993,
+      "line": 2007,
       "consumer": ".card-tv-interactive:hover,\n.card-tv-interactive:focus-visible",
       "property": "box-shadow",
       "value": "var(--card-shadow) !important",
@@ -58691,7 +58789,7 @@
     {
       "id": "4d437e4b8396a30c",
       "source": "src/styles/global.css",
-      "line": 2007,
+      "line": 2021,
       "consumer": ".progress",
       "property": "background",
       "value": "var(--line-strong)",
@@ -58705,7 +58803,7 @@
     {
       "id": "b9283cb7f2c89a16",
       "source": "src/styles/global.css",
-      "line": 2008,
+      "line": 2022,
       "consumer": ".progress > i",
       "property": "background",
       "value": "var(--accent)",
@@ -58719,7 +58817,7 @@
     {
       "id": "84ff2414ff73a15d",
       "source": "src/styles/global.css",
-      "line": 2012,
+      "line": 2026,
       "consumer": "dialog.dialog[open]",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -58733,7 +58831,7 @@
     {
       "id": "d7e3e2b1b84ab7f9",
       "source": "src/styles/global.css",
-      "line": 2014,
+      "line": 2028,
       "consumer": ".modal-backdrop",
       "property": "background",
       "value": "rgb(var(--scrim) / 0.68)",
@@ -58747,7 +58845,7 @@
     {
       "id": "07f5cfc69fb92e79",
       "source": "src/styles/global.css",
-      "line": 2015,
+      "line": 2029,
       "consumer": "dialog.dialog::backdrop, dialog.sheet::backdrop",
       "property": "background",
       "value": "rgb(var(--scrim) / 0.6)",
@@ -58761,7 +58859,7 @@
     {
       "id": "72aa4f16fc5a49f8",
       "source": "src/styles/global.css",
-      "line": 2016,
+      "line": 2030,
       "consumer": "from",
       "property": "opacity",
       "value": "0",
@@ -58775,7 +58873,7 @@
     {
       "id": "578d14ea001c8e7d",
       "source": "src/styles/global.css",
-      "line": 2021,
+      "line": 2035,
       "consumer": "dialog.sheet[open]",
       "property": "border-left",
       "value": "1px solid var(--line-strong)",
@@ -58789,7 +58887,7 @@
     {
       "id": "fa1c5aa15785babe",
       "source": "src/styles/global.css",
-      "line": 2021,
+      "line": 2035,
       "consumer": "dialog.sheet[open]",
       "property": "border",
       "value": "0",
@@ -58803,7 +58901,7 @@
     {
       "id": "05940aa4142a29f1",
       "source": "src/styles/global.css",
-      "line": 2024,
+      "line": 2038,
       "consumer": "dialog.dialog[open], dialog.sheet[open]",
       "property": "backdrop-filter",
       "value": "none",
@@ -58817,7 +58915,7 @@
     {
       "id": "72aa4f16fc5a49f8",
       "source": "src/styles/global.css",
-      "line": 2026,
+      "line": 2040,
       "consumer": "from",
       "property": "opacity",
       "value": "0",
@@ -58831,7 +58929,7 @@
     {
       "id": "7cabfd10458b7fd1",
       "source": "src/styles/global.css",
-      "line": 2034,
+      "line": 2048,
       "consumer": ".toast",
       "property": "background",
       "value": "color-mix(in oklab, var(--raised) 92%, transparent)",
@@ -58845,7 +58943,7 @@
     {
       "id": "437a0479c873784d",
       "source": "src/styles/global.css",
-      "line": 2035,
+      "line": 2049,
       "consumer": ".toast",
       "property": "backdrop-filter",
       "value": "blur(var(--glass-blur-floating-soft))",
@@ -58859,7 +58957,7 @@
     {
       "id": "95479ed07ebfdc46",
       "source": "src/styles/global.css",
-      "line": 2037,
+      "line": 2051,
       "consumer": ".toast",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -58873,7 +58971,7 @@
     {
       "id": "ba247f2cc0041e16",
       "source": "src/styles/global.css",
-      "line": 2043,
+      "line": 2057,
       "consumer": ".toast",
       "property": "box-shadow",
       "value": "var(--elevation-float), inset 0 1px 0 var(--specular-top)",
@@ -58887,7 +58985,7 @@
     {
       "id": "05e080463493e945",
       "source": "src/styles/global.css",
-      "line": 2047,
+      "line": 2061,
       "consumer": ".toast-success",
       "property": "border-color",
       "value": "color-mix(in oklab, var(--ok) 45%, var(--line))",
@@ -58901,7 +58999,7 @@
     {
       "id": "e7cfa1011a70e56f",
       "source": "src/styles/global.css",
-      "line": 2048,
+      "line": 2062,
       "consumer": ".toast-warning",
       "property": "border-color",
       "value": "color-mix(in oklab, var(--warn) 45%, var(--line))",
@@ -58915,7 +59013,7 @@
     {
       "id": "370b3a5fc29d7385",
       "source": "src/styles/global.css",
-      "line": 2049,
+      "line": 2063,
       "consumer": ".toast-error",
       "property": "border-color",
       "value": "color-mix(in oklab, var(--bad) 45%, var(--line))",
@@ -58929,7 +59027,7 @@
     {
       "id": "c54c1d1e68daed49",
       "source": "src/styles/global.css",
-      "line": 2050,
+      "line": 2064,
       "consumer": ".toast-info",
       "property": "border-color",
       "value": "color-mix(in oklab, var(--role-notification-accent) 45%, var(--line))",
@@ -58943,7 +59041,7 @@
     {
       "id": "bc40716e96c25cbd",
       "source": "src/styles/global.css",
-      "line": 2052,
+      "line": 2066,
       "consumer": ".toast button:hover",
       "property": "background",
       "value": "var(--surface-2)",
@@ -58957,7 +59055,7 @@
     {
       "id": "c9959a59d1cdc69b",
       "source": "src/styles/global.css",
-      "line": 2053,
+      "line": 2067,
       "consumer": ".toast button:focus-visible",
       "property": "outline",
       "value": "2px solid var(--accent)",
@@ -58971,7 +59069,7 @@
     {
       "id": "72aa4f16fc5a49f8",
       "source": "src/styles/global.css",
-      "line": 2054,
+      "line": 2068,
       "consumer": "from",
       "property": "opacity",
       "value": "0",
@@ -58985,7 +59083,7 @@
     {
       "id": "66360c50189995b7",
       "source": "src/styles/global.css",
-      "line": 2065,
+      "line": 2079,
       "consumer": ".pch-root",
       "property": "backdrop-filter",
       "value": "saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--glass-blur-floating))",
@@ -58999,7 +59097,7 @@
     {
       "id": "bd415d9e7b027e9f",
       "source": "src/styles/global.css",
-      "line": 2074,
+      "line": 2088,
       "consumer": ".sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,\n  .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,\n  .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,\n  .stream-telemetry-hud, .remote-hint-container",
       "property": "backdrop-filter",
       "value": "none",
@@ -59013,7 +59111,7 @@
     {
       "id": "bd415d9e7b027e9f",
       "source": "src/styles/global.css",
-      "line": 2082,
+      "line": 2096,
       "consumer": ".sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,\n  .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,\n  .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,\n  .stream-telemetry-hud, .remote-hint-container",
       "property": "backdrop-filter",
       "value": "none",
@@ -59027,7 +59125,7 @@
     {
       "id": "8ea72ba2702c4a7a",
       "source": "src/styles/global.css",
-      "line": 2093,
+      "line": 2107,
       "consumer": ".state",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -59041,7 +59139,7 @@
     {
       "id": "e22d8cef5568ac2e",
       "source": "src/styles/global.css",
-      "line": 2095,
+      "line": 2109,
       "consumer": ".state",
       "property": "background",
       "value": "var(--surface)",
@@ -59055,7 +59153,7 @@
     {
       "id": "7c2cb2b1a0db48ab",
       "source": "src/styles/global.css",
-      "line": 2098,
+      "line": 2112,
       "consumer": ".state",
       "property": "box-shadow",
       "value": "0 4px 24px rgba(0, 0, 0, 0.25)",
@@ -59069,7 +59167,7 @@
     {
       "id": "ccb2c8e205b0529a",
       "source": "src/styles/global.css",
-      "line": 2109,
+      "line": 2123,
       "consumer": ".state .icon-mark",
       "property": "background",
       "value": "var(--accent-soft, rgba(229, 9, 20, 0.12))",
@@ -59083,7 +59181,7 @@
     {
       "id": "1ca2fa5633dfa88f",
       "source": "src/styles/global.css",
-      "line": 2116,
+      "line": 2130,
       "consumer": ".channel-mark",
       "property": "box-shadow",
       "value": "inset 0 0 0 1px rgb(255 255 255 / 0.14)",
@@ -59097,7 +59195,7 @@
     {
       "id": "1c8bbb14fc38c82b",
       "source": "src/styles/global.css",
-      "line": 2118,
+      "line": 2132,
       "consumer": ".art .channel-mark img",
       "property": "opacity",
       "value": "1",
@@ -59111,7 +59209,7 @@
     {
       "id": "720e89918e934e21",
       "source": "src/styles/global.css",
-      "line": 2135,
+      "line": 2149,
       "consumer": ".live-dot::before",
       "property": "background",
       "value": "currentColor",
@@ -59125,7 +59223,7 @@
     {
       "id": "b4f70118fd77e5bf",
       "source": "src/styles/global.css",
-      "line": 2139,
+      "line": 2153,
       "consumer": ".pill-healthy",
       "property": "background",
       "value": "var(--ok-bg)",
@@ -59139,7 +59237,7 @@
     {
       "id": "5bd0bd903fdd7639",
       "source": "src/styles/global.css",
-      "line": 2140,
+      "line": 2154,
       "consumer": ".pill-degraded, .pill-queued",
       "property": "background",
       "value": "var(--warn-bg)",
@@ -59153,7 +59251,7 @@
     {
       "id": "41129b1a415cc12f",
       "source": "src/styles/global.css",
-      "line": 2141,
+      "line": 2155,
       "consumer": ".pill-failing",
       "property": "background",
       "value": "var(--bad-bg)",
@@ -59167,7 +59265,7 @@
     {
       "id": "95f15efeb1c0dfb2",
       "source": "src/styles/global.css",
-      "line": 2142,
+      "line": 2156,
       "consumer": ".pill-scanning",
       "property": "background",
       "value": "var(--info-bg)",
@@ -59181,7 +59279,7 @@
     {
       "id": "5565c3fc9a1c94ae",
       "source": "src/styles/global.css",
-      "line": 2143,
+      "line": 2157,
       "consumer": ".pill-pending",
       "property": "background",
       "value": "var(--surface-3)",
@@ -59195,7 +59293,7 @@
     {
       "id": "ce3c88fb482ea234",
       "source": "src/styles/global.css",
-      "line": 2145,
+      "line": 2159,
       "consumer": ".kbd",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -59209,7 +59307,7 @@
     {
       "id": "4f047753011c1f6f",
       "source": "src/styles/global.css",
-      "line": 2189,
+      "line": 2203,
       "consumer": ".spinner",
       "property": "border",
       "value": "2px solid var(--line)",
@@ -59223,7 +59321,7 @@
     {
       "id": "a89f3f162c5c1307",
       "source": "src/styles/global.css",
-      "line": 2190,
+      "line": 2204,
       "consumer": ".spinner",
       "property": "border-top-color",
       "value": "var(--accent)",
@@ -59237,7 +59335,7 @@
     {
       "id": "2c9ff2d3c75020bf",
       "source": "src/styles/global.css",
-      "line": 2204,
+      "line": 2218,
       "consumer": ".kinora-startup",
       "property": "background",
       "value": "var(--bg)",
@@ -59251,7 +59349,7 @@
     {
       "id": "72aa4f16fc5a49f8",
       "source": "src/styles/global.css",
-      "line": 2212,
+      "line": 2226,
       "consumer": "from",
       "property": "opacity",
       "value": "0",
@@ -59265,7 +59363,7 @@
     {
       "id": "c8b0b261032a9dd8",
       "source": "src/styles/global.css",
-      "line": 2213,
+      "line": 2227,
       "consumer": "to",
       "property": "opacity",
       "value": "1",

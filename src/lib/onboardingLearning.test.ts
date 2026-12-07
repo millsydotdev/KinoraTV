@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { clearGuidedTourProgress, getGuidedTour, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress, searchHelpArticles } from './onboardingLearning'
 
 describe('Help and Learning Centre content', () => {
+  beforeEach(() => localStorage.clear())
+
   it('keeps guided tour progress resumable and isolated by profile', () => {
-    saveGuidedTourProgress('profile_a', 'getting-started', { step: 2, status: 'paused' })
-    expect(loadGuidedTourProgress('profile_a', 'getting-started')).toEqual({ step: 2, status: 'paused' })
+    const stepIds = ['open-sources', 'add-source', 'choose-source-type', 'choose-look']
+    saveGuidedTourProgress('profile_a', 'getting-started', { step: 2, stepId: stepIds[2], status: 'paused' })
+    expect(loadGuidedTourProgress('profile_a', 'getting-started', undefined, stepIds)).toEqual({ step: 2, stepId: stepIds[2], status: 'paused' })
     expect(loadGuidedTourProgress('profile_b', 'getting-started')).toBeNull()
     expect(loadGuidedTourProgress('profile_a', 'unknown')).toBeNull()
     clearGuidedTourProgress('profile_a', 'getting-started')
@@ -36,9 +39,21 @@ describe('Help and Learning Centre content', () => {
   })
 
   it('does not resume a dynamic first-run tour after its selected interests change', () => {
-    saveGuidedTourProgress('profile_a', 'first-run', { step: 2, status: 'paused', context: 'tv,podcasts' })
-    expect(loadGuidedTourProgress('profile_a', 'first-run', 'tv,podcasts')?.step).toBe(2)
+    const stepIds = getGuidedTour('first-run', ['tv', 'podcasts'])!.steps.map(({ id }) => id!)
+    saveGuidedTourProgress('profile_a', 'first-run', { step: 2, stepId: stepIds[2], status: 'paused', context: 'tv,podcasts' })
+    expect(loadGuidedTourProgress('profile_a', 'first-run', 'tv,podcasts', stepIds)?.step).toBe(2)
     expect(loadGuidedTourProgress('profile_a', 'first-run', 'books')).toBeNull()
+  })
+
+  it('migrates index-only progress and retains completed status', () => {
+    localStorage.setItem('kinora.guided_tour.v1.profile_a.getting-started', JSON.stringify({ step: 2, status: 'paused' }))
+    const stepIds = getGuidedTour('getting-started')!.steps.map(({ id }) => id!)
+    expect(loadGuidedTourProgress('profile_a', 'getting-started', undefined, stepIds)).toEqual({ step: 2, stepId: 'choose-source-type', status: 'paused' })
+
+    saveGuidedTourProgress('profile_a', 'getting-started', { step: 3, stepId: 'choose-look', status: 'completed' })
+    expect(loadGuidedTourProgress('profile_a', 'getting-started', undefined, stepIds)?.status).toBe('completed')
+    saveGuidedTourProgress('profile_b', 'getting-started', { step: 2, stepId: 'removed-step', status: 'paused' })
+    expect(loadGuidedTourProgress('profile_b', 'getting-started', undefined, stepIds)).toBeNull()
   })
 
   it('covers the onboarding and current media families without claiming unsupported capability', () => {

@@ -28,7 +28,8 @@ export interface GuidedTour {
 
 export interface GuidedTourProgress {
   step: number
-  status: 'paused' | 'skipped'
+  stepId?: string
+  status: 'in_progress' | 'paused' | 'deferred' | 'skipped' | 'dismissed' | 'completed'
   context?: string
 }
 
@@ -50,14 +51,14 @@ const setupChecklistGuides = [
 
 export const GUIDED_TOURS: GuidedTour[] = [
   { id: 'getting-started', title: 'Getting started with Kinora', steps: [
-    { title: 'Open Sources', description: 'Click the highlighted navigation control. On a small screen, open the menu, then select Sources.', route: '/', targets: ['[data-tour="nav-sources"]', '[data-tour="nav-toggle"]'], nextRoute: '/sources' },
-    { title: 'Add a source', description: 'Click Add Source to open Kinora’s real, validated source flow. Nothing connects until you choose a type and submit it.', route: '/sources', targets: ['[data-tour="source-add"]'], nextRoute: '/sources/add' },
-    { title: 'Choose a source type', description: 'This is the real source type selector. Choose one to see its normal fields, or use Next to keep exploring without adding anything.', route: '/sources/add', targets: ['[data-tour="source-type"] .type-picker button'], nextRoute: '/settings/appearance' },
-    { title: 'Choose your look', description: 'Pick a theme here if you want. It applies through the existing appearance settings and can be changed later.', route: '/settings/appearance', targets: ['[data-tour="appearance-theme"] button[role="radio"]'], fallbackDescription: 'The theme controls could not be found in the current settings layout. You can open Appearance from Settings later.' },
+    { id: 'open-sources', title: 'Open Sources', description: 'Click the highlighted navigation control. On a small screen, open the menu, then select Sources.', route: '/', targets: ['[data-tour="nav-sources"]', '[data-tour="nav-toggle"]'], nextRoute: '/sources' },
+    { id: 'add-source', title: 'Add a source', description: 'Click Add Source to open Kinora’s real, validated source flow. Nothing connects until you choose a type and submit it.', route: '/sources', targets: ['[data-tour="source-add"]'], nextRoute: '/sources/add' },
+    { id: 'choose-source-type', title: 'Choose a source type', description: 'This is the real source type selector. Choose one to see its normal fields, or use Next to keep exploring without adding anything.', route: '/sources/add', targets: ['[data-tour="source-type"] .type-picker button'], nextRoute: '/settings/appearance' },
+    { id: 'choose-look', title: 'Choose your look', description: 'Pick a theme here if you want. It applies through the existing appearance settings and can be changed later.', route: '/settings/appearance', targets: ['[data-tour="appearance-theme"] button[role="radio"]'], fallbackDescription: 'The theme controls could not be found in the current settings layout. You can open Appearance from Settings later.' },
   ] },
   { id: 'live-tv', title: 'Live TV basics', steps: [
-    { title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
-    { title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], finishOnTargetClick: true, fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
+    { id: 'find-channel', title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
+    { id: 'try-channel', title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], finishOnTargetClick: true, fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
   ] },
   { id: 'first-run', title: 'Your Kinora tour', steps: [] },
   ...setupChecklistGuides.map((guide) => ({
@@ -65,6 +66,7 @@ export const GUIDED_TOURS: GuidedTour[] = [
     title: `Setup checklist: ${guide.title}`,
     steps: [{
       title: guide.title,
+      id: `setup-${guide.id}`,
       description: guide.description,
       route: '/setup',
       targets: ['[data-tour="setup-current-action"]'],
@@ -121,21 +123,27 @@ export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = 
 }
 
 const tourStoragePrefix = 'kinora.guided_tour.v1.'
+const currentTourStoragePrefix = 'kinora.guided_tour.v2.'
 
 export function guidedTourStorageKey(profileId: string, tourId: string): string {
   const profile = /^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'
-  return `${tourStoragePrefix}${profile}.${tourId}`
+  return `${currentTourStoragePrefix}${profile}.${tourId}`
 }
 
-export function loadGuidedTourProgress(profileId: string, tourId: string, expectedContext?: string): GuidedTourProgress | null {
+export function loadGuidedTourProgress(profileId: string, tourId: string, expectedContext?: string, stepIds: string[] = []): GuidedTourProgress | null {
   if (typeof localStorage === 'undefined' || !GUIDED_TOURS.some((tour) => tour.id === tourId)) return null
   try {
-    const raw = localStorage.getItem(guidedTourStorageKey(profileId, tourId))
+    const current = localStorage.getItem(guidedTourStorageKey(profileId, tourId))
+    const legacy = current ? null : localStorage.getItem(`${tourStoragePrefix}${/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'}.${tourId}`)
+    const raw = current ?? legacy
     if (!raw) return null
     const value = JSON.parse(raw) as Partial<GuidedTourProgress>
-    if (!Number.isInteger(value.step) || (value.step ?? -1) < 0 || !['paused', 'skipped'].includes(value.status ?? '')) return null
+    if (!Number.isInteger(value.step) || (value.step ?? -1) < 0 || !['in_progress', 'paused', 'deferred', 'skipped', 'dismissed', 'completed'].includes(value.status ?? '')) return null
     if (expectedContext !== undefined && value.context !== expectedContext) return null
-    return { step: value.step!, status: value.status as GuidedTourProgress['status'], ...(typeof value.context === 'string' ? { context: value.context } : {}) }
+    if (current && typeof value.stepId === 'string' && !stepIds.includes(value.stepId)) return null
+    const stepId = typeof value.stepId === 'string' && stepIds.includes(value.stepId) ? value.stepId : stepIds[value.step!]
+    const step = stepId ? stepIds.indexOf(stepId) : value.step!
+    return { step, ...(stepId ? { stepId } : {}), status: value.status as GuidedTourProgress['status'], ...(typeof value.context === 'string' ? { context: value.context } : {}) }
   } catch {
     return null
   }
@@ -147,7 +155,10 @@ export function saveGuidedTourProgress(profileId: string, tourId: string, progre
 }
 
 export function clearGuidedTourProgress(profileId: string, tourId: string): void {
-  try { localStorage.removeItem(guidedTourStorageKey(profileId, tourId)) } catch { /* Ignore unavailable storage. */ }
+  try {
+    localStorage.removeItem(guidedTourStorageKey(profileId, tourId))
+    localStorage.removeItem(`${tourStoragePrefix}${/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'}.${tourId}`)
+  } catch { /* Ignore unavailable storage. */ }
 }
 
 export const HELP_ARTICLES: HelpArticle[] = [

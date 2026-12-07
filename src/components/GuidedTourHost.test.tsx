@@ -93,6 +93,13 @@ describe('guided tour', () => {
     expect(document.body.textContent).toContain('Step 4 of 4')
     await click('Finish tour')
     expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"completed"')
+
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
+    await settle()
+    expect(document.body.textContent).toContain('Step 1 of 4')
+    await click('End tour')
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"dismissed"')
   })
 
   it('pauses with Escape and resumes at the recorded route and target', async () => {
@@ -103,7 +110,7 @@ describe('guided tour', () => {
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     await settle()
     expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
-    expect(localStorage.getItem('kinora.guided_tour.v1.default.getting-started')).toContain('"step":0')
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"stepId":"open-sources"')
 
     await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
     await settle()

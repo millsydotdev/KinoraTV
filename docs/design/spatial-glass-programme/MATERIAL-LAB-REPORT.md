@@ -37,7 +37,7 @@ The viewport images are [desktop](material-lab-1440x900.png), [compact](material
 - No licensed photographic test art is included. The existing demo artwork is fictional product catalogue art; this initial lab uses owned CSS patterns to avoid rights and source ambiguity.
 - The comparison currently displays the existing presets. There are no separate improved optical candidates or a candidate-vs-baseline acceptance matrix yet.
 - Optical thickness, edge curvature, directional light, separate contact shadow, refraction strength and independently adjustable surface layering do not yet have genuine controls.
-- The live shell sidebar and page header appear, but there are no test fixtures for submenu, dialog, popover, notification, tooltip, player controls, guided-tour panel or spotlight.
+- The live shell sidebar and page header appear. The guided-tour panel now has a production role and fresh browser captures, but there are no Lab fixtures for submenu, dialog, notification, tooltip, player controls, or comparative spotlight scenarios.
 - There is no reproducible route/state script or in-page screenshot command. Captures are external browser automation artifacts.
 - No native WebView, moving video, real photographic or 4K performance test was performed. Do not treat the synthetic motion pattern as video or the CSS highlight as refraction.
 
@@ -80,3 +80,7 @@ The contaminated Harbour Lights mock artwork has been replaced with clean, gener
 The warm room is the recommended environment for Phase 01 Spatial Glass card evaluation because it echoes the approved desktop Welcome room while leaving the actual card, edge and highlight rendered by Kinora. The blue-hour room remains a comparison option. This checkpoint does not add artwork or backgrounds to production onboarding.
 
 The current gallery includes Chromium captures at 1440×900, 1024×768 and 375×812, plus the blue-hour alternative at 1440×900. Image widths loaded at 1672px, and document width matched viewport width at the inspected sizes. Browser console errors: zero. No native WebView or physical TV evaluation was performed.
+
+## Guided-tour material role (2026-12-07)
+
+Phase 01's tour surface now uses the dedicated `tourGuidance` role with a higher legibility floor and floating-surface blur/elevation values. The production tour consumes its resolver tokens; reduced transparency and unsupported-filter fallbacks continue through `.material-surface`. Desktop and mobile tour captures are in the [onboarding evidence gallery](onboarding-phase01-evidence/README.md). No material candidate or fallback was evaluated in a native WebView or with assistive technology.
