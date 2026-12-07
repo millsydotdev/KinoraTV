@@ -35,6 +35,17 @@ The development-only Material Lab now mounts live production tabs, switches, sli
 
 The full-page captures measure 1440×2628, 1024×2911 and 375×6693. The tooltip hover, collision handling, native focus restoration, assistive technology, WebViews and physical-device performance remain unverified.
 
+### Resolver role and optical control follow-up
+
+The component sample now binds its selected popover/menu/dialog role to the real resolver tokens. The renderer control switches between Spatial Glass and a solid fallback; highlight switch and strength slider change the rendered sample. A dropdown selects the role, and the constraints icon toggles the resolver constraints display. Browser checks observed the role-specific filter/opacity, solid fallback values, dialog role selection, and highlight values at 0 and 1.
+
+- [Component matrix, desktop 1440×900](material-lab-component-matrix-1440x900.png)
+- [Component matrix, compact 1024×768](material-lab-component-matrix-1024x768.png)
+- [Component matrix, mobile 375×812](material-lab-component-matrix-375x812.png)
+- [Highlight switch and strength slider, desktop component sample](material-lab-control-effects-1440x900.png)
+
+The matrix files are viewport captures at 1440×900, 1024×768 and 375×812; the focused component sample is 391×653. Chromium reported zero console errors and viewport-width documents at all three sizes. Control interaction checks were performed in Chromium only; these captures do not cover native WebViews, video, assistive technology, TV input, or performance.
+
 - [1440×900 desktop](material-lab-1440x900.png)
 - [1024×768 compact](material-lab-1024x768.png)
 - [375×812 mobile](material-lab-375x812.png)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { PageHeader } from '../components/PageHeader'
-import { Button, Card, Checkbox, Input, Modal, RadioGroup, SliderControl, SwitchControl, Tabs, Tooltip } from '../components/design-system'
+import { Button, Card, Checkbox, DropdownSelect, Input, Modal, RadioGroup, SliderControl, SwitchControl, Tabs, Tooltip } from '../components/design-system'
 import { ContextMenu, type ContextMenuItem } from '../components/design-system/ContextMenu'
 import { MATERIAL_PRESETS, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, sanitizeMaterial, type MaterialConfig, type MaterialPreset, type MaterialProperty } from '../lib/material'
 import { useStore } from '../state/store'
@@ -66,6 +66,7 @@ export function MaterialLab() {
   const [componentLevel, setComponentLevel] = useState(64)
   const [componentEnabled, setComponentEnabled] = useState(true)
   const [componentMode, setComponentMode] = useState('spatial')
+  const [componentPopover, setComponentPopover] = useState('popover')
   const [componentTab, setComponentTab] = useState('surfaces')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
@@ -93,6 +94,7 @@ export function MaterialLab() {
     setComponentLevel(64)
     setComponentEnabled(true)
     setComponentMode('spatial')
+    setComponentPopover('popover')
     setComponentTab('surfaces')
     setDialogOpen(false)
     setContextMenu(null)
@@ -220,21 +222,26 @@ export function MaterialLab() {
         {showConstraints && resolved.surfaces.popover.constraints.length > 0 && <ul className="material-lab-constraints">{resolved.surfaces.popover.constraints.map((constraint) => <li key={constraint}>{constraint}</li>)}</ul>}
       </Card>
       <Card className="material-lab-component-sample" header={<><h2>Production components</h2><p>Real design-system controls over the same test environment.</p></>}>
-        <div className="material-lab-component-surface material-surface" data-material-surface="settings" style={resolved.tokens as CSSProperties}>
+        <div className="material-lab-component-surface material-surface" data-material-surface={componentPopover} style={{
+          ...resolved.tokens as CSSProperties,
+          '--material-filter-effective': componentMode === 'solid' ? 'none' : resolved.tokens[`--material-${componentPopover}-filter-effective`],
+          '--material-opacity-effective': componentMode === 'solid' ? '100%' : resolved.tokens[`--material-${componentPopover}-opacity-effective`],
+          '--material-highlight-effective': componentEnabled ? String(componentLevel / 100) : '0',
+        } as CSSProperties}>
           <Tabs
             items={[{ id: 'surfaces', label: 'Surfaces' }, { id: 'controls', label: 'Controls' }]}
             activeId={componentTab}
             onChange={setComponentTab}
-            variant="pills"
+            variant="segmented"
             size="small"
             ariaLabel="Material Lab component examples"
           />
           <section role="tabpanel" aria-label={componentTab === 'surfaces' ? 'Surface examples' : 'Control examples'}>
             {componentTab === 'surfaces' ? <>
-              <SwitchControl checked={componentEnabled} onChange={setComponentEnabled} label="Surface lighting" description="Production switch, preview-only state." />
-              <SliderControl label="Control intensity" value={componentLevel} min={0} max={100} unit="%" onChange={setComponentLevel} />
+              <SwitchControl checked={componentEnabled} onChange={setComponentEnabled} label="Directional highlight" description="Changes the sample surface light." />
+              <SliderControl label="Highlight strength" value={componentLevel} min={0} max={100} unit="%" onChange={setComponentLevel} />
             </> : <>
-              <RadioGroup name="material-lab-mode" value={componentMode} onChange={setComponentMode} orientation="horizontal" ariaLabel="Preview mode" options={[{ value: 'spatial', label: 'Spatial' }, { value: 'classic', label: 'Classic' }]} />
+              <RadioGroup name="material-lab-mode" value={componentMode} onChange={setComponentMode} orientation="horizontal" ariaLabel="Sample renderer" options={[{ value: 'spatial', label: 'Spatial Glass' }, { value: 'solid', label: 'Solid fallback' }]} />
               <Input label="Sample input" placeholder="Enter a value" />
               <Checkbox checked={componentEnabled} label="Use preview setting" onChange={(event) => setComponentEnabled(event.target.checked)} />
             </>}
@@ -262,6 +269,16 @@ export function MaterialLab() {
             ]}
           />
           <Button variant="primary" onClick={() => setSelectedPreset('spatial')}>Select Spatial Glass</Button>
+          <DropdownSelect
+            value={componentPopover}
+            options={[{ value: 'popover', label: 'Floating popover' }, { value: 'menu', label: 'Menu surface' }, { value: 'dialog', label: 'Dialog surface' }]}
+            onChange={setComponentPopover}
+            ariaLabel="Sample popover surface"
+            variant="compact"
+          />
+          <Tooltip content="Show or hide effective resolver constraints." position="top">
+            <Button variant="ghost" icon="info" aria-label="Toggle resolver constraints" onClick={() => setShowConstraints((value) => !value)} />
+          </Tooltip>
           <Button variant="secondary" onClick={() => setConfig(structuredClone(defaultSpatialMaterial))}>Reset preview values</Button>
         </div>
         <p className="material-lab-note">Buttons, cards, inputs, checkboxes, switches, sliders, radio groups, tabs, tooltips, menus and dialogs are production components. The shell sidebar and page header above are also live production components. All Lab-only control state resets locally and does not persist to appearance preferences.</p>
