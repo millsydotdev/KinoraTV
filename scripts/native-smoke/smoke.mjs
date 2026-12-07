@@ -376,8 +376,10 @@ try {
     const warmupSample = recordProfileSample('warmup:loaded-sources')
     ok('warmup completed before profiling', warmupSample.processes.some((p) => p.process === 'kinora'), rss())
     note('memory at rest (10k channels, big guide)', rss())
+    const goToGuide = `() => { history.pushState({}, '', '/live'); dispatchEvent(new PopStateEvent('popstate')) }`
+    const guideReady = `() => document.querySelectorAll('.guide-scroll .guide-row[aria-rowindex]').length >= 20`
     await go('/')
-    const guideMs = await timed(`() => { history.pushState({}, '', '/live'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('.guide-row').length >= 20 && !!document.querySelector('.live-more')`)
+    const guideMs = await timed(goToGuide, guideReady)
     note('Live TV guide first page of rows (ms)', guideMs)
     const progMs = await timed(`() => {}`, `() => [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('then until the page shows programmes (ms)', progMs)
@@ -401,13 +403,18 @@ try {
     note('Channels view first page of cards (ms)', chMs)
     const searchMs = await timed(`() => { history.pushState({}, '', '/search?q=Big%20Channel%20999'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelector('mark')?.parentElement?.textContent.includes('Big Channel 999')`)
     note('search across 10k channels (ms)', searchMs)
-    const moreMs = await timed(`() => { history.pushState({}, '', '/live'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => !!document.querySelector('.live-more')`)
-    const pageMs = await timed(`() => document.querySelector('.live-more').click()`, `() => document.querySelectorAll('.guide-row').length >= 20`)
-    note('guide: show 100 more rows (ms)', `${pageMs} (after returning in ${moreMs})`)
+    const moreMs = await timed(goToGuide, guideReady)
+    const firstGuideRow = `() => Number(document.querySelector('.guide-scroll .guide-row[aria-rowindex]')?.getAttribute('aria-rowindex') ?? 0)`
+    const firstRowBefore = await js(`return (${firstGuideRow})()`)
+    const pageMs = moreMs < 0 || firstRowBefore < 1 ? -1 : await timed(
+      `() => { const guide = document.querySelector('.guide-scroll'); guide.scrollTop += guide.clientHeight }`,
+      `() => (${firstGuideRow})() > ${firstRowBefore}`,
+    )
+    note('guide: next virtual viewport rendered (ms)', `${pageMs} (after returning in ${moreMs})`)
     const stepMs = await timed(`() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))`, `() => !!document.querySelector('.mini-player')`)
     note('channel down (ms)', stepMs)
     note('memory after browsing', rss())
-    ok('large-input screens completed', [guideMs, chMs, searchMs].every((v) => v >= 0), `${guideMs}/${chMs}/${searchMs}`)
+    ok('large-input screens completed', [guideMs, chMs, searchMs, moreMs, pageMs].every((v) => v >= 0), `${guideMs}/${chMs}/${searchMs}/${moreMs}/${pageMs}`)
 
     await go('/sources')
     await clickText('.source-main', 'Big playlist')
