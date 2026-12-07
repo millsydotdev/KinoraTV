@@ -35,6 +35,17 @@ The development-only Material Lab now mounts live production tabs, switches, sli
 
 The full-page captures measure 1440×2628, 1024×2911 and 375×6693. The tooltip hover, collision handling, native focus restoration, assistive technology, WebViews and physical-device performance remain unverified.
 
+## Current Lab state, fine texture (2026-12-07)
+
+A fresh full-page capture records the current Lab in its Fine Texture environment. The page measured 1440×2672 at a 1440×900, DPR 1 viewport; all 13 sample images loaded at 1672px source width, the document had no horizontal overflow, and Chromium reported zero console errors or warnings.
+
+- [Current Fine Texture environment, desktop 1440×900](wg03-current-material-lab-fine-texture-1440x900.png)
+- [Matching accessibility snapshot and element bounds](wg03-current-material-lab-fine-texture-1440x900.yml)
+- [Current Warm Glass Room environment, desktop 1440×900](wg03-current-material-lab-1440x900.png)
+- [Matching Warm Glass Room accessibility snapshot](wg03-current-material-lab-1440x900.yml)
+
+The baseline and candidate share y-position, height, border and radius; their measured widths differ by 0.015625 CSS pixels. The screenshot shows the candidate's green edge and directional highlight, but does not establish a meaningful visual improvement. This is one browser, viewport, environment and static frame, not a renderer acceptance or performance result.
+
 ### Resolver role and optical control follow-up
 
 The component sample now binds its selected popover/menu/dialog role to the real resolver tokens. The renderer control switches between Spatial Glass and a solid fallback; highlight switch and strength slider change the rendered sample. A dropdown selects the role, and the constraints icon toggles the resolver constraints display. Browser checks observed the role-specific filter/opacity, solid fallback values, dialog role selection, and highlight values at 0 and 1.

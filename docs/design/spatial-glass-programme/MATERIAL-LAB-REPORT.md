@@ -96,3 +96,17 @@ At 1440×900, 1024×768 and 375×812, document widths matched viewport widths. F
 The production component sample now exercises actual resolver roles (`popover`, `menu`, `dialog`) and distinguishes Spatial Glass from the solid fallback. Its directional highlight switch and strength slider update the rendered CSS highlight. A shared `DropdownSelect` chooses the role; an accessible tooltip wraps the constraints control. Focused Chromium inspection confirmed role-specific values (`backdrop-filter: saturate(1.3) blur(20px)` and 68% opacity for the default popover), solid fallback (`backdrop-filter: none`, 100% opacity), dialog role selection and highlight values 0/1. The default state and Controls tab were captured at three viewports; the gallery records full-page dimensions and browser error count.
 
 The existing PageHeader notification control also opens the production Notification Center inside the Lab shell; Chromium confirmed the real drawer carries the `notification` role and closes cleanly at 375×812. It does not alter notification data. Player controls, an inline tour panel/spotlight fixture, learning surfaces and additional nested overlays remain absent. Automated scenario capture/export and exhaustive role/tier/accessibility matrices are also missing. Native WebViews and physical display performance remain untested.
+
+## SVG backdrop-filter compatibility checkpoint (2026-12-07)
+
+The W3C Filter Effects Level 2 draft permits SVG filter references in `backdrop-filter`, but WebKit bug 245510 remains open. Its latest status note records dropped reference filters and a GPU-process crash in a trunk test case. The proposed WebKit implementation and WPT test pull requests were both still open on 2026-12-07. Since Tauri uses WKWebView on macOS and WebKitGTK on Linux, an SVG-reference backdrop effect cannot be treated as a shared renderer candidate until the shipped WebKit builds are fixed and directly verified.
+
+Sources: [W3C Filter Effects Level 2](https://www.w3.org/TR/filter-effects-2/), [WebKit bug 245510](https://bugs.webkit.org/show_bug.cgi?id=245510), [WebKit implementation pull request 68614](https://github.com/WebKit/WebKit/pull/68614), [WebKit test pull request 69566](https://github.com/WebKit/WebKit/pull/69566), and [Tauri process model](https://v2.tauri.app/concept/process-model/).
+
+This is a platform compatibility finding, not a Kinora performance measurement. The Material Lab should continue comparing production CSS materials and fallbacks. Chromium-only SVG experiments, if later needed, must remain isolated and must not be used to accept the shared renderer.
+
+## Current fine-texture capture (2026-12-07)
+
+A fresh isolated Chromium run captured the Lab's Fine Texture environment at 1440×900 (DPR 1). The full document measured 1440×2672, all 13 preview images loaded at 1672px natural width, horizontal overflow was absent, and the browser reported zero errors and warnings. The baseline and candidate occupy the same y-position and height; their widths differ by 0.015625 CSS pixels. The screenshot shows a modest candidate edge/highlight change, not evidence of a confirmed visual improvement. See the [current capture and accessibility snapshot](material-lab-evidence/README.md#current-lab-state-fine-texture-2026-12-07).
+
+This is a single Chromium viewport and static environment. It adds no performance, multi-engine, native WebView, reduced-transparency, accessibility technology, video or physical-device evidence. Workgroup 03 remains partial.

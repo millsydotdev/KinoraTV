@@ -1,0 +1,136 @@
+- generic [ref=e2] [box=0,0,1440,2672]:
+  - link "Skip to content" [ref=e3] [cursor=pointer] [box=12,-60,138,43]:
+    - /url: "#main"
+  - generic [ref=e4] [box=0,0,1440,2672]:
+    - complementary "Main navigation" [ref=e5] [box=12,12,227,876]:
+      - generic [ref=e6] [box=22,22,207,42]:
+        - link "Kinora home" [ref=e7] [cursor=pointer] [box=33,31,153,24]:
+          - /url: /
+          - generic [ref=e115] [box=65,35,89,17]:
+            - generic [ref=e116] [box=65,35,70,17]: KINORA
+            - generic [ref=e117] [box=139,35,16,11]: TV
+        - button "Collapse sidebar (Ctrl+B)" [ref=e18] [cursor=pointer] [box=192,28,30,30]
+      - navigation "Primary navigation" [ref=e21] [box=22,70,207,757]:
+        - generic [ref=e23] [box=22,70,206,396]:
+          - link "Home" [ref=e25] [cursor=pointer] [box=22,70,206,33]:
+            - /url: /
+          - generic [ref=e31] [box=22,105,206,157]:
+            - button "Live TV" [expanded] [ref=e33] [cursor=pointer] [box=22,105,206,33]
+            - generic [ref=e122] [box=22,141,206,119]
+          - generic [ref=e38] [box=22,264,206,97]:
+            - button "Movies & Series" [expanded] [ref=e40] [cursor=pointer] [box=22,264,206,33]
+            - generic [ref=e145] [box=22,300,206,59]
+          - link "Media Library" [ref=e45] [cursor=pointer] [box=22,363,206,33]:
+            - /url: /library
+          - link "Sources" [ref=e156] [cursor=pointer] [box=22,398,206,33]:
+            - /url: /sources
+          - link "Help & Learning" [ref=e59] [cursor=pointer] [box=22,433,206,33]:
+            - /url: /help
+        - generic [ref=e64] [box=22,466,206,108]:
+          - generic [ref=e159] [box=22,477,206,29]: Audio & Books
+          - generic [ref=e66] [box=22,506,206,68]:
+            - button "Audio" [ref=e69] [cursor=pointer] [box=22,506,206,33]
+            - link "Books" [ref=e76] [cursor=pointer] [box=22,541,206,33]:
+              - /url: /books
+        - generic [ref=e81] [box=22,574,206,108]:
+          - generic [ref=e164] [box=22,585,206,29]: Discover
+          - generic [ref=e83] [box=22,614,206,68]:
+            - link "Browse Genres" [ref=e85] [cursor=pointer] [box=22,614,206,33]:
+              - /url: /discover
+            - button "Discover" [ref=e92] [cursor=pointer] [box=22,649,206,33]
+      - link "Settings" [ref=e100] [cursor=pointer] [box=22,845,207,33]:
+        - /url: /settings
+    - main [ref=e105] [box=245,0,1195,2672]:
+      - generic [ref=e170] [box=245,0,1195,2672]:
+        - generic [ref=e172] [box=309,13,1067,46]:
+          - generic [ref=e173] [box=309,15,86,42]:
+            - button "Go back" [ref=e174] [cursor=pointer] [box=314,16,36,40]
+            - button "Go forward" [ref=e177] [cursor=pointer] [box=354,16,36,40]
+          - heading "Material Lab" [level=1] [ref=e181] [box=409,24,114,24]
+          - generic [ref=e182] [box=537,13,839,46]:
+            - search [ref=e184] [box=733,17,230,38]
+            - generic [ref=e191] [box=973,13,154,46]
+            - 'button "Profile: Primary User" [ref=e207] [cursor=pointer] [box=1137,18,152,36]'
+            - time [ref=e215] [box=1300,26,76,21]: 04:29
+        - region "Compare the same surface in different light" [ref=e216] [box=276,96,1132,201]:
+          - generic [ref=e217] [box=276,106,720,181]:
+            - paragraph [ref=e218] [box=276,106,720,16]: SPATIAL GLASS / COMPOSITION STUDY
+            - heading "Compare the same surface in different light" [level=2] [ref=e219] [box=276,126,720,84]
+            - paragraph [ref=e220] [box=276,218,720,70]: Use the production material resolver and design-system components. Preview values stay local to this screen, do not alter saved appearance preferences, and respect this browser's accessibility and rendering limits.
+          - button "Reset preview" [ref=e221] [cursor=pointer] [box=1290,179,118,36]
+        - region "Material Lab controls" [ref=e223] [box=276,321,1132,264]:
+          - generic [ref=e224] [box=293,336,1098,63]:
+            - generic [ref=e225] [box=293,336,1098,19]: Filter presets
+            - textbox "Filter presets" [ref=e227] [box=294,362,1096,36]:
+              - /placeholder: Search materials
+          - generic [ref=e228] [box=293,419,183,65]:
+            - text: Test environment
+            - combobox "Test environment" [ref=e229] [box=293,442,183,42]
+          - generic [ref=e230] [box=496,419,170,65]:
+            - text: Rendering tier
+            - combobox "Rendering tier" [ref=e231] [box=496,442,170,42]
+          - button "Pause environment motion" [pressed] [ref=e232] [cursor=pointer] [box=686,434,197,36]
+          - button "Export config" [ref=e234] [cursor=pointer] [box=903,434,114,36]
+          - generic [ref=e236] [box=1037,430,210,43]:
+            - text: Import config
+            - button "Import config" [ref=e237] [box=1037,453,210,20]
+          - generic [ref=e238] [box=293,504,170,65]:
+            - text: Artwork color
+            - combobox "Artwork color" [ref=e239] [box=293,528,170,42]
+        - group "Lab-only optical geometry" [ref=e240] [box=276,609,1132,104]:
+          - generic [ref=e242] [box=293,638,353,62]:
+            - generic [ref=e243] [box=293,638,341,16]: Surface thickness
+            - slider "Surface thickness" [ref=e244] [box=295,661,353,16]: "1"
+            - status [ref=e245] [box=293,684,341,16]: 1px
+          - generic [ref=e246] [box=666,638,353,62]:
+            - generic [ref=e247] [box=666,638,341,16]: Edge curvature
+            - slider "Edge curvature" [ref=e248] [box=668,661,353,16]: "16"
+            - status [ref=e249] [box=666,684,341,16]: 16px
+          - generic [ref=e250] [box=1039,638,353,62]:
+            - generic [ref=e251] [box=1039,638,341,16]: Directional light
+            - slider "Directional light" [ref=e252] [box=1041,661,353,16]: "150"
+            - status [ref=e253] [box=1039,684,341,16]: 150°
+        - group "Preview layers" [ref=e254] [box=276,737,1132,78]:
+          - generic [ref=e257] [cursor=pointer] [box=293,766,95,20]:
+            - generic [ref=e258] [box=293,768,18,18]
+            - generic [ref=e262] [box=321,766,67,20]: Surface fill
+          - generic [ref=e265] [cursor=pointer] [box=409,766,148,20]:
+            - generic [ref=e266] [box=409,768,18,18]
+            - generic [ref=e270] [box=437,766,120,20]: Backdrop sampling
+          - generic [ref=e273] [cursor=pointer] [box=577,766,121,20]:
+            - generic [ref=e274] [box=577,768,18,18]
+            - generic [ref=e278] [box=605,766,93,20]: Edge definition
+          - generic [ref=e281] [cursor=pointer] [box=717,766,83,20]:
+            - generic [ref=e282] [box=717,768,18,18]
+            - generic [ref=e286] [box=745,766,55,20]: Highlight
+          - generic [ref=e289] [cursor=pointer] [box=820,766,117,20]:
+            - generic [ref=e290] [box=820,768,18,18]
+            - generic [ref=e294] [box=848,766,89,20]: Reflection cue
+          - generic [ref=e297] [cursor=pointer] [box=956,766,131,20]:
+            - generic [ref=e298] [box=956,768,18,18]
+            - generic [ref=e302] [box=984,766,103,20]: Contact shadow
+        - region "Warm glass room material environment" [ref=e304] [box=276,839,1132,1091]:
+          - generic [ref=e306] [box=303,866,1078,1037]:
+            - generic [ref=e307] [box=303,866,1078,45]
+            - generic [ref=e311] [box=316,939,233,199]
+            - generic [ref=e323] [box=589,939,233,217]
+            - generic [ref=e335] [box=862,939,233,199]
+            - generic [ref=e347] [box=1135,939,233,199]
+            - generic [ref=e359] [box=316,1195,233,199]
+            - generic [ref=e371] [box=589,1195,233,199]
+            - generic [ref=e383] [box=862,1195,233,199]
+            - generic [ref=e395] [box=1135,1195,233,199]
+            - generic [ref=e407] [box=316,1434,233,199]
+            - generic [ref=e419] [box=589,1434,233,199]
+            - generic [ref=e431] [box=862,1434,233,217]
+            - generic [ref=e443] [box=1135,1434,233,199]
+            - generic [ref=e455] [box=316,1691,233,199]
+        - generic [ref=e466] [box=276,1954,1132,623]:
+          - generic [ref=e467] [box=276,1954,724,579]:
+            - generic [ref=e468] [box=293,1971,690,61]
+            - generic [ref=e471] [box=293,2033,690,483]
+          - generic [ref=e526] [box=1018,1954,390,623]:
+            - generic [ref=e527] [box=1035,1971,356,61]
+            - generic [ref=e530] [box=1035,2033,356,528]
+        - paragraph [ref=e567] [box=276,2602,1132,19]: The moving environment is a CSS test pattern. It is not video, and the gradient highlight is not physically accurate refraction. Native WebView and television performance still require separate measurement.
+  - status [box=720,876,0,0]

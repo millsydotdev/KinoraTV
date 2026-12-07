@@ -49,6 +49,14 @@ The current primary specifications add useful limits to the candidate comparison
 
 These facts narrow the engineering choices without proving that CSS has sufficient visual quality or performance for Kinora. The provisional decision remains semantic DOM, bounded CSS composition, explicit low-cost SVG experiments in the Lab, and no application-wide GPU or native-material backend until matched production-component comparisons establish a specific gap and a measurable benefit. Tauri's current [process model](https://v2.tauri.app/concept/process-model/) continues to make multi-engine verification mandatory: Windows uses WebView2, macOS uses WKWebView, and Linux uses WebKitGTK.
 
+## WebKit SVG reference-filter compatibility recheck (2026-12-07)
+
+The [Filter Effects Level 2 draft](https://www.w3.org/TR/filter-effects-2/) allows a `backdrop-filter` value list to contain filter references, and defines the first operation as taking the Backdrop Root Image as input. That makes `backdrop-filter: url(#svg-filter)` a plausible way to experiment with displacement of the painted backdrop in engines that implement it.
+
+It is not currently a safe shared-renderer assumption. WebKit's [bug 245510](https://bugs.webkit.org/show_bug.cgi?id=245510) remains `NEW` and its latest status note is dated 2026-09-05. The issue records that reference filters are dropped on the WebKit path and that the test case can crash the GPU process on trunk without a related fix. The proposed [implementation pull request](https://github.com/WebKit/WebKit/pull/68614) and [reference-filter test pull request](https://github.com/WebKit/WebKit/pull/69566) were still open when checked on 2026-12-07. Tauri ships WKWebView on macOS and WebKitGTK on Linux, so a Chromium-only SVG backdrop filter would introduce a platform-dependent material with an unsafe failure mode.
+
+Disposition: do not add SVG URL filters to the production material contract or rely on them in the shared Material Lab acceptance path. A bounded browser experiment may be useful for discovery, but it must be explicitly labelled renderer-specific and cannot support a cross-platform decision until the fix lands in the WebKit versions Kinora actually ships and is directly verified in the target Tauri WebViews. Ordinary CSS backdrop functions, semantic DOM, and accessible solid fallbacks remain the shared path. This compatibility result does not prove the existing CSS renderer is visually sufficient or performant.
+
 ## Repository fit
 
 - `src/lib/theme.ts` owns semantic color tokens.

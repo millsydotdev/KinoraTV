@@ -1,0 +1,368 @@
+- generic [ref=e2] [box=0,0,1440,2672]:
+  - link "Skip to content" [ref=e3] [cursor=pointer] [box=12,-60,138,43]:
+    - /url: "#main"
+  - generic [ref=e4] [box=0,0,1440,2672]:
+    - complementary "Main navigation" [ref=e5] [box=12,12,227,876]:
+      - generic [ref=e6] [box=22,22,207,42]:
+        - link "Kinora home" [ref=e7] [cursor=pointer] [box=33,31,153,24]:
+          - /url: /
+          - generic [ref=e115] [box=65,35,89,17]:
+            - generic [ref=e116] [box=65,35,70,17]: KINORA
+            - generic [ref=e117] [box=139,35,16,11]: TV
+        - button "Collapse sidebar (Ctrl+B)" [ref=e18] [cursor=pointer] [box=192,28,30,30]
+      - navigation "Primary navigation" [ref=e21] [box=22,70,207,757]:
+        - generic [ref=e23] [box=22,70,206,396]:
+          - link "Home" [ref=e25] [cursor=pointer] [box=22,70,206,33]:
+            - /url: /
+          - generic [ref=e31] [box=22,105,206,157]:
+            - button "Live TV" [expanded] [ref=e33] [cursor=pointer] [box=22,105,206,33]
+            - generic [ref=e122] [box=22,141,206,119]:
+              - link "TV Guide" [ref=e123] [cursor=pointer] [box=36,141,192,29]:
+                - /url: /live
+              - link "Channels" [ref=e127] [cursor=pointer] [box=36,171,192,29]:
+                - /url: /live?view=channels
+              - link "Catch-Up" [ref=e134] [cursor=pointer] [box=36,201,192,29]:
+                - /url: /live?tab=catchup
+              - link "Recordings" [ref=e138] [cursor=pointer] [box=36,231,192,29]:
+                - /url: /recordings
+          - generic [ref=e38] [box=22,264,206,97]:
+            - button "Movies & Series" [expanded] [ref=e40] [cursor=pointer] [box=22,264,206,33]
+            - generic [ref=e145] [box=22,300,206,59]:
+              - link "Movies" [ref=e146] [cursor=pointer] [box=36,300,192,29]:
+                - /url: /movies
+              - link "TV Shows" [ref=e150] [cursor=pointer] [box=36,330,192,29]:
+                - /url: /series
+          - link "Media Library" [ref=e45] [cursor=pointer] [box=22,363,206,33]:
+            - /url: /library
+          - link "Sources" [ref=e156] [cursor=pointer] [box=22,398,206,33]:
+            - /url: /sources
+          - link "Help & Learning" [ref=e59] [cursor=pointer] [box=22,433,206,33]:
+            - /url: /help
+        - generic [ref=e64] [box=22,466,206,108]:
+          - generic [ref=e159] [box=22,477,206,29]: Audio & Books
+          - generic [ref=e66] [box=22,506,206,68]:
+            - button "Audio" [ref=e69] [cursor=pointer] [box=22,506,206,33]
+            - link "Books" [ref=e76] [cursor=pointer] [box=22,541,206,33]:
+              - /url: /books
+        - generic [ref=e81] [box=22,574,206,108]:
+          - generic [ref=e164] [box=22,585,206,29]: Discover
+          - generic [ref=e83] [box=22,614,206,68]:
+            - link "Browse Genres" [ref=e85] [cursor=pointer] [box=22,614,206,33]:
+              - /url: /discover
+            - button "Discover" [ref=e92] [cursor=pointer] [box=22,649,206,33]
+      - link "Settings" [ref=e100] [cursor=pointer] [box=22,845,207,33]:
+        - /url: /settings
+    - main [ref=e105] [box=245,0,1195,2672]:
+      - generic [ref=e170] [box=245,0,1195,2672]:
+        - generic [ref=e172] [box=309,13,1067,46]:
+          - generic [ref=e173] [box=309,15,86,42]:
+            - button "Go back" [ref=e174] [cursor=pointer] [box=314,16,36,40]
+            - button "Go forward" [ref=e177] [cursor=pointer] [box=354,16,36,40]
+          - heading "Material Lab" [level=1] [ref=e181] [box=409,24,114,24]
+          - generic [ref=e182] [box=537,13,839,46]:
+            - search [ref=e184] [box=733,17,230,38]:
+              - generic [ref=e185] [box=748,36,1,1]: Search
+              - searchbox "Search" [ref=e189] [box=774,25,144,22]
+              - button "Open Quick Search Modal" [ref=e190] [cursor=pointer] [box=928,25,21,22]: /
+            - generic [ref=e191] [box=973,13,154,46]:
+              - button "Notifications and reminders, 1 unread" [ref=e192] [cursor=pointer] [box=978,14,44,44]:
+                - generic [aria-hidden] [ref=e196] [box=1003,18,15,15]: "1"
+              - button "Switch to TV Box Mode (Ctrl+Shift+T)" [ref=e197] [cursor=pointer] [box=1028,14,44,44]
+              - button "Command Palette (Ctrl+K)" [ref=e200] [cursor=pointer] [box=1078,14,44,44]
+            - 'button "Profile: Primary User" [ref=e207] [cursor=pointer] [box=1137,18,152,36]':
+              - generic [ref=e212] [box=1178,26,80,20]: Primary User
+            - time [ref=e215] [box=1300,26,76,21]: 04:31
+        - region "Compare the same surface in different light" [ref=e216] [box=276,96,1132,201]:
+          - generic [ref=e217] [box=276,106,720,181]:
+            - paragraph [ref=e218] [box=276,106,720,16]: SPATIAL GLASS / COMPOSITION STUDY
+            - heading "Compare the same surface in different light" [level=2] [ref=e219] [box=276,126,720,84]
+            - paragraph [ref=e220] [box=276,218,720,70]: Use the production material resolver and design-system components. Preview values stay local to this screen, do not alter saved appearance preferences, and respect this browser's accessibility and rendering limits.
+          - button "Reset preview" [ref=e221] [cursor=pointer] [box=1290,179,118,36]
+        - region "Material Lab controls" [ref=e223] [box=276,321,1132,264]:
+          - generic [ref=e224] [box=293,336,1098,63]:
+            - generic [ref=e225] [box=293,336,1098,19]: Filter presets
+            - textbox "Filter presets" [ref=e227] [box=294,362,1096,36]:
+              - /placeholder: Search materials
+          - generic [ref=e228] [box=293,419,183,65]:
+            - text: Test environment
+            - combobox "Test environment" [ref=e229] [box=293,442,183,42]:
+              - option "Graphite" [box=0,0,0,0]
+              - option "Mineral" [box=0,0,0,0]
+              - option "Smoked" [box=0,0,0,0]
+              - option "Warm cinema" [box=0,0,0,0]
+              - option "Cool cinema" [box=0,0,0,0]
+              - option "Light" [box=0,0,0,0]
+              - option "OLED" [box=0,0,0,0]
+              - option "Artwork detail" [box=0,0,0,0]
+              - option "Fine texture" [selected] [box=0,0,0,0]
+              - option "Bright highlights" [box=0,0,0,0]
+              - option "Dark gradient" [box=0,0,0,0]
+              - option "Owned artwork" [box=0,0,0,0]
+              - option "Warm glass room" [box=0,0,0,0]
+              - option "Blue hour glass room" [box=0,0,0,0]
+          - generic [ref=e230] [box=496,419,170,65]:
+            - text: Rendering tier
+            - combobox "Rendering tier" [ref=e231] [box=496,442,170,42]:
+              - option "Full" [selected] [box=0,0,0,0]
+              - option "Balanced" [box=0,0,0,0]
+              - option "Lightweight" [box=0,0,0,0]
+              - option "Solid" [box=0,0,0,0]
+          - button "Pause environment motion" [pressed] [ref=e232] [cursor=pointer] [box=686,434,197,36]
+          - button "Export config" [ref=e234] [cursor=pointer] [box=903,434,114,36]
+          - generic [ref=e236] [box=1037,430,210,43]:
+            - text: Import config
+            - button "Import config" [ref=e237] [box=1037,453,210,20]
+          - generic [ref=e238] [box=293,504,170,65]:
+            - text: Artwork color
+            - combobox "Artwork color" [ref=e239] [box=293,528,170,42]:
+              - option "Theme accent" [selected] [box=0,0,0,0]
+              - option "Success" [box=0,0,0,0]
+              - option "Warning" [box=0,0,0,0]
+              - option "Alert" [box=0,0,0,0]
+        - group "Lab-only optical geometry" [ref=e240] [box=276,609,1132,104]:
+          - generic [ref=e242] [box=293,638,353,62]:
+            - generic [ref=e243] [box=293,638,341,16]: Surface thickness
+            - slider "Surface thickness" [ref=e244] [box=295,661,353,16]: "1"
+            - status [ref=e245] [box=293,684,341,16]: 1px
+          - generic [ref=e246] [box=666,638,353,62]:
+            - generic [ref=e247] [box=666,638,341,16]: Edge curvature
+            - slider "Edge curvature" [ref=e248] [box=668,661,353,16]: "16"
+            - status [ref=e249] [box=666,684,341,16]: 16px
+          - generic [ref=e250] [box=1039,638,353,62]:
+            - generic [ref=e251] [box=1039,638,341,16]: Directional light
+            - slider "Directional light" [ref=e252] [box=1041,661,353,16]: "150"
+            - status [ref=e253] [box=1039,684,341,16]: 150°
+        - group "Preview layers" [ref=e254] [box=276,737,1132,78]:
+          - generic [ref=e257] [cursor=pointer] [box=293,766,95,20]:
+            - generic [ref=e258] [box=293,768,18,18]:
+              - checkbox "Surface fill" [checked] [box=303,777,0,0]
+            - generic [ref=e262] [box=321,766,67,20]: Surface fill
+          - generic [ref=e265] [cursor=pointer] [box=409,766,148,20]:
+            - generic [ref=e266] [box=409,768,18,18]:
+              - checkbox "Backdrop sampling" [checked] [box=418,777,0,0]
+            - generic [ref=e270] [box=437,766,120,20]: Backdrop sampling
+          - generic [ref=e273] [cursor=pointer] [box=577,766,121,20]:
+            - generic [ref=e274] [box=577,768,18,18]:
+              - checkbox "Edge definition" [checked] [box=586,777,0,0]
+            - generic [ref=e278] [box=605,766,93,20]: Edge definition
+          - generic [ref=e281] [cursor=pointer] [box=717,766,83,20]:
+            - generic [ref=e282] [box=717,768,18,18]:
+              - checkbox "Highlight" [checked] [box=727,777,0,0]
+            - generic [ref=e286] [box=745,766,55,20]: Highlight
+          - generic [ref=e289] [cursor=pointer] [box=820,766,117,20]:
+            - generic [ref=e290] [box=820,768,18,18]:
+              - checkbox "Reflection cue" [checked] [box=829,777,0,0]
+            - generic [ref=e294] [box=848,766,89,20]: Reflection cue
+          - generic [ref=e297] [cursor=pointer] [box=956,766,131,20]:
+            - generic [ref=e298] [box=956,768,18,18]:
+              - checkbox "Contact shadow" [checked] [box=966,777,0,0]
+            - generic [ref=e302] [box=984,766,103,20]: Contact shadow
+        - region "Fine texture material environment" [ref=e568] [box=276,839,1132,1091]:
+          - generic [ref=e306] [box=303,866,1078,1037]:
+            - generic [ref=e307] [box=303,866,1078,45]:
+              - heading "Controlled Spatial Glass comparison" [level=3] [ref=e308] [box=303,866,1078,23]
+              - paragraph [ref=e309] [box=303,894,1078,18]: Same role, artwork, title and geometry. The candidate adds edge and highlight strength through the production resolver plus a directional light cue.
+            - generic [ref=e311] [box=316,939,233,199]:
+              - generic [ref=e312] [box=316,939,233,17]:
+                - generic [ref=e313] [box=316,939,119,17]: Spatial Glass baseline
+                - generic [ref=e314] [box=473,940,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e315] [box=316,956,233,102]
+              - generic [ref=e316] [box=316,1058,233,52]:
+                - strong [ref=e317] [box=327,1067,211,16]: Harbour Lights
+                - generic [ref=e318] [box=327,1085,211,16]: Fictional demonstration title
+              - button "Baseline reference" [disabled] [ref=e320] [box=316,1110,130,28]
+            - generic [ref=e323] [box=589,939,233,217]:
+              - generic [ref=e324] [box=589,939,233,35]:
+                - generic [ref=e325] [box=589,939,159,35]: Spatial directional-light candidate
+                - generic [ref=e326] [box=756,941,66,29]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e327] [box=589,973,233,102]
+              - generic [ref=e328] [box=589,1075,233,52]:
+                - strong [ref=e329] [box=600,1084,211,16]: Harbour Lights
+                - generic [ref=e330] [box=600,1102,211,16]: Fictional demonstration title
+              - button "Candidate preview" [disabled] [ref=e332] [box=589,1127,132,28]
+            - generic [ref=e335] [box=862,939,233,199]:
+              - generic [ref=e336] [box=862,939,233,17]:
+                - generic [ref=e337] [box=862,939,71,17]: Spatial Glass
+                - generic [ref=e338] [box=1019,940,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e339] [box=862,956,233,102]
+              - generic [ref=e340] [box=862,1058,233,52]:
+                - strong [ref=e341] [box=873,1067,211,16]: Harbour Lights
+                - generic [ref=e342] [box=873,1085,211,16]: Fictional demonstration title
+              - button "Selected" [pressed] [ref=e344] [cursor=pointer] [box=862,1110,73,28]
+            - generic [ref=e347] [box=1135,939,233,199]:
+              - generic [ref=e348] [box=1135,939,233,17]:
+                - generic [ref=e349] [box=1135,939,66,17]: Liquid Glass
+                - generic [ref=e350] [box=1292,940,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e351] [box=1135,956,233,102]
+              - generic [ref=e352] [box=1135,1058,233,52]:
+                - strong [ref=e353] [box=1146,1067,211,16]: Harbour Lights
+                - generic [ref=e354] [box=1146,1085,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e356] [cursor=pointer] [box=1135,1110,99,28]
+            - generic [ref=e359] [box=316,1195,233,199]:
+              - generic [ref=e360] [box=316,1195,233,17]:
+                - generic [ref=e361] [box=316,1195,74,17]: Frosted Glass
+                - generic [ref=e362] [box=473,1197,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e363] [box=316,1213,233,102]
+              - generic [ref=e364] [box=316,1315,233,52]:
+                - strong [ref=e365] [box=327,1324,211,16]: Harbour Lights
+                - generic [ref=e366] [box=327,1342,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e368] [cursor=pointer] [box=316,1366,99,28]
+            - generic [ref=e371] [box=589,1195,233,199]:
+              - generic [ref=e372] [box=589,1195,233,17]:
+                - generic [ref=e373] [box=589,1195,73,17]: Crystal Glass
+                - generic [ref=e374] [box=746,1197,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e375] [box=589,1213,233,102]
+              - generic [ref=e376] [box=589,1315,233,52]:
+                - strong [ref=e377] [box=600,1324,211,16]: Harbour Lights
+                - generic [ref=e378] [box=600,1342,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e380] [cursor=pointer] [box=589,1366,99,28]
+            - generic [ref=e383] [box=862,1195,233,199]:
+              - generic [ref=e384] [box=862,1195,233,17]:
+                - generic [ref=e385] [box=862,1195,77,17]: Smoked Glass
+                - generic [ref=e386] [box=1019,1197,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e387] [box=862,1213,233,102]
+              - generic [ref=e388] [box=862,1315,233,52]:
+                - strong [ref=e389] [box=873,1324,211,16]: Harbour Lights
+                - generic [ref=e390] [box=873,1342,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e392] [cursor=pointer] [box=862,1366,99,28]
+            - generic [ref=e395] [box=1135,1195,233,199]:
+              - generic [ref=e396] [box=1135,1195,233,17]:
+                - generic [ref=e397] [box=1135,1195,61,17]: Satin Glass
+                - generic [ref=e398] [box=1292,1197,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e399] [box=1135,1213,233,102]
+              - generic [ref=e400] [box=1135,1315,233,52]:
+                - strong [ref=e401] [box=1146,1324,211,16]: Harbour Lights
+                - generic [ref=e402] [box=1146,1342,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e404] [cursor=pointer] [box=1135,1366,99,28]
+            - generic [ref=e407] [box=316,1434,233,199]:
+              - generic [ref=e408] [box=316,1434,233,17]:
+                - generic [ref=e409] [box=316,1434,32,17]: Matte
+                - generic [ref=e410] [box=468,1436,82,15]: Floating · solid
+              - img "Harbour Lights demonstration artwork" [ref=e411] [box=316,1452,233,102]
+              - generic [ref=e412] [box=316,1554,233,52]:
+                - strong [ref=e413] [box=327,1563,211,16]: Harbour Lights
+                - generic [ref=e414] [box=327,1581,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e416] [cursor=pointer] [box=316,1606,99,28]
+            - generic [ref=e419] [box=589,1434,233,199]:
+              - generic [ref=e420] [box=589,1434,233,17]:
+                - generic [ref=e421] [box=589,1434,43,17]: Minimal
+                - generic [ref=e422] [box=746,1436,76,15]: Floating · full
+              - img "Harbour Lights demonstration artwork" [ref=e423] [box=589,1452,233,102]
+              - generic [ref=e424] [box=589,1554,233,52]:
+                - strong [ref=e425] [box=600,1563,211,16]: Harbour Lights
+                - generic [ref=e426] [box=600,1581,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e428] [cursor=pointer] [box=589,1606,99,28]
+            - generic [ref=e431] [box=862,1434,233,217]:
+              - generic [ref=e432] [box=862,1434,233,35]:
+                - generic [ref=e433] [box=862,1434,116,35]: OLED-oriented material
+                - generic [ref=e434] [box=987,1437,109,29]: Floating · lightweight
+              - img "Harbour Lights demonstration artwork" [ref=e435] [box=862,1469,233,102]
+              - generic [ref=e436] [box=862,1571,233,52]:
+                - strong [ref=e437] [box=873,1580,211,16]: Harbour Lights
+                - generic [ref=e438] [box=873,1598,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e440] [cursor=pointer] [box=862,1623,99,28]
+            - generic [ref=e443] [box=1135,1434,233,199]:
+              - generic [ref=e444] [box=1135,1434,233,17]:
+                - generic [ref=e445] [box=1135,1434,76,17]: High Contrast
+                - generic [ref=e446] [box=1287,1436,82,15]: Floating · solid
+              - img "Harbour Lights demonstration artwork" [ref=e447] [box=1135,1452,233,102]
+              - generic [ref=e448] [box=1135,1554,233,52]:
+                - strong [ref=e449] [box=1146,1563,211,16]: Harbour Lights
+                - generic [ref=e450] [box=1146,1581,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e452] [cursor=pointer] [box=1135,1606,99,28]
+            - generic [ref=e455] [box=316,1691,233,199]:
+              - generic [ref=e456] [box=316,1691,233,17]:
+                - generic [ref=e457] [box=316,1691,70,17]: Performance
+                - generic [ref=e458] [box=430,1693,120,15]: Floating · lightweight
+              - img "Harbour Lights demonstration artwork" [ref=e459] [box=316,1709,233,102]
+              - generic [ref=e460] [box=316,1811,233,52]:
+                - strong [ref=e461] [box=327,1820,211,16]: Harbour Lights
+                - generic [ref=e462] [box=327,1837,211,16]: Fictional demonstration title
+              - button "Select preset" [ref=e464] [cursor=pointer] [box=316,1862,99,28]
+        - generic [ref=e466] [box=276,1954,1132,623]:
+          - generic [ref=e467] [box=276,1954,724,579]:
+            - generic [ref=e468] [box=293,1971,690,61]:
+              - heading "Requested and effective" [level=2] [ref=e469] [box=293,1971,690,26]
+              - paragraph [ref=e470] [box=293,2003,690,17]: The production resolver applies roles, tier limits and accessibility fallbacks.
+            - generic [ref=e471] [box=293,2033,690,483]:
+              - generic [ref=e472] [box=293,2033,690,441]:
+                - generic [ref=e473] [box=293,2033,334,62]:
+                  - generic [ref=e474] [box=293,2033,322,16]: Fill opacity
+                  - slider "Fill opacity" [ref=e475] [box=295,2056,334,16]: "70"
+                  - status [ref=e476] [box=293,2079,322,16]: 70%
+                - generic [ref=e477] [box=649,2033,334,62]:
+                  - generic [ref=e478] [box=649,2033,322,16]: Backdrop blur
+                  - slider "Backdrop blur" [ref=e479] [box=651,2056,334,16]: "20"
+                  - status [ref=e480] [box=649,2079,322,16]: 20px
+                - generic [ref=e481] [box=293,2109,334,62]:
+                  - generic [ref=e482] [box=293,2109,322,16]: Backdrop saturation
+                  - slider "Backdrop saturation" [ref=e483] [box=295,2132,334,16]: "128"
+                  - status [ref=e484] [box=293,2155,322,16]: 128%
+                - generic [ref=e485] [box=649,2109,334,62]:
+                  - generic [ref=e486] [box=649,2109,322,16]: Tint
+                  - slider "Tint" [ref=e487] [box=651,2132,334,16]: "12"
+                  - status [ref=e488] [box=649,2155,322,16]: 12%
+                - generic [ref=e489] [box=293,2185,334,62]:
+                  - generic [ref=e490] [box=293,2185,322,16]: Edge light
+                  - slider "Edge light" [ref=e491] [box=295,2208,334,16]: "48"
+                  - status [ref=e492] [box=293,2231,322,16]: 48%
+                - generic [ref=e493] [box=649,2185,334,62]:
+                  - generic [ref=e494] [box=649,2185,322,16]: Highlight
+                  - slider "Highlight" [ref=e495] [box=651,2208,334,16]: "42"
+                  - status [ref=e496] [box=649,2231,322,16]: 42%
+                - generic [ref=e497] [box=293,2261,334,62]:
+                  - generic [ref=e498] [box=293,2261,322,16]: Reflection cue
+                  - slider "Reflection cue" [ref=e499] [box=295,2283,334,16]: "16"
+                  - status [ref=e500] [box=293,2306,322,16]: 16%
+                - generic [ref=e501] [box=649,2261,334,62]:
+                  - generic [ref=e502] [box=649,2261,322,16]: Shadow
+                  - slider "Shadow" [ref=e503] [box=651,2283,334,16]: "54"
+                  - status [ref=e504] [box=649,2306,322,16]: 54%
+                - generic [ref=e505] [box=293,2336,334,62]:
+                  - generic [ref=e506] [box=293,2336,322,16]: Elevation
+                  - slider "Elevation" [ref=e507] [box=295,2359,334,16]: "62"
+                  - status [ref=e508] [box=293,2382,322,16]: 62%
+                - generic [ref=e509] [box=649,2336,334,62]:
+                  - generic [ref=e510] [box=649,2336,322,16]: Depth
+                  - slider "Depth" [ref=e511] [box=651,2359,334,16]: "58"
+                  - status [ref=e512] [box=649,2382,322,16]: 58%
+                - generic [ref=e513] [box=293,2412,334,62]:
+                  - generic [ref=e514] [box=293,2412,322,16]: Ambient light
+                  - slider "Ambient light" [ref=e515] [box=295,2435,334,16]: "22"
+                  - status [ref=e516] [box=293,2458,322,16]: 22%
+              - paragraph [ref=e517] [box=293,2474,690,19]: "Requested tier: full. Effective tier: full. Preview role: Floating. Renderer: CSS backdrop filter."
+              - generic [ref=e519] [cursor=pointer] [box=293,2493,192,20]:
+                - generic [ref=e520] [box=293,2495,18,18]:
+                  - checkbox "Show resolver constraints" [checked] [box=303,2504,0,0]
+                - generic [ref=e524] [box=321,2493,164,20]: Show resolver constraints
+          - generic [ref=e526] [box=1018,1954,390,623]:
+            - generic [ref=e527] [box=1035,1971,356,61]:
+              - heading "Production components" [level=2] [ref=e528] [box=1035,1971,356,26]
+              - paragraph [ref=e529] [box=1035,2003,356,17]: Real design-system controls over the same test environment.
+            - generic [ref=e530] [box=1035,2033,356,528]:
+              - generic [ref=e531] [box=1035,2033,356,435]:
+                - tablist "Material Lab component examples" [ref=e532] [box=1054,2052,318,23]:
+                  - tab "Surfaces" [selected] [ref=e533] [cursor=pointer] [box=1054,2052,63,23]
+                  - tab "Controls" [ref=e535] [cursor=pointer] [box=1122,2052,62,23]
+                - tabpanel "Surface examples" [ref=e537] [box=1054,2091,318,100]:
+                  - generic [ref=e538] [box=1054,2091,318,41]:
+                    - generic [ref=e539] [box=1054,2091,193,41]:
+                      - generic [ref=e540] [cursor=pointer] [box=1054,2091,193,21]: Directional highlight
+                      - generic [ref=e541] [box=1054,2114,193,19]: Changes the sample surface light.
+                    - switch "Directional highlight" [checked] [ref=e542] [cursor=pointer] [box=1326,2099,46,26]
+                  - generic [ref=e543] [box=1054,2133,318,58]:
+                    - generic [ref=e544] [box=1054,2133,318,20]:
+                      - generic [ref=e545] [box=1054,2133,112,20]: Highlight strength
+                      - status [ref=e546] [box=1348,2133,24,19]: 64%
+                    - slider "Highlight strength" [ref=e547] [cursor=pointer] [box=1056,2161,318,28]: "64"
+                - generic [ref=e548] [box=1054,2207,318,36]:
+                  - button "Open sample dialog" [ref=e549] [cursor=pointer] [box=1054,2207,155,36]
+                  - button "Open sample menu" [ref=e551] [cursor=pointer] [box=1219,2207,151,36]
+                - button "Select Spatial Glass" [ref=e553] [cursor=pointer] [box=1054,2259,154,36]
+                - combobox "Sample popover surface" [ref=e556] [cursor=pointer] [box=1054,2311,318,34]:
+                  - generic [ref=e557] [box=1065,2318,99,19]: Floating popover
+                - button "Toggle resolver constraints" [ref=e560] [cursor=pointer] [box=1054,2361,36,36]
+                - button "Reset preview values" [ref=e564] [cursor=pointer] [box=1054,2413,162,36]
+              - paragraph [ref=e566] [box=1035,2468,356,93]: Buttons, cards, inputs, checkboxes, switches, sliders, radio groups, tabs, tooltips, menus and dialogs are production components. The shell sidebar and page header above are also live production components. All Lab-only control state resets locally and does not persist to appearance preferences.
+        - paragraph [ref=e567] [box=276,2602,1132,19]: The moving environment is a CSS test pattern. It is not video, and the gradient highlight is not physically accurate refraction. Native WebView and television performance still require separate measurement.
+  - status [box=720,876,0,0]
