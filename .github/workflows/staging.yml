@@ -130,7 +130,7 @@ jobs:
           Get-Content "SHA256SUMS-staging-${{ matrix.platform }}.txt"
 
       - name: Upload Platform Staging Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kinora-staging-${{ matrix.platform }}
           path: |

@@ -161,7 +161,7 @@ jobs:
           Get-Content "SHA256SUMS-${{ matrix.platform }}.txt"
 
       - name: Upload platform artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kinora-${{ matrix.platform }}
           path: |
@@ -242,7 +242,7 @@ jobs:
           node scripts/verify-release-assets.cjs --dir release-dist
 
       - name: Upload verified manifest and checksums (audit artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kinora-release-verification-${{ steps.ver.outputs.version }}
           path: |
