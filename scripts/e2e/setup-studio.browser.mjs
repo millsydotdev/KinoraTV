@@ -54,6 +54,26 @@ try {
     const heading = page.getByText('Spatial Configuration Studio', { exact: true })
     await heading.waitFor()
     await assertWidth('Studio')
+    const typography = await page.locator('.setup-studio').evaluate((studio) => {
+      const textRects = (element) => {
+        const text = document.createRange()
+        text.selectNodeContents(element)
+        return [...text.getClientRects()]
+      }
+      const back = studio.querySelector('.setup-studio-footer .btn-secondary')
+      const backBox = back.getBoundingClientRect()
+      const backFits = textRects(back).every((text) => text.left >= backBox.left && text.right <= backBox.right)
+      const labelFits = [...studio.querySelectorAll('.setup-studio-interests .setup-interest')].every((row) => {
+        const labels = textRects(row.querySelector('.setup-interest-label'))
+        const summaries = textRects(row.querySelector('small'))
+        return labels.every((label) => summaries.every((summary) =>
+          label.right <= summary.left || summary.right <= label.left ||
+          label.bottom <= summary.top || summary.bottom <= label.top,
+        ))
+      })
+      return { backFits, labelFits }
+    })
+    assert.deepEqual(typography, { backFits: true, labelFits: true }, 'Studio typography collides at large text')
     const leave = page.getByRole('button', { name: 'Save and leave', exact: true })
     await leave.press('Enter')
     await page.waitForURL((url) => url.pathname === '/')

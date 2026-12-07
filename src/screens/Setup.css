@@ -198,9 +198,14 @@
 .setup-studio-interests .setup-interest[data-interest='Music & Radio'] small { transform: translateX(37px); }
 .setup-studio-interests .setup-interest[data-interest='Podcasts'] small { transform: translateX(8px); }
 .setup-studio-interests .setup-interest[data-interest='Books'] small { transform: translateX(-18px); }
+:root[data-text='large'] .setup-studio-interests .setup-interest { grid-template-columns: 19px 22px minmax(7.5rem, max-content) minmax(0, 1fr); }
+:root[data-text='large'] .setup-studio-interests .setup-interest-label,
+:root[data-text='large'] .setup-studio-interests .setup-interest > svg,
+:root[data-text='large'] .setup-studio-interests .setup-interest[data-interest] small { transform: none; }
+:root[data-text='large'] .setup-studio-interests .setup-interest small { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .setup-studio-next { min-width: 0; padding-left: 33px; border-left: 1px solid var(--line); transform: translateY(5px); }
 .setup-studio-footer { display: flex; width: 100%; justify-content: flex-end; gap: 18px; margin-top: 12px; padding-top: 22px; border-top: 1px solid var(--line); transform: translate(13px, 4px); }
-.setup-studio-footer .btn-secondary { width: 90px; min-width: 0; min-height: 44px; flex: 0 0 90px; justify-content: center; padding-inline: 0; }
+.setup-studio-footer .btn-secondary { min-width: max-content; min-height: 44px; flex: 0 0 auto; justify-content: center; padding-inline: 16px; }
 .setup-studio-footer .btn-primary { width: 281px; min-width: 0; min-height: 44px; flex: 0 0 281px; box-sizing: border-box; justify-content: center; }
 .setup-studio-preview { min-width: 0; padding: 71px 19px 30px 31px; border-left: 1px solid var(--line); background: rgb(var(--setup-studio-panel-rgb)); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
 .setup-studio-preview h2 { margin: 0 0 5px; font-size: 1.2rem; }
@@ -323,6 +328,8 @@
   .setup-studio-interests .setup-interest[data-interest] small { transform: none; }
   .setup-studio-interests .setup-interest-label { margin-left: 0; }
   .setup-studio-interests .setup-interest-list { grid-template-columns: 1fr; }
+  :root[data-text='large'] .setup-studio-interests .setup-interest { grid-template-columns: 19px 22px minmax(0, 1fr); }
+  :root[data-text='large'] .setup-studio-interests .setup-interest small { grid-column: 3; }
   .setup-studio-footer { flex-wrap: wrap; transform: none; }
   .setup-studio-footer .btn { flex: 1 1 auto; }
   .setup-studio-footer .btn-primary { min-width: 0; }
