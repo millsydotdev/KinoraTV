@@ -149,6 +149,11 @@ describe('matching playlist channels to guides', () => {
     expect(guideQueries(channels, [{ ...guides[0]!, summary: null }], [])).toEqual([])
   })
 
+  it('keeps channel-scoped guide requests to the selected channels, including manual matches', () => {
+    expect(guideQueries([channels[1]!], guides, [{ channel: 'pl-1~b', guide: 'gd-second', xmltvId: 'Picked.uk' }]))
+      .toEqual([{ guide: 'gd-first', ids: [] }, { guide: 'gd-second', ids: ['Picked.uk'] }])
+  })
+
   it('takes a hand-picked match first, then the first guide that lists the id; never a name', () => {
     const mappings: Mapping[] = [{ channel: 'pl-1~b', guide: 'gd-second', xmltvId: 'Picked.uk' }]
     const answers = [

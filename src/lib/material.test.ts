@@ -35,9 +35,11 @@ describe('material configuration', () => {
 
   it('applies surface overrides to that surface and leaves others inherited', () => {
     const base = resolveMaterial(defaultMaterial)
-    const custom = resolveMaterial({ ...defaultMaterial, surfaces: { sidebar: { opacity: 0.72, blur: 5 } } })
+    const custom = resolveMaterial({ ...defaultMaterial, surfaces: { sidebar: { opacity: 0.72, blur: 5, elevation: 0.3, shadow: 0.2 } } })
     expect(custom.tokens['--material-sidebar-opacity']).toBe('72%')
     expect(custom.tokens['--material-sidebar-blur']).toBe('5px')
+    expect(custom.surfaces.sidebar.requested.elevation).toBe(0.3)
+    expect(custom.surfaces.sidebar.requested.shadow).toBe(0.2)
     expect(custom.tokens['--material-header-opacity']).toBe(base.tokens['--material-header-opacity'])
     expect(custom.tokens['--material-header-blur']).toBe(base.tokens['--material-header-blur'])
     expect(custom.requested.opacity).toBe(defaultMaterial.values.opacity)
@@ -63,6 +65,15 @@ describe('material configuration', () => {
     expect(balanced.tokens['--material-sidebar-blur']).not.toBe(balanced.tokens['--material-content-blur'])
     expect(Object.keys(MATERIAL_SURFACES).length).toBeGreaterThan(20)
     expect(lightweight.effective.blur).toBe(0)
+  })
+
+  it('gives floating surfaces more lift, dense surfaces less shine, and interactive surfaces clearer edges', () => {
+    const { surfaces } = resolveMaterial(defaultMaterial)
+    expect(surfaces.menu.requested.elevation).toBeGreaterThan(surfaces.sidebar.requested.elevation)
+    expect(surfaces.menu.requested.shadow).toBeGreaterThan(surfaces.sidebar.requested.shadow)
+    expect(surfaces.settings.requested.highlight).toBeLessThan(surfaces.menu.requested.highlight)
+    expect(surfaces.settings.requested.reflection).toBeLessThan(surfaces.menu.requested.reflection)
+    expect(surfaces.search.requested.edge).toBeGreaterThan(surfaces.content.requested.edge)
   })
 
   it('keeps Spatial Glass transparent on structural and floating surfaces while dense settings stay legible', () => {

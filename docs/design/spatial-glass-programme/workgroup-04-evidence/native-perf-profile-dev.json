@@ -1,0 +1,333 @@
+{
+  "startedAt": "2026-12-07T05:21:04.176Z",
+  "environment": {
+    "platform": "linux",
+    "release": "7.2.14-200.fc44.x86_64",
+    "architecture": "x64",
+    "cpu": "AMD Ryzen 7 5700X 8-Core Processor"
+  },
+  "samples": [
+    {
+      "label": "navigation:/sources",
+      "elapsedSeconds": 2,
+      "processes": [
+        {
+          "pid": 503752,
+          "ppid": 503736,
+          "process": "kinora",
+          "rssBytes": 226111488,
+          "fdCount": 60,
+          "threadCount": 53
+        },
+        {
+          "pid": 503780,
+          "ppid": 503752,
+          "process": "bwrap",
+          "rssBytes": 2359296,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 503781,
+          "ppid": 503780,
+          "process": "bwrap",
+          "rssBytes": 1568768,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 503782,
+          "ppid": 503781,
+          "process": "glycin-svg",
+          "rssBytes": 16769024,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 503859,
+          "ppid": 503752,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 70889472,
+          "fdCount": 35,
+          "threadCount": 13
+        },
+        {
+          "pid": 503906,
+          "ppid": 503752,
+          "process": "WebKitWebProcess",
+          "rssBytes": 430882816,
+          "fdCount": 36,
+          "threadCount": 56
+        }
+      ]
+    },
+    {
+      "label": "navigation:/sources/add",
+      "elapsedSeconds": 3,
+      "processes": [
+        {
+          "pid": 503752,
+          "ppid": 503736,
+          "process": "kinora",
+          "rssBytes": 226004992,
+          "fdCount": 60,
+          "threadCount": 53
+        },
+        {
+          "pid": 503780,
+          "ppid": 503752,
+          "process": "bwrap",
+          "rssBytes": 2359296,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 503781,
+          "ppid": 503780,
+          "process": "bwrap",
+          "rssBytes": 1568768,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 503782,
+          "ppid": 503781,
+          "process": "glycin-svg",
+          "rssBytes": 16769024,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 503859,
+          "ppid": 503752,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 70832128,
+          "fdCount": 35,
+          "threadCount": 13
+        },
+        {
+          "pid": 503906,
+          "ppid": 503752,
+          "process": "WebKitWebProcess",
+          "rssBytes": 429846528,
+          "fdCount": 36,
+          "threadCount": 57
+        }
+      ]
+    },
+    {
+      "label": "navigation:/sources",
+      "elapsedSeconds": 6,
+      "processes": [
+        {
+          "pid": 503752,
+          "ppid": 503736,
+          "process": "kinora",
+          "rssBytes": 244178944,
+          "fdCount": 64,
+          "threadCount": 53
+        },
+        {
+          "pid": 503780,
+          "ppid": 503752,
+          "process": "bwrap",
+          "rssBytes": 2359296,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 503781,
+          "ppid": 503780,
+          "process": "bwrap",
+          "rssBytes": 1568768,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 503782,
+          "ppid": 503781,
+          "process": "glycin-svg",
+          "rssBytes": 16769024,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 503859,
+          "ppid": 503752,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 70467584,
+          "fdCount": 35,
+          "threadCount": 13
+        },
+        {
+          "pid": 503906,
+          "ppid": 503752,
+          "process": "WebKitWebProcess",
+          "rssBytes": 707891200,
+          "fdCount": 36,
+          "threadCount": 57
+        }
+      ]
+    },
+    {
+      "label": "warmup:loaded-sources",
+      "elapsedSeconds": 6,
+      "processes": [
+        {
+          "pid": 503752,
+          "ppid": 503736,
+          "process": "kinora",
+          "rssBytes": 244191232,
+          "fdCount": 64,
+          "threadCount": 53
+        },
+        {
+          "pid": 503780,
+          "ppid": 503752,
+          "process": "bwrap",
+          "rssBytes": 2359296,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 503781,
+          "ppid": 503780,
+          "process": "bwrap",
+          "rssBytes": 1568768,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 503782,
+          "ppid": 503781,
+          "process": "glycin-svg",
+          "rssBytes": 16769024,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 503859,
+          "ppid": 503752,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 70467584,
+          "fdCount": 35,
+          "threadCount": 13
+        },
+        {
+          "pid": 503906,
+          "ppid": 503752,
+          "process": "WebKitWebProcess",
+          "rssBytes": 707911680,
+          "fdCount": 36,
+          "threadCount": 57
+        }
+      ]
+    },
+    {
+      "label": "navigation:/",
+      "elapsedSeconds": 10,
+      "processes": [
+        {
+          "pid": 503752,
+          "ppid": 503736,
+          "process": "kinora",
+          "rssBytes": 275898368,
+          "fdCount": 67,
+          "threadCount": 54
+        },
+        {
+          "pid": 503780,
+          "ppid": 503752,
+          "process": "bwrap",
+          "rssBytes": 2359296,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 503781,
+          "ppid": 503780,
+          "process": "bwrap",
+          "rssBytes": 1568768,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 503782,
+          "ppid": 503781,
+          "process": "glycin-svg",
+          "rssBytes": 16769024,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 503859,
+          "ppid": 503752,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 70086656,
+          "fdCount": 35,
+          "threadCount": 13
+        },
+        {
+          "pid": 503906,
+          "ppid": 503752,
+          "process": "WebKitWebProcess",
+          "rssBytes": 1146163200,
+          "fdCount": 36,
+          "threadCount": 58
+        }
+      ]
+    }
+  ],
+  "memoryByProcess": {
+    "kinora": {
+      "baselineBytes": 226111488,
+      "peakBytes": 275898368,
+      "finalBytes": 275898368,
+      "growthBytes": 49786880,
+      "peakFileDescriptors": 67,
+      "finalFileDescriptors": 67,
+      "peakThreads": 54,
+      "finalThreads": 54
+    },
+    "bwrap": {
+      "baselineBytes": 3928064,
+      "peakBytes": 3928064,
+      "finalBytes": 3928064,
+      "growthBytes": 0,
+      "peakFileDescriptors": 9,
+      "finalFileDescriptors": 9,
+      "peakThreads": 2,
+      "finalThreads": 2
+    },
+    "glycin-svg": {
+      "baselineBytes": 16769024,
+      "peakBytes": 16769024,
+      "finalBytes": 16769024,
+      "growthBytes": 0,
+      "peakFileDescriptors": 7,
+      "finalFileDescriptors": 7,
+      "peakThreads": 3,
+      "finalThreads": 3
+    },
+    "WebKitNetworkProcess": {
+      "baselineBytes": 70889472,
+      "peakBytes": 70889472,
+      "finalBytes": 70086656,
+      "growthBytes": -802816,
+      "peakFileDescriptors": 35,
+      "finalFileDescriptors": 35,
+      "peakThreads": 13,
+      "finalThreads": 13
+    },
+    "WebKitWebProcess": {
+      "baselineBytes": 430882816,
+      "peakBytes": 1146163200,
+      "finalBytes": 1146163200,
+      "growthBytes": 715280384,
+      "peakFileDescriptors": 36,
+      "finalFileDescriptors": 36,
+      "peakThreads": 58,
+      "finalThreads": 58
+    }
+  }
+}

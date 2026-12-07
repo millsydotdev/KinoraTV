@@ -121,6 +121,13 @@ const roleBlurScale: Record<string, number> = {
   Structural: 0.75, Floating: 0.72, Interactive: 0.45, Optical: 1,
   Dense: 0, Modal: 0.68, Cinema: 0.65, Audio: 0.62, 'Voice and assistant': 0.65,
 }
+const roleOpticalScales: Record<string, Partial<Record<MaterialProperty, number>>> = {
+  Structural: { shadow: 0.84, elevation: 0.86, depth: 0.9, highlight: 0.88, reflection: 0.78 },
+  Interactive: { edge: 1.12, highlight: 1.18 },
+  Dense: { shadow: 0.72, elevation: 0.76, depth: 0.84, highlight: 0.74, reflection: 0.66 },
+  Floating: { shadow: 1.22, elevation: 1.2, depth: 1.12, highlight: 1.08, reflection: 1.06 },
+  Modal: { shadow: 1.24, elevation: 1.16, depth: 1.12 },
+}
 
 export function sanitizeMaterial(value: unknown): MaterialConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultMaterial
@@ -242,6 +249,12 @@ export function resolveMaterial(config: unknown, environment: MaterialEnvironmen
       ...requested,
       opacity: Math.min(1, requested.opacity + (roleOpacityOffset[role] ?? 0)),
       blur: requested.blur * (roleBlurScale[role] ?? 1),
+    }
+    for (const key of properties) {
+      if (key === 'opacity' || key === 'blur') continue
+      const scale = roleOpticalScales[role]?.[key] ?? 1
+      const [min, max] = ranges[key]
+      roleDefaults[key] = Math.min(max, Math.max(min, requested[key] * scale))
     }
     const override = clean.surfaces[id] ?? {}
     const requestedSurface = { ...roleDefaults, ...override }

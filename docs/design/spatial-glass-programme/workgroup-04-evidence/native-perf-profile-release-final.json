@@ -1,0 +1,441 @@
+{
+  "startedAt": "2026-12-07T05:59:26.877Z",
+  "environment": {
+    "platform": "linux",
+    "release": "7.2.14-200.fc44.x86_64",
+    "architecture": "x64",
+    "cpu": "AMD Ryzen 7 5700X 8-Core Processor"
+  },
+  "samples": [
+    {
+      "label": "navigation:/sources",
+      "elapsedSeconds": 2,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 216338432,
+          "fdCount": 59,
+          "threadCount": 54
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 61243392,
+          "fdCount": 26,
+          "threadCount": 12
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 366153728,
+          "fdCount": 36,
+          "threadCount": 55
+        }
+      ]
+    },
+    {
+      "label": "navigation:/sources/add",
+      "elapsedSeconds": 2,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 215916544,
+          "fdCount": 59,
+          "threadCount": 54
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 61222912,
+          "fdCount": 26,
+          "threadCount": 12
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 365768704,
+          "fdCount": 36,
+          "threadCount": 56
+        }
+      ]
+    },
+    {
+      "label": "navigation:/sources",
+      "elapsedSeconds": 5,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 232828928,
+          "fdCount": 63,
+          "threadCount": 54
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 63315968,
+          "fdCount": 26,
+          "threadCount": 13
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 601436160,
+          "fdCount": 36,
+          "threadCount": 56
+        }
+      ]
+    },
+    {
+      "label": "navigation:/sources/add",
+      "elapsedSeconds": 6,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 232816640,
+          "fdCount": 63,
+          "threadCount": 54
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 63311872,
+          "fdCount": 26,
+          "threadCount": 13
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 598556672,
+          "fdCount": 36,
+          "threadCount": 56
+        }
+      ]
+    },
+    {
+      "label": "navigation:/sources",
+      "elapsedSeconds": 10,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 304484352,
+          "fdCount": 63,
+          "threadCount": 54
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 63332352,
+          "fdCount": 26,
+          "threadCount": 13
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 633286656,
+          "fdCount": 36,
+          "threadCount": 57
+        }
+      ]
+    },
+    {
+      "label": "warmup:loaded-sources",
+      "elapsedSeconds": 10,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 304496640,
+          "fdCount": 63,
+          "threadCount": 54
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 63332352,
+          "fdCount": 26,
+          "threadCount": 13
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 633311232,
+          "fdCount": 36,
+          "threadCount": 57
+        }
+      ]
+    },
+    {
+      "label": "navigation:/",
+      "elapsedSeconds": 12,
+      "processes": [
+        {
+          "pid": 528060,
+          "ppid": 528048,
+          "process": "kinora",
+          "rssBytes": 313135104,
+          "fdCount": 65,
+          "threadCount": 56
+        },
+        {
+          "pid": 528086,
+          "ppid": 528060,
+          "process": "bwrap",
+          "rssBytes": 2306048,
+          "fdCount": 5,
+          "threadCount": 1
+        },
+        {
+          "pid": 528087,
+          "ppid": 528086,
+          "process": "bwrap",
+          "rssBytes": 1449984,
+          "fdCount": 4,
+          "threadCount": 1
+        },
+        {
+          "pid": 528088,
+          "ppid": 528087,
+          "process": "glycin-svg",
+          "rssBytes": 17076224,
+          "fdCount": 7,
+          "threadCount": 3
+        },
+        {
+          "pid": 528167,
+          "ppid": 528060,
+          "process": "WebKitNetworkProcess",
+          "rssBytes": 63393792,
+          "fdCount": 26,
+          "threadCount": 13
+        },
+        {
+          "pid": 528188,
+          "ppid": 528060,
+          "process": "WebKitWebProcess",
+          "rssBytes": 869785600,
+          "fdCount": 36,
+          "threadCount": 58
+        }
+      ]
+    }
+  ],
+  "memoryByProcess": {
+    "kinora": {
+      "baselineBytes": 216338432,
+      "peakBytes": 313135104,
+      "finalBytes": 313135104,
+      "growthBytes": 96796672,
+      "peakFileDescriptors": 65,
+      "finalFileDescriptors": 65,
+      "peakThreads": 56,
+      "finalThreads": 56
+    },
+    "bwrap": {
+      "baselineBytes": 3756032,
+      "peakBytes": 3756032,
+      "finalBytes": 3756032,
+      "growthBytes": 0,
+      "peakFileDescriptors": 9,
+      "finalFileDescriptors": 9,
+      "peakThreads": 2,
+      "finalThreads": 2
+    },
+    "glycin-svg": {
+      "baselineBytes": 17076224,
+      "peakBytes": 17076224,
+      "finalBytes": 17076224,
+      "growthBytes": 0,
+      "peakFileDescriptors": 7,
+      "finalFileDescriptors": 7,
+      "peakThreads": 3,
+      "finalThreads": 3
+    },
+    "WebKitNetworkProcess": {
+      "baselineBytes": 61243392,
+      "peakBytes": 63393792,
+      "finalBytes": 63393792,
+      "growthBytes": 2150400,
+      "peakFileDescriptors": 26,
+      "finalFileDescriptors": 26,
+      "peakThreads": 13,
+      "finalThreads": 13
+    },
+    "WebKitWebProcess": {
+      "baselineBytes": 366153728,
+      "peakBytes": 869785600,
+      "finalBytes": 869785600,
+      "growthBytes": 503631872,
+      "peakFileDescriptors": 36,
+      "finalFileDescriptors": 36,
+      "peakThreads": 58,
+      "finalThreads": 58
+    }
+  }
+}

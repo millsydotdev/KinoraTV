@@ -621,6 +621,8 @@
   --material-elevation-effective: var(--material-elevation-strength, .58);
   --material-depth-effective: var(--material-depth-strength, .55);
   --material-ambient-effective: var(--material-ambient-strength, .20);
+  --material-edge-state-effective: var(--material-edge-effective);
+  --material-highlight-state-effective: var(--material-highlight-effective);
   --material-local-ambient: color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-ambient-effective) * 24%));
   --material-local-tint: color-mix(in srgb, color-mix(in srgb, var(--surface-2), var(--material-tint-color, var(--surface-2)) calc(var(--material-tint-effective) * 1.35)), var(--material-local-ambient) 14%);
   --material-state-fill: var(--material-local-tint);
@@ -628,8 +630,9 @@
   backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
   -webkit-backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
   border: var(--material-border-width, 1px) solid;
-  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-effective) * 44%), var(--line-strong)) !important;
-  box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 14px) calc(18px + var(--material-depth-effective) * 32px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 38%), var(--material-local-ambient)), inset 0 0 0 1px color-mix(in srgb, var(--text) calc(var(--material-highlight-effective) * 10%), transparent), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
+  border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-state-effective) * 44%), var(--line-strong)) !important;
+  box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 14px) calc(18px + var(--material-depth-effective) * 32px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-state-effective) * 38%), var(--material-local-ambient)), inset 0 0 0 1px color-mix(in srgb, var(--text) calc(var(--material-highlight-state-effective) * 10%), transparent), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 /* Keep optical accents on functional layers; CSS gradients suggest directional specular reflection. */
 .material-surface:is([data-material-surface='sidebar'], [data-material-surface='header']:not(.is-overlay), [data-material-surface='search'], [data-material-surface='homeControls'], [data-material-surface='menu'], [data-material-surface='contextMenu'], [data-material-surface='popover'], [data-material-surface='tourGuidance'], [data-material-surface='notification'], [data-material-surface='dialog'], [data-material-surface='drawer'], [data-material-surface='playbackControls'], [data-material-surface='broadcastHub']) {
@@ -640,7 +643,12 @@
 :is(.material-surface):is(:hover, [aria-selected='true'], [aria-pressed='true'], [aria-expanded='true'], .is-active) {
   --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 10%);
 }
-:is(.material-surface):focus-visible { --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 8%); }
+:is(.material-surface):is([aria-selected='true'], [aria-pressed='true'], [aria-expanded='true'], .is-active) { --material-highlight-state-effective: max(var(--material-highlight-effective), .34); }
+:is(.material-surface.material-surface):focus-within {
+  --material-state-fill: color-mix(in srgb, var(--material-local-tint), var(--accent) 8%);
+  --material-edge-state-effective: max(var(--material-edge-effective), .56);
+  --material-highlight-state-effective: max(var(--material-highlight-effective), .46);
+}
 :root[data-material-tier='lightweight'] .material-surface,
 :root[data-material-tier='solid'] .material-surface { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 :root:not([data-transparency='reduced']):not([data-material-tier='solid']) .page-header.is-overlay.material-surface { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-color: transparent !important; box-shadow: none !important; }

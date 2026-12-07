@@ -449,6 +449,36 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
     expect(channelNames).toContain('BBC Two HD')
   })
 
+  it('only resolves programmes for channels shown in the Home live rail', () => {
+    const testChannels = Array.from({ length: 100 }, (_, i) => ({
+      ...channels[0]!,
+      id: `large-${i}`,
+      name: `Large Channel ${i}`,
+      number: i + 1,
+    }))
+    let nowLookups = 0
+    let nextLookups = 0
+
+    const feed = buildHomeFeed({
+      now: Date.now(),
+      demoTitles: true,
+      isKidsMode: false,
+      library: { progress: {}, history: [], favourites: [], watchlist: [], watched: [], reminders: [], collections: [], recentSearches: [] },
+      channels: testChannels,
+      findChannel: (id) => testChannels.find((c) => c.id === id),
+      programmeAt: () => { nowLookups++; return undefined },
+      nextProgramme: () => { nextLookups++; return undefined },
+      allMovies: [],
+      allSeries: [],
+      xtreamCatalogue: { movies: [], series: [] },
+      mediaLibrary: { allResources: [], mySources: [] },
+    })
+
+    expect(feed.liveChannels).toHaveLength(16)
+    expect(nowLookups).toBe(16)
+    expect(nextLookups).toBe(16)
+  })
+
   it('includes synced MediaServer and Stalker VOD items in real mode and respects Kids Mode', () => {
     const baseInputs = {
       now: Date.now(),

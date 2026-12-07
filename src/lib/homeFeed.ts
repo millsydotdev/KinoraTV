@@ -387,7 +387,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
   }
 
   // 3. Live TV Right Now
-  const liveChannels: LiveChannelFeedItem[] = safeChannels
+  const liveChannels: LiveChannelFeedItem[] = safeChannels.slice(0, 16)
     .map((channel) => {
       const nowProg = programmeAt(channel, now)
       const nxtProg = nextProgramme(channel, now)

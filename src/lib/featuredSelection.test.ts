@@ -90,6 +90,18 @@ describe('featuredSelection', () => {
     const channelB = dummyChannel('ch-drama', 'BBC One', 'General')
     const channelC = dummyChannel('ch-doc', 'BBC Four', 'Documentaries')
 
+    it('bounds Home programme lookups to its first 100 live channels', () => {
+      const manyChannels = Array.from({ length: 101 }, (_, i) => dummyChannel(`ch-${i}`, `Channel ${i}`, `Group ${i}`))
+      let lookups = 0
+      selectFeaturedSlides({
+        now,
+        demoTitles: false,
+        channels: manyChannels,
+        programmeAt: () => { lookups++; return undefined },
+      })
+      expect(lookups).toBe(100)
+    })
+
     it('rejects expired programmes that ended before now', () => {
       const expiredProgramme = dummyProgramme(
         'p-expired',

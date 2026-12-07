@@ -368,7 +368,6 @@ export function LiveTV() {
   // Local midnights, so a day with a clock change is 23 or 25 hours long.
   const dayStart = addDays(startOfDay(now), dayOffset)
   const dayEnd = addDays(dayStart, 1)
-  useEffect(() => requestGuideDay(dayStart), [requestGuideDay, dayStart])
 
   const scheduleSearchResults = useMemo(() => {
     if (!epgSearchQuery.trim() || epgSearchQuery.length < 2) return []
@@ -716,6 +715,12 @@ export function LiveTV() {
   const topPadHeight = isVirtualised ? startRowIdx * rowH : 0
   const bottomPadHeight = isVirtualised ? Math.max(0, (totalRowCount - endRowIdx) * rowH) : 0
   const renderedChannels = isVirtualised ? guideChannels.slice(startRowIdx, endRowIdx) : shown
+  const guideRequestStart = Math.floor(startRowIdx / GUIDE_PAGE) * GUIDE_PAGE
+  const guideRequestIds = useMemo(() => visible.slice(guideRequestStart, guideRequestStart + GUIDE_PAGE).map((c) => c.id), [visible, guideRequestStart])
+  useEffect(() => {
+    requestGuideDay(dayStart, guideRequestIds)
+    requestGuideDay(dayEnd, guideRequestIds)
+  }, [requestGuideDay, dayStart, dayEnd, guideRequestIds])
   const countSummaryTitle = group === 'All'
     ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
     : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`

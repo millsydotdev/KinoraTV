@@ -141,10 +141,11 @@ export function guideStatusTone(g: GuideSource, now: number) {
 /** The ids each loaded guide is asked about: `tvg-id`s of its playlists' channels, and hand-picked ids. */
 export function guideQueries(channels: Channel[], guides: GuideSource[], mappings: Mapping[]): GuideQuery[] {
   const mapped = new Set(mappings.map((m) => m.channel))
+  const channelIds = new Set(channels.map((c) => c.id))
   return guides.filter((g) => g.summary).map((g) => {
     const ids = new Set<string>()
     for (const c of channels) if (c.sourceId && g.playlists.includes(c.sourceId) && c.tvgId && !mapped.has(c.id)) ids.add(c.tvgId)
-    for (const m of mappings) if (m.guide === g.id) ids.add(m.xmltvId)
+    for (const m of mappings) if (m.guide === g.id && channelIds.has(m.channel)) ids.add(m.xmltvId)
     return { guide: g.id, ids: [...ids] }
   })
 }

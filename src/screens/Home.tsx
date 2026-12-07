@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
+import { addDays, startOfDay } from '../data/channels'
 import type { Channel } from '../data/types'
 import { Icon } from '../components/Icon'
 import { Card } from '../components/design-system/Card'
@@ -682,6 +683,7 @@ export function Home() {
     prefs,
     setPref,
     channels,
+    requestGuideDay,
     findChannel,
     channelMode,
     programmeAt,
@@ -696,6 +698,13 @@ export function Home() {
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const { isKidsMode, activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
+
+  const guideDay = startOfDay(now)
+  useEffect(() => {
+    const ids = channels.slice(0, 16).map((c) => c.id)
+    requestGuideDay(guideDay, ids)
+    requestGuideDay(addDays(guideDay, 1), ids)
+  }, [requestGuideDay, guideDay, channels])
 
   const homeSections = useMemo(() => {
     try {

@@ -211,9 +211,9 @@ describe('Live TV with a guide', () => {
     await unmount()
     await mount('/live')
     const days = native.guideProgrammes.mock.calls.length
-    // Today and tomorrow are always loaded; the day after is asked for when shown.
+    // The current page is requested for two days ahead; each next-day step adds one new day.
     for (let i = 0; i < 2; i++) await click(document.querySelector('[aria-label="Next day"]')!)
-    expect(native.guideProgrammes.mock.calls.length).toBe(days + 1)
+    expect(native.guideProgrammes.mock.calls.length).toBe(days + 2)
     expect(row('Channel One').textContent).toContain('No listings in this period')
   })
 

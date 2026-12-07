@@ -819,33 +819,51 @@ function useStoreValue(
   currentKey.current = epgKey
   const requested = useRef(new Set<string>())
   const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS })
-  const requestGuideDay = useCallback((day: number) => {
-    const tag = `${epgKey}|${day}`
-    if (queries.length === 0 || requested.current.has(tag)) return
-    requested.current.add(tag)
-    guideProgrammes(queries, day, addDays(day, 1)).then((answers) => {
+  const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
+  const requestGuideDay = useCallback((day: number, channelIds?: string[]) => {
+    const selected = channelIds ? new Set(channelIds) : null
+    const scopedChannels = selected ? allChannels.filter((c) => selected.has(c.id)) : allChannels
+    const ids = [...new Set(scopedChannels.map((c) => c.id))]
+    const pendingIds = ids.filter((id) => !requested.current.has(`${epgKey}|${day}|${id}`))
+    if (pendingIds.length === 0) return
+    const pending = new Set(pendingIds)
+    const channelsToLoad = scopedChannels.filter((c) => pending.has(c.id))
+    const scopedQueries = guideQueries(channelsToLoad, guides, mappings)
+    if (scopedQueries.length === 0) return
+    const tags = pendingIds.map((id) => `${epgKey}|${day}|${id}`)
+    tags.forEach((tag) => requested.current.add(tag))
+    const release = () => tags.forEach((tag) => requested.current.delete(tag))
+    guideProgrammes(scopedQueries, day, addDays(day, 1)).then((answers) => {
       if (!answers || currentKey.current !== epgKey) {
-        requested.current.delete(tag)
+        release()
         return
       }
-      const allLoaded = answers.length > 0 && answers.every((a) => a.loaded)
-      if (!allLoaded) {
-        requested.current.delete(tag)
-      }
-      const matches = resolveMatches(allChannels, guides, mappings, answers)
+      if (answers.length === 0 || answers.some((a) => !a.loaded)) release()
+      const resolved = resolveMatches(allChannels, guides, mappings, answers)
       setEpg((e) => {
+        const matches = new Map(e.key === epgKey ? e.matches : unloadedMatches)
+        for (const id of pendingIds) {
+          const match = resolved.get(id)
+          if (match) matches.set(id, match)
+        }
         const days = new Map(e.key === epgKey ? e.days : NO_DAYS)
-        days.set(day, programmesFor(matches, answers))
+        const programmes = new Map(days.get(day))
+        for (const [id, items] of programmesFor(matches, answers)) {
+          const combined = new Map((programmes.get(id) ?? []).map((p) => [p.id, p]))
+          items.forEach((p) => combined.set(p.id, p))
+          programmes.set(id, [...combined.values()])
+        }
+        days.set(day, programmes)
         return { key: epgKey, matches, days }
       })
-    }, () => { requested.current.delete(tag) })
-  }, [epgKey, queries, allChannels, guides, mappings])
+    }, release)
+  }, [epgKey, allChannels, guides, mappings, unloadedMatches])
   useEffect(() => {
-    requestGuideDay(today)
-    requestGuideDay(addDays(today, 1))
-  }, [requestGuideDay, today])
+    const ids = allChannels.slice(0, 100).map((c) => c.id)
+    requestGuideDay(today, ids)
+    requestGuideDay(addDays(today, 1), ids)
+  }, [requestGuideDay, today, allChannels])
   const current = epg.key === epgKey
-  const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
   const hasPreviousEpg = queries.length > 0 && epg.days.size > 0
   const days = current ? epg.days : (hasPreviousEpg ? epg.days : NO_DAYS)
   const matches = useMemo(() => {

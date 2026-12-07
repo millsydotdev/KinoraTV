@@ -229,7 +229,8 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
   }
 
   // B. Live TV Candidate Scoring and Category Balancing
-  const safeChannels = filterKidSafeChannels(channels, isKidsMode)
+  // shortcut: Home scores the first 100 live channels; all channels remain browsable in Live TV.
+  const safeChannels = filterKidSafeChannels(channels.slice(0, 100), isKidsMode)
   interface LiveCandidate {
     channel: Channel
     programme?: Programme

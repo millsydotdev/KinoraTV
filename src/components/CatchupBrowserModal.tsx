@@ -80,8 +80,9 @@ export function CatchupBrowserModal({
   useEffect(() => {
     if (!open || !store?.requestGuideDay) return
     const dayStart = startOfDay(selectedBucket.startOfDay)
-    store.requestGuideDay(dayStart)
-  }, [open, selectedBucket, store])
+    const ids = selectedChannelId === 'all' ? catchupChannels.map((c) => c.id) : [selectedChannelId]
+    store.requestGuideDay(dayStart, ids)
+  }, [open, selectedBucket, selectedChannelId, catchupChannels, store])
 
   // Fetch schedules for eligible channels for the selected bucket day
   const schedulesByChannel = useMemo(() => {
