@@ -37,6 +37,18 @@ The WebGPU specification restricts cross-origin image access to origin-clean sou
 - The [W3C Filter Effects Level 1 draft](https://www.w3.org/TR/filter-effects-1/) and [SVG 2 Candidate Recommendation](https://www.w3.org/TR/2026/CR-SVG2-20261006/single-page.html) describe offscreen filter rendering and bounded filter regions. The region determines clipping and affects processing work; static SVG effects remain Lab candidates until checked at realistic surface sizes and scale factors.
 - No comparative render measurements were found for Kinora's current target platforms. The research supports the existing provisional CSS-first decision, but cannot replace per-engine and real-device measurements.
 
+## Primary specification recheck (2026-12-07)
+
+The current primary specifications add useful limits to the candidate comparison:
+
+- The [Filter Effects Level 2 First Public Working Draft](https://www.w3.org/TR/2026/WD-filter-effects-2-20261124/) models backdrop filtering as copying the bounded backdrop root into a temporary image, filtering it, clipping it to the transformed element border box and compositing it back. A non-`none` backdrop filter also creates a stacking context and containing block. The draft explicitly says its Backdrop Root definition does not yet have Working Group consensus. This explains why DOM ancestry, transforms, clipping, nesting and overlay placement must be tested, not inferred from one isolated card.
+- The [WebGPU editor's draft](https://gpuweb.github.io/gpuweb/) rejects image uploads that are not origin-clean. Importing an `HTMLVideoElement` creates a short-lived external texture that expires after the task. This can support explicit, eligible video-frame effects, but does not provide general access to arbitrary DOM, cross-origin artwork or protected/native video pixels. Kinora's material renderer will not import the player video as a sample source.
+- The [WHATWG canvas security rules](https://html.spec.whatwg.org/multipage/canvas.html#security-with-canvas-elements) propagate origin-clean state to derived bitmaps and throw `SecurityError` for pixel export/readback after unapproved cross-origin content. A separate canvas is therefore not a privileged screen sampler.
+- The [current WebGL specification](https://registry.khronos.org/webgl/specs/latest/1.0/) warns that preserving the drawing buffer can significantly affect performance. The [WebGL 2 readback rules](https://registry.khronos.org/webgl/specs/latest/2.0/#5.14.12) define `readPixels` as blocking until previous framebuffer work completes, with an inter-process round trip in multiprocess implementations. This rules out synchronous GPU readback as a routine material measurement technique.
+- The [SVG filter specification](https://www.w3.org/TR/SVG11/filters) ties processing time and memory to filter-region dimensions and intermediate resolution, and defines hard clipping at filter-region and primitive-subregion bounds. SVG filters can still be useful for small, static edge masks, but broad animated filters need candidate-specific visual and performance tests.
+
+These facts narrow the engineering choices without proving that CSS has sufficient visual quality or performance for Kinora. The provisional decision remains semantic DOM, bounded CSS composition, explicit low-cost SVG experiments in the Lab, and no application-wide GPU or native-material backend until matched production-component comparisons establish a specific gap and a measurable benefit. Tauri's current [process model](https://v2.tauri.app/concept/process-model/) continues to make multi-engine verification mandatory: Windows uses WebView2, macOS uses WKWebView, and Linux uses WebKitGTK.
+
 ## Repository fit
 
 - `src/lib/theme.ts` owns semantic color tokens.

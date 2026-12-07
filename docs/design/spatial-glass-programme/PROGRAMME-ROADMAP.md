@@ -81,7 +81,7 @@ The owner-authorized Phase 01 completion programme uses Workgroups 01-16 as an e
 | 15 | Visual inspection, regression quality gates, independent acceptance evidence | Every implementation batch; especially Stages 23-24 |
 | 16 | Checkpoints, backups, publication, roadmap and final handover | Every workgroup and the final Stage 24 evidence package |
 
-Workgroup order is governed by the owner-provided Phase 01 completion programme. Investigation, register updates, and verification continue throughout. Workgroup 01 is in progress; its current reconciliation is recorded in `WORKGROUP-01-RECONCILIATION.md`. Workgroup 02 remains the next required dependency before substantial onboarding or tour visual implementation.
+Workgroup order is governed by the owner-provided Phase 01 completion programme. Investigation, register updates, and verification continue throughout. Workgroup 01 is in progress; its current reconciliation and source route map are recorded in `WORKGROUP-01-RECONCILIATION.md` and `SOURCE-ROUTE-MOUNT-MAP.json`. Workgroup 02 has a provisional CSS-first decision and current primary-specification recheck in `RENDERING-ARCHITECTURE-DECISION.md`; matched production-component candidate measurements remain the next required dependency before substantial onboarding or tour visual implementation.
 
 ## Comprehensive frontend refinement, in progress
 

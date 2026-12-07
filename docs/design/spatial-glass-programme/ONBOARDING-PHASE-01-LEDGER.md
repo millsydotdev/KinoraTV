@@ -187,3 +187,7 @@ Workgroup 01 remains partial because route-family and conditional-mount tracing,
 ## Workgroup 01 route-family source trace (2026-12-07)
 
 The current-source route graph is recorded in [`SOURCE-ROUTE-MOUNT-MAP.json`](SOURCE-ROUTE-MOUNT-MAP.json) and linked from `UI-INVENTORY.json`. It traces 43 router elements and 99 component TSX modules: 87 modules appear in production route source closures, 10 additional modules are reachable from App shell/global imports, `ZappingOverlay` is retired and replaced by Broadcast Hub, and `PlayerNowNextBar` remains the sole unresolved unreferenced module. This reconciles static route-family ancestry and refines KUI-INV-001. The graph is static evidence only; conditional mounts, capability branches and actual runtime use remain open. Workgroup 01 remains partial.
+
+## Workgroup 02 primary specification recheck (2026-12-07)
+
+The rendering decision now records current primary-source constraints from the W3C Filter Effects draft, WebGPU and WebGL specifications, the WHATWG canvas security rules, SVG filter rules and Tauri's multi-WebView process model. These support the provisional bounded CSS compositor with semantic DOM and isolated SVG experiments; they do not establish Kinora's visual quality or performance. Matched production-component comparisons, CPU/GPU/frame-time and memory measurements, and target-WebView verification remain open. No renderer replacement is selected by this research recheck.
