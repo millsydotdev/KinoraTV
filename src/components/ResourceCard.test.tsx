@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ResourceCard } from './ResourceCard'
+import * as native from '../lib/native'
 import type { MediaResource } from '../data/personalLibrary'
 import { StoreProvider } from '../state/store'
 import { ToastProvider } from './Toast'
@@ -29,6 +30,7 @@ describe('ResourceCard interaction semantics', () => {
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
+    vi.restoreAllMocks()
   })
 
   it('uses one primary button and keeps secondary actions independent', async () => {
@@ -66,5 +68,60 @@ describe('ResourceCard interaction semantics', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('.res-card-fav-btn')!.click() })
     expect(onToggleFavourite).toHaveBeenCalledOnce()
     expect(onOpenDetails).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['compact', '.res-compact-fallback', 'load'],
+    ['compact', '.res-compact-fallback', 'error'],
+    ['poster', '.res-card-cinematic-fallback', 'load'],
+    ['poster', '.res-card-cinematic-fallback', 'error'],
+  ] as const)('keeps the %s artwork fallback (%s) while native bytes await %s', async (variant, fallbackSelector, outcome) => {
+    const artworkUrl = 'https://images.example.test/radio-cover.png'
+    // Happy DOM loads data URLs synchronously; use a local stand-in so the decode event is controlled.
+    const artwork = 'blob:https://images.example.test/guarded-artwork'
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    let resolveArtwork!: (data: string) => void
+    const load = vi.spyOn(native, 'loadProgrammeArtwork').mockReturnValue(
+      new Promise<string>((resolve) => { resolveArtwork = resolve }),
+    )
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <StoreProvider initialDemo>
+            <ToastProvider>
+              <ResourceCard
+                resource={{ ...resource, artworkUrl }}
+                variant={variant}
+                inLibrary={false}
+                isFavourite={false}
+                onToggleLibrary={vi.fn()}
+                onToggleFavourite={vi.fn()}
+                onOpenDetails={vi.fn()}
+              />
+            </ToastProvider>
+          </StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const card = host.querySelector('article.res-card')!
+    expect(load).toHaveBeenCalledWith(artworkUrl)
+    expect(card.querySelector(fallbackSelector)).not.toBeNull()
+    expect(card.querySelector('img')).toBeNull()
+
+    await act(async () => { resolveArtwork(artwork) })
+    const image = card.querySelector('img')!
+    expect(image.getAttribute('src')).toBe(artwork)
+    expect(card.querySelector(fallbackSelector)).not.toBeNull()
+    expect(image.style.opacity).toBe('0')
+
+    await act(async () => { image.dispatchEvent(new Event(outcome)) })
+    if (outcome === 'load') {
+      expect(card.querySelector(fallbackSelector)).toBeNull()
+      expect(image.style.opacity).toBe('')
+    } else {
+      expect(card.querySelector(fallbackSelector)).not.toBeNull()
+      expect(card.querySelector('img')).toBeNull()
+    }
   })
 })

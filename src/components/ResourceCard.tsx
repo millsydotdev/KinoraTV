@@ -142,8 +142,8 @@ export function ResourceCard({
     loadProgrammeArtwork(resource.artworkUrl).then((uri) => {
       if (!live) return
       if (uri) {
+        // Cached bytes still need to load in the webview before replacing the fallback.
         setResolvedSrc(uri)
-        setImgLoaded(true)
       } else {
         setImgFailed(true)
       }
