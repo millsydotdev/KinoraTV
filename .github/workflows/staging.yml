@@ -171,7 +171,7 @@ jobs:
           cat staging-dist/SHA256SUMS-staging.txt
 
       - name: Publish Staging Release on GitHub
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: staging-latest
           name: Kinora Staging v${{ steps.ver.outputs.version }} (${{ steps.ver.outputs.short_sha }})
