@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as genreClassifier from './genreClassifier'
 import {
   buildHomeFeed,
   formatRemainingTime,
@@ -11,6 +12,50 @@ import { channels } from '../data/channels'
 import type { Movie, XtreamTitle } from '../data/types'
 
 describe('homeFeed data preparation and deduplication pipeline', () => {
+  it('counts every Home channel by genre without reclassifying repeated category vectors', () => {
+    const categories = [
+      { categories: ['Animation'], group: 'Action' },
+      { categories: [], group: 'Animation' },
+      { categories: ['Action'], group: 'Animation' },
+      { categories: ['Group 17', 'Big'], group: 'Group 17' },
+    ]
+    const synthetic = Array.from({ length: 1_000 }, (_, i) => ({
+      ...channels[0]!,
+      ...categories[i % categories.length]!,
+      id: `synthetic-${i}`,
+      number: i,
+    }))
+    const genreIds = categories.flatMap((input) => (
+      genreClassifier.classifyChannel({ ...channels[0]!, ...input }).canonicalGenres.map((genre) => genre.id)
+    ))
+    const classify = vi.spyOn(genreClassifier, 'classifyChannel')
+    try {
+      const feed = buildHomeFeed({
+        now: Date.now(),
+        demoTitles: false,
+        isKidsMode: false,
+        library: { progress: {}, history: [], favourites: [], watchlist: [], watched: [], reminders: [], collections: [], recentSearches: [] },
+        channels: synthetic,
+        findChannel: (id) => synthetic.find((channel) => channel.id === id),
+        programmeAt: () => undefined,
+        nextProgramme: () => undefined,
+        allMovies: [],
+        allSeries: [],
+        xtreamCatalogue: { movies: [], series: [] },
+        mediaLibrary: { allResources: [], mySources: [] },
+        mediaServerItems: [],
+        stalkerVodItems: [],
+      })
+      const expected = new Map<string, number>()
+      for (const id of genreIds) expected.set(id, (expected.get(id) ?? 0) + 250)
+      const actual = new Map(feed.exploreGenres.filter((entry) => entry.count > 0).map(({ genre, count }) => [genre.id, count]))
+      expect(actual).toEqual(expected)
+      expect(classify).toHaveBeenCalledTimes(3)
+    } finally {
+      classify.mockRestore()
+    }
+  })
+
   it('formats remaining seconds cleanly', () => {
     expect(formatRemainingTime(60)).toBe('1m left')
     expect(formatRemainingTime(1320)).toBe('22m left')

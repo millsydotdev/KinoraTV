@@ -877,10 +877,19 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
       genreCounts.set(g.id, (genreCounts.get(g.id) ?? 0) + 1)
     }
   }
-  for (const ch of safeChannels) {
-    const c = classifyChannel(ch)
-    for (const g of c.canonicalGenres) {
-      genreCounts.set(g.id, (genreCounts.get(g.id) ?? 0) + 1)
+  // Provider groups repeat across large lineups. Classify each exact category vector once
+  // while counting every channel, including categories found only after the first page.
+  const channelsByCategory = new Map<string, { channel: Channel; count: number }>()
+  for (const channel of safeChannels) {
+    const categories = channel.categories?.length ? channel.categories : channel.group ? [channel.group] : []
+    const key = JSON.stringify(categories)
+    const existing = channelsByCategory.get(key)
+    if (existing) existing.count++
+    else channelsByCategory.set(key, { channel, count: 1 })
+  }
+  for (const { channel, count } of channelsByCategory.values()) {
+    for (const g of classifyChannel(channel).canonicalGenres) {
+      genreCounts.set(g.id, (genreCounts.get(g.id) ?? 0) + count)
     }
   }
 
