@@ -302,10 +302,9 @@
   .setup-secondary-actions .setup-defer { margin-left: 0; }
   .setup-studio { display: flex; flex-direction: column; }
   .setup-studio-nav { min-height: 0; padding: 10px 0 0; border-right: 0; border-bottom: 1px solid var(--line); }
-  .setup-studio-nav .logo { margin: 2px 16px 10px; }
+  .setup-studio-nav .logo { align-self: flex-start; margin: 2px 16px 10px; }
   .setup-studio-nav-title { margin: 0; }
   .setup-studio-nav-footer { padding-top: 0; }
-  .setup-studio-nav .logo { margin: 2px 16px 10px; }
   .setup-studio-nav-links { flex-direction: row; gap: 5px; overflow-x: auto; padding: 0 12px 8px; scrollbar-width: thin; }
   .setup-studio-nav-footer { display: flex; flex: 0 0 auto; gap: 4px; margin: 0 0 0 4px; padding: 0 0 0 6px; border-top: 0; border-left: 1px solid var(--line); }
   .setup-studio-nav-title { display: none; }
