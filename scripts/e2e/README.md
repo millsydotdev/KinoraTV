@@ -10,6 +10,7 @@ These checks exercise Kinora in Chromium with temporary browser profiles and loc
 node scripts/e2e/local-book-reader.browser.mjs
 node scripts/e2e/guided-tour.browser.mjs
 node scripts/e2e/material-lab.browser.mjs
+node scripts/e2e/home-hero.browser.mjs
 ```
 
 Use the matching script's environment variables to select a Chromium executable, change the loopback port, or save browser evidence where supported. Do not add production dependencies for this local browser tooling. A failure in a genuine user journey should be investigated before changing the assertion.

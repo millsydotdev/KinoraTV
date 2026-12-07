@@ -120,10 +120,10 @@ function HomeHero({
               eager
             />
           ) : (
-            <div className="home-hero-cinematic-stage">
+            <div className="home-hero-cinematic-stage" aria-hidden="true">
               <div className="home-hero-stage-glow" />
               <div className="home-hero-stage-grid" />
-              <div className="home-hero-stage-watermark" aria-hidden="true">
+              <div className="home-hero-stage-watermark">
                 {currentSlide.channel?.name ? currentSlide.channel.name.toUpperCase() : 'KINORA BROADCAST'}
               </div>
               <div className="home-hero-stage-medallion">

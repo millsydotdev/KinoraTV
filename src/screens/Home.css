@@ -1665,6 +1665,12 @@
   letter-spacing: 0.04em;
 }
 
+/* The fallback graphic repeats the foreground title and status. On compact Home, keep
+   its backdrop but remove the medallion so it cannot sit under the title and metadata. */
+@media (max-width: 760px) {
+  .home-hero-stage-medallion { display: none; }
+}
+
 /* Authentic Mini Live Broadcast Monitor Stage */
 .home-mini-live-stage {
   position: relative;
