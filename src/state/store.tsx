@@ -16,6 +16,7 @@ import {
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
+import { createGuideRequestTracker } from './guideRequests'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
@@ -817,24 +818,25 @@ function useStoreValue(
   const epgKey = useMemo(() => JSON.stringify([queries, guides.map((g) => g.summary?.fetchedAt ?? null)]), [queries, guides])
   const currentKey = useRef(epgKey)
   currentKey.current = epgKey
-  const requested = useRef(new Set<string>())
+  const [requested] = useState(createGuideRequestTracker)
   const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS })
   const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
   const requestGuideDay = useCallback((day: number, channelIds?: string[]) => {
+    if (currentKey.current !== epgKey) return
+    const requestedIds = requested.forDay(epgKey, day)
     const selected = channelIds ? new Set(channelIds) : null
     const scopedChannels = selected ? allChannels.filter((c) => selected.has(c.id)) : allChannels
     const ids = [...new Set(scopedChannels.map((c) => c.id))]
-    const pendingIds = ids.filter((id) => !requested.current.has(`${epgKey}|${day}|${id}`))
+    const pendingIds = ids.filter((id) => !requestedIds.has(id))
     if (pendingIds.length === 0) return
     const pending = new Set(pendingIds)
     const channelsToLoad = scopedChannels.filter((c) => pending.has(c.id))
     const scopedQueries = guideQueries(channelsToLoad, guides, mappings)
     if (scopedQueries.length === 0) return
-    const tags = pendingIds.map((id) => `${epgKey}|${day}|${id}`)
-    tags.forEach((tag) => requested.current.add(tag))
-    const release = () => tags.forEach((tag) => requested.current.delete(tag))
+    pendingIds.forEach((id) => requestedIds.add(id))
+    const release = () => pendingIds.forEach((id) => requestedIds.delete(id))
     guideProgrammes(scopedQueries, day, addDays(day, 1)).then((answers) => {
-      if (!answers || currentKey.current !== epgKey) {
+      if (!answers || currentKey.current !== epgKey || !requested.isCurrent(epgKey, day, requestedIds)) {
         release()
         return
       }
@@ -857,7 +859,7 @@ function useStoreValue(
         return { key: epgKey, matches, days }
       })
     }, release)
-  }, [epgKey, allChannels, guides, mappings, unloadedMatches])
+  }, [epgKey, allChannels, guides, mappings, requested, unloadedMatches])
   useEffect(() => {
     const ids = allChannels.slice(0, 100).map((c) => c.id)
     requestGuideDay(today, ids)

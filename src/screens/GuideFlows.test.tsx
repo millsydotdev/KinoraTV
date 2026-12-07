@@ -14,7 +14,7 @@ import {
   IngestError, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type SavedGuide,
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
 import { Player } from './Player'
@@ -84,8 +84,10 @@ function deferred<T>() {
 let root: Root | null = null
 let host: HTMLDivElement
 let go: NavigateFunction
+let activeStore: ReturnType<typeof useStore>
 function Navigator() {
   go = useNavigate()
+  activeStore = useStore()
   return null
 }
 async function mount(path: string) {
@@ -164,6 +166,104 @@ afterEach(async () => {
   document.body.replaceChildren()
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+
+describe('scoped Guide requests through StoreProvider', () => {
+  const oneId = channelId('tvg:one')
+  const goneId = channelId('tvg:gone')
+
+  function captureFutureDay() {
+    // Use a day outside the store's automatic today/tomorrow warmup.
+    const date = new Date(now)
+    date.setDate(date.getDate() + 4)
+    date.setHours(0, 0, 0, 0)
+    const day = date.getTime()
+    const requests: Array<{ queries: GuideQuery[]; result: ReturnType<typeof deferred<GuideAnswer[] | null>> }> = []
+    const warmupAnswer = answerWith((p) => p.title)
+    native.guideProgrammes.mockImplementation((queries: GuideQuery[], from: number, to: number) => {
+      if (from !== day) return warmupAnswer(queries, from, to)
+      const result = deferred<GuideAnswer[] | null>()
+      requests.push({ queries, result })
+      return result.promise
+    })
+    return {
+      requests,
+      request: async (id: string) => { await act(async () => activeStore.requestGuideDay(day, [id])) },
+      titles: (id: string) => activeStore.schedule(activeStore.findChannel(id)!, day).map((p) => p.title),
+      loadedAnswer: (xmlId: string, title: string): GuideAnswer => ({
+        guide: savedGuide.id, loaded: true, matches: [{ id: xmlId, channel: xmlId }],
+        programmes: [show(title, 0, 0, { channel: xmlId, start: day + MIN, stop: day + 10 * MIN })],
+      }),
+    }
+  }
+
+  it.each(['rejection', 'partial answer'] as const)('retries only after a %s releases the scope', async (failure) => {
+    const secondGuide = { ...savedGuide, id: 'gd-g2', name: 'Second guide' }
+    native.loadSources.mockResolvedValue(loaded([savedGuide, secondGuide]))
+    await mount('/sources')
+    const probe = captureFutureDay()
+
+    await probe.request(oneId)
+    await probe.request(oneId)
+    expect(probe.requests).toHaveLength(1)
+    await act(async () => {
+      const { result } = probe.requests[0]!
+      if (failure === 'rejection') result.reject(new Error('Fixture request failed'))
+      else result.resolve([
+        probe.loadedAnswer('One.uk', 'Usable partial listing'),
+        { guide: secondGuide.id, loaded: false, matches: [], programmes: [] },
+      ])
+    })
+    expect(probe.titles(oneId)).toEqual(failure === 'rejection' ? [] : ['Usable partial listing'])
+
+    await probe.request(oneId)
+    expect(probe.requests).toHaveLength(2)
+    expect(probe.requests[1]?.queries).toEqual(probe.requests[0]?.queries)
+    await act(async () => probe.requests[1]!.result.resolve([
+      probe.loadedAnswer('One.uk', 'Listing after retry'),
+      { guide: secondGuide.id, loaded: true, matches: [{ id: 'One.uk', channel: null }], programmes: [] },
+    ]))
+    expect(probe.titles(oneId)).toEqual(['Listing after retry'])
+    await probe.request(oneId)
+    expect(probe.requests).toHaveLength(2)
+  })
+
+  it('ignores the original in-flight A result after a replacement A has published', async () => {
+    await mount('/sources')
+    const probe = captureFutureDay()
+    await probe.request(oneId)
+
+    await act(async () => activeStore.setGuidePlaylists(savedGuide.id, []))
+    await act(async () => activeStore.setGuidePlaylists(savedGuide.id, savedGuide.playlists))
+    await probe.request(oneId)
+    expect(probe.requests).toHaveLength(2)
+    expect(probe.requests[1]?.queries).toEqual(probe.requests[0]?.queries)
+
+    await act(async () => probe.requests[1]!.result.resolve([probe.loadedAnswer('One.uk', 'Replacement listing')]))
+    await act(async () => probe.requests[0]!.result.resolve([probe.loadedAnswer('One.uk', 'Stale original listing')]))
+    expect(probe.titles(oneId)).toEqual(['Replacement listing'])
+    await probe.request(oneId)
+    expect(probe.requests).toHaveLength(2)
+  })
+
+  it('retains both disjoint scopes when the later request completes first', async () => {
+    await mount('/sources')
+    const probe = captureFutureDay()
+    await probe.request(oneId)
+    await probe.request(goneId)
+    expect(probe.requests.map(({ queries }) => queries)).toEqual([
+      [{ guide: savedGuide.id, ids: ['One.uk'] }],
+      [{ guide: savedGuide.id, ids: ['gone.uk'] }],
+    ])
+
+    await act(async () => probe.requests[1]!.result.resolve([probe.loadedAnswer('gone.uk', 'Second scope')]))
+    expect(probe.titles(goneId)).toEqual(['Second scope'])
+    expect(probe.titles(oneId)).toEqual([])
+    await act(async () => probe.requests[0]!.result.resolve([probe.loadedAnswer('One.uk', 'First scope')]))
+    expect(probe.titles(oneId)).toEqual(['First scope'])
+    expect(probe.titles(goneId)).toEqual(['Second scope'])
+  })
 })
 
 describe('Live TV with a guide', () => {
