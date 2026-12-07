@@ -114,6 +114,68 @@ describe('DownloadsModal', () => {
     expect(host.textContent).toContain('Paused')
   })
 
+  it('uses the shared native dialog with an accessible name and description', async () => {
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+
+    const dialog = host.querySelector('dialog.dialog[open]')
+    const titleId = dialog?.getAttribute('aria-labelledby')
+    const descriptionId = dialog?.getAttribute('aria-describedby')
+
+    expect(dialog).not.toBeNull()
+    expect(titleId).toBeTruthy()
+    expect(descriptionId).toBeTruthy()
+    expect(document.getElementById(titleId as string)?.textContent).toContain(
+      'Downloads & Offline Playback',
+    )
+    expect(document.getElementById(descriptionId as string)?.textContent).toContain(
+      'Manage downloaded VOD movies, episodes, and offline media',
+    )
+  })
+
+  it('wraps Tab at both edges of the topmost downloads dialog', async () => {
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+
+    const closeButton = host.querySelector('dialog button[aria-label="Close"]') as HTMLButtonElement
+    const dialog = host.querySelector('dialog') as HTMLDialogElement
+    const focusable = dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )
+    const lastFocusable = focusable[focusable.length - 1]
+    expect(closeButton).not.toBeNull()
+    expect(host.querySelectorAll('.downloads-tab')).toHaveLength(3)
+    expect(lastFocusable?.getAttribute('aria-label')).toBe('Delete download Severance S01E01')
+
+    closeButton.focus()
+    const backwardTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      closeButton.dispatchEvent(backwardTab)
+    })
+
+    expect(backwardTab.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(lastFocusable)
+
+    const forwardTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      lastFocusable?.dispatchEvent(forwardTab)
+    })
+
+    expect(forwardTab.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(closeButton)
+  })
+
   it('filters items by Active and Completed tabs', async () => {
     await act(async () => {
       root.render(<DownloadsModal open={true} onClose={vi.fn()} />)

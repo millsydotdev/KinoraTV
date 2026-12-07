@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageHeader } from './PageHeader'
 import { Icon } from './Icon'
@@ -10,6 +10,7 @@ import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
 import { getCategory } from '../data/mediaTaxonomy'
 import type { MediaResource } from '../data/personalLibrary'
+import { classifyMediaResource } from '../data/provenance'
 import './MediaCategoryPage.css'
 
 interface MediaCategoryPageProps {
@@ -17,6 +18,24 @@ interface MediaCategoryPageProps {
   customBannerHero?: React.ReactNode
   featuredIds?: string[]
   cardVariant?: ResourceCardVariant
+}
+
+function isDirectMediaResource(resource: MediaResource): boolean {
+  if (resource.resourceType === 'stream') return true
+
+  // A playback link can be a catalogue sample or API endpoint. Only an
+  // explicitly playable web record qualifies; feeds (including OPDS and RSS)
+  // and provider records stay in discovery regardless of their capabilities.
+  return resource.resourceType === 'web' && classifyMediaResource(resource, false).capability.isPlayableInApp
+}
+
+function splitResources(resources: MediaResource[]) {
+  const direct: MediaResource[] = []
+  const sources: MediaResource[] = []
+  for (const resource of resources) {
+    (isDirectMediaResource(resource) ? direct : sources).push(resource)
+  }
+  return { direct, sources }
 }
 
 export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, cardVariant }: MediaCategoryPageProps) {
@@ -41,6 +60,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
     const raw = store.mediaLibrary.allResources.filter((r) => r.category === categoryId)
     return isKidsMode ? filterKidSafeResources(raw, true) : raw
   }, [store.mediaLibrary.allResources, categoryId, isKidsMode])
+  const hasDirectMedia = categoryResources.some(isDirectMediaResource)
 
   // Filter and sort
   const filteredResources = useMemo(() => {
@@ -61,7 +81,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
     }
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
+      const q = searchQuery.trim().toLowerCase()
       list = list.filter((r) =>
         r.name.toLowerCase().includes(q) ||
         r.description.toLowerCase().includes(q) ||
@@ -80,26 +100,14 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
     return list
   }, [categoryResources, viewFilter, selectedSubcategory, statusFilter, searchQuery, sortBy, store.mediaLibrary])
 
-  // Featured resources
-  const featuredResources = useMemo(() => {
-    if (!featuredIds || featuredIds.length === 0) return []
-    return categoryResources.filter((r) => featuredIds.includes(r.id))
-  }, [categoryResources, featuredIds])
-
   const selectedResource = useMemo(() => {
     if (!selectedResourceId) return null
     return store.mediaLibrary.allResources.find((r) => r.id === selectedResourceId) ?? null
   }, [selectedResourceId, store.mediaLibrary.allResources])
 
-  const isFiltering = selectedSubcategory !== 'all' || searchQuery.trim() !== '' || viewFilter !== 'all' || statusFilter !== 'all'
-  const showFeaturedSection = !isFiltering && featuredResources.length >= 2 && categoryResources.length - featuredResources.length >= 2
-
-  const mainList = useMemo(() => {
-    if (showFeaturedSection && featuredIds) {
-      return filteredResources.filter((r) => !featuredIds.includes(r.id))
-    }
-    return filteredResources
-  }, [filteredResources, showFeaturedSection, featuredIds])
+  const hasNarrowedResults = selectedSubcategory !== 'all' || searchQuery.trim() !== '' || statusFilter !== 'all'
+  const isFiltering = hasNarrowedResults || viewFilter !== 'all'
+  const resultGroups = useMemo(() => splitResources(filteredResources), [filteredResources])
 
   const handlePlay = (res: MediaResource) => {
     if (res.playbackUrl || res.playbackType === 'audio') {
@@ -119,6 +127,34 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   }
 
   const workingCount = categoryResources.filter((r) => r.verificationStatus === 'working').length
+  const hasResults = filteredResources.length > 0
+  const selectedIsDirect = selectedResource !== null && isDirectMediaResource(selectedResource)
+
+  const resetResults = () => {
+    setSearchQuery('')
+    setSelectedSubcategory('all')
+    setStatusFilter('all')
+    setViewFilter('all')
+  }
+
+  const renderCards = (resources: MediaResource[], direct: boolean) => (
+    <div className={`media-resources-grid variant-${computedCardVariant}`}>
+      {resources.map((res) => (
+        <ResourceCard
+          key={res.id}
+          resource={res}
+          variant={computedCardVariant}
+          inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
+          isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
+          onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
+          onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
+          onOpenDetails={() => setSelectedResourceId(res.id)}
+          onPlay={direct ? handlePlay : undefined}
+          isPlaying={direct && store.mediaLibrary.currentAudio?.id === res.id && store.mediaLibrary.isAudioPlaying}
+        />
+      ))}
+    </div>
+  )
 
   return (
     <>
@@ -134,13 +170,13 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
         ) : (
           <div className="media-hero-banner">
             <div className="media-hero-content">
-              <span className="media-hero-kicker">KINORA MEDIA LIBRARY</span>
+              <span className="media-hero-kicker">KINORA DISCOVERY</span>
               <h2 className="media-hero-title">{categoryDef?.name}</h2>
               <p className="media-hero-subtitle">{categoryDef?.description}</p>
 
               <div className="media-hero-stats">
                 <span className="media-stat-item">
-                  <strong>{categoryResources.length}</strong> Resources Catalogued
+                  <strong>{categoryResources.length}</strong> Catalogue records
                 </span>
                 <span className="media-stat-separator" aria-hidden="true">·</span>
                 <span className="media-stat-item">
@@ -155,31 +191,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           </div>
         )}
 
-        {/* Featured Section (if any) */}
-        {showFeaturedSection && (
-          <section className="media-sec featured-sec" aria-label="Featured Resources">
-            <h2 className="media-sec-heading">
-              <Icon name="radar" size={18} />
-              <span>Featured {categoryDef?.shortName} Resources</span>
-            </h2>
-            <div className={`media-resources-grid variant-${computedCardVariant}`}>
-              {featuredResources.map((res) => (
-                <ResourceCard
-                  key={res.id}
-                  resource={res}
-                  variant={computedCardVariant}
-                  inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
-                  isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
-                  onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
-                  onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
-                  onOpenDetails={() => setSelectedResourceId(res.id)}
-                  onPlay={handlePlay}
-                  isPlaying={store.mediaLibrary.currentAudio?.id === res.id && store.mediaLibrary.isAudioPlaying}
-                />
-              ))}
-            </div>
-          </section>
-        )}
+        <MediaSourceBoundaryNotice hasDirectMedia={hasDirectMedia} />
 
         {/* Subcategories Filter Rail */}
         {categoryDef && categoryDef.subcategories.length > 0 && (
@@ -224,7 +236,8 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
             <Icon name="search" size={16} className="media-search-icon" />
             <input
               type="search"
-              placeholder={`Search ${categoryDef?.shortName.toLowerCase() ?? 'resources'}...`}
+              placeholder="Search media and sources…"
+              aria-label="Search media and sources"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="media-search-input"
@@ -233,14 +246,14 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           </div>
 
           <div className="media-filters-group">
-            {/* View filter: Public Discovery, My Sources, Favourites */}
+            {/* Search and view filters apply to both result groups. */}
             <Segmented
               label="View filter"
               value={viewFilter}
               onChange={setViewFilter}
               options={[
-                { value: 'all', label: 'Public Discovery' },
-                { value: 'my-sources', label: `My Sources (${categoryResources.filter((r) => store.mediaLibrary.isInPersonalLibrary(r.id)).length})` },
+                { value: 'all', label: 'All results' },
+                { value: 'my-sources', label: `Saved (${categoryResources.filter((r) => store.mediaLibrary.isInPersonalLibrary(r.id)).length})` },
                 { value: 'favourites', label: 'Favourites' },
               ]}
             />
@@ -273,47 +286,60 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           </div>
         </div>
 
-        {/* Main Resource Cards Grid */}
-        <section className="media-sec" aria-label="Catalogued Resources">
-          <div className="media-sec-header">
-            <h2 className="media-sec-title">
-              {viewFilter === 'my-sources' ? 'My Saved Sources' : viewFilter === 'favourites' ? 'My Favourites' : 'Public Discovery Catalogue'}
-              <span className="media-sec-count">({filteredResources.length})</span>
-            </h2>
-          </div>
-
-          {mainList.length === 0 ? (
-            viewFilter === 'my-sources' ? (
+        {hasResults ? (
+          <>
+            {resultGroups.direct.length > 0 && (
+              <MediaResultSection
+                title={viewFilter === 'my-sources' ? 'Saved direct media' : viewFilter === 'favourites' ? 'Favourite direct media' : 'Direct media'}
+                description="Individual media and streams. Availability depends on the source."
+                resources={resultGroups.direct}
+                featuredIds={isFiltering ? undefined : featuredIds}
+                renderCards={(resources) => renderCards(resources, true)}
+              />
+            )}
+            {resultGroups.sources.length > 0 && (
+              <MediaResultSection
+                title={viewFilter === 'my-sources' ? 'Saved discovery sources' : viewFilter === 'favourites' ? 'Favourite discovery sources' : 'Discovery sources'}
+                description="Find providers, directories, feeds and metadata. These listings are sources, not individual items."
+                resources={resultGroups.sources}
+                featuredIds={isFiltering ? undefined : featuredIds}
+                renderCards={(resources) => renderCards(resources, false)}
+              />
+            )}
+          </>
+        ) : (
+          <section className="media-sec" aria-label="Catalogue results">
+            {viewFilter === 'my-sources' ? (
               <StateBlock
                 icon="sources"
-                title="No Personal Sources Saved in this Category"
+                title={hasNarrowedResults ? 'No saved results match your filters' : 'Nothing saved in this category'}
                 action={
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => setViewFilter('all')}
+                    onClick={resetResults}
                   >
-                    Browse Public Discovery
+                    Browse all results
                   </button>
                 }
               >
-                You have not added any {categoryDef?.shortName ?? 'media'} sources to your personal library yet. Switch to Public Discovery to explore catalogued streams and public media resources, and click + on any card to save them to My Sources.
+                Use the add button on a media or source card to save it.
               </StateBlock>
             ) : viewFilter === 'favourites' ? (
               <StateBlock
                 icon="heart"
-                title="No Favourited Sources"
+                title={hasNarrowedResults ? 'No favourites match your filters' : 'No favourites in this category'}
                 action={
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={() => setViewFilter('all')}
+                    onClick={resetResults}
                   >
-                    Browse Public Discovery
+                    Browse all results
                   </button>
                 }
               >
-                You have not favourited any {categoryDef?.shortName ?? 'media'} resources yet. Click the heart icon on any card to add it to your favourites for quick access.
+                Use the heart button on a media or source card to add it to your favourites.
               </StateBlock>
             ) : (
               <StateBlock
@@ -323,39 +349,17 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={() => {
-                      setSearchQuery('')
-                      setSelectedSubcategory('all')
-                      setStatusFilter('all')
-                      setViewFilter('all')
-                    }}
+                    onClick={resetResults}
                   >
                     Reset all filters
                   </button>
                 }
               >
-                Try clearing the search query or expanding the subcategory selection to view more available media.
+                Try clearing the search or choosing another subcategory to see more media and discovery sources.
               </StateBlock>
-            )
-          ) : (
-            <div className={`media-resources-grid variant-${computedCardVariant}`}>
-              {mainList.map((res) => (
-                <ResourceCard
-                  key={res.id}
-                  resource={res}
-                  variant={computedCardVariant}
-                  inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
-                  isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
-                  onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
-                  onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
-                  onOpenDetails={() => setSelectedResourceId(res.id)}
-                  onPlay={handlePlay}
-                  isPlaying={store.mediaLibrary.currentAudio?.id === res.id && store.mediaLibrary.isAudioPlaying}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+            )}
+          </section>
+        )}
       </div>
 
       {/* Detail Modal */}
@@ -370,10 +374,61 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(selectedResource.id)}
           onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(selectedResource.id, notes)}
           onVerifyNow={(id) => store.mediaLibrary.verifyResourceNow(id)}
-          onPlay={handlePlay}
-          isPlaying={store.mediaLibrary.currentAudio?.id === selectedResource.id && store.mediaLibrary.isAudioPlaying}
+          onPlay={selectedIsDirect ? handlePlay : undefined}
+          isPlaying={selectedIsDirect && store.mediaLibrary.currentAudio?.id === selectedResource.id && store.mediaLibrary.isAudioPlaying}
         />
       )}
     </>
+  )
+}
+
+interface MediaResultSectionProps {
+  title: string
+  description: string
+  resources: MediaResource[]
+  featuredIds?: string[]
+  renderCards: (resources: MediaResource[]) => React.ReactNode
+}
+
+function MediaResultSection({ title, description, resources, featuredIds, renderCards }: MediaResultSectionProps) {
+  const headingId = useId()
+  const featured = featuredIds?.length ? resources.filter((resource) => featuredIds.includes(resource.id)) : []
+  const showFeatured = featured.length >= 2 && resources.length - featured.length >= 2
+  const main = showFeatured ? resources.filter((resource) => !featured.includes(resource)) : resources
+
+  return (
+    <section className="media-sec media-result-section" aria-labelledby={headingId}>
+      <header className="media-result-heading">
+        <h2 id={headingId} className="media-sec-title">
+          {title} <span className="media-sec-count">({resources.length})</span>
+        </h2>
+        <p>{description}</p>
+      </header>
+      {showFeatured && (
+        <div className="media-sec featured-sec">
+          <h3 className="media-featured-title"><Icon name="radar" size={16} /> Featured</h3>
+          {renderCards(featured)}
+        </div>
+      )}
+      {renderCards(main)}
+    </section>
+  )
+}
+
+/** Clarifies the difference between discovered providers and items ingested from them. */
+function MediaSourceBoundaryNotice({ hasDirectMedia }: { hasDirectMedia: boolean }) {
+  return (
+    <aside className="media-source-boundary" aria-label="Discovery catalogue information">
+      <div className="media-source-boundary-copy">
+        <strong>{hasDirectMedia ? 'Direct media and discovery sources are listed separately' : 'No direct media in these discovery listings yet'}</strong>
+        <p>
+          A discovery listing does not mean its individual items have been imported or that playback is available.
+        </p>
+      </div>
+      <nav className="media-source-boundary-links" aria-label="Media and source management">
+        <Link to="/sources" className="media-source-boundary-link">Manage sources</Link>
+        <Link to="/library" className="media-source-boundary-link">Open Library</Link>
+      </nav>
+    </aside>
   )
 }

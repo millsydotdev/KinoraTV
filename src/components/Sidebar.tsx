@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { createPortal } from 'react-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useStore } from '../state/store'
 import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
@@ -38,6 +39,13 @@ interface NavGroup {
   id: string
   title?: string
   sections: NavSection[]
+}
+
+interface SidebarFlyout {
+  sectionId: string
+  top: number
+  left: number
+  railScrollTop: number
 }
 
 const navGroups: NavGroup[] = [
@@ -178,12 +186,12 @@ if (typeof document !== 'undefined') {
 }
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const navigate = useNavigate()
   const { playlists, prefs, setPref, recordings = [], xtreamSources = [], guides = [] } = useStore()
   const location = useLocation()
   const { pathname, search } = location
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(loadSavedSectionState)
+  const [flyout, setFlyout] = useState<SidebarFlyout | null>(null)
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
   const [isCompactViewport, setIsCompactViewport] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -194,10 +202,16 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     return window.matchMedia('(max-width: 760px)').matches
   })
   const asideRef = useRef<HTMLElement>(null)
+  const railRef = useRef<HTMLElement>(null)
+  const flyoutRef = useRef<HTMLElement>(null)
+  const flyoutTriggerRef = useRef<HTMLButtonElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const wasMobileOpen = useRef(false)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
   const collapsed = desktopCollapsed && !open
+  // The compact desktop breakpoint is a visual icon dock too, even when the
+  // user has not explicitly pinned the sidebar closed.
+  const iconDock = (collapsed || isCompactViewport) && !isMobileViewport && !open
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -261,6 +275,59 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   useEffect(() => onClose(), [pathname, search, onClose])
+
+  useEffect(() => {
+    setFlyout(null)
+  }, [pathname, search, isMobileViewport, open])
+
+  useEffect(() => {
+    if (!flyout) return
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (flyoutRef.current?.contains(target) || flyoutTriggerRef.current?.contains(target)) return
+      setFlyout(null)
+    }
+    const dismissOnViewportChange = () => setFlyout(null)
+    const dismissOnOutsideScroll = (event: Event) => {
+      if (event.target instanceof Node && flyoutRef.current?.contains(event.target)) return
+      const rail = railRef.current
+      // A clipped trigger can scroll into view on focus before activation,
+      // then deliver the scroll event after the flyout is already open.
+      if (rail && event.target === rail && rail.scrollTop === flyout.railScrollTop) return
+      dismissOnViewportChange()
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    window.addEventListener('resize', dismissOnViewportChange)
+    window.addEventListener('scroll', dismissOnOutsideScroll, true)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      window.removeEventListener('resize', dismissOnViewportChange)
+      window.removeEventListener('scroll', dismissOnOutsideScroll, true)
+    }
+  }, [flyout])
+
+  useLayoutEffect(() => {
+    if (flyout) flyoutRef.current?.querySelector<HTMLElement>('a[href]')?.focus({ preventScroll: true })
+  }, [flyout?.sectionId])
+
+  const openFlyout = (section: NavSection, trigger: HTMLButtonElement) => {
+    const rect = trigger.getBoundingClientRect()
+    const flyoutWidth = 232
+    const flyoutHeight = Math.min(420, window.innerHeight - 16)
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - flyoutHeight - 8))
+    const left = rect.right + flyoutWidth + 16 > window.innerWidth
+      ? Math.max(8, rect.left - flyoutWidth - 8)
+      : rect.right + 8
+    const railScrollTop = railRef.current?.scrollTop ?? 0
+    flyoutTriggerRef.current = trigger
+    setFlyout((current) => current?.sectionId === section.id ? null : { sectionId: section.id, top, left, railScrollTop })
+  }
+
+  const closeFlyout = (restoreFocus: boolean) => {
+    setFlyout(null)
+    if (restoreFocus) requestAnimationFrame(() => flyoutTriggerRef.current?.focus())
+  }
 
   useEffect(() => {
     try {
@@ -415,7 +482,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         </div>
 
         {/* Separated Navigation Sections */}
-        <nav className="sidebar-scrollable" aria-label="Primary navigation">
+        <nav ref={railRef} className="sidebar-scrollable" aria-label="Primary navigation">
           {navGroups.map((group, groupIdx) => (
             <div key={group.id} className="sidebar-group-block">
               {groupIdx > 0 && (
@@ -468,9 +535,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                           className={`sidebar-root-btn ${isHeaderActive ? 'is-active material-surface' : ''}`}
                           data-tour={section.id === 'live' ? 'nav-group-live' : section.id === 'movies-series' ? 'nav-group-films' : section.id === 'audio' ? 'nav-group-audio' : section.id === 'reading' ? 'nav-group-reading' : undefined}
                           data-material-surface="sidebarSelection"
-                          onClick={() => {
-                            if (isCompactViewport && !open) {
-                              navigate(section.to ?? section.children?.[0]?.to ?? '/')
+                          onClick={(event) => {
+                            if (iconDock) {
+                              openFlyout(section, event.currentTarget)
                             } else if (collapsed) {
                               setExpandedSections((previous) => ({ ...previous, [section.id]: true }))
                               setCollapsed(false)
@@ -479,7 +546,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             }
                           }}
                           title={section.label}
-                          aria-expanded={!collapsed && isExpanded}
+                          aria-expanded={iconDock ? flyout?.sectionId === section.id : isExpanded}
+                          aria-controls={iconDock && flyout?.sectionId === section.id ? `sidebar-flyout-${section.id}` : undefined}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape' && flyout?.sectionId === section.id) {
+                              event.preventDefault()
+                              closeFlyout(true)
+                            }
+                          }}
                         >
                           <span className="sidebar-icon-box">
                             <Icon name={section.icon} size={20} className="sidebar-icon" />
@@ -547,6 +621,45 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           </div>
         </div>
       </aside>
+
+      {iconDock && flyout && (() => {
+        const section = navGroups.flatMap((group) => group.sections).find((item) => item.id === flyout.sectionId)
+        if (!section?.children?.length) return null
+        return createPortal(
+          <nav
+            ref={flyoutRef}
+            id={`sidebar-flyout-${section.id}`}
+            className="sidebar-flyout material-surface"
+            data-material-surface="sidebar"
+            aria-label={`${section.label} navigation`}
+            style={{ top: flyout.top, left: flyout.left }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                closeFlyout(true)
+              }
+            }}
+          >
+            <div className="sidebar-flyout-title">{section.label}</div>
+            {section.children.map((child) => (
+              <Link
+                key={child.to + child.label}
+                to={child.to}
+                className={`sidebar-flyout-link${isLeafActive(child) ? ' is-active' : ''}`}
+                aria-current={isLeafActive(child) ? 'page' : undefined}
+                onClick={() => closeFlyout(false)}
+              >
+                <Icon name={child.icon} size={17} className="sidebar-child-icon" />
+                <span className="sidebar-child-label">{child.label}</span>
+                {child.to === '/recordings' && isAnyRecording && (
+                  <span className="sidebar-rec-dot" title="Active recording" />
+                )}
+              </Link>
+            ))}
+          </nav>,
+          document.body,
+        )
+      })()}
 
       {open && <div className="sidebar-backdrop" onClick={onClose} aria-hidden="true" />}
     </>

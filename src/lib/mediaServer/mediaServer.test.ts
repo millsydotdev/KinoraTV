@@ -461,7 +461,7 @@ describe('MediaServerManager', () => {
     expect(manager.credentialsAreSessionOnly()).toBe(true)
   })
 
-  it('syncs libraries and caches media items', async () => {
+  it('syncs and caches only video items from a mixed catalogue and reports unsupported libraries', async () => {
     await mediaServerManager.saveServer(testConfig)
 
     // Mock libraries fetch and items fetch
@@ -470,7 +470,11 @@ describe('MediaServerManager', () => {
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({
-          Items: [{ Id: 'lib-movies', Name: 'Movies', CollectionType: 'movies' }],
+          Items: [
+            { Id: 'lib-music', Name: 'Music', CollectionType: 'music' },
+            { Id: 'lib-movies', Name: 'Movies', CollectionType: 'movies' },
+            { Id: 'lib-books', Name: 'Books', CollectionType: 'books' },
+          ],
         }),
       } as Response)
       .mockResolvedValueOnce({
@@ -479,7 +483,7 @@ describe('MediaServerManager', () => {
           Items: [
             {
               Id: 'mov-1',
-              Name: 'Dune',
+              Name: 'Fixture Film',
               Type: 'Movie',
               ProductionYear: 2021,
             },
@@ -488,12 +492,72 @@ describe('MediaServerManager', () => {
       } as Response)
 
     const synced = await mediaServerManager.syncServer('srv-test-1')
-    expect(synced.length).toBe(1)
-    expect(synced[0]!.title).toBe('Dune')
+    expect(synced).toMatchObject({
+      status: 'synced', syncedLibraryCount: 1, unsupportedLibraryCount: 2, disabledVideoLibraryCount: 0,
+      items: [{ libraryId: 'lib-movies', title: 'Fixture Film' }],
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('ParentId=lib-movies'), expect.anything())
 
     const cached = mediaServerManager.getCachedItems('srv-test-1')
     expect(cached.length).toBe(1)
-    expect(cached[0]!.title).toBe('Dune')
+    expect(cached[0]!.title).toBe('Fixture Film')
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBeDefined()
+  })
+
+  it('skips a music-only server without recording a video sync and finds a video library on retry', async () => {
+    await mediaServerManager.saveServer(testConfig)
+    const music = { Id: 'lib-music', Name: 'Fixture Music', CollectionType: 'music' }
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ Items: [music] }),
+    } as Response)
+
+    await expect(mediaServerManager.syncServer(testConfig.id)).resolves.toEqual({
+      status: 'skipped', reason: 'unsupported', unsupportedLibraryCount: 1, disabledVideoLibraryCount: 0,
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(mediaServerManager.loadServers()[0]).toMatchObject({ libraries: [{ id: 'lib-music', kind: 'music' }] })
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBeUndefined()
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBeNull()
+
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ Items: [music, { Id: 'lib-films', Name: 'Empty Films', CollectionType: 'movies' }] }),
+    } as Response).mockResolvedValueOnce({ ok: true, json: async () => ({ Items: [] }) } as Response)
+
+    await expect(mediaServerManager.syncServer(testConfig.id)).resolves.toEqual({
+      status: 'synced', items: [], syncedLibraryCount: 1, unsupportedLibraryCount: 1, disabledVideoLibraryCount: 0,
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('ParentId=lib-films'), expect.anything())
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBeDefined()
+    expect(mediaServerManager.getCachedItems(testConfig.id)).toEqual([])
+  })
+
+  it('distinguishes no discovered libraries from an unsupported library type', async () => {
+    await mediaServerManager.saveServer(testConfig)
+    global.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ Items: [] }) } as Response)
+
+    await expect(mediaServerManager.syncServer(testConfig.id)).resolves.toEqual({
+      status: 'skipped', reason: 'no-libraries', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 0,
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBeUndefined()
+  })
+
+  it('does not request disabled video libraries or mark them synced', async () => {
+    await mediaServerManager.saveServer({
+      ...testConfig,
+      libraries: [{ id: 'lib-films', name: 'Disabled films', kind: 'movies', enabled: false }],
+    })
+    global.fetch = vi.fn()
+
+    await expect(mediaServerManager.syncServer(testConfig.id)).resolves.toEqual({
+      status: 'skipped', reason: 'disabled', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 1,
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBeUndefined()
   })
 
   it('keeps cached items for failed libraries while refreshing successful libraries', async () => {

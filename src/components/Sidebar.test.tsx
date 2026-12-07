@@ -105,6 +105,63 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(sidebar?.classList.contains('is-collapsed')).toBe(true)
   })
 
+  it('opens a labelled grouped-route flyout from the icon dock and restores focus on Escape', async () => {
+    await mount('/live')
+    const collapseButton = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
+    await act(async () => collapseButton.click())
+
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+    expect(liveButton.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => liveButton.click())
+
+    const flyout = document.querySelector<HTMLElement>('#sidebar-flyout-live')
+    expect(flyout?.getAttribute('aria-label')).toBe('Live TV navigation')
+    expect(flyout?.querySelectorAll('a[href]').length).toBe(4)
+    expect(document.activeElement?.textContent).toContain('TV Guide')
+    expect(liveButton.getAttribute('aria-expanded')).toBe('true')
+    expect(liveButton.getAttribute('aria-controls')).toBe('sidebar-flyout-live')
+
+    await act(async () => flyout?.dispatchEvent(new Event('scroll', { bubbles: true })))
+    expect(document.querySelector('#sidebar-flyout-live')).toBe(flyout)
+
+    await act(async () => {
+      flyout?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+
+    expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
+    expect(document.activeElement).toBe(liveButton)
+  })
+
+  it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+    const rail = container.querySelector<HTMLElement>('.sidebar-scrollable')!
+    const discover = rail.querySelector<HTMLButtonElement>('button[title="Discover"]')!
+
+    // Focusing an initially clipped trigger scrolls the rail synchronously;
+    // Chromium may deliver that scroll notification after activation.
+    discover.focus()
+    rail.scrollTop = 108
+    await act(async () => discover.click())
+    await act(async () => rail.dispatchEvent(new Event('scroll')))
+    expect(discover.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement?.textContent).toBe('Documentaries')
+
+    rail.scrollTop = 90
+    await act(async () => rail.dispatchEvent(new Event('scroll')))
+    expect(discover.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('supports Ctrl+B keyboard shortcut to toggle sidebar collapse', async () => {
     await mount('/')
     const sidebar = container.querySelector('.sidebar')

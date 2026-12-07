@@ -256,29 +256,6 @@ button { color: inherit; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 @media (min-width: 761px) and (max-height: 820px) { .op-welcome { min-height: 700px; padding-block: 32px; } .op-welcome-interests { margin-block: 12px 8px; } .op-welcome-copy h1 { font-size: clamp(42px, 4.8vw, 60px); } }
-.op-shell.is-tv .op-welcome { min-height: calc(100vh - 76px); grid-template-columns: minmax(0, 1fr); padding: clamp(48px, 6vh, 88px) clamp(64px, 9vw, 180px); }
-.op-shell.is-tv .op-welcome-copy { max-width: 1120px; }
-.op-shell.is-tv .op-welcome-art { display: none; }
-.op-shell.is-tv .op-welcome-copy { display: flex; flex-direction: column; }
-.op-shell.is-tv .op-welcome-version { order: 1; }
-.op-shell.is-tv .op-welcome-copy h1 { order: 2; }
-.op-shell.is-tv .op-welcome-subtitle { order: 3; }
-.op-shell.is-tv .op-welcome-lede { order: 4; }
-.op-shell.is-tv .op-prototype-note { order: 10; }
-.op-shell.is-tv .op-welcome-copy h1 { max-width: 900px; font-size: clamp(48px, 4vw, 72px); }
-.op-shell.is-tv .op-welcome-subtitle { font-size: clamp(26px, 2.2vw, 40px); }
-.op-shell.is-tv .op-welcome-actions { order: 5; display: grid; grid-template-columns: 1fr; max-width: 700px; gap: 8px; margin: 18px 0 12px; }
-.op-shell.is-tv .op-welcome-prompt { order: 6; }
-.op-shell.is-tv .op-welcome-interests { order: 7; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 1000px; gap: 12px; margin-top: 12px; }
-.op-shell.is-tv .op-welcome-optional { order: 8; }
-.op-shell.is-tv .op-welcome-interests .op-choice { min-height: 80px; grid-template-columns: 32px minmax(0,1fr) 22px; padding-inline: 16px; }
-.op-shell.is-tv .op-welcome-interests .op-choice-copy strong { font-size: 19px; }
-.op-shell.is-tv .op-welcome-actions > * { width: 100%; min-height: 66px; justify-content: flex-start; padding-inline: 24px; font-size: 20px; }
-.op-shell.is-tv[data-route='welcome'] .op-welcome-actions .op-action small { display: block; font-size: 14px; }
-.op-shell.is-tv .op-welcome-links small { font-size: 14px; }
-.op-shell.is-tv .op-welcome-links { order: 9; display: grid; grid-template-columns: 1fr; max-width: 700px; margin-top: 4px; }
-.op-shell.is-tv .op-welcome-links button { min-height: 60px; justify-content: flex-start; font-size: 17px; }
-@media (max-width: 760px) { .op-shell.is-tv .op-welcome { padding: 30px 24px 52px; } .op-shell.is-tv .op-welcome-copy h1 { font-size: clamp(42px, 10vw, 66px); } .op-shell.is-tv .op-welcome-interests { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-transparency: reduce) {
   .op-welcome-version, .op-welcome-interests .op-choice, .op-welcome-actions .op-action:not(.ds-btn-primary), .op-welcome-links button { background: var(--surface-2); backdrop-filter: none; }
 }
@@ -346,6 +323,7 @@ button { color: inherit; }
 .op-rail button:hover svg, .op-rail button.is-active svg { color: var(--accent-text); }
 .op-rail button.is-active { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
 .op-rail .op-rail-leave { margin-top: auto; padding-top: 14px; }
+.op-mobile-section-picker { display: none; }
 .op-studio-home { display: grid; grid-template-columns: minmax(0, 1fr) minmax(285px, 345px); align-items: start; gap: clamp(22px, 3vw, 42px); max-width: 1580px; margin: 0 auto; }
 .op-studio-home-main { min-width: 0; }
 .op-studio-intro { max-width: 790px; margin: 2px 0 24px; }
@@ -417,6 +395,29 @@ button { color: inherit; }
   .op-studio-task-layout { grid-template-columns: minmax(0,1fr) 250px; gap: 18px; }
   .op-rail { width: 225px; flex-basis: 225px; }
 }
+@media (max-width: 900px) {
+  .op-body.is-advanced { display: block; }
+  .op-rail { display: none; }
+  .op-mobile-section-picker { position: relative; z-index: 5; display: block; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface-1) 96%, transparent); }
+  .op-mobile-section-picker > summary { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 20px; list-style: none; cursor: pointer; }
+  .op-mobile-section-picker > summary::-webkit-details-marker { display: none; }
+  .op-mobile-section-picker > summary > span { display: grid; gap: 3px; min-width: 0; }
+  .op-mobile-section-picker > summary small { color: var(--text-muted); font-size: 9px; font-weight: 750; letter-spacing: .11em; }
+  .op-mobile-section-picker > summary strong { overflow: hidden; color: var(--text-primary); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+  .op-mobile-section-picker > summary svg { flex: 0 0 auto; color: var(--accent-text); transform: rotate(90deg); transition: transform 140ms ease; }
+  .op-mobile-section-picker[open] > summary svg { transform: rotate(-90deg); }
+  .op-mobile-section-picker > summary:focus-visible, .op-mobile-section-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+  .op-mobile-section-menu { position: absolute; top: 100%; left: 12px; width: min(430px, calc(100vw - 24px)); max-height: min(66svh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 10px; border: 1px solid var(--line-strong); border-radius: 0 0 16px 16px; background: var(--surface-1); box-shadow: 0 18px 42px rgb(0 0 0 / .42); }
+  .op-mobile-section-menu section { display: grid; gap: 3px; margin-top: 10px; }
+  .op-mobile-section-menu h2 { margin: 0; padding: 8px 10px 4px; color: var(--text-muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+  .op-mobile-section-menu button { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+  .op-mobile-section-menu button > svg:first-child { width: 18px; height: 18px; flex: 0 0 auto; color: var(--text-muted); }
+  .op-mobile-section-menu button > span { flex: 1; min-width: 0; font-size: 13px; }
+  .op-mobile-section-menu button.is-active { background: color-mix(in srgb, var(--accent) 18%, var(--surface-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent); }
+  .op-mobile-section-menu button.is-active > svg { color: var(--accent-text); }
+  .op-mobile-section-menu button > svg:last-child:not(:first-child) { color: var(--accent-text); }
+  .op-body.is-advanced .op-main { padding: 28px 24px 36px; }
+}
 @media (max-width: 760px) {
   .op-topbar { min-height: 56px; padding: 7px 12px; }
   .op-shell[data-route='welcome'] .op-topbar { min-height: 52px; padding-inline: 14px; }
@@ -456,11 +457,6 @@ button { color: inherit; }
   .op-prototype-note { order: 10; margin-top: 12px; }
   .op-screen-sample { display: none; }
   .op-body.is-advanced { display: block; }
-  .op-rail { width: 100%; flex-flow: row nowrap; gap: 6px; padding: 8px 10px; }
-  .op-rail > p, .op-rail section small, .op-rail .op-rail-leave { display: none; }
-  .op-rail section { display: flex; flex: 0 0 auto; gap: 4px; }
-  .op-rail button { min-height: 40px; gap: 6px; white-space: nowrap; }
-  .op-rail button span { font-size: 12px; }
   .op-studio-home, .op-studio-task-layout { grid-template-columns: minmax(0,1fr); }
   .op-studio-preview, .op-studio-context { position: static; }
   .op-studio-home-bottom { grid-template-columns: 1fr; gap: 18px; }
@@ -470,6 +466,9 @@ button { color: inherit; }
   .op-mode-row strong { font-size: 14px; }
   .op-mode-row small { font-size: 12px; }
   .op-studio-preview { order: -1; }
+  .op-mobile-section-picker > summary { min-height: 54px; padding-inline: 16px; }
+  .op-mobile-section-menu { left: 8px; width: calc(100vw - 16px); }
+  .op-body.is-advanced .op-main { padding: 24px 16px 30px; }
 }
 @media (max-width: 390px) {
   .op-shell[data-route='welcome'] .op-topbar { padding-inline: 10px; }
@@ -507,37 +506,84 @@ button { color: inherit; }
 }
 
 .op-shell.is-tv { font-size: clamp(18px, 1vw, 28px); }
-.op-shell.is-tv .op-welcome { --welcome-image: url('/low-orbit.jpg'); }
+/* TV welcome has its own DOM order: setup action grid, optional interests. */
 .op-shell.is-tv .op-topbar { min-height: 64px; padding-inline: clamp(28px, 4vw, 80px); }
-.op-shell.is-tv .op-welcome { min-height: calc(100svh - 64px); padding: clamp(58px, 7vh, 92px) clamp(42px, 5vw, 100px) 64px; }
-.op-shell.is-tv .op-welcome::before { background-image: linear-gradient(90deg, rgb(5 6 8 / .97) 0%, rgb(5 6 8 / .9) 33%, rgb(5 6 8 / .46) 59%, rgb(5 6 8 / .08) 100%), var(--welcome-image); background-position: center, center 43%; }
-.op-shell.is-tv .op-welcome-copy { width: 100%; max-width: 1740px; margin: 0 auto; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 0 clamp(14px,1.2vw,24px); }
-.op-shell.is-tv .op-welcome-version, .op-shell.is-tv .op-welcome-copy h1, .op-shell.is-tv .op-welcome-subtitle, .op-shell.is-tv .op-welcome-lede, .op-shell.is-tv .op-welcome-prompt, .op-shell.is-tv .op-welcome-interests, .op-shell.is-tv .op-welcome-optional, .op-shell.is-tv .op-prototype-note { grid-column: 1 / -1; }
-.op-shell.is-tv .op-welcome-version { width: fit-content; margin-bottom: 20px; }
-.op-shell.is-tv .op-welcome-copy h1 { max-width: 1200px; margin: 0; font-size: clamp(40px, 2.8vw, 56px); }
-.op-shell.is-tv .op-welcome-subtitle { display: none; }
-.op-shell.is-tv .op-welcome-subtitle { margin: 5px 0 12px; font-size: clamp(25px, 2.1vw, 39px); }
-.op-shell.is-tv .op-welcome-lede { max-width: 980px; margin: 0 0 25px; font-size: clamp(18px, 1.3vw, 24px); }
-.op-shell.is-tv .op-welcome-prompt { order: 6; margin: 23px 0 0; font-size: clamp(20px, 1.4vw, 26px); }
-.op-shell.is-tv .op-welcome-interests { order: 7; grid-template-columns: repeat(5,minmax(0,1fr)); max-width: 1120px; gap: 12px; margin: 13px 0 0; }
-.op-shell.is-tv .op-welcome-interests .op-choice { min-height: 72px; flex-direction: row; justify-content: flex-start; padding-inline: 14px; }
-.op-shell.is-tv .op-welcome-interests .op-choice-copy strong { font-size: clamp(14px,1.1vw,20px); }
-.op-shell.is-tv .op-welcome-optional { order: 8; margin-top: 10px; font-size: clamp(14px,1vw,18px); }
-.op-shell.is-tv .op-welcome-actions, .op-shell.is-tv .op-welcome-links { display: contents; }
-.op-shell.is-tv .op-welcome-actions .op-action, .op-shell.is-tv .op-welcome-links button { min-width: 0; min-height: clamp(188px, 22vh, 245px); grid-row: 5; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 13px; padding: clamp(18px,1.8vw,30px); text-align: left; white-space: normal; border: 1px solid var(--line-strong); border-radius: 16px; background: color-mix(in srgb, var(--surface-2) 80%, transparent); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12); backdrop-filter: blur(14px); }
-.op-shell.is-tv .op-welcome-actions .op-easy { color: var(--text-primary); border-color: var(--focus); background: color-mix(in srgb, var(--accent) 62%, var(--surface-2)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 70%, transparent); }
-.op-shell.is-tv .op-welcome-actions .op-advanced { background: color-mix(in srgb, var(--surface-2) 84%, transparent); }
-.op-shell.is-tv .op-welcome-actions .op-action > .ds-btn-label { width: 100%; flex-direction: column; align-items: flex-start; gap: 13px; }
-.op-shell.is-tv .op-welcome-actions .op-action > .ds-btn-label > svg { display: block; width: 30px; height: 30px; }
-.op-shell.is-tv .op-welcome-actions .op-action strong, .op-shell.is-tv .op-welcome-links button strong { font-size: clamp(18px, 1.4vw, 26px); }
-.op-shell.is-tv .op-welcome-actions .op-action small, .op-shell.is-tv .op-welcome-links button small { display: block; margin-top: 6px; color: var(--text-secondary); font-size: clamp(14px, 1vw, 18px); line-height: 1.4; }
-.op-shell.is-tv .op-welcome-links button > svg:first-child { width: 30px; height: 30px; }
-.op-shell.is-tv .op-welcome-links .op-defer-action { border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--surface-2) 80%, transparent); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12); text-decoration: none; }
-.op-shell.is-tv .op-welcome-links .op-defer-action > svg:first-child, .op-shell.is-tv .op-welcome-links .op-defer-action .op-link-arrow { display: block; }
-.op-shell.is-tv .op-welcome-links button .op-link-arrow { display: block; width: 22px; height: 22px; margin-top: auto; margin-left: auto; }
-.op-shell.is-tv .op-welcome-actions .op-resume { display: none; }
-.op-shell.is-tv .op-prototype-note { order: 9; margin-top: 19px; font-size: 13px; }
-.op-shell.is-tv .op-screen-sample { top: 14%; right: 9%; min-height: 48px; font-size: 17px; }
+.op-shell.is-tv .op-body.is-welcome .op-main { width: 100%; }
+.op-tv-welcome {
+  --welcome-image: url('/low-orbit.jpg');
+  min-height: 100svh;
+  align-items: start;
+  padding: clamp(94px, 11vh, 160px) clamp(42px, 5vw, 100px) 48px;
+}
+.op-tv-welcome::before {
+  background-image: linear-gradient(180deg, transparent 30%, rgb(5 6 8 / .36) 61%, rgb(5 6 8 / .78) 100%),
+    linear-gradient(90deg, rgb(5 6 8 / .97) 0%, rgb(5 6 8 / .83) 28%, rgb(5 6 8 / .32) 54%, rgb(5 6 8 / .03) 100%), var(--welcome-image);
+  background-position: center, center, center 43%;
+  background-size: auto, auto, cover;
+  background-repeat: no-repeat;
+}
+.op-tv-welcome-copy { width: 100%; max-width: 1740px; margin-inline: auto; }
+.op-tv-hero .op-welcome-version { margin-bottom: 16px; }
+.op-tv-hero h1 {
+  max-width: 22ch;
+  margin: 0 0 12px;
+  font-size: clamp(44px, 3.35vw, 66px);
+  line-height: 1.03;
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+.op-tv-hero .op-welcome-lede { max-width: 46ch; margin: 0; font-size: clamp(18px, 1.4vw, 26px); line-height: 1.4; }
+.op-tv-setup { margin-top: clamp(28px, 4vh, 56px); padding-top: clamp(14px, 2vh, 24px); border-top: 1px solid var(--line-strong); }
+.op-tv-setup h2, .op-tv-interests h2 { margin: 0; font-size: clamp(23px, 1.55vw, 30px); line-height: 1.2; font-weight: 650; }
+.op-tv-section-help { margin: 5px 0 0; color: var(--text-secondary); font-size: clamp(16px, 1.04vw, 20px); }
+.op-tv-action-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: clamp(12px, 1.1vw, 22px);
+  margin: 16px 0 0;
+}
+.op-tv-card {
+  min-width: 0;
+  min-height: clamp(158px, 19vh, 218px);
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  align-items: start;
+  gap: clamp(8px, 1vw, 16px);
+  padding: clamp(14px, 1.45vw, 26px);
+  color: var(--text-primary);
+  text-align: left;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-2) 84%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12);
+  backdrop-filter: blur(14px);
+  cursor: pointer;
+}
+.op-tv-card-primary { --op-tv-primary-surface: color-mix(in srgb, var(--op-teal) 36%, var(--surface-2)); border-color: var(--accent-text); background: var(--op-tv-primary-surface); }
+.op-tv-card:hover { border-color: var(--accent-text); }
+.op-tv-card:focus-visible { outline: 4px solid var(--focus); outline-offset: 4px; }
+.op-tv-card-icon { width: clamp(24px, 2vw, 38px); height: auto; }
+.op-tv-card-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px; font-size: clamp(16px, 1.42vw, 26px); line-height: 1.17; }
+.op-tv-card-heading svg { width: 1em; height: 1em; }
+.op-tv-card small { color: var(--text-secondary); font-size: clamp(14px, 1.04vw, 20px); line-height: 1.34; }
+.op-tv-card-primary small { color: var(--text-primary); }
+.op-tv-resume { margin-top: 16px; }
+.op-tv-interests { margin-top: clamp(24px, 3.4vh, 46px); }
+.op-tv-interests h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 13px; font-size: clamp(20px, 1.35vw, 26px); }
+.op-tv-interests h2 span { color: var(--text-secondary); font-size: .72em; font-weight: 500; }
+.op-tv-interests .op-welcome-interests { max-width: 1120px; margin: 12px 0 0; }
+.op-tv-interests .op-welcome-interests .op-choice { min-height: 66px; flex-direction: row; justify-content: flex-start; padding-inline: clamp(9px, 1vw, 18px); text-align: left; }
+.op-tv-interests .op-welcome-interests .op-choice-copy { justify-items: start; }
+.op-tv-interests .op-welcome-interests .op-choice-copy strong { max-width: none; font-size: clamp(13px, 1vw, 19px); }
+.op-tv-interests .op-welcome-optional { max-width: none; margin: 9px 0 0; font-size: clamp(14px, 1vw, 18px); }
+.op-tv-welcome .op-prototype-note { margin-top: 17px; font-size: 14px; }
+.op-shell[data-transparency='reduced'] .op-tv-card { background: var(--surface-2); backdrop-filter: none; }
+.op-shell[data-transparency='reduced'] .op-tv-card-primary { background: var(--op-tv-primary-surface); }
+@media (prefers-reduced-transparency: reduce) {
+  .op-tv-card { background: var(--surface-2); backdrop-filter: none; }
+  .op-tv-card-primary { background: var(--op-tv-primary-surface); }
+}
 .op-shell.is-tv .op-topbar-right .ds-btn { min-height: 44px; font-size: 15px; }
 .op-shell.is-tv .op-rail { width: 300px; flex-basis: 300px; }
 .op-shell.is-tv .op-rail button { min-height: 52px; }
@@ -549,32 +595,36 @@ button { color: inherit; }
 .op-shell.is-tv .op-mode-row small { font-size: 16px; }
 .op-shell.is-tv .op-studio-home-bottom { gap: 28px; }
 .op-shell.is-tv .op-studio-preview, .op-shell.is-tv .op-studio-context { padding: 28px; }
+@media (min-width: 1001px) and (max-width: 1320px) {
+  .op-tv-card-heading { min-height: 2.34em; }
+}
+@media (max-width: 1000px) {
+  .op-tv-action-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 760px) {
-  .op-shell.is-tv .op-welcome { min-height: calc(100svh - 56px); padding: 58px 20px 36px; }
-  .op-shell.is-tv .op-welcome-copy { display: flex; flex-direction: column; }
-  .op-shell.is-tv .op-welcome-copy h1 { font-size: clamp(40px, 9vw, 54px); }
-  .op-shell.is-tv .op-welcome-actions, .op-shell.is-tv .op-welcome-links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .op-shell.is-tv .op-welcome-actions .op-action, .op-shell.is-tv .op-welcome-links button { min-height: 112px; padding: 12px; }
-  .op-shell.is-tv .op-welcome-actions .op-easy { grid-column: 1 / -1; }
-  .op-shell.is-tv .op-welcome-links button:last-child { grid-column: 1 / -1; }
-  .op-shell.is-tv .op-welcome-interests { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .op-shell.is-tv .op-welcome-interests .op-choice:last-child { grid-column: 1 / -1; width: 50%; }
+  .op-tv-welcome { padding: 96px 20px 36px; }
+  .op-tv-welcome::before { background-position: center, center, 60% center; }
+  .op-tv-hero h1 { font-size: clamp(38px, 8.2vw, 54px); }
+  .op-tv-action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .op-tv-card-primary { grid-column: 1 / -1; }
+  .op-tv-card { min-height: 124px; }
   .op-shell.is-tv .op-studio-home, .op-shell.is-tv .op-studio-task-layout { grid-template-columns: 1fr; }
 }
 @media (min-width: 2500px) {
   .op-shell.is-tv { font-size: clamp(26px, 1.1vw, 38px); }
   .op-shell.is-tv .op-topbar { min-height: 82px; }
-  .op-shell.is-tv .op-welcome-copy { max-width: min(90vw, 3000px); }
-  .op-shell.is-tv .op-welcome-copy h1 { max-width: none; font-size: clamp(64px, 2.4vw, 88px); }
-  .op-shell.is-tv .op-welcome-subtitle { font-size: clamp(42px, 2.1vw, 68px); }
-  .op-shell.is-tv .op-welcome-lede { max-width: 1600px; font-size: clamp(26px, 1.2vw, 40px); }
-  .op-shell.is-tv .op-welcome-prompt { font-size: clamp(30px, 1.4vw, 44px); }
-  .op-shell.is-tv .op-welcome-interests { max-width: 2200px; gap: 20px; }
-  .op-shell.is-tv .op-welcome-interests .op-choice { min-height: 112px; padding-inline: 24px; }
-  .op-shell.is-tv .op-welcome-interests .op-choice-copy strong { font-size: clamp(22px, .9vw, 32px); }
-  .op-shell.is-tv .op-welcome-actions .op-action, .op-shell.is-tv .op-welcome-links button { min-height: clamp(280px, 14vw, 390px); padding: 34px; }
-  .op-shell.is-tv .op-welcome-actions .op-action strong, .op-shell.is-tv .op-welcome-links button strong { font-size: clamp(28px, 1.1vw, 40px); }
-  .op-shell.is-tv .op-welcome-actions .op-action small, .op-shell.is-tv .op-welcome-links button small { font-size: clamp(20px, .8vw, 28px); }
-  .op-shell.is-tv .op-welcome-optional { max-width: 1800px; font-size: clamp(20px, .8vw, 28px); }
-  .op-shell.is-tv .op-prototype-note { font-size: 20px; }
+  .op-tv-welcome-copy { max-width: min(90vw, 3000px); }
+  .op-tv-hero h1 { font-size: clamp(68px, 2.4vw, 96px); }
+  .op-tv-hero .op-welcome-lede { font-size: clamp(28px, 1.2vw, 42px); }
+  .op-tv-setup h2, .op-tv-interests h2 { font-size: clamp(32px, 1.4vw, 44px); }
+  .op-tv-section-help { font-size: clamp(22px, .9vw, 32px); }
+  .op-tv-action-grid { gap: clamp(22px, 1.1vw, 36px); }
+  .op-tv-card { min-height: clamp(240px, 14vh, 330px); padding: clamp(28px, 1.35vw, 48px); }
+  .op-tv-card-icon { width: clamp(38px, 1.6vw, 52px); }
+  .op-tv-card-heading { font-size: clamp(28px, 1.08vw, 40px); }
+  .op-tv-card small { font-size: clamp(22px, .85vw, 30px); }
+  .op-tv-interests .op-welcome-interests { max-width: 1850px; gap: 20px; }
+  .op-tv-interests .op-welcome-interests .op-choice { min-height: 98px; padding-inline: 24px; }
+  .op-tv-interests .op-welcome-interests .op-choice-copy strong, .op-tv-interests .op-welcome-optional { font-size: clamp(22px, .85vw, 30px); }
+  .op-tv-welcome .op-prototype-note { font-size: 20px; }
 }

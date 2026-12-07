@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { Icon } from './Icon'
-import { useToast } from './Toast'
 import { useProfiles } from '../state/profiles'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
 import { loadReaderPreferences, saveReaderPreferences, type ReaderPreferences } from '../lib/readerPreferences'
@@ -47,15 +46,29 @@ export function BookReaderModal({
   chapters,
   initialBook = null,
 }: BookReaderModalProps) {
-  const toast = useToast()
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!isOpen || !dialog) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialog.showModal()
+    contentRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (dialog.open) dialog.close()
+      if (opener?.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [isOpen])
 
   const [loadedBook, setLoadedBook] = useState<ParsedBook | null>(initialBook)
   const [useSamplePreview, setUseSamplePreview] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadingFile, setLoadingFile] = useState(false)
+  const [readerStatus, setReaderStatus] = useState('')
 
   const [currentPage, setCurrentPage] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
@@ -83,6 +96,7 @@ export function BookReaderModal({
     setLoadedBook(initialBook)
     setUseSamplePreview(false)
     setLoadError(null)
+    setReaderStatus('')
   }, [initialBook, isOpen])
 
   // Clean up PDF object URLs when unmounting or swapping books
@@ -141,9 +155,10 @@ export function BookReaderModal({
     )
   }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, totalPages, bookmarks, profileId, effectiveChapters.length, useSamplePreview])
 
-  // Ctrl + wheel font size scaling
+  // Text zoom belongs to the reading surface, not the toolbar or PDF viewer.
   useEffect(() => {
-    if (!isOpen) return
+    const content = contentRef.current
+    if (!isOpen || isPdfMode || !activeChapter || !content) return
     const handleWheel = (e: WheelEvent) => {
       if (e.ctrlKey) {
         e.preventDefault()
@@ -151,31 +166,23 @@ export function BookReaderModal({
         else if (e.deltaY > 0) setFontSize((s) => Math.max(12, s - 1))
       }
     }
-    window.addEventListener('wheel', handleWheel, { passive: false })
-    return () => window.removeEventListener('wheel', handleWheel)
-  }, [isOpen])
+    content.addEventListener('wheel', handleWheel, { passive: false })
+    return () => content.removeEventListener('wheel', handleWheel)
+  }, [isOpen, isPdfMode, activeChapter])
 
-  // Keyboard navigation
-  useEffect(() => {
-    if (!isOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onClose()
-        return
-      }
-      if (effectiveChapters.length === 0 || isPdfMode) return
-      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
-        e.preventDefault()
-        setCurrentPage((p) => Math.min(totalPages - 1, p + 1))
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault()
-        setCurrentPage((p) => Math.max(0, p - 1))
-      }
+  const handleReaderKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.defaultPrevented) return
+    // Only the reading surface owns chapter shortcuts. Toolbar controls keep
+    // their native keyboard behavior, and Space/PageUp/PageDown scroll prose.
+    if (event.target !== contentRef.current || !activeChapter || isPdfMode) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      const step = event.key === 'ArrowRight' ? 1 : -1
+      event.preventDefault()
+      event.stopPropagation()
+      setCurrentPage((page) => Math.max(0, Math.min(totalPages - 1, page + step)))
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, totalPages, onClose, effectiveChapters.length, isPdfMode])
+  }
 
   const handleOpenLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -183,16 +190,16 @@ export function BookReaderModal({
     if (!file) return
     setLoadingFile(true)
     setLoadError(null)
+    setReaderStatus('')
     try {
       const parsed = await parseLocalBookFile(file)
       setLoadedBook(parsed)
       setUseSamplePreview(false)
       setCurrentPage(0)
-      toast(`Opened "${parsed.title}" (${parsed.format.toUpperCase()})`)
+      setReaderStatus(`Opened "${parsed.title}" (${parsed.format.toUpperCase()})`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not parse selected book file.'
       setLoadError(msg)
-      toast(msg)
     } finally {
       setLoadingFile(false)
     }
@@ -202,7 +209,7 @@ export function BookReaderModal({
     if (!activeChapter) return
     const existing = bookmarks.find((b) => b.chapterIndex === currentPage)
     if (existing) {
-      toast(`Already bookmarked: ${existing.label}`)
+      setReaderStatus(`Already bookmarked: ${existing.label}`)
       return
     }
     const next: BookBookmark = {
@@ -213,7 +220,7 @@ export function BookReaderModal({
     }
     const updated = [...bookmarks, next]
     setBookmarks(updated)
-    toast(`Bookmarked Section ${currentPage + 1}`)
+    setReaderStatus(`Bookmarked Section ${currentPage + 1}`)
   }
 
   const removeBookmark = (id: string) => {
@@ -223,7 +230,17 @@ export function BookReaderModal({
   if (!isOpen) return null
 
   return (
-    <div className={`book-reader-overlay theme-${theme}`} role="dialog" aria-modal="true" aria-label={`Reading: ${effectiveTitle}`}>
+    <dialog
+      ref={dialogRef}
+      className={`book-reader-overlay theme-${theme}`}
+      aria-label={`Reading: ${effectiveTitle}`}
+      onKeyDown={handleReaderKeyDown}
+      onCancel={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+      }}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -302,6 +319,8 @@ export function BookReaderModal({
           </button>
         </div>
       </header>
+
+      <div className="book-reader-status" role="status">{readerStatus}</div>
 
       {showSettings && !isPdfMode && (
         <section className="book-reader-settings-bar" aria-label="Reader appearance settings">
@@ -417,9 +436,15 @@ export function BookReaderModal({
         </section>
       )}
 
-      <main className="book-reader-content-wrap">
+      <div
+        ref={contentRef}
+        className="book-reader-content-wrap"
+        role="region"
+        aria-label="Reading content"
+        tabIndex={0}
+      >
         {loadError && (
-          <div style={{ maxWidth: '680px', margin: '16px auto', padding: '12px 16px', borderRadius: '8px', border: '1px solid var(--red, #d44)', color: 'var(--red, #f66)' }}>
+          <div role="alert" style={{ maxWidth: '680px', margin: '16px auto', padding: '12px 16px', borderRadius: '8px', border: '1px solid var(--red, #d44)', color: 'var(--red, #f66)' }}>
             {loadError}
           </div>
         )}
@@ -478,7 +503,7 @@ export function BookReaderModal({
             </div>
           </div>
         )}
-      </main>
+      </div>
 
       {activeChapter && !isPdfMode && (
         <footer className="book-reader-footer">
@@ -497,7 +522,7 @@ export function BookReaderModal({
             <span>
               Section {currentPage + 1} of {totalPages} ({Math.round(((currentPage + 1) / totalPages) * 100)}%)
             </span>
-            <div className="book-reader-progress-bar" role="progressbar" aria-valuenow={currentPage + 1} aria-valuemin={1} aria-valuemax={totalPages}>
+            <div className="book-reader-progress-bar" role="progressbar" aria-label="Reading progress" aria-valuenow={currentPage + 1} aria-valuemin={1} aria-valuemax={totalPages}>
               <div className="book-reader-progress-fill" style={{ width: `${((currentPage + 1) / totalPages) * 100}%` }} />
             </div>
           </div>
@@ -514,6 +539,6 @@ export function BookReaderModal({
           </button>
         </footer>
       )}
-    </div>
+    </dialog>
   )
 }

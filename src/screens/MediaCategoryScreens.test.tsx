@@ -64,7 +64,11 @@ describe('Media Category Screens', () => {
     expect(text).toContain('Internet radio directories')
     expect(document.querySelectorAll('.res-card').length).toBeGreaterThanOrEqual(1)
     expect(document.querySelector('.featured-sec')).toBeNull()
-    expect(document.querySelector('.media-sec-title')?.textContent).toContain('Public Discovery Catalogue')
+    expect(document.querySelector('.media-sec-title')?.textContent).toContain('Discovery sources')
+    expect(text).toContain('No direct media in these discovery listings yet')
+    const group = document.querySelector('section.media-result-section')!
+    expect(group.textContent).toContain('These listings are sources, not individual items.')
+    expect(group.querySelector('button[aria-label="Play stream"]')).toBeNull()
     const hero = document.querySelector('.media-hero-banner')?.textContent ?? ''
     expect(hero).not.toMatch(/verified direct streams|commercial-free|high-fidelity feeds/i)
     expect(hero).toContain('availability and supported formats depend on each source')
@@ -126,7 +130,7 @@ describe('Media Category Screens', () => {
     expect(document.querySelectorAll('.res-card-compact').length).toBeGreaterThanOrEqual(2)
     expect(document.querySelector('.res-compact-provider')).toBeNull()
     expect(document.querySelector('.res-card-poster')).toBeNull()
-    expect(document.body.textContent).toContain('Public Discovery Catalogue')
+    expect(document.querySelector('.media-sec-title')?.textContent).toContain('Discovery sources')
     const hero = document.querySelector('.media-hero-banner')?.textContent ?? ''
     expect(hero).toContain('access terms and playback options vary by source')
     expect(hero).not.toMatch(/Direct MP3|Powered by/i)

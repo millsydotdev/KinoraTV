@@ -12,13 +12,53 @@ import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
 import {
+  classifyMediaServerLibraries,
   mediaServerManager,
   type MediaServerConfig,
   type MediaServerConnectionTest,
+  type MediaServerSyncResult,
+  type MediaServerSyncSkipReason,
   type MediaServerType,
   type TranscodeQualityPreset,
 } from '../lib/mediaServer'
 import './MediaServerModal.css'
+
+function skippedSyncMessage(reason: MediaServerSyncSkipReason): string {
+  switch (reason) {
+    case 'no-libraries': return 'No libraries were found on this server.'
+    case 'unsupported': return 'No movie or series libraries found. Kinora does not import music or other library types from media servers yet.'
+    case 'disabled': return 'All movie and series libraries are disabled.'
+  }
+}
+
+function libraryCountLabel(count: number): string {
+  return `${count} ${count === 1 ? 'library' : 'libraries'}`
+}
+
+function describeSyncResult(result: MediaServerSyncResult): string {
+  if (result.status === 'skipped') return `Sync skipped. ${skippedSyncMessage(result.reason)}`
+
+  const itemCount = result.items.length
+  const synced = itemCount === 0
+    ? 'Video libraries synced. No films or series were found.'
+    : `Synced ${itemCount} video ${itemCount === 1 ? 'item' : 'items'} from ${libraryCountLabel(result.syncedLibraryCount)}.`
+  const skipped = result.unsupportedLibraryCount > 0
+    ? ` Skipped ${libraryCountLabel(result.unsupportedLibraryCount)} of unsupported types.`
+    : ''
+  return synced + skipped
+}
+
+function describeServerStatus(server: MediaServerConfig): string {
+  const scope = server.libraries && classifyMediaServerLibraries(server.libraries)
+  if (scope?.skipReason) return skippedSyncMessage(scope.skipReason)
+  if (!server.lastConnected) return 'Configuration saved; video libraries have not been synced yet.'
+
+  const itemCount = mediaServerManager.getCachedItems(server.id).length
+  const cached = `${itemCount} cached video ${itemCount === 1 ? 'item' : 'items'}`
+  const unsupported = scope?.unsupportedLibraryCount
+  const skipped = unsupported ? ` · ${libraryCountLabel(unsupported)} of unsupported types` : ''
+  return `Last successful video sync: ${new Date(server.lastConnected).toLocaleDateString()} · ${cached}${skipped}`
+}
 
 export interface MediaServerModalProps {
   open: boolean
@@ -121,8 +161,8 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
     // Start background sync
     try {
       setIsSyncing(serverId)
-      await mediaServerManager.syncServer(serverId)
-      toast(`Synced libraries for ${serverName}`)
+      const result = await mediaServerManager.syncServer(serverId)
+      toast(describeSyncResult(result))
     } catch {
       toast(`Could not sync libraries for ${serverName}`)
     } finally {
@@ -142,14 +182,14 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const handleManualSync = async (serverId: string) => {
     setIsSyncing(serverId)
     try {
-      const items = await mediaServerManager.syncServer(serverId)
-      toast(`Synced ${items.length} items from media server.`)
-      setServers(mediaServerManager.loadServers())
-      onServerUpdated?.()
+      const result = await mediaServerManager.syncServer(serverId)
+      toast(describeSyncResult(result))
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Sync failed.')
     } finally {
       setIsSyncing(null)
+      setServers(mediaServerManager.loadServers())
+      onServerUpdated?.()
     }
   }
 
@@ -180,7 +220,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
         {/* Connected Servers List */}
         {servers.length > 0 && (
           <div className="ms-section">
-            <h4 className="ms-subheading">Connected Servers</h4>
+            <h4 className="ms-subheading">Saved Servers</h4>
             <div className="ms-list">
               {servers.map((srv) => (
                 <div key={srv.id} className="ms-card">
@@ -194,9 +234,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                     </div>
                     <span className="ms-card-url tnum">{srv.url}</span>
                     <span className="ms-card-meta muted">
-                      {srv.lastConnected
-                        ? `Last synced: ${new Date(srv.lastConnected).toLocaleDateString()} · ${mediaServerManager.getCachedItems(srv.id).length} items`
-                        : 'Configuration saved; libraries have not been synced yet.'}
+                      {describeServerStatus(srv)}
                     </span>
                     <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <label className="ms-card-meta muted" htmlFor={`ms-quality-${srv.id}`}>Playback:</label>

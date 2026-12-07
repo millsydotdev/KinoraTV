@@ -1,8 +1,9 @@
 // DownloadsModal.tsx - Modal interface for managing offline VOD and episode downloads.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Icon } from './Icon'
+import { Dialog } from './Dialog'
 import {
   cancelDownload,
   deleteDownload,
@@ -20,6 +21,7 @@ import {
   statusLabel,
   statusTone,
 } from '../lib/downloader'
+import { getTopOverlay } from '../lib/overlayFocus'
 import './DownloadsModal.css'
 
 export interface DownloadsModalProps {
@@ -33,6 +35,7 @@ type FilterTab = 'all' | 'active' | 'completed'
 export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProps) {
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
+  const descriptionId = useId()
 
   const refreshDownloads = async () => {
     try {
@@ -65,15 +68,46 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
     return () => clearInterval(timer)
   }, [open, items])
 
-  // Close on Escape key
+  // Native modal dialogs inert the page but some browsers let reverse-Tab leave
+  // a nested top-layer dialog. Keep the keyboard loop on this topmost dialog.
   useEffect(() => {
     if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+
+      const dialog = document.getElementById(descriptionId)?.closest('dialog')
+      if (!dialog || !dialog.open || getTopOverlay() !== dialog) return
+
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => {
+        const style = window.getComputedStyle(element)
+        return (
+          !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+          style.display !== 'none' &&
+          style.visibility !== 'hidden'
+        )
+      })
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (!first || !last) return
+
+      const activeElement = document.activeElement
+      if (event.shiftKey && (activeElement === first || !dialog.contains(activeElement))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (activeElement === last || !dialog.contains(activeElement))) {
+        event.preventDefault()
+        first.focus()
+      }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [descriptionId, open])
 
   if (!open) return null
 
@@ -113,33 +147,22 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
   const completedCount = items.filter((i) => i.status === 'completed').length
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="downloads-modal-title"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      wide
+      describedBy={descriptionId}
+      title={(
+        <span className="downloads-modal-title">
+          <Icon name="download" size={20} />
+          <span>Downloads &amp; Offline Playback</span>
+        </span>
+      )}
     >
       <div className="downloads-modal">
-        <div className="downloads-modal-header">
-          <div className="downloads-modal-title-group">
-            <h2 id="downloads-modal-title" className="downloads-modal-title">
-              <Icon name="download" size={20} />
-              Downloads & Offline Playback
-            </h2>
-            <p className="downloads-modal-subtitle">
-              Manage downloaded VOD movies, episodes, and offline media
-            </p>
-          </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            onClick={onClose}
-            aria-label="Close downloads modal"
-          >
-            <Icon name="close" size={18} />
-          </button>
-        </div>
+        <p id={descriptionId} className="downloads-modal-subtitle">
+          Manage downloaded VOD movies, episodes, and offline media
+        </p>
 
         <div className="downloads-filter-tabs" role="tablist">
           <button
@@ -324,6 +347,6 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   )
 }

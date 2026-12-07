@@ -2,11 +2,22 @@
 .book-reader-overlay {
   position: fixed;
   inset: 0;
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
   backdrop-filter: blur(var(--glass-blur-scrim-strong));
   animation: bookFadeIn 180ms var(--ease);
+}
+
+.book-reader-overlay[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 @keyframes bookFadeIn {
@@ -57,6 +68,12 @@
   gap: 12px;
   min-width: 0;
 }
+.book-reader-title-group > div {
+  min-width: 0;
+}
+.book-reader-title-group > svg {
+  flex: none;
+}
 .book-reader-book-title {
   font-size: 0.9375rem;
   font-weight: 700;
@@ -103,6 +120,13 @@
 }
 .book-reader-tool-btn:hover {
   filter: brightness(1.1);
+}
+
+.book-reader-status:not(:empty) {
+  padding: 6px 12px;
+  font-size: 0.8125rem;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* Settings Bar */
@@ -159,10 +183,16 @@
 /* Main Reading Content Area */
 .book-reader-content-wrap {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   justify-content: center;
   padding: 40px 24px;
+}
+
+.book-reader-content-wrap:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
 }
 
 .book-reader-page {
@@ -249,4 +279,60 @@
   background: var(--accent);
   border-radius: 3px;
   transition: width 140ms var(--ease);
+}
+
+@media (max-width: 680px) {
+  .book-reader-header,
+  .book-reader-footer,
+  .book-reader-settings-bar {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  .book-reader-header {
+    flex-wrap: wrap;
+  }
+
+  .book-reader-title-group {
+    flex: 1 1 100%;
+  }
+
+  .book-reader-controls {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .book-reader-content-wrap {
+    padding: 16px 12px;
+  }
+
+  .book-reader-page-info {
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    text-align: center;
+  }
+
+  .book-reader-progress-bar {
+    width: 85%;
+  }
+
+  .book-reader-text p {
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 680px) and (pointer: coarse) {
+  .book-reader-tool-btn {
+    min-width: 44px;
+    height: auto;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-reader-overlay {
+    animation: none;
+  }
 }

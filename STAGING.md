@@ -1,4 +1,4 @@
-# Kinora Staging Guide (v0.6.0)
+# Kinora Staging Guide (v0.6.2)
 
 This document specifies the architecture, data isolation guarantees, build commands, automated CI/CD pipeline, developer workflow, and validation procedures for the Kinora staging environment.
 
@@ -177,18 +177,7 @@ Download the staging package from the `staging-latest` release on GitHub or insp
 
 #### Step 7: Promotion to Production
 
-After QA approval, merge `staging` into `main` and create a production release tag:
-
-```bash
-git checkout main
-git pull origin main
-git merge --ff-only staging
-git push origin main
-
-# Tag for production release
-git tag -a v0.6.0 -m "Release v0.6.0"
-git push origin v0.6.0
-```
+Staging success is not production approval. Promote only after explicit owner approval, using the repository's verified protected pull-request and release process. Do not directly merge or push to `main`, create/move a release tag, or publish a production release from this checklist. If the protected promotion path and its required checks have not been verified in the repository, stop and resolve that gap before promotion.
 
 ---
 
@@ -199,7 +188,7 @@ Every staging build provides transparent identification to prevent confusion wit
 1. **Window Title**: Displays `Kinora [Staging]`.
 2. **Settings > About Screen**:
    - Product heading displays `Kinora Staging (KinoraTV)`.
-   - Build row displays `Kinora Staging` with `v0.6.0 (release) [Staging]`.
+   - Build row displays `Kinora Staging` with `v0.6.2 [Staging]`.
    - Environment indicator displays `Environment: staging`.
    - Active data directory displays `~/.local/share/io.github.millsydotdev.kinora.staging/`.
 3. **Desktop Entry**:
@@ -229,11 +218,12 @@ ls -la ~/.local/share/io.github.millsydotdev.kinora/
 
 ### Staging Verification Checklist
 
-- [x] **Gate 0-4 Pass:** Run `npm run test:gate` locally to ensure all automated tests, linters, and typechecks pass.
-- [x] **Package Build:** `npm run tauri:build:staging` compiles without errors and produces valid packages in `src-tauri/target/release/bundle/`.
-- [x] **Data Isolation:** Launching the staging build creates and uses `io.github.millsydotdev.kinora.staging/`. Confirmed that production `io.github.millsydotdev.kinora/` is untouched.
-- [x] **Visual Indicator:** Window title explicitly displays `Kinora [Staging]`, Settings displays `Kinora Staging`.
-- [x] **Primary Navigation:** All 23 application routes load with complete UI headers, navigation, and content rails.
-- [x] **Overlay Drawers:** In Live TV and Movies, confirm that details open as slide-out drawers without causing page content shifting or reserving empty columns.
-- [x] **Network Security:** Native fetch engine refuses private and loopback destinations. Error messages scrub paths and tokens.
-- [x] **Zero Em-Dash Compliance:** Confirmed zero em-dashes or en-dashes across UI and documentation.
+- [ ] **Quality gate:** Run `npm run test:gate` and record the command, commit, and result.
+- [ ] **Native staging package:** Run `npm run tauri:build:staging -- --no-sign` on a host with Tauri prerequisites; retain the package path and build result. A web bundle or passing frontend tests do not establish native packaging readiness.
+- [ ] **Installed-package data isolation:** Install and launch that package using fresh temporary OS data/config directories. Verify the staging identifier is used and production data remains unchanged; record the tested OS and evidence.
+- [ ] **Staging identity:** Inspect the installed app's window title and Settings/About build/environment/data-directory rows.
+- [ ] **Navigation and overlays:** Exercise the current route inventory and Live TV/Movies detail drawers in the installed app; record any exclusions or failures.
+- [ ] **Native network security:** Exercise private/loopback destination rejection and error redaction through the native fetch path, not a frontend mock; record test evidence.
+- [ ] **Automated staging workflow:** Verify a real workflow run and artifact set before claiming cross-platform staging CI is operational. A workflow file existing in the checkout is not evidence that it ran successfully.
+
+**Status rule (2026-12-07):** This checklist is intentionally unchecked until each item is re-verified against the current `v0.6.2` checkout and its evidence is recorded. Previous checkmarks were historical assertions from the older v0.6.0 baseline and are not proof of current native or staging readiness. Do not report native-package, installed-app, or remote CI readiness based only on a frontend build, source configuration, or workflow definition.

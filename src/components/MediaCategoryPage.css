@@ -4,6 +4,61 @@
   gap: 16px;
 }
 
+.media-source-boundary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.media-source-boundary-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.media-source-boundary-copy strong {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.media-source-boundary-copy p {
+  color: var(--text-2);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.media-source-boundary-links {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.media-source-boundary-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-text);
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-decoration: none;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.media-source-boundary-link:hover {
+  border-color: var(--accent);
+}
+
 .media-hero-banner {
   padding: 22px 26px;
   background: linear-gradient(135deg, var(--surface-2), var(--surface));
@@ -176,14 +231,25 @@
   gap: 16px;
 }
 
-.media-sec-header {
+.media-result-heading {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.media-sec-title,
-.media-sec-heading {
+.media-result-heading p {
+  color: var(--text-2);
+  font-size: 0.825rem;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.media-result-section + .media-result-section {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.media-sec-title {
   font-size: 1.15rem;
   font-weight: 700;
   color: var(--text);
@@ -191,6 +257,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.media-featured-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 0.9rem;
+  font-weight: 650;
+  margin: 0;
 }
 
 .media-sec-count {
@@ -239,6 +315,20 @@
 }
 
 @media (max-width: 640px) {
+  .media-source-boundary {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .media-source-boundary-links {
+    width: 100%;
+  }
+
+  .media-source-boundary-link {
+    flex: 1;
+    min-height: 44px;
+  }
+
   .media-subcat-chip,
   .media-search-input,
   .media-select,

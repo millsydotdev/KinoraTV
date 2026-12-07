@@ -17,6 +17,8 @@ import {
   type MediaServerConnectionTest,
   type MediaServerItem,
   type MediaServerLibrary,
+  type MediaServerSyncResult,
+  type MediaServerSyncSkipReason,
   type MediaServerSeason,
   type MediaServerEpisode,
   type MediaServerPlaybackSession,
@@ -27,6 +29,22 @@ import {
 
 export const MEDIA_SERVERS_STORAGE_KEY = 'kinora.media_servers.v1'
 export const MEDIA_SERVER_ITEMS_STORAGE_KEY = 'kinora.media_server_items.v1'
+
+/** Only movies and series can be imported into the current video catalogue. */
+export function classifyMediaServerLibraries(libraries: readonly MediaServerLibrary[]) {
+  const videoLibraries = libraries.filter((library) => library.kind === 'movies' || library.kind === 'series')
+  const eligibleLibraries = videoLibraries.filter((library) => library.enabled !== false)
+  const skipReason: MediaServerSyncSkipReason | undefined = eligibleLibraries.length > 0
+    ? undefined
+    : libraries.length === 0 ? 'no-libraries' : videoLibraries.length === 0 ? 'unsupported' : 'disabled'
+
+  return {
+    eligibleLibraries,
+    skipReason,
+    unsupportedLibraryCount: libraries.length - videoLibraries.length,
+    disabledVideoLibraryCount: videoLibraries.length - eligibleLibraries.length,
+  }
+}
 
 export class MediaServerManager {
   private static instance: MediaServerManager
@@ -182,19 +200,27 @@ export class MediaServerManager {
   }
 
   /**
-   * Syncs and caches all items from enabled libraries of a server.
+   * Syncs enabled video libraries, or reports why no import was attempted.
    */
-  async syncServer(serverId: string): Promise<MediaServerItem[]> {
+  async syncServer(serverId: string): Promise<MediaServerSyncResult> {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
 
-    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-    const libraries = server.libraries || (await this.discoverLibraries(serverId))
+    const knownScope = server.libraries && classifyMediaServerLibraries(server.libraries)
+    // Allow retrying library discovery after the user adds their first video library.
+    const scope = !knownScope || knownScope.skipReason === 'no-libraries' || knownScope.skipReason === 'unsupported'
+      ? classifyMediaServerLibraries(await this.discoverLibraries(serverId))
+      : knownScope
+    const { eligibleLibraries, skipReason, unsupportedLibraryCount, disabledVideoLibraryCount } = scope
+    const counts = { unsupportedLibraryCount, disabledVideoLibraryCount }
+    if (skipReason) {
+      // Explicitly disabled libraries must no longer contribute to the cache.
+      if (skipReason === 'disabled') this.cacheServerItems(serverId, [])
+      return { status: 'skipped', reason: skipReason, ...counts }
+    }
 
-    const eligibleLibraries = libraries.filter((lib) =>
-      lib.enabled !== false && (lib.kind === 'movies' || lib.kind === 'series'),
-    )
+    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     const allItems: MediaServerItem[] = []
     const failedLibraryIds = new Set<string>()
     for (const lib of eligibleLibraries) {
@@ -206,7 +232,7 @@ export class MediaServerManager {
       }
     }
 
-    if (eligibleLibraries.length > 0 && failedLibraryIds.size === eligibleLibraries.length) {
+    if (failedLibraryIds.size === eligibleLibraries.length) {
       throw new Error('Could not sync any media libraries. Cached items were kept.')
     }
 
@@ -221,7 +247,7 @@ export class MediaServerManager {
       await this.saveServer({ ...current, lastConnected: new Date().toISOString() })
     }
 
-    return syncedItems
+    return { status: 'synced', items: syncedItems, syncedLibraryCount: eligibleLibraries.length, ...counts }
   }
 
   /**

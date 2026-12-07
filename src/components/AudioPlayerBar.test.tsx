@@ -206,6 +206,36 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(onTogglePlay).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps playback errors out of the transport row and lets the listener dismiss them', async () => {
+    await act(async () => {
+      root.render(
+        <AudioPlayerBar
+          track={sampleTrack}
+          isPlaying={false}
+          volume={0.8}
+          onTogglePlay={() => {}}
+          onStop={() => {}}
+          onVolumeChange={() => {}}
+        />,
+      )
+    })
+    await settle()
+
+    await act(async () => {
+      document.querySelector('audio')?.dispatchEvent(new Event('error'))
+    })
+
+    const alert = document.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain('Unable to connect to audio stream.')
+    expect(alert.closest('.audio-player-controls')).toBeNull()
+    expect(alert.parentElement?.classList.contains('audio-player-status-row')).toBe(true)
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Dismiss audio playback error"]')?.click()
+    })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('portals AudioNowPlayingModal directly to document.body outside .audio-player-bar', async () => {
     await act(async () => {
       root.render(

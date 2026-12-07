@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, leaveDraft, patchSourceDraft, resumeDraft, validateExampleAddress } from '../src/flow.mjs'
+import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, directionalFocusIndex, leaveDraft, patchSourceDraft, resumeDraft, validateExampleAddress } from '../src/flow.mjs'
 
 test('welcome interests go straight to matching source steps; an empty choice goes to review', () => {
   assert.deepEqual(buildEasyPath({ interests: ['live-tv'], household: false, accessibility: false }), [
@@ -43,4 +43,23 @@ test('navigating back cannot add a simulated import twice', () => {
   const first = addFixtureOnce([], 'fixture-live-tv')
   assert.deepEqual(first, ['fixture-live-tv'])
   assert.equal(addFixtureOnce(first, 'fixture-live-tv'), first)
+})
+
+test('TV directional focus chooses the nearest forward control and wraps at an edge', () => {
+  const rects = [
+    { left: 0, top: 0, width: 80, height: 60 },
+    { left: 100, top: 0, width: 80, height: 60 },
+    { left: 0, top: 100, width: 80, height: 60 },
+    { left: 100, top: 100, width: 80, height: 60 },
+  ]
+  assert.equal(directionalFocusIndex(rects, 0, 'ArrowRight'), 1)
+  assert.equal(directionalFocusIndex(rects, 1, 'ArrowRight'), 0)
+  assert.equal(directionalFocusIndex(rects, 0, 'ArrowUp'), 2)
+  assert.equal(directionalFocusIndex(rects, 2, 'ArrowDown'), 0)
+})
+
+test('TV directional focus returns no target for invalid keys or a single control', () => {
+  const rect = [{ left: 0, top: 0, width: 80, height: 60 }]
+  assert.equal(directionalFocusIndex(rect, 0, 'Enter'), -1)
+  assert.equal(directionalFocusIndex(rect, 0, 'ArrowRight'), -1)
 })

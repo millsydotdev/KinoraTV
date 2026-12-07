@@ -10,6 +10,39 @@ export const INTERESTS = [
 
 export const EASY_ORDER = INTERESTS.map(({ id }) => id)
 
+const FOCUS_DIRECTIONS = {
+  ArrowUp: [0, -1, 'y'], ArrowDown: [0, 1, 'y'],
+  ArrowLeft: [-1, 0, 'x'], ArrowRight: [1, 0, 'x'],
+}
+
+// Choose the nearest control in the requested direction; at an edge, wrap to
+// the opposite edge while preferring controls on a similar row/column.
+export function directionalFocusIndex(items, activeIndex, key) {
+  const [dx, dy, axis] = FOCUS_DIRECTIONS[key] || []
+  if (!dx && !dy) return -1
+  if (items.length < 2) return -1
+  const current = items[activeIndex]
+  if (!current) return 0
+  const point = ({ left, top, width, height }) => [left + width / 2, top + height / 2]
+  const [cx, cy] = point(current)
+  const ranked = items.map((item, index) => {
+    if (index === activeIndex) return null
+    const [x, y] = point(item)
+    const vx = x - cx, vy = y - cy
+    const forward = vx * dx + vy * dy
+    const cross = Math.abs(vx * dy - vy * dx)
+    return { index, forward, cross, distance: Math.hypot(vx, vy), edge: axis === 'x' ? x : y }
+  }).filter(Boolean)
+  const ahead = ranked.filter((entry) => entry.forward > 0)
+    .sort((a, b) => (a.cross * 2 + a.distance * .25) - (b.cross * 2 + b.distance * .25))
+  if (ahead.length) return ahead[0].index
+  const direction = axis === 'x' ? dx : dy
+  const edgeValues = ranked.map(({ edge }) => edge)
+  const oppositeEdge = direction > 0 ? Math.min(...edgeValues) : Math.max(...edgeValues)
+  return ranked.filter(({ edge }) => edge === oppositeEdge)
+    .sort((a, b) => (a.cross * 2 + a.distance * .25) - (b.cross * 2 + b.distance * .25))[0]?.index ?? -1
+}
+
 export function buildEasyPath(draft) {
   const picked = new Set(draft.interests || [])
   return [

@@ -1,31 +1,38 @@
 /* DownloadsModal.css - Styles for background downloads manager modal */
 
-.downloads-modal {
-  background: var(--raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-l, 12px);
-  width: 100%;
-  max-width: 680px;
-  max-height: 90vh;
-  overflow: hidden;
-  box-shadow: var(--shadow);
-  display: flex;
-  flex-direction: column;
-  color: var(--text);
+/* The shared Dialog primitive supplies the native top-layer, focus and Escape behavior. */
+dialog.dialog.dialog-wide:has(> .dialog-head + .dialog-body > .downloads-modal)[open] {
+  width: min(680px, calc(100vw - 32px));
 }
 
-.downloads-modal-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 20px 24px 16px;
+dialog.dialog:has(.downloads-modal) .dialog-head {
+  padding: 20px 18px 16px 24px;
   border-bottom: 1px solid var(--line);
 }
 
-.downloads-modal-title-group {
+dialog.dialog:has(.downloads-modal) .dialog-head h2 {
+  flex: 1;
+  margin: 0;
+}
+
+dialog.dialog:has(.downloads-modal) .dialog-body {
   display: flex;
+  min-height: 0;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.downloads-modal {
+  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 4px;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  max-height: 90vh;
+  overflow: hidden;
+  color: var(--text);
 }
 
 .downloads-modal-title {
@@ -39,7 +46,9 @@
 }
 
 .downloads-modal-subtitle {
+  flex: none;
   margin: 0;
+  padding: 12px 24px 8px;
   font-size: 0.85rem;
   color: var(--text-2);
 }
@@ -75,6 +84,8 @@
 }
 
 .downloads-modal-body {
+  flex: 1;
+  min-height: 0;
   padding: 16px 24px;
   overflow-y: auto;
   max-height: 60vh;

@@ -24,6 +24,7 @@ export interface MediaServerConfig {
   userId?: string
   username?: string
   clientIdentifier?: string
+  /** Time of the last successful video library sync, not merely connection or discovery. */
   lastConnected?: string
   libraries?: MediaServerLibrary[]
   /** Preferred playback/transcode bitrate profile for this server. */
@@ -37,6 +38,16 @@ export interface MediaServerLibrary {
   itemCount?: number
   enabled?: boolean
 }
+
+export type MediaServerSyncSkipReason = 'no-libraries' | 'unsupported' | 'disabled'
+
+export type MediaServerSyncResult = {
+  unsupportedLibraryCount: number
+  disabledVideoLibraryCount: number
+} & (
+  | { status: 'synced'; items: MediaServerItem[]; syncedLibraryCount: number }
+  | { status: 'skipped'; reason: MediaServerSyncSkipReason }
+)
 
 export interface MediaServerChapter {
   title?: string

@@ -1,0 +1,127 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MediaCategoryPage } from './MediaCategoryPage'
+import { ToastProvider } from './Toast'
+import { StoreContext, StoreProvider, useStore } from '../state/store'
+import type { MediaResource } from '../data/personalLibrary'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const station: MediaResource = {
+  id: 'test-live-station', name: 'Morning Signal', description: 'A live community station',
+  resourceType: 'stream', category: 'radio', subcategory: 'community-radio',
+  url: 'https://example.test/morning.mp3', provider: 'Morning Signal',
+  discoveryUrl: 'https://example.test/station', dateDiscovered: '2026-01-01', lastVerified: '2026-01-01',
+  verificationStatus: 'discovered', provides: 'Live radio', supportedByKinora: true, tags: ['community'],
+  playbackUrl: 'https://example.test/morning.mp3', playbackType: 'audio',
+}
+
+const directory: MediaResource = {
+  ...station, id: 'test-provider-directory', name: 'Station Index', description: 'Browse a list of stations',
+  resourceType: 'directory', subcategory: 'internet-radio-directories',
+  url: 'https://example.test/index', provider: 'Private directory', provides: 'A station catalogue',
+  // A provider may link to a sample without representing that individual item.
+  playbackUrl: 'https://example.test/sample.mp3',
+}
+
+const fixtures = [directory, station]
+
+function MixedCategory() {
+  const store = useStore()
+  return (
+    <StoreContext.Provider value={{ ...store, mediaLibrary: { ...store.mediaLibrary, allResources: fixtures } }}>
+      <MediaCategoryPage categoryId="radio" />
+    </StoreContext.Provider>
+  )
+}
+
+describe('MediaCategoryPage discovery result groups', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  const section = (title: string) => [...host.querySelectorAll('section[aria-labelledby]')].find((element) => {
+    const headingId = element.getAttribute('aria-labelledby')!
+    return document.getElementById(headingId)?.textContent?.startsWith(title)
+  })
+
+  const setSearch = async (value: string) => {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Search media and sources"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+
+  beforeEach(async () => {
+    localStorage.clear()
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <StoreProvider>
+              <MixedCategory />
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    host.remove()
+    localStorage.clear()
+  })
+
+  it('renders a direct station separately from a private directory even if the directory links to a sample', () => {
+    const notice = host.querySelector('aside[aria-label="Discovery catalogue information"]')
+    expect(notice?.textContent).toContain('individual items have been imported')
+    expect(notice?.textContent).toContain('playback is available')
+    expect(notice?.querySelector('a[href="/sources"]')?.textContent).toBe('Manage sources')
+    expect(notice?.querySelector('a[href="/library"]')?.textContent).toBe('Open Library')
+
+    const media = section('Direct media')
+    const sources = section('Discovery sources')
+    expect(media?.textContent).toContain('Morning Signal')
+    expect(media?.textContent).not.toContain('Station Index')
+    expect(media?.querySelector('button[aria-label="Play stream"]')).toBeTruthy()
+    expect(sources?.textContent).toContain('Station Index')
+    expect(sources?.textContent).toContain('Private directory')
+    expect(sources?.textContent).not.toContain('Morning Signal')
+    expect(sources?.querySelector('button[aria-label="Play stream"]')).toBeNull()
+    expect(sources?.querySelector('button[aria-label="Open details for Station Index"]')).toBeTruthy()
+  })
+
+  it('keeps search and favourites working for both types without merging their sections', async () => {
+    await setSearch('Morning')
+    expect(section('Direct media')?.textContent).toContain('Morning Signal')
+    expect(section('Discovery sources')).toBeUndefined()
+
+    await setSearch('Station Index')
+    expect(section('Direct media')).toBeUndefined()
+    expect(section('Discovery sources')?.textContent).toContain('Station Index')
+
+    await setSearch('')
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('button[aria-label="Add to favourites"]').forEach((button) => button.click())
+    })
+    const favourites = [...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+      .find((button) => button.textContent === 'Favourites')!
+    await act(async () => favourites.click())
+    expect(section('Favourite direct media')?.textContent).toContain('Morning Signal')
+    expect(section('Favourite discovery sources')?.textContent).toContain('Station Index')
+
+    await act(async () => {
+      section('Favourite discovery sources')?.querySelector<HTMLButtonElement>('button[aria-label="Remove from favourites"]')?.click()
+    })
+    expect(section('Favourite discovery sources')).toBeUndefined()
+    expect(section('Favourite direct media')?.textContent).toContain('Morning Signal')
+  })
+})

@@ -101,6 +101,7 @@ export function AudioPlayerBar({
   stopVideoRef.current = stopPlayback
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const barRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<number | null>(null)
   const hlsCleanupRef = useRef<(() => void) | null>(null)
   const [loading, setLoading] = useState(false)
@@ -539,12 +540,31 @@ export function AudioPlayerBar({
   }, [volume, sleepTimerRemaining])
 
   useEffect(() => {
-    if (track) {
-      document.documentElement.style.setProperty('--audio-bar-height', '72px')
+    const bar = barRef.current
+    if (!track || !bar) {
+      document.documentElement.style.setProperty('--audio-bar-height', '0px')
+      return
+    }
+
+    const updateHeight = () => {
+      const height = bar.getBoundingClientRect().height
+      const bottom = Number.parseFloat(window.getComputedStyle(bar).bottom) || 0
+      document.documentElement.style.setProperty('--audio-bar-height', `${Math.ceil(height + bottom)}px`)
+    }
+
+    updateHeight()
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateHeight)
+      observer.observe(bar)
       return () => {
+        observer.disconnect()
         document.documentElement.style.setProperty('--audio-bar-height', '0px')
       }
-    } else {
+    }
+
+    window.addEventListener('resize', updateHeight)
+    return () => {
+      window.removeEventListener('resize', updateHeight)
       document.documentElement.style.setProperty('--audio-bar-height', '0px')
     }
   }, [track])
@@ -594,7 +614,7 @@ export function AudioPlayerBar({
 
   return (
     <>
-      <aside className="audio-player-bar material-surface" data-material-surface="audioBar" aria-label="Audio Playback Bar">
+      <aside ref={barRef} className="audio-player-bar material-surface" data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
           onWaiting={() => setLoading(true)}
@@ -782,7 +802,6 @@ export function AudioPlayerBar({
                   {repeatMode === 'one' && <span style={{ fontSize: '0.62rem', fontWeight: 700, marginLeft: 1 }}>1</span>}
                 </button>
               )}
-              {error && <span className="audio-player-error" role="alert">{error}</span>}
             </div>
             {isSeekable && (
               <div className="audio-player-seek-row">
@@ -945,6 +964,21 @@ export function AudioPlayerBar({
             </button>
           </div>
         </div>
+        {error && (
+          <div className="audio-player-status-row">
+            <div className="audio-player-error" role="alert">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="audio-player-error-dismiss"
+                aria-label="Dismiss audio playback error"
+                onClick={() => setError(null)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          </div>
+        )}
       </aside>
       {modalNode && typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode}
     </>

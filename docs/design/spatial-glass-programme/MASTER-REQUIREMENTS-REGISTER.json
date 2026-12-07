@@ -1,0 +1,2178 @@
+{
+  "schemaVersion": 1,
+  "title": "Kinora master requirements traceability register",
+  "purpose": "Crosswalk owner-approved product requirements into the existing Spatial Glass programme without replacing its roadmap, domain ledgers, defect register, or acceptance records.",
+  "baseline": {
+    "repository": "millsydotdev/KinoraTV",
+    "branch": "v0.6.2",
+    "commit": "d0be130",
+    "commitFull": "d0be130a699ac813bb1828d2a2fb464772e55398",
+    "version": "0.6.2",
+    "verifiedIntegrationBase": "6f83ff98b42c3e7642a7d26a8794008c1a8c4f69",
+    "statusCaveat": "The audit started at d0be130. Before local integration, anonymous Git confirmed that the owner’s desktop commit 6f83ff98 was the remote branch tip and a fast-forward from the audit baseline. Recheck the remote before publication. This is not a claim of native or owner acceptance.",
+    "recordedAt": "2026-12-07"
+  },
+  "operatingRules": [
+    "PROGRAMME-ROADMAP.md remains authoritative for stage order, package authorization, and programme status.",
+    "Domain ledgers, defect registers, UI state checklists, accessibility records, material records, and evidence galleries remain authoritative in their own scope. This crosswalk links to them rather than duplicating or closing their entries.",
+    "A source audit, historical report, commit message, automated test, screenshot, browser viewport, or implementation claim is not owner approval or independent stage acceptance.",
+    "Mark an item accepted only through its defined existing independent review and owner approval gates; distinguish browser, emulated, native, and physical-device evidence.",
+    "Inspect the latest branch tip and shared work before editing. Do not overwrite another agent's work, use an OpenAI-managed GitHub contribution, force-push, bypass gates, merge to main, tag, or release without explicit authorization.",
+    "Prototype-only integrations and fixture behavior must remain explicitly simulated. Production configuration, service connections, imports, writes, capture, and permissions must use existing authorized production boundaries and truthful capability checks.",
+    "Keep separate machine-readable fields for implementation and acceptance. Related requirements can overlap; only hard dependencies are sequenced. Do not promote older project milestones or issue snapshots to current completion."
+  ],
+  "statusVocabulary": [
+    "not_started",
+    "in_progress",
+    "implementation_recorded",
+    "partially_verified",
+    "blocked",
+    "needs_owner_approval",
+    "needs_independent_review",
+    "accepted"
+  ],
+  "requirements": [
+    {
+      "id": "KMR-BASE-001",
+      "title": "Reconcile and retain the complete existing programme baseline",
+      "priority": "P0",
+      "stage": [
+        "00",
+        "00B",
+        "03C"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Programme coordinator; domain leads for reconciliation",
+      "dependencies": [],
+      "requirement": "Inspect the full current repository and existing programme; reconcile the current branch/agent state, preserve the established stage order and records, maintain unique traceable requirements, and keep unknown or inaccessible original findings explicitly blocked rather than recreating or silently dropping them.",
+      "acceptance": "Current baseline commit and working-tree ownership are recorded; every owner requirement maps to an existing/new requirement ID plus appropriate stage, source record, evidence and gate; all unavailable source material stays visibly blocked; no competing roadmap is introduced.",
+      "blockers": [
+        "The historical 66 observations remain unavailable/unreconstructed according to Stage 03C."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UNIFIED-PROGRAMME-BASELINE.md",
+        "REVIEW-LEDGER.md",
+        "STAGE-03C-CLOSEOUT-REPORT.md",
+        "STAGE-03C-EVIDENCE-MANIFEST.json",
+        "DEFECT-REGISTER.json",
+        "UI-INVENTORY.json"
+      ],
+      "briefSections": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "01",
+        "16"
+      ]
+    },
+    {
+      "id": "KMR-GLASS-001",
+      "title": "Prove Spatial Glass visual direction before production rollout",
+      "priority": "P0",
+      "stage": [
+        "02",
+        "04A",
+        "04B"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Material/rendering workgroup; owner for exact palette; independent reviewer for acceptance",
+      "dependencies": [
+        "KMR-BASE-001"
+      ],
+      "requirement": "Build comparative optical candidates in the existing development-only lab: structural, floating, selection and interactive surfaces; convincing depth/thickness, controlled highlights/reflections, environmental response, text contrast, artwork/video contexts, reduced-effect fallbacks and measured performance. Preserve the CSS/DOM baseline and renderer decision as provisional until controlled alternatives are compared.",
+      "acceptance": "Reproducible before/after renders use real approved scenes and accessible states; performance and engine limits are measured; owner selects/approves palette and appearance; independent reviewer accepts the stage. Preserve approved warm architectural desktop Welcome and cool astronaut/space TV art directions; no unrelated palette, fabricated content art, generic generated replacement, or false hardware/format badge.",
+      "blockers": [
+        "Stage 04A owner palette and independent visual acceptance remain pending.",
+        "Stage 02 visual, role, performance and native acceptance remain open; active video compositing is unverified."
+      ],
+      "evidence": [
+        "MATERIAL-LAB-REPORT.md",
+        "RENDERING-ARCHITECTURE-DECISION.md",
+        "MATERIAL-ARCHITECTURE.md",
+        "MATERIAL-ROLE-REGISTER.json",
+        "MATERIAL-SURFACE-INVENTORY.json",
+        "MATERIAL-PERFORMANCE.md",
+        "MATERIAL-FALLBACKS.md",
+        "VISUAL-QUALITY-SCORECARD.json",
+        "onboarding-phase4-prototype/review-evidence/approved-welcome-reference.webp",
+        "onboarding-phase4-prototype/review-evidence/references/",
+        "material-lab-evidence/README.md"
+      ],
+      "briefSections": [
+        10,
+        11
+      ],
+      "acceptanceStatus": "owner_approval_pending",
+      "workgroups": [
+        "02",
+        "03",
+        "04",
+        "15"
+      ]
+    },
+    {
+      "id": "KMR-FOUNDATION-001",
+      "title": "Unify design foundations and responsive sizing",
+      "priority": "P0",
+      "stage": [
+        "01",
+        "03",
+        "04B"
+      ],
+      "currentStatus": "implementation_recorded",
+      "suggestedOwner": "Design-systems workgroup; independent reviewer",
+      "dependencies": [
+        "KMR-GLASS-001"
+      ],
+      "requirement": "Use the existing semantic color/material/geometry/spacing/type/icon/motion/focus architecture to define tested roles for component sizing, icons and optical alignment, touch and remote targets, safe areas, cards/rails, overlays, typography, text scaling and density. Fix root causes across shared components without global scale transforms or parallel token/preferences systems.",
+      "acceptance": "Representative route, component and interaction-state coverage proves proportions, no clipping/overlap/unintended horizontal scroll, readable enlarged text, reduced motion/transparency and consistent high-DPI/container layouts. Stage 03 is independently reviewed before being called accepted.",
+      "blockers": [
+        "Stage 03 is not independently accepted; stage 04B has remaining route/state coverage and independent review."
+      ],
+      "evidence": [
+        "GEOMETRY-ARCHITECTURE.md",
+        "GEOMETRY-TOKEN-REGISTER.json",
+        "GEOMETRY-USAGE-INVENTORY.json",
+        "TYPOGRAPHY-STANDARD.md",
+        "SPACING-STANDARD.md",
+        "ICONOGRAPHY-STANDARD.md",
+        "MOTION-STANDARD.md",
+        "FOCUS-ARCHITECTURE.md",
+        "ACCESSIBILITY-REGISTER.json",
+        "COMPONENT-CONSISTENCY-AUDIT.md"
+      ],
+      "briefSections": [
+        9,
+        34,
+        35
+      ],
+      "acceptanceStatus": "independent_review_pending",
+      "workgroups": [
+        "05",
+        "06"
+      ]
+    },
+    {
+      "id": "KMR-OVERLAY-001",
+      "title": "Complete reliable overlay, focus and operation feedback behavior",
+      "priority": "P1",
+      "stage": [
+        "05"
+      ],
+      "currentStatus": "implementation_recorded",
+      "suggestedOwner": "Shared overlay workgroup; independent reviewer",
+      "dependencies": [
+        "KMR-FOUNDATION-001"
+      ],
+      "requirement": "Cover menus/submenus, popovers, tooltips, dialogs, drawers, sheets, command palette, notifications/tasks, player/device controls and optional voice/external-agent surfaces. Make collision/stacking, keyboard/remote dismissal, focus containment/restoration, loading/error/retry/cancel/undo and truthful operation outcomes consistent.",
+      "acceptance": "Inventory all mounted overlay families and test responsive placement, keyboard and available remote navigation, underlying focus exclusion, escape/back/outside dismissal, focus restoration, reduced motion and truthful operation states.",
+      "blockers": [
+        "Package 01 evidence exists, but breadth and independent acceptance remain open."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UI-STATE-CHECKLIST.json",
+        "ACCESSIBILITY-REGISTER.json",
+        "FOCUS-ARCHITECTURE.md",
+        "PACKAGE-01-REPORT.md"
+      ],
+      "briefSections": [
+        18,
+        38
+      ],
+      "acceptanceStatus": "independent_review_pending",
+      "workgroups": [
+        "05",
+        "08"
+      ]
+    },
+    {
+      "id": "KMR-NAV-001",
+      "title": "Deliver adaptive, accessible desktop, touch and TV navigation",
+      "priority": "P1",
+      "stage": [
+        "06"
+      ],
+      "currentStatus": "implementation_recorded",
+      "suggestedOwner": "Application-shell workgroup; independent reviewer",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-OVERLAY-001"
+      ],
+      "requirement": "Preserve useful Kinora navigation and add/use a refined pinned expanded sidebar and compact icon dock, auto-hide/temporary overlay reveal, pin/unpin, grouped/collapsible flyouts, appropriate adjustable width, destination order/favourites, hide-unused controls, density and profile-scoped preferences, contextual indicators/tooltips/shortcuts, mobile drawer and TV focus navigation. Organize search, mode, notifications, cast/devices, Control Centre, profile/clock without crowding or a wrapping header rectangle.",
+      "acceptance": "Routes remain correct, discoverable and operable with mouse, keyboard, touch and verified TV/remote hardware as available; dock groups reveal child destinations, active/focus states are clear, overlay dismissal restores focus, profile settings persist correctly, and responsive screenshots are independently reviewed. Browser arrow keys alone do not prove TV acceptance.",
+      "blockers": [
+        "Stage 06 package 01 is recorded; full route/input coverage and independent acceptance remain open."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "PACKAGE-01-REPORT.md",
+        "UI-STATE-CHECKLIST.json",
+        "ACCESSIBILITY-REGISTER.json",
+        "FOCUS-ARCHITECTURE.md",
+        "src/components/Sidebar.tsx",
+        "src/components/Sidebar.css",
+        "src/components/Sidebar.test.tsx"
+      ],
+      "briefSections": [
+        13
+      ],
+      "acceptanceStatus": "independent_review_pending",
+      "workgroups": [
+        "08",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-ONBOARD-PROTOTYPE-001",
+      "title": "Finish the isolated onboarding design prototype against approved references",
+      "priority": "P1",
+      "stage": [
+        "06B"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Onboarding prototype workgroup; owner for visual acceptance",
+      "dependencies": [
+        "KMR-GLASS-001",
+        "KMR-FOUNDATION-001",
+        "KMR-NAV-001"
+      ],
+      "requirement": "Implement the selected cinematic desktop Welcome, original Spatial Configuration Studio, and distinct TV welcome with five large vertical actions (Easy Setup, Advanced Setup, restore, sample, set up later). Deliver purpose-built phone/tablet/TV compositions, correct artwork treatment, teal Spatial Glass controls consistent with references, strong typography and hierarchy, grouped interests with distinct downstream journeys, context-sensitive workspace and side panel, accessible focus/directional navigation, and complete source-family fixture flows. Preserve draft/resume/cancel/defer and stale request fixes. Keep every unsupported connection/import/hardware/restore a conspicuous simulation; do not modify production Setup before approval; do not run `/impeccable init`.",
+      "acceptance": "Fresh direct comparisons to all three preserved approved reference images plus matched viewport captures; actual prototype interactions and regression tests pass. The prototype remains isolated; no sample fixtures or state leak into real Kinora. Owner visual approval and separate production authorization are required before production integration.",
+      "blockers": [
+        "Visual acceptance and complete interactions still require checking against preserved references and live prototype."
+      ],
+      "evidence": [
+        "onboarding-phase4-prototype/README.md",
+        "onboarding-phase4-prototype/AGENTS.md",
+        "onboarding-phase4-prototype/design-qa.md",
+        "onboarding-phase4-prototype/src/Prototype.jsx",
+        "onboarding-phase4-prototype/src/styles.css",
+        "onboarding-phase4-prototype/tests/flow.node.mjs",
+        "onboarding-phase4-prototype/review-evidence/approved-welcome-reference.webp",
+        "onboarding-phase4-prototype/review-evidence/references/",
+        "onboarding-phase4-prototype/review-evidence/README.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        15
+      ],
+      "acceptanceStatus": "owner_approval_pending",
+      "workgroups": [
+        "09",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "id": "KMR-ONBOARD-PRODUCTION-001",
+      "title": "Complete production first-run lifecycle only through existing phase gates",
+      "priority": "P0",
+      "stage": [
+        "06B"
+      ],
+      "currentStatus": "in_progress",
+      "suggestedOwner": "Production onboarding lead; independent reviewer and owner",
+      "dependencies": [
+        "KMR-ONBOARD-PROTOTYPE-001",
+        "KMR-FOUNDATION-001",
+        "KMR-SOURCES-001",
+        "KMR-INTEGRATION-001",
+        "KMR-PRIVACY-001"
+      ],
+      "requirement": "Complete production Phase 01 groups 01A–01Q and the existing master blueprint: new/returning/upgrading/migrated journeys, Easy/Advanced branch, genuine source setup, appearance/accessibility/profile/device setup, backup/restore, permissions/privacy, save/skip/resume/cancel, What's New feature acknowledgement, searchable Help/Learning, profile-scoped guided checklists/tours and accurate Home handoff. Reuse existing encrypted backup, source, token-vault, profile and help systems. Preserve sample isolation; secure credentials; route tours only to existing visible controls.",
+      "acceptance": "Every 01A–01Q line is status/evidence updated in its existing ledger; tests cover state migrations, dirty/deferred/resumed/cancelled paths, profile isolation, actual source results, no false success, tour focus/target fallback and acknowledgement scope; current mobile/TV/a11y review documented. Do not copy unverified prototype behavior into production or mark any ledger group complete based on this crosswalk.",
+      "blockers": [
+        "The authoritative Phase 01 ledger says 01A–01Q remain open/partial; 01K is missing.",
+        "Owner visual acceptance and independent review remain pending; source integrations, native and accessibility checks remain open."
+      ],
+      "evidence": [
+        "ONBOARDING-MASTER-BLUEPRINT.md",
+        "ONBOARDING-PHASE-2-ARCHITECTURE.md",
+        "ONBOARDING-DIRECTION-GALLERY.md",
+        "ONBOARDING-PHASE-3-GALLERY.md",
+        "ONBOARDING-PHASE-01-LEDGER.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "onboarding-phase01-evidence/README.md",
+        "onboarding-phase4-prototype/README.md"
+      ],
+      "briefSections": [
+        15
+      ],
+      "acceptanceStatus": "owner_approval_pending",
+      "workgroups": [
+        "09",
+        "10",
+        "11",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-ART-001",
+      "title": "Guarantee truthful artwork, metadata, icon and rating identity",
+      "priority": "P0",
+      "stage": [
+        "07",
+        "10",
+        "16",
+        "16A",
+        "16B",
+        "16C"
+      ],
+      "currentStatus": "in_progress",
+      "suggestedOwner": "Artwork/metadata workgroup; owner for use of approved originals",
+      "dependencies": [
+        "KMR-BASE-001",
+        "KMR-FOUNDATION-001"
+      ],
+      "requirement": "Use role-correct matching, provenance, rights, ratios/crops/fallbacks for films, shows, seasons, episodes, albums, artists, podcasts, audiobooks, books, channels, providers and genres. Do not substitute source logos, unrelated/AI art, technical descriptions or fabricated official marks for content artwork. Verify authentic authorized BBFC/regional classification imagery, rating source and user data rights; use honest text if image usage is not permitted. Maintain semantic, optically aligned, undistorted Tabler icons and source truthful technical badges.",
+      "acceptance": "Cross-family fixtures include correct/ambiguous/missing/stale artwork, metadata source and rights; source, displayed and device output formats stay distinct; rights records support every official asset; contrast, crop, zoom and accessibility states are visually inspected.",
+      "blockers": [
+        "Remote/provider lookup, decode fallback, real-source matching and asset usage rights need evidence; inaccessible earlier source findings cannot be guessed closed."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "DEFECT-REGISTER.json",
+        "VISUAL-REMEDIATION-REGISTER.json",
+        "UI-STATE-CHECKLIST.json",
+        "ICONOGRAPHY-STANDARD.md",
+        "SCREEN-BY-SCREEN-VISUAL-AUDIT.md",
+        "STAGE-03C-CLOSEOUT-REPORT.md"
+      ],
+      "briefSections": [
+        12,
+        42
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "06",
+        "12",
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-CONTENT-001",
+      "title": "Separate providers, connected sources and actual media throughout the app",
+      "priority": "P0",
+      "stage": [
+        "07",
+        "10",
+        "15",
+        "16",
+        "16A",
+        "16B",
+        "16C"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Content architecture and adapter workgroup",
+      "dependencies": [
+        "KMR-ART-001"
+      ],
+      "requirement": "Model provider definitions, connected instances, auth/config, capabilities, catalogue ingestion/refresh, canonical media identity/classification, metadata/artwork provenance and available playback/read links separately. A source may feed multiple media families without repeated setup. Distinguish metadata-only services from playable providers; user-supplied discovery indexes must remain honestly labeled. Separate source discovery from actual media in Home, Library, Search, Movies/Series, Genres, recommendations, widgets and continue-watching.",
+      "acceptance": "Fixtures and approved real-source tests show actual items rather than directories in entertainment surfaces; page/refresh/deduplicate/classify/correct/remove source lifecycle and multi-source identity work; genre counts and search return only applicable content; no false playability/rights/auth claims and no scraping, DRM bypass or undocumented restricted APIs.",
+      "blockers": [
+        "Roadmap Stages 13–16C and 16A–16C remain planned; verify current branch before implementation."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UI-INVENTORY.md",
+        "SOURCE-ROUTE-MOUNT-MAP.json",
+        "INFORMATION-ARCHITECTURE-AUDIT.md",
+        "VISUAL-REMEDIATION-REGISTER.json",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        5,
+        6
+      ],
+      "relatedRequirements": [
+        "KMR-SOURCES-001",
+        "KMR-INTEGRATION-001"
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "12",
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-SOURCES-001",
+      "title": "Build one authoritative Sources Manager",
+      "priority": "P1",
+      "stage": [
+        "16",
+        "16A",
+        "16C"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Sources and integrations workgroup",
+      "dependencies": [
+        "KMR-CONTENT-001",
+        "KMR-INTEGRATION-001"
+      ],
+      "requirement": "Retain/evolve `/sources` into a single manager: add/discover/configure/authenticate local folders, network storage, media servers, podcasts/book catalogues, metadata, IPTV and EPG; show source health, capabilities, real content counts, refresh/error/recovery, last-success, import/export, priority/dedup and diagnostics; remove safely. Keep technical verification notes and endpoint/protocol details there, not content cards; do not create duplicates.",
+      "acceptance": "Real authorized read/import/refresh/remove flows use existing guarded native HTTP/file/auth paths; unavailable, auth expired, stale, partially ingested and error states preserve recoverable data and do not announce false success; sensitive source URLs/tokens are redacted from logs/general exports/errors.",
+      "blockers": [
+        "Roadmap Stage 16 and related integration work remain planned."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "SOURCE-ROUTE-MOUNT-MAP.json",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "src-tauri/src/fetch.rs",
+        "src/screens/Sources.tsx"
+      ],
+      "briefSections": [
+        5
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "12",
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-AUDIO-001",
+      "title": "Provide media-specific audio content and a trustworthy persistent transport",
+      "priority": "P1",
+      "stage": [
+        "13"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Audio product/playback workgroup",
+      "dependencies": [
+        "KMR-CONTENT-001",
+        "KMR-OVERLAY-001",
+        "KMR-ART-001"
+      ],
+      "requirement": "Make actual music (artists/albums/tracks, playlists/queue/history/favorites, tags/artwork), radio stations/now-playing/schedules/favorites, podcast shows/episodes/subscription/RSS/OPML/download/resume/speed/sleep timer, and audiobook titles/authors/chapters/progress/bookmarks/speed/sleep timer first-class. Provide distinct compact/expanded players per family, one authoritative real event-driven state machine (resolving, buffering, playing, paused, seeking, ended, unsupported, failed, recovering), honest seek/codec/error states, reliable queue/end/progress persistence and coordinated video/audio session ownership.",
+      "acceptance": "Test actual lawful fixtures through relevant player engines and native protocol path, including cancellation, unsupported format, buffering/error/recovery/empty queue/end/resume. Layout controls never shrink/wrap badly; player height is measured, not assumed 72px; no decorative fake analyzer/progress or confusing broadcast badge. Do not claim repaired real stream without reproduction/evidence.",
+      "blockers": [
+        "Roadmap Stage 13 is planned; native/real-source playback and cross-platform codec coverage are not established by prototype previews."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "DEFECT-REGISTER.json",
+        "UI-STATE-CHECKLIST.json",
+        "VISUAL-REMEDIATION-REGISTER.json",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        7
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "12",
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-READER-001",
+      "title": "Finish genuine Bookshelf and secure reading workflows",
+      "priority": "P1",
+      "stage": [
+        "14"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Books/reader workgroup",
+      "dependencies": [
+        "KMR-CONTENT-001",
+        "KMR-ART-001",
+        "KMR-FOUNDATION-001"
+      ],
+      "requirement": "Deliver true titles/authors/series/covers/recent/continue shelf, import and OPDS pagination/search/acquire/open/reopen cache lifecycle, persistent profile-scoped reading progress/bookmarks/table of contents/in-book search, responsive reader typography/width/margins/themes, paginated/continuous and fullscreen, PDF zoom/navigation, touch/keyboard/screenreader, and investigate comics/illustrated books. Security-harden untrusted EPUB/HTML/PDF/archive parsing.",
+      "acceptance": "Open acquired/local files directly and again after restart; paginate >24 where applicable; isolate per-profile library/cache/progress, expose unsupported authenticated catalogues honestly, validate all file/parser cases without script execution or path traversal; test responsive accessibility and recovery.",
+      "blockers": [
+        "Roadmap Stage 14 is planned. The handover reports device-wide OPDS catalogue validation remains distinct from profile-scoped book data."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "UI-STATE-CHECKLIST.json",
+        "ACCESSIBILITY-REGISTER.json",
+        "DEFECT-REGISTER.json"
+      ],
+      "briefSections": [
+        8
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "12",
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-SPECIALIST-001",
+      "title": "Make specialist media hubs show real content, not source directories",
+      "priority": "P2",
+      "stage": [
+        "15"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Specialist-content workgroup",
+      "dependencies": [
+        "KMR-CONTENT-001",
+        "KMR-ART-001",
+        "KMR-SOURCES-001"
+      ],
+      "requirement": "Provide appropriate truthful real item models/browse/detail/consume flows for news, sports, documentaries, education, culture/art, gaming-related media, languages, archives and nature/science/space. Do not advertise empty or unsupported destinations; preserve provider/discovery information in Sources.",
+      "acceptance": "For each supported family, document actual supported sources, rights, identity/artwork, viewing/reading/playback, navigation and device support. Remove or clearly disable unsupported capabilities; do not misrepresent APIs/catalogues as media.",
+      "blockers": [
+        "Roadmap Stage 15 is planned; source compatibility must be individually evidenced."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UI-INVENTORY.md",
+        "SOURCE-ROUTE-MOUNT-MAP.json",
+        "INFORMATION-ARCHITECTURE-AUDIT.md"
+      ],
+      "briefSections": [
+        15,
+        28
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "12",
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-INTEGRATION-001",
+      "title": "Use verified compatible integrations and external API access truthfully",
+      "priority": "P1",
+      "stage": [
+        "06B",
+        "16A",
+        "19"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Integrations and external-agent workgroups; user authorizes connection scope",
+      "dependencies": [
+        "KMR-CONTENT-001"
+      ],
+      "requirement": "Inventory app categories and integration candidates across Apple TV-style players, media servers, OTA/DVR, IPTV playlist/portal formats, metadata/artwork, music/audio, audiobooks/books/OPDS, podcasts/RSS/OPML, library discovery, subtitle sources, archives and household devices. Prefer free/open/user-authorized compatible sources, but assess current support, terms, auth, rate/usage limits, availability, upstream project health, data provenance and incremental user cost before adoption. Distinguish existing, proposed, metadata-only, playback-capable and unsupported. External AI harnesses/local models must connect only by explicit server/agent identity, scoped read-only/playback permissions, confirmed outcomes, revocation/disconnect and diagnostics; never embed mandatory chatbot or silently activate a service.",
+      "acceptance": "Provider capability matrix links verified adapters and primary service documentation; implement only available, legal, documented interfaces and truthful capability probes. No new API or recurring-cost service without user authorization; no exposing tokens/media URLs; external agent permission/command audit paths and revoke tests pass.",
+      "blockers": [
+        "Integration coverage needs fresh source verification; roadmap Stage 19 external agent access is planned.",
+        "Compatibility is per-source/per-platform and cannot be inferred from a generic device category."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ONBOARDING-MASTER-BLUEPRINT.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "src-tauri/src/fetch.rs",
+        "src-tauri/src/sources.rs",
+        "src/lib/native.ts"
+      ],
+      "briefSections": [
+        19,
+        21
+      ],
+      "relatedRequirements": [
+        "KMR-SOURCES-001",
+        "KMR-ONBOARD-PRODUCTION-001"
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-SETTINGS-001",
+      "title": "Consolidate settings and real capability studios",
+      "priority": "P2",
+      "stage": [
+        "17",
+        "17A",
+        "17B",
+        "18",
+        "20"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Settings and platform-capability workgroup",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-INTEGRATION-001"
+      ],
+      "requirement": "Organize searchable profile-safe Settings; deliver Appearance Studio on existing material/semantic foundations with Spatial Glass first and Kinora Classic second once palette approved; build audio/speakers/video/display/microphone/voice studios only around real backend-reported capabilities. Distinguish advertised versus detected versus actual output format, no capture without explicit mic action, no fake calibration/audio passthrough/HDR/refresh rate/device presence.",
+      "acceptance": "Each control is backed by platform/API capability, permission and real outcome; absent capability is explicitly unavailable; settings migrate and scope per profile without loss; operations expose accurate progress/cancel/failure/recovery.",
+      "blockers": [
+        "Stages 17–20 remain planned; hardware capability must be validated on supported platforms."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "MATERIAL-ARCHITECTURE.md",
+        "COLOUR-ARCHITECTURE.md",
+        "ACCESSIBILITY-REGISTER.json",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        14,
+        17,
+        20
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "07",
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-PLATFORM-001",
+      "title": "Earn accessibility, native and physical-device acceptance",
+      "priority": "P0",
+      "stage": [
+        "02",
+        "03",
+        "05",
+        "06",
+        "06B",
+        "08",
+        "11",
+        "14",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Platform and accessibility QA; independent reviewer",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-OVERLAY-001",
+        "KMR-NAV-001",
+        "KMR-ONBOARD-PRODUCTION-001"
+      ],
+      "requirement": "Cover meaningful 320/375/390 mobile, mobile landscape, portrait/landscape tablets, compact and 1440/1920 desktop, 1080p/4K TV with zoom, text scale, theme/art variations; semantic names, visible/fixed focus order/restoration, screen reader where available, touch, gamepad, directional remote, reduced motion/transparency, contrast/forced colors and live announcements. Verify native WebKitGTK/WebView2/macOS/Android/Tauri-specific streaming, permission and rendering boundaries; record lab emulation separately from real hardware.",
+      "acceptance": "Per-platform evidence matrix records concrete build/browser/native/device, versions and unverified omissions; screenshots/interactions inspected at full resolution. No claim of screen-reader, native or physical acceptance from browser-only or static evidence.",
+      "blockers": [
+        "Native smoke was skipped offline in cited checkpoint; physical TV, screenreader and actual playback remain unverified."
+      ],
+      "evidence": [
+        "ACCESSIBILITY-REGISTER.json",
+        "UI-STATE-CHECKLIST.json",
+        "NATIVE-SMOKE-RESULTS.md",
+        "PROGRAMME-ROADMAP.md",
+        "STAGE-03C-CLOSEOUT-REPORT.md",
+        "ONBOARDING-PHASE-01-LEDGER.md"
+      ],
+      "briefSections": [
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        33
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-OPS-001",
+      "title": "Preserve safe server, developer tooling and release discipline",
+      "priority": "P1",
+      "stage": [
+        "19",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Server/DevOps workgroup and repository maintainer",
+      "dependencies": [
+        "KMR-INTEGRATION-001",
+        "KMR-PLATFORM-001"
+      ],
+      "requirement": "Assess optional headless kinora-server/self-host/NAS/Docker operation, local-first storage/security boundaries, authenticated services, backup/recovery, telemetry/diagnostics privacy, CI, reproducible builds, dependency/supply-chain review, signed artifacts, platform packaging and distribution. Preserve verified existing privacy, CSP, SSRF, credential and guard invariants; don't grow scope into generic rewrites. Do not publish, merge, tag, release, buy, create external service or contact another party without explicit user authorization.",
+      "acceptance": "Server deployments, sync/authz/error recovery and packaged releases have security review, tested reproducible CI gates, signatures/checksum verification, clean backups and platform smoke; no release without owner authorization and accurate changelog/evidence.",
+      "blockers": [
+        "Per-roadmap current status of stages 19/21 must be checked against live remote before claiming completion.",
+        "Current branch-tip sync and active desktop modifications must be coordinated."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "END-OF-SESSION-CHECKPOINT-2026-12-06.md",
+        "NATIVE-SMOKE-RESULTS.md",
+        "src-tauri/src/fetch.rs",
+        "src-tauri/src/sources.rs",
+        "src-tauri/capabilities/default.json",
+        ".github/workflows/"
+      ],
+      "briefSections": [
+        29,
+        30,
+        31,
+        32,
+        39,
+        43,
+        44
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "13",
+        "16"
+      ]
+    },
+    {
+      "id": "KMR-QA-001",
+      "title": "Enforce package quality, regressions, visuals and stage gates",
+      "priority": "P0",
+      "stage": [
+        "00",
+        "03C",
+        "04B",
+        "05",
+        "06B",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Independent QA and programme coordinator; domain implementation leads",
+      "dependencies": [
+        "KMR-BASE-001",
+        "KMR-PLATFORM-001"
+      ],
+      "requirement": "Execute existing owner-authorized package sequence: investigation; rendering research; material lab; comparative optical work; shared material architecture/design foundations; appearance; shell/common experience; onboarding; tours; What's New/Help; adoption; future capability inventory; verification and acceptance. In every stage inspect complete actual routes, controls, overlays, rest/loading/empty/error states, responsive design, accessibility, artwork/metadata, integration/playback continuity, localization/performance; test at least relevant unit/integration/browser/native gates. Keep current owner review/package authorization constraints; don't run security probing absent authorization.",
+      "acceptance": "Record true command/test outputs, full-resolution reviewed screenshots, failures/omissions and owner/independent approvals in existing report/ledger/checklist locations; no snapshot-only approval, weakened tests, bypassed gates or commit/push over active desktop work.",
+      "blockers": [
+        "Stage 04A owner/independent acceptance, Stage 03 review and roadmap approval for future packages remain pending."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "REVIEW-LEDGER.md",
+        "UI-STATE-CHECKLIST.json",
+        "ACCESSIBILITY-REGISTER.json",
+        "VISUAL-QUALITY-SCORECARD.json",
+        "PACKAGE-01-REPORT.md",
+        "PACKAGE-02-REPORT.md",
+        "ONBOARDING-PHASE-01-LEDGER.md"
+      ],
+      "briefSections": [
+        45,
+        46
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "01",
+        "14",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "id": "KMR-THEME-001",
+      "title": "Ship coherent, editable appearance presets without replacing the shared system",
+      "priority": "P1",
+      "stage": [
+        "01",
+        "02",
+        "17",
+        "17A"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Appearance Studio workgroup; owner approves exact global palette",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-GLASS-001"
+      ],
+      "requirement": "Preserve Spatial Glass as primary/default and Kinora Classic as second preset; provide presets/customization through the existing semantic color/material resolver, including type, density, background/tint/accent, motion/transparency, and appropriate profile/system scope. Personal controls must not silently define universal app palette. Reuse stable brand identity and per-role contrast, fallback, reduced-effects and migration behavior.",
+      "acceptance": "Every preset/control resolves through authoritative existing preferences and roles; settings migrate without overwriting user customization; no parallel settings/palette engine; matched visual evidence in approved art environments, with readable contrast and reduced-effects behavior; exact global palette awaits owner approval.",
+      "blockers": [
+        "Stage 04A palette acceptance and Stage 17 Appearance Studio remain pending."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "COLOUR-ARCHITECTURE.md",
+        "MATERIAL-ARCHITECTURE.md",
+        "MATERIAL-PRESETS.md",
+        "ONBOARDING-MASTER-BLUEPRINT.md"
+      ],
+      "briefSections": [
+        14
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "07"
+      ]
+    },
+    {
+      "id": "KMR-COMPONENT-001",
+      "title": "Unify shared components and useful content-aware widgets",
+      "priority": "P1",
+      "stage": [
+        "04B",
+        "06",
+        "07",
+        "13",
+        "16",
+        "17",
+        "20"
+      ],
+      "currentStatus": "in_progress",
+      "suggestedOwner": "Design foundations and shell/component workgroups",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-GLASS-001",
+        "KMR-CONTENT-001"
+      ],
+      "requirement": "Prefer shared, tested primitives/variants and application-space widgets for continuing content, playback, EPG, profile and tasks where they genuinely save attention. Modularize appropriate surface ownership while preserving actual functionality, package independence, data ownership, accessible fallback and personalization; avoid identical-card dashboards, duplicate component layers or premature rewrites.",
+      "acceptance": "Reusable components document contracts/variants/states and are adopted where useful; widgets derive live authorized user content, work on supported screen sizes, respect preference/profile and can be configured/removed. Show measurable quality/usability improvement and migration/regression evidence.",
+      "blockers": [
+        "Stage 04B adoption remains incomplete and independently unaccepted."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "COMPONENT-CONSISTENCY-AUDIT.md",
+        "UI-INVENTORY.json",
+        "VISUAL-REMEDIATION-REGISTER.json",
+        "PACKAGE-01-REPORT.md"
+      ],
+      "briefSections": [
+        16
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "05",
+        "06",
+        "12"
+      ]
+    },
+    {
+      "id": "KMR-CONTROLCENTER-001",
+      "title": "Make Control Centre, notifications and global overlays truthful and coherent",
+      "priority": "P1",
+      "stage": [
+        "05",
+        "06",
+        "20"
+      ],
+      "currentStatus": "implementation_recorded",
+      "suggestedOwner": "Shell/overlay workgroup",
+      "dependencies": [
+        "KMR-OVERLAY-001",
+        "KMR-NAV-001",
+        "KMR-INTEGRATION-001"
+      ],
+      "requirement": "Unify existing Control Centre and notification/task history with real discoverable device/cast/profile/network/media status, operation feedback and optional properly authorized voice/external-agent surfaces. Group contextual controls independently over application canvas; allow useful dismissal, back/focus restoration, expiry and explicit action. Do not invent connected devices, status, success, capability, or remote commands.",
+      "acceptance": "All displayed status comes from verified APIs or is identified unavailable/not connected; real state updates, notifications are actionable and not noisy, queues/history can be cleared per policy, overlays obey focus/directional navigation and profile scope.",
+      "blockers": [
+        "Stages 05 and 06 have Package 01 implementation recorded; Stage 20 rollout remains planned and all applicable acceptance remains open."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UI-STATE-CHECKLIST.json",
+        "ACCESSIBILITY-REGISTER.json",
+        "PACKAGE-01-REPORT.md"
+      ],
+      "briefSections": [
+        18
+      ],
+      "acceptanceStatus": "independent_review_pending",
+      "workgroups": [
+        "08",
+        "12"
+      ]
+    },
+    {
+      "id": "KMR-VOICE-001",
+      "title": "Implement explicit, optional, cancellable voice input and command feedback",
+      "priority": "P2",
+      "stage": [
+        "05",
+        "18",
+        "20"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Voice and platform integration workgroup",
+      "dependencies": [
+        "KMR-CONTROLCENTER-001",
+        "KMR-INTEGRATION-001",
+        "KMR-PLATFORM-001"
+      ],
+      "requirement": "Support microphone/device selection, explicit permission, input levels, supported gain/language and noise processing, push-to-talk, speech response preference, task HUD states and immediate cancel/disconnect. Never capture or transmit without an explicit action; do not claim unavailable operating-system or external-agent function.",
+      "acceptance": "Permission grant/denial/revoke, no-device, muted, low input, processing, cancellation, timeout, error and disconnect are tested on actual supported platform; mic indicator, privacy and retention visible; integration results accurately disclosed.",
+      "blockers": [
+        "Stage 18 planned; native microphone/voice support not yet established."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ACCESSIBILITY-REGISTER.json",
+        "NATIVE-SMOKE-RESULTS.md"
+      ],
+      "briefSections": [
+        20
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "08",
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-COMPAT-001",
+      "title": "Publish a validated formats and codec capability matrix",
+      "priority": "P1",
+      "stage": [
+        "11",
+        "12",
+        "13",
+        "14",
+        "16A",
+        "17B",
+        "21"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Playback and adapter engineering",
+      "dependencies": [
+        "KMR-INTEGRATION-001",
+        "KMR-PLATFORM-001",
+        "KMR-AUDIO-001",
+        "KMR-READER-001"
+      ],
+      "requirement": "Assess media containers, video/audio codecs, subtitles, streaming protocols, books/documents and source compatibility, alongside per-platform decode and output. Separate file extension, advertised source information, discovered/parsed stream, actual decoded codec and actual device-output format. Verify capability per active backend/device and render only controls that can work; do not promise DRM/content that cannot be played lawfully.",
+      "acceptance": "Document tests for supported and unavailable formats per platform/backend; real media fixtures test detection/decoder/result; subtitles/languages/audio track selection work where supported; format badges reflect actual source/device events, not playlist tags/extension guesses.",
+      "blockers": [
+        "Stages 11–14 and compatibility inventory remain incomplete; hardware decoder output not fully verified."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "DEFECT-REGISTER.json",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "NATIVE-SMOKE-RESULTS.md",
+        "ACCESSIBILITY-REGISTER.json"
+      ],
+      "briefSections": [
+        22
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-PLAYBACK-001",
+      "title": "Create reliable, transferable native playback session ownership",
+      "priority": "P0",
+      "stage": [
+        "11",
+        "12",
+        "13",
+        "17B",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Playback and native architecture workgroup",
+      "dependencies": [
+        "KMR-COMPAT-001",
+        "KMR-AUDIO-001",
+        "KMR-PLATFORM-001"
+      ],
+      "requirement": "Architect one truthful source-selected playback engine/transport with safe session ownership, output/decoder/stream protocol support, cancellation/recovery and session transfer between discovery/browse/detail/player/casting where platforms permit. Handle audio and video coexistence, HLS/DASH/range requests, audio track/subtitles, genuine codec/output diagnostics and rendering without exposing credential-bearing URLs to UI/log/storage. Do not substitute generic web video for a blocked native platform or make unsupported Dolby/DTS/passthrough claims.",
+      "acceptance": "Real lawful fixtures exercise stream session open/switch/stop/cancel, buffering/failure, protocol rewrite, tracks/subtitles, fullscreen, output/casting if available, end-of-content, state persistence and teardown without leaks; integration-specific capability and platform limits are independently reviewed.",
+      "blockers": [
+        "Roadmap 11/12 evidence lacks full real streaming/native transition/output verification; current evidence is not device acceptance."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "src-tauri/src/stream.rs",
+        "src-tauri/src/hls.rs",
+        "src-tauri/src/fetch.rs",
+        "src-tauri/capabilities/default.json",
+        "NATIVE-SMOKE-RESULTS.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        23,
+        27
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "12",
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-MOBILE-001",
+      "title": "Deliver purpose-built mobile, tablet and landscape interaction",
+      "priority": "P1",
+      "stage": [
+        "06",
+        "06B",
+        "07",
+        "13",
+        "14",
+        "17",
+        "20",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Responsive design and native platform workgroups",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-NAV-001",
+        "KMR-OVERLAY-001",
+        "KMR-ONBOARD-PROTOTYPE-001"
+      ],
+      "requirement": "Design handheld and tablet layouts for portraits, landscape and real available width rather than shrinking desktop. Account for safe areas, touch target sizing, browser/mobile file selection, nav drawer, audio video placement, forms/reader and system window chrome, orientation change, text zoom and one-handed reachable action hierarchy.",
+      "acceptance": "Test 320/375/390 portrait and landscape, representative tablets, physical touch/mobile OS where available, safe areas, keyboard/insets, large text, focus and overlay placement; distinguish emulator/browser resize evidence from real native device acceptance.",
+      "blockers": [
+        "Viewport evidence exists for selected surfaces but broad route/state and real device coverage remains incomplete."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UI-STATE-CHECKLIST.json",
+        "ONBOARDING-PHASE-01-LEDGER.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "ACCESSIBILITY-REGISTER.json"
+      ],
+      "briefSections": [
+        24
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "08",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-NATIVE-001",
+      "title": "Build a feasibility and delivery matrix for supported native platforms",
+      "priority": "P1",
+      "stage": [
+        "17B",
+        "18",
+        "19",
+        "21"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Native platform and product architecture workgroups",
+      "dependencies": [
+        "KMR-PLAYBACK-001",
+        "KMR-MOBILE-001",
+        "KMR-INTEGRATION-001"
+      ],
+      "requirement": "Assess existing Kinora scope and SDK, ownership, cost, publishing, legal/account prerequisites and platform limitations for desktop Fedora/Windows/macOS, Android/phones/tablets, Android/Google TV, Fire TV, Samsung Tizen, LG webOS, Apple, Roku and other connected-device environments. Do not imply one Tauri/browser build installs on all platforms; separate companion remote from full native media clients; use documented supported SDKs and prioritize cross-platform architecture where justified.",
+      "acceptance": "Each candidate has verified current vendor capability, development prerequisites, playback/source limitations, performance/security, release/distribution requirements, user-value and effort/dependency estimate; only approved feasibility steps progress into platform implementation and actual hardware smoke.",
+      "blockers": [
+        "Most smart-TV platform builds and physical devices are not currently proven by repository work."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "NATIVE-SMOKE-RESULTS.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        25
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-DEVICE-001",
+      "title": "Integrate smart-home, household and home-cinema controls safely",
+      "priority": "P2",
+      "stage": [
+        "12",
+        "17B",
+        "18",
+        "20",
+        "21",
+        "22"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Device/audio platform integration lead",
+      "dependencies": [
+        "KMR-INTEGRATION-001",
+        "KMR-CONTROLCENTER-001",
+        "KMR-PLAYBACK-001"
+      ],
+      "requirement": "Investigate authorized documented TV/player/speaker/home-automation discovery, pairing and command interfaces; consider Home Assistant, Alexa and compatible A/V systems only if supported and useful. Support real home-cinema channel/output layouts, gain/calibration/diagnostics when platform APIs and user hardware can actually provide them. Require user consent for discovery/control, scoped permissions, revocation and truthful no-device fallback; never expose arbitrary network access.",
+      "acceptance": "Secure verified device/source adapter, explicit setup/pairing, actual operation result, permissions/revoke and offline recovery tested on supported equipment; no unsupported port probing or false connected/capability claims.",
+      "blockers": [
+        "Roadmap stages are planned; no physical device/API acceptance evidence."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "NATIVE-SMOKE-RESULTS.md",
+        "ACCESSIBILITY-REGISTER.json",
+        "src-tauri/src/fetch.rs"
+      ],
+      "briefSections": [
+        26,
+        27
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-ORGANISE-001",
+      "title": "Support additional personal media without cluttering core navigation",
+      "priority": "P2",
+      "stage": [
+        "14",
+        "15",
+        "16",
+        "16A",
+        "20"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Media family leads and product design",
+      "dependencies": [
+        "KMR-CONTENT-001",
+        "KMR-ART-001",
+        "KMR-READER-001"
+      ],
+      "requirement": "Investigate further formats/families such as photos, video collections, presentations/slideshows, comics, magazines, karaoke, music video, trailers/extras, podcasts, audiobooks and events. For each, record real source availability, ownership/rights, content model, metadata/artwork, playback/reader UI, profile/privacy and platform support before proposing a destination. Hide/offer opt-in new families; do not inflate the nav with unsupported or duplicate library classes.",
+      "acceptance": "Each shipped family has real approved sources, canonical identity and appropriate working detail/consume experience and tested rights/platform behavior; unsupported ideas remain categorized roadmap proposals instead of fake content.",
+      "blockers": [
+        "Stages 14–16 and cross-family capability evaluation remain outstanding."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UI-INVENTORY.json",
+        "INFORMATION-ARCHITECTURE-AUDIT.md",
+        "ACCESSIBILITY-REGISTER.json"
+      ],
+      "briefSections": [
+        28
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-ECOSYSTEM-001",
+      "title": "Deliver secure local server, household remote and source synchronization",
+      "priority": "P1",
+      "stage": [
+        "16",
+        "16C",
+        "19",
+        "20",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Kinora Server and remote workgroup",
+      "dependencies": [
+        "KMR-SOURCES-001",
+        "KMR-INTEGRATION-001",
+        "KMR-OPS-001",
+        "KMR-DEVICE-001"
+      ],
+      "requirement": "Evaluate and implement optional headless Kinora server for Linux/NAS/Docker with secure local media range streaming, household clients, mobile/TV remote, device pairing, sync, profile separation, concurrency, backup and offline behavior. Preserve local-first defaults. Use authenticated transport with per-device scoped access, rotation/revocation, origins, network boundaries, abuse controls and privacy-preserving diagnostics; do not silently expose server/LAN service or cross household profiles.",
+      "acceptance": "Threat model/review and current architecture inform opt-in, TLS/auth where appropriate, pairing expiry, least privilege, network exposure, source credential protection, tenant/profile isolation, sync conflict/restore, long-stream ranges, rate/size limits and revocation. End-to-end tests cover desktop/server/browser remote and offline reconnect. No service starts without explicit action.",
+      "blockers": [
+        "Existing README/deployment may document optional headless server; feature coverage, safe multi-client sync and network-device tests require revalidation."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "NATIVE-SMOKE-RESULTS.md",
+        "src-tauri/src/fetch.rs",
+        "src-tauri/src/sources.rs",
+        "src-tauri/capabilities/default.json",
+        "README.md",
+        "DOCKER.md",
+        "docs/SERVER-DEPLOYMENT.md"
+      ],
+      "briefSections": [
+        29,
+        30
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-OFFLINE-001",
+      "title": "Make downloads, offline access, backup and TV convenience reliable",
+      "priority": "P2",
+      "stage": [
+        "09",
+        "11",
+        "12",
+        "16B",
+        "16C",
+        "20",
+        "21"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Playback, storage and household product workgroups",
+      "dependencies": [
+        "KMR-PLAYBACK-001",
+        "KMR-SOURCES-001",
+        "KMR-ECOSYSTEM-001",
+        "KMR-PRIVACY-001"
+      ],
+      "requirement": "Assess downloads/queues/resume/available space/cleanup/retention/low-space warnings and source/licensing limits, local offline browse/playback, sleep timer, night/home cinema/readability behavior and user controls useful for TV viewing. Only permit file acquisition/download when source terms, product capability and user authorization allow it. Avoid DRM bypass or hidden content caching.",
+      "acceptance": "Actual supported source/files test downloading with progress/cancel/retry/atomic safety, offline restart/read/play and retention/cleanup; unavailable, license, DRM or no-space limits are explicit; sleep/TV mode are real preferences and accessible, not device simulation.",
+      "blockers": [
+        "Roadmap has some DVR/download-adjacent work but download/offline behavior needs explicit source and storage feasibility validation."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "src-tauri/src/sources.rs",
+        "src/lib/encryptedBackup.ts",
+        "src-tauri/src/fetch.rs"
+      ],
+      "briefSections": [
+        31
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-OS-001",
+      "title": "Integrate with operating systems only through useful supported APIs",
+      "priority": "P2",
+      "stage": [
+        "17B",
+        "18",
+        "20",
+        "21"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Desktop and native platform leads",
+      "dependencies": [
+        "KMR-NATIVE-001",
+        "KMR-PLAYBACK-001",
+        "KMR-PRIVACY-001"
+      ],
+      "requirement": "Explore practical per-OS integration such as media keys, app launch, notifications, keyboard shortcuts, application registration, deep links, audio session, resume at login, status/tray and file association. Each needs user-controlled opt-in, API capability test, privacy/security and cross-platform fallback; no unrequested persistent background service, process launch, custom protocol, invasive monitoring or implicit startup.",
+      "acceptance": "Per-platform documented supported APIs are exercised in native app; action reports actual success/error, unregister/uninstall cleans registration, profile and permission policy is documented, opt-in reversible and native smoke covers relevant OS.",
+      "blockers": [
+        "No complete current OS-integration baseline; APIs vary by platform and package format."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "NATIVE-SMOKE-RESULTS.md",
+        "src-tauri/capabilities/default.json",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        32
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-INTERACTION-001",
+      "title": "Complete purposeful motion, sound, feedback and fallback interaction craft",
+      "priority": "P2",
+      "stage": [
+        "03",
+        "05",
+        "06",
+        "07",
+        "11",
+        "13",
+        "14",
+        "18",
+        "20"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Product design and accessibility QA",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-OVERLAY-001",
+        "KMR-PLATFORM-001"
+      ],
+      "requirement": "Use motion only where it clarifies context, selection, transition, progress or state; retain performance and reduced-motion alternatives. Make optional interface audio nonintrusive, adjustable/mutable and never obscure meaningful screen-reader announcements. Show genuine actionable empty/loading/success/warning/error/retry/cancel/undo/offline/capability/unavailable/permission and recovery states in context; do not invent percentages, operation outcomes or notification urgency.",
+      "acceptance": "Review all applicable UI states in UI-STATE-CHECKLIST against reduced motion, no sound, screenreader/live region, small/mobile, TV and slow/offline scenarios; operation status reconciles with backend request/results; no decorative motion obscures interaction.",
+      "blockers": [
+        "Stage 03 review is pending; route/state coverage and native/a11y input evidence remain open."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "MOTION-STANDARD.md",
+        "ACCESSIBILITY-REGISTER.json",
+        "UI-STATE-CHECKLIST.json",
+        "FOCUS-ARCHITECTURE.md"
+      ],
+      "briefSections": [
+        34
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "06",
+        "08",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-PERF-001",
+      "title": "Protect startup, rendering, memory, network and audio/video resource budgets",
+      "priority": "P1",
+      "stage": [
+        "02",
+        "04A",
+        "07",
+        "08",
+        "11",
+        "13",
+        "16B",
+        "20",
+        "21"
+      ],
+      "currentStatus": "in_progress",
+      "suggestedOwner": "Performance and media engineering",
+      "dependencies": [
+        "KMR-FOUNDATION-001",
+        "KMR-PLAYBACK-001",
+        "KMR-CONTENT-001"
+      ],
+      "requirement": "Measure and improve real startup/navigation/search/large-library render/scroll/image decode/material blur/animation/network/caching/audio-video/server metrics under realistic low/high-end devices and accessibility settings. Preserve existing channel virtualization, bounded guarded fetches, cancellation and app responsiveness. Set budgets and avoid speculative optimization or unbounded in-memory media.",
+      "acceptance": "Repeatable representative benchmark before/after reports include device/spec/runtime/fixture size, p50/p95 resource use and regression limits; high-volume state remains responsive, caches are bounded/invalidated, and quality is not achieved by disabling accessibility or lying about playback.",
+      "blockers": [
+        "Workgroup 04 is not accepted: the 10,000-channel native profile exceeded its WebKit memory budget and did not meet Live TV route-readiness checks. Native compositor and GPU/video evidence remains incomplete."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "MATERIAL-PERFORMANCE.md",
+        "MATERIAL-LAB-REPORT.md",
+        "WORKGROUP-04-MATERIAL-IMPLEMENTATION-REPORT.md",
+        "src-tauri/src/stream.rs",
+        "src-tauri/src/fetch.rs"
+      ],
+      "briefSections": [
+        36
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "04",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "id": "KMR-STUDIO-001",
+      "title": "Maintain a safe development-only Kinora Design Studio",
+      "priority": "P2",
+      "stage": [
+        "02",
+        "03",
+        "04A",
+        "04B",
+        "17",
+        "21"
+      ],
+      "currentStatus": "implementation_recorded",
+      "suggestedOwner": "Design systems workgroup; independent reviewer",
+      "dependencies": [
+        "KMR-GLASS-001",
+        "KMR-FOUNDATION-001"
+      ],
+      "requirement": "Continue bounded isolated development-only material/component experiment surfaces for editing/saving comparisons of material configurations and real production component fixtures. Keep user production preferences/data untouched; isolate route, bundle and preview state. Store/export candidate configurations for designer review only; no appearance becomes product default before user/independent approval.",
+      "acceptance": "Production build and route cannot expose the lab; candidate presets match displayed effective configuration and constraints, use testable fixtures/responsive viewport controls, and genuine comparison evidence/performance is reviewed; no “accepted” scores without evidence.",
+      "blockers": [
+        "Current development-only Material Lab exists, but provisional renderer, limited context, visual/role/performance/native acceptance remain open."
+      ],
+      "evidence": [
+        "MATERIAL-LAB-REPORT.md",
+        "RENDERING-ARCHITECTURE-DECISION.md",
+        "material-lab-evidence/README.md",
+        "PROGRAMME-ROADMAP.md"
+      ],
+      "briefSections": [
+        37
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "03",
+        "06",
+        "07"
+      ]
+    },
+    {
+      "id": "KMR-STATE-001",
+      "title": "Unify cross-feature state, failures, recovery and operation identity",
+      "priority": "P0",
+      "stage": [
+        "05",
+        "06B",
+        "07",
+        "08",
+        "09",
+        "11",
+        "13",
+        "14",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Shared interaction/state architecture and domain leads",
+      "dependencies": [
+        "KMR-OVERLAY-001",
+        "KMR-FOUNDATION-001",
+        "KMR-SOURCES-001",
+        "KMR-PLAYBACK-001"
+      ],
+      "requirement": "Establish consistent, inspectable operation models for idle, pending, loading, genuine progress, success, failure, retry, cancellation, offline, unavailable, permission and recovery across route transitions. Keep independent operation IDs, cancel superseded/stale async responses, preserve safe unsent drafts when user navigates, avoid duplicate service side effects, and keep current truth visible and actionable. Use shared infrastructure only where transport, persistence, cancellation and privacy contracts match; no generalized engine rewrite for its own sake.",
+      "acceptance": "Cross-domain tests prove fast/late/reordered outcomes, cancel+retry, offline/reconnect, duplicate clicks, draft preservation, feedback notices and resolved states are correct against backend/native results and survive expected navigation/app resume; security sensitive actions remain separately permissioned.",
+      "blockers": [
+        "Per-route lifecycle and backend operation state still require inventory; current architecture has specialized flows that must not be overwritten."
+      ],
+      "evidence": [
+        "UI-STATE-CHECKLIST.json",
+        "ONBOARDING-PHASE-01-LEDGER.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "DEFECT-REGISTER.json",
+        "src/state/store.tsx",
+        "src/lib/native.ts"
+      ],
+      "briefSections": [
+        38
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "05",
+        "08",
+        "12"
+      ]
+    },
+    {
+      "id": "KMR-PRIVACY-001",
+      "title": "Protect backups, credentials, migration, household profiles and private data",
+      "priority": "P0",
+      "stage": [
+        "06B",
+        "16",
+        "16A",
+        "16C",
+        "19",
+        "20",
+        "21"
+      ],
+      "currentStatus": "in_progress",
+      "suggestedOwner": "Security/privacy engineering and product owners",
+      "dependencies": [
+        "KMR-SOURCES-001"
+      ],
+      "requirement": "Preserve secure encrypted backup/inspect/transactional restore; recoverable migrations/rollback; least-data sharing; local-first storage; profiles and Kids mode; source-token, hidden media URL and saved-source isolation; age-appropriate classification; privacy and retention/disclosure. Scope API credentials and integration permissions. Only expose OS/media/file data after explicit consent; no credential/token in DOM, image URL, general export, logs or error message.",
+      "acceptance": "Threat model and privacy boundaries traced to data flow; authenticated secret lifecycle uses native vault and revocation; backup manifest/auth exclusion, decrypt errors, corrupt/malicious payload, transactional rollback, source access/profile and sample-data isolation tested; user-visible disclosure, consent and deletion verified; no vault downgrade.",
+      "blockers": [
+        "Existing encrypted backup/token security is implemented, but feature-by-feature isolation, external system, device sync and restore coverage must be audited."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ONBOARDING-MASTER-BLUEPRINT.md",
+        "ONBOARDING-PHASE-01-LEDGER.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "src/lib/encryptedBackup.ts",
+        "src-tauri/src/fetch.rs",
+        "src-tauri/src/sources.rs",
+        "src-tauri/capabilities/default.json"
+      ],
+      "briefSections": [
+        39
+      ],
+      "relatedRequirements": [
+        "KMR-ECOSYSTEM-001",
+        "KMR-ONBOARD-PRODUCTION-001"
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "09",
+        "13",
+        "14"
+      ]
+    },
+    {
+      "id": "KMR-EXTENSION-001",
+      "title": "Provide secure optional source/plugin extension points",
+      "priority": "P2",
+      "stage": [
+        "16A",
+        "19",
+        "21"
+      ],
+      "currentStatus": "not_started",
+      "suggestedOwner": "Platform and integrations architecture; independent security review",
+      "dependencies": [
+        "KMR-INTEGRATION-001",
+        "KMR-PRIVACY-001",
+        "KMR-ECOSYSTEM-001"
+      ],
+      "requirement": "Investigate constrained, optional provider/media adapters and local automation extension contracts with versioned capabilities and least privilege. Treat extensions as untrusted; do not launch shell/OS commands or grant arbitrary filesystem/network/IPC authority by default. External agent tools may only perform explicit listed actions within granted scope, with auditable outcomes and instant revoke.",
+      "acceptance": "Document threat model, trust boundaries, declaration/version/permission model, sandbox and capability-specific denial; enforce no extra permission grants by plugin installation, audit capability use, lifecycle/revoke tests and predictable failure handling; user can inspect source/permissions.",
+      "blockers": [
+        "Roadmap Stage 19 is planned; any executable plugin boundary requires separate security architecture/approval."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "src-tauri/capabilities/default.json",
+        "src-tauri/build.rs",
+        "src-tauri/src/fetch.rs",
+        "ONBOARDING-RESTORATION-HANDOVER.md"
+      ],
+      "briefSections": [
+        40
+      ],
+      "acceptanceStatus": "not_ready",
+      "workgroups": [
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-SUPPORT-001",
+      "title": "Deliver Help Centre, diagnostics and supportable recovery",
+      "priority": "P2",
+      "stage": [
+        "06B",
+        "17",
+        "19",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Help/support experience and platform diagnostics workgroups",
+      "dependencies": [
+        "KMR-STATE-001",
+        "KMR-INTEGRATION-001",
+        "KMR-PRIVACY-001"
+      ],
+      "requirement": "Provide searchable contextual Help/Learning, truthful diagnostics for media, sources, metadata/artwork, device, profile and connection with useful next action and clear ownership. Diagnostics/exports must omit credentials, private URLs, personal content, IPs and paths unless the user explicitly chooses a reviewed private report. Make source/pairing/playback/restore recovery actionable.",
+      "acceptance": "Relevant failure conditions are reproducible with sanitised data; user-readable local guidance links to correct control; diagnostic bundles are previewed, secret-redacted and user-initiated; sensitive details are excluded by default; no assistance claim fabricated or contacted externally without consent.",
+      "blockers": [
+        "Existing help/tour work is in progress, but feature, native and diagnostics breadth must be verified in current branch."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ONBOARDING-MASTER-BLUEPRINT.md",
+        "ONBOARDING-PHASE-01-LEDGER.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "ACCESSIBILITY-REGISTER.json"
+      ],
+      "briefSections": [
+        41
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "10",
+        "11",
+        "13"
+      ]
+    },
+    {
+      "id": "KMR-BRAND-001",
+      "title": "Protect the Kinora brand and commission real licensed production artwork",
+      "priority": "P1",
+      "stage": [
+        "00",
+        "04A",
+        "06",
+        "06B",
+        "07",
+        "10",
+        "11",
+        "13",
+        "14",
+        "17",
+        "21"
+      ],
+      "currentStatus": "in_progress",
+      "suggestedOwner": "Brand/design owner; artwork and metadata lead",
+      "dependencies": [
+        "KMR-GLASS-001",
+        "KMR-ART-001",
+        "KMR-ONBOARD-PROTOTYPE-001"
+      ],
+      "requirement": "Preserve original approved clean cinematic welcome artwork, warm room desktop and cool astronaut space TV reference as source images, never bake UI/logo/text into image. Plan authored/resourced licensed originals for surfaces needing actual item art; document authorship, rights/licensing, artist payment/permissions, delivery sizes/crops/focal safety, alt text, format/optimization and provenance. Keep Kinora, version and red TV identity accurate; no unrelated generated artwork or generated official rating symbol presented as authentic.",
+      "acceptance": "Brand/art asset ledger documents original, owner approval, provenance, license, crop/focal/safe areas, accessibility and appropriate responsive delivery; design screenshots reveal coherent palette/material relationship; official assets used only with rights verification.",
+      "blockers": [
+        "Prototype approved references exist; production art library and rights record coverage need verification."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "ONBOARDING-RESTORATION-HANDOVER.md",
+        "onboarding-phase4-prototype/review-evidence/approved-welcome-reference.webp",
+        "onboarding-phase4-prototype/review-evidence/references/",
+        "ONBOARDING-DIRECTION-GALLERY.md"
+      ],
+      "briefSections": [
+        42
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "02",
+        "04",
+        "06",
+        "09"
+      ]
+    },
+    {
+      "id": "KMR-RELEASE-001",
+      "title": "Harden reproducible production builds and explicitly approved distribution",
+      "priority": "P1",
+      "stage": [
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Release engineering; owner approves signing/publishing/release",
+      "dependencies": [
+        "KMR-PLATFORM-001",
+        "KMR-OPS-001",
+        "KMR-PRIVACY-001",
+        "KMR-QA-001"
+      ],
+      "requirement": "Maintain documented reproducible Linux/Windows/macOS/mobile/TV build feasibility and QA; quality gates, dependency audit, Rust supply chain, secrets/signatures/checksums, updater verification, package identity, rollback/version/change log, provenance, licensing/third-party notices, store metadata/policies/accessibility/privacy/compliance. Distinguish dev builds/preview/server packages from signed public store releases. No production publish, tag, store submission or production backend without explicit owner approval.",
+      "acceptance": "Every supported target builds in clean CI, relevant tests and license/security gates pass; signed artifacts/checksums/manifest independently verify; fallback/rollback and release version/notes accurate; distribution tested to current store requirements; owner signs off before any release external effect.",
+      "blockers": [
+        "Some recent gates pass at older checkpoints, but fresh clean CI, physical targets, OS storefront eligibility and owner release approval remain necessary."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "END-OF-SESSION-CHECKPOINT-2026-12-06.md",
+        ".github/workflows/",
+        "NATIVE-SMOKE-RESULTS.md",
+        "README.md"
+      ],
+      "briefSections": [
+        43,
+        44
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "13",
+        "14",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "id": "KMR-TOOLING-001",
+      "title": "Improve developer tooling without weakening security or product gates",
+      "priority": "P2",
+      "stage": [
+        "00",
+        "21"
+      ],
+      "currentStatus": "partially_verified",
+      "suggestedOwner": "Developer experience/workgroup; repository maintainer",
+      "dependencies": [
+        "KMR-BASE-001",
+        "KMR-RELEASE-001",
+        "KMR-PRIVACY-001"
+      ],
+      "requirement": "Inventory existing tool/agent docs, scripts, local gates, reliable docs workflows, automation/read-only checks and authoring processes. Improve iteration speed only with measured benefit; keep opt-in provider/network costs, tokens/secrets out of prompts, builds and source. Respect existing guard hooks and reproducible CI, do not introduce hidden/unapproved CI scripts, auto-commit/auto-push, unchecked fetch or destructive code generation.",
+      "acceptance": "Added tooling is documented, tests exercise success/failure, least privilege and no secrets; measured improvement is recorded; local and CI guard checks remain unweakened; user-facing agents receive accurate branch/baseline/worktree ownership context.",
+      "blockers": [
+        "Recent custom guard/CI foundations exist, but current version and proposed tooling must be revalidated against desktop/live branch."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "AGENTS.md",
+        "scripts/repo-guard.mjs",
+        "scripts/ci-local.sh",
+        ".github/workflows/"
+      ],
+      "briefSections": [
+        46
+      ],
+      "acceptanceStatus": "evidence_pending",
+      "workgroups": [
+        "06",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "id": "KMR-AUDIT-BACKLOG-001",
+      "title": "Reconcile the historical KIN release-target issues independently of visual findings",
+      "priority": "P0",
+      "stage": [
+        "00",
+        "23",
+        "24"
+      ],
+      "currentStatus": "partially_verified",
+      "acceptanceStatus": "evidence_pending",
+      "suggestedOwner": "Audit backlog coordinator with separate domain owners and an independent reviewer; owner approves any issue-state changes",
+      "dependencies": [
+        "KMR-BASE-001"
+      ],
+      "workgroups": [
+        "01",
+        "13",
+        "15",
+        "16"
+      ],
+      "requirement": "Treat the historical GitHub issue checklist (KIN-001 through KIN-114, issues #6 through #119, target:v0.6.2) as a separate release backlog and inventory before remediation. Preserve original issue IDs, category, requirements, existing mitigations and regression acceptance; cross-link overlaps with current design findings rather than merging trackers. Separate the historical 66 independent visual findings, 30 open visual findings and 22 source observations from the 114 KIN scope. Former version audit evidence is historical, not closure proof or an instruction to reproduce vulnerabilities.",
+      "acceptance": "For each historical issue, record current authenticated/public authorized tracker state, current v0.6.2 code and safe deterministic regression/verification evidence, acceptance or explicitly outstanding blocker, and responsible reviewer. Treat scope/target-label assignment, source fix, CI scan, and independent acceptance as distinct. Do not close or edit issues through the GitHub app or from unverified older reports.",
+      "blockers": [
+        "Snapshot labels and states dated 2026-12-02 are not a live tracker read.",
+        "The 66 independent visual findings remain blocked in current repo evidence unless the original source register is recovered and verified."
+      ],
+      "evidence": [
+        "docs/release/v0.6.2-issue-checklist.md",
+        "DEFECT-REGISTER.json",
+        "STAGE-03C-CLOSEOUT-REPORT.md",
+        "WORKGROUP-01-RECONCILIATION.md",
+        "REVIEW-LEDGER.md"
+      ],
+      "briefSections": [
+        2,
+        3,
+        45
+      ]
+    },
+    {
+      "id": "KMR-STAGING-INSTALL-001",
+      "title": "Verify installed staging packages and release-channel isolation on the current branch",
+      "priority": "P1",
+      "stage": [
+        "21",
+        "23",
+        "24"
+      ],
+      "currentStatus": "implementation_recorded",
+      "acceptanceStatus": "evidence_pending",
+      "suggestedOwner": "Release engineering and independent native QA; owner approves public CI dispatch, promotion, tags or release",
+      "dependencies": [
+        "KMR-OPS-001",
+        "KMR-PRIVACY-001",
+        "KMR-RELEASE-001"
+      ],
+      "workgroups": [
+        "13",
+        "14",
+        "15",
+        "16"
+      ],
+      "requirement": "Carry forward staging infrastructure from v0.6.0 as historical, keep v0.6.2 unchanged, and exercise generated packages through actual supported system installation and launch rather than only an RPM extraction, browser run or package build. Distinguish stage/dev/production title, build/environment/SHA, bundle ID, storage, updater feeds and keys; verify side-by-side operation under isolated fixture accounts, a safe install/upgrade/uninstall lifecycle, signed artifact integrity and protected promotion path.",
+      "acceptance": "Record branch SHA, package checksum and actual staging OS/runtime evidence for package-manager-installed and launched builds, persisted fixtures, profile/data and settings isolation, staging-only updater behavior, success/error/restart/uninstall and unaffected production installation and data; verify current CI dry-run versus actual remote workflow separately. Do not claim tested platforms not exercised or dispatch/alter staging/production infrastructure or publish without express authorization.",
+      "blockers": [
+        "Historical v0.6.0 staging setup and unpacked RPM smoke do not prove installed v0.6.2 hardware/OS validation.",
+        "Current exact-SHA matrix artifacts, native fixtures and authorization for any external workflow/branch-protection operation are required."
+      ],
+      "evidence": [
+        "STAGING.md",
+        "docs/DEVELOPMENT-AND-RELEASE-WORKFLOW.md",
+        "DEVOPS.md",
+        "DOCKER.md",
+        "src-tauri/tauri.staging.conf.json",
+        ".github/workflows/staging.yml",
+        ".github/workflows/promote.yml",
+        "NATIVE-SMOKE-RESULTS.md"
+      ],
+      "briefSections": [
+        43,
+        44,
+        45
+      ]
+    },
+    {
+      "id": "KMR-BROADCAST-001",
+      "title": "Finish Package 02 across TV Guide, DVR, cinematic player and broadcast control hubs",
+      "priority": "P1",
+      "stage": [
+        "08",
+        "09",
+        "10",
+        "11",
+        "12"
+      ],
+      "currentStatus": "implementation_recorded",
+      "acceptanceStatus": "evidence_pending",
+      "suggestedOwner": "Package 02 Guide/DVR, Cinema and Playback teams with nonoverlapping route ownership; independent reviewer",
+      "dependencies": [
+        "KMR-CONTENT-001",
+        "KMR-OVERLAY-001",
+        "KMR-ART-001",
+        "KMR-PLAYBACK-001"
+      ],
+      "workgroups": [
+        "08",
+        "12",
+        "14",
+        "15"
+      ],
+      "requirement": "Complete the schedule-duration-aware virtualized guide with local-day/time and DST correctness, separate channel/programme/actual-live states, remaining-viewport sizing, day/timeline markers/metadata, resize continuity, category and bouquet/tools filters, programme details, reminders and EPG fallback. Complete catch-up availability, recording/padding/conflict/series scheduling/quota/error handling, Movies/Series metadata and truthful source/play states, cinematic playback transport/timeline/scrub/track/subtitle/fullscreen/recovery, Mini Guide grid/list and Broadcast Hub continuity. Player Control Hub controls, picture/audio calibration, displays and diagnostics report actual capability and remain usable in responsive/input modes; no fake recordings, duration, tuning or output claims.",
+      "acceptance": "Render actual app before/after for live/no-stream, guide resize and DST, source switch, catch-up, recording conflicts/storage and all transition/failure states; exercise lawful fixtures, native scheduling/player/font/codec and permission behavior, actual fullscreen and input/physical-device limits. Add regression coverage and independent Package 02 visual and interaction review. Do not advance Package 03 by interpreting these checks as approval.",
+      "blockers": [
+        "Representative Package 02 browser screenshots and historical test gates are implementation evidence only; real playback, native/physical input, guide/provider health, recording scheduling/conflicts, hub transitions and actual output remain separately open."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "PACKAGE-02-REPORT.md",
+        "REVIEW-LEDGER.md",
+        "UI-STATE-CHECKLIST.json",
+        "src/screens/LiveTV.tsx",
+        "src/screens/GuideFlows.test.tsx",
+        "src/screens/DvrCatchup.test.tsx",
+        "src/screens/Recordings.tsx",
+        "src/screens/Player.tsx",
+        "src/screens/PlayerPlayback.test.tsx",
+        "NATIVE-SMOKE-RESULTS.md"
+      ],
+      "briefSections": [
+        4,
+        6,
+        9,
+        22,
+        23,
+        45
+      ]
+    },
+    {
+      "id": "KMR-RUNNING-UI-001",
+      "title": "Correct global layout from live evidence without copying reference overlays into pages",
+      "priority": "P1",
+      "stage": [
+        "00B",
+        "03B",
+        "03C",
+        "04A",
+        "04B",
+        "05",
+        "06",
+        "07",
+        "23",
+        "24"
+      ],
+      "currentStatus": "partially_verified",
+      "acceptanceStatus": "independent_review_pending",
+      "suggestedOwner": "Shell/common layout workgroup and individual route owners; independent full-route reviewer",
+      "dependencies": [
+        "KMR-NAV-001",
+        "KMR-OVERLAY-001",
+        "KMR-COMPONENT-001",
+        "KMR-THEME-001"
+      ],
+      "workgroups": [
+        "01",
+        "05",
+        "06",
+        "08",
+        "12",
+        "14",
+        "15"
+      ],
+      "requirement": "Audit running production UI, not only mocks/commit diffs, and distinguish permanent navigational/content regions from contextual drawers, popovers, inspectors, modals and preview players. Without an open overlay, no screenshot-derived right column, unexplained gap, double gutter, constraining wrapper or inconsistent enclosing bar should consume available width. Preserve the existing owner-approved sidebar identity and navigation model; refine variants per the later v0.6.2 roadmap. Give each route and content type deliberate width, artwork aspect, compact density, theme-specific appearance and meaningful skeletons, rather than blindly stretching grids or reproducing incidental screenshot framing.",
+      "acceptance": "Inspect complete representative running routes and mounted control states in both Spatial Glass and Kinora Classic: sidebar expanded/collapsed, contextual overlay closed/open/dismissed, low/high widths, artwork/rating display, reduced effects, duplicate headers/toolbar and navigation/focus. Document current SHA and route/state captures, match reference intent without overwriting legitimate later approved decisions, and cross-link confirmed findings to existing defect/inventory/QA records. Historical screenshots do not establish current result.",
+      "blockers": [
+        "Current public evidence covers representative, not exhaustive route/state/palette/input variants; some original independent observations are unavailable in tracked sources."
+      ],
+      "evidence": [
+        "PROGRAMME-ROADMAP.md",
+        "UNIFIED-PROGRAMME-BASELINE.md",
+        "SCREEN-BY-SCREEN-VISUAL-AUDIT.md",
+        "SOURCE-ROUTE-MOUNT-MAP.json",
+        "UI-STATE-CHECKLIST.json",
+        "VISUAL-CRAFTSMANSHIP-RECOVERY-PLAN.md",
+        "DEFECT-REGISTER.json",
+        "PACKAGE-01-REPORT.md",
+        "PACKAGE-02-REPORT.md"
+      ],
+      "briefSections": [
+        9,
+        12,
+        13,
+        16,
+        34,
+        35,
+        38,
+        42,
+        45
+      ]
+    }
+  ],
+  "nonFeatureSections": {
+    "47": "Agent organization and coordination are governed by operatingRules: explicit domain ownership, isolated workspaces, no conflicting edits, controlled checkpoints and independent review. Per-run work assignments remain external to product requirements.",
+    "48": "Required initial execution is the ordered crosswalk and evidence/gate baseline, not a separate product feature. Validate the live branch and every existing source before starting.",
+    "49": "Approval boundaries are captured by operatingRules: package authorization, palette/visual approval, external communications, spending, publication and release remain explicit owner decisions.",
+    "50": "Progress and completion reporting require current evidence, pending blockers, shared-register updates and scope-level progress; do not inflate completion percentages from reports or screenshots.",
+    "51": "Permanent non-negotiable principles are captured in operatingRules; retain security, capability truth, local-first defaults, existing function, accessibility, privacy and authorization."
+  },
+  "briefCoverageSections": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51
+  ],
+  "evidencePathRule": "Resolve evidence paths from repository root first, then relative to docs/design/spatial-glass-programme. Directory references denote a required indexed source directory.",
+  "acceptanceStatusVocabulary": [
+    "not_ready",
+    "evidence_pending",
+    "owner_approval_pending",
+    "independent_review_pending",
+    "accepted"
+  ],
+  "historicalBaselines": [
+    {
+      "ref": "v0.6.0",
+      "commit": "289bd3aa22f5d7bc12f28a0a061d90a3be0a4503",
+      "relation": "ancestor",
+      "scope": "Historical release and architecture/visual guidance only; current application version remains 0.6.2."
+    },
+    {
+      "ref": "2ec4ba0",
+      "commit": "2ec4ba0cebe0eea5d4572fabbf7a65eff4414fb4",
+      "relation": "ancestor",
+      "scope": "Historical staging implementation; installed current-build verification is separate."
+    },
+    {
+      "ref": "3891afc",
+      "commit": "3891afc3769c0ae0004bc18969761b3803f7de2f",
+      "relation": "ancestor",
+      "scope": "Historical audit checkpoint; not a current security or closure attestation."
+    },
+    {
+      "ref": "7b1773a",
+      "commit": "7b1773a93984aeff0549073e80b222277f81e5bc",
+      "relation": "ancestor",
+      "scope": "Historical Package 02 implementation checkpoint; not independent acceptance."
+    }
+  ],
+  "historicalAuditBacklog": {
+    "requirement": "KMR-AUDIT-BACKLOG-001",
+    "releaseTarget": "v0.6.2",
+    "reportedTargetLabel": "target:v0.6.2",
+    "issueRangeInclusive": [
+      6,
+      119
+    ],
+    "kinRangeInclusive": [
+      "KIN-001",
+      "KIN-114"
+    ],
+    "snapshotScopeCount": 114,
+    "snapshotDate": "2026-12-02",
+    "canonicalIssueWorksheet": "docs/release/v0.6.2-issue-checklist.md",
+    "liveDisposition": "not_verified",
+    "excluded": "Historical issue #4 and PR #130 are not part of the 114; independent visual findings and source observations remain in DEFECT-REGISTER.json."
+  },
+  "projectConversationCoverage": [
+    {
+      "title": "Sidebar redesign plan",
+      "scope": "Adaptive navigation, overall product programme and workstream authorization",
+      "requirements": [
+        "KMR-NAV-001",
+        "KMR-OVERLAY-001",
+        "KMR-FOUNDATION-001",
+        "KMR-GLASS-001",
+        "KMR-STATE-001",
+        "KMR-QA-001",
+        "KMR-RUNNING-UI-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Previous Chat Access",
+      "scope": "Ordered Spatial Glass and production design workgroups, baseline and acceptance gates",
+      "requirements": [
+        "KMR-BASE-001",
+        "KMR-GLASS-001",
+        "KMR-STUDIO-001",
+        "KMR-THEME-001",
+        "KMR-FOUNDATION-001",
+        "KMR-COMPONENT-001",
+        "KMR-QA-001",
+        "KMR-PLATFORM-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Assess Onboarding Designs",
+      "scope": "Isolated reference-matched prototype and sequenced first-run production acceptance",
+      "requirements": [
+        "KMR-ONBOARD-PROTOTYPE-001",
+        "KMR-ONBOARD-PRODUCTION-001",
+        "KMR-BRAND-001",
+        "KMR-SUPPORT-001",
+        "KMR-MOBILE-001",
+        "KMR-PLATFORM-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Continue Player Redesign",
+      "scope": "Television and cinema packages plus adaptive onboarding phase handoff",
+      "requirements": [
+        "KMR-BROADCAST-001",
+        "KMR-PLAYBACK-001",
+        "KMR-COMPAT-001",
+        "KMR-OVERLAY-001",
+        "KMR-ONBOARD-PROTOTYPE-001",
+        "KMR-ONBOARD-PRODUCTION-001",
+        "KMR-QA-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Player UI Redesign",
+      "scope": "Whole-app visual recovery, Package 01/02 finishing, reconciliation and live product inspection",
+      "requirements": [
+        "KMR-BASE-001",
+        "KMR-RUNNING-UI-001",
+        "KMR-BROADCAST-001",
+        "KMR-PLAYBACK-001",
+        "KMR-GLASS-001",
+        "KMR-FOUNDATION-001",
+        "KMR-ART-001",
+        "KMR-COMPONENT-001",
+        "KMR-STATE-001",
+        "KMR-QA-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Assess Options For UI",
+      "scope": "Product direction, official rating provenance, device/agent vision and controlled release workflow",
+      "requirements": [
+        "KMR-ART-001",
+        "KMR-NAV-001",
+        "KMR-DEVICE-001",
+        "KMR-INTEGRATION-001",
+        "KMR-EXTENSION-001",
+        "KMR-RELEASE-001",
+        "KMR-STAGING-INSTALL-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "GitHub access confirmation",
+      "scope": "Historical KIN target-label reconciliation distinct from the visual register and live closure",
+      "requirements": [
+        "KMR-AUDIT-BACKLOG-001",
+        "KMR-BASE-001",
+        "KMR-PRIVACY-001",
+        "KMR-QA-001",
+        "KMR-RELEASE-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "UI recovery plan",
+      "scope": "Distinct screen compositions, preserve existing sidebar identity, cinematic player and future voice/agent UI",
+      "requirements": [
+        "KMR-RUNNING-UI-001",
+        "KMR-NAV-001",
+        "KMR-GLASS-001",
+        "KMR-BROADCAST-001",
+        "KMR-VOICE-001",
+        "KMR-INTEGRATION-001",
+        "KMR-ART-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Create TV App Blueprint",
+      "scope": "Complete repository, frontend, backend, data, media and DevOps understanding before selective changes",
+      "requirements": [
+        "KMR-BASE-001",
+        "KMR-CONTENT-001",
+        "KMR-SOURCES-001",
+        "KMR-PLAYBACK-001",
+        "KMR-ECOSYSTEM-001",
+        "KMR-PERF-001",
+        "KMR-PRIVACY-001",
+        "KMR-OPS-001",
+        "KMR-TOOLING-001",
+        "KMR-QA-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Write staging prompt",
+      "scope": "Historical installed staging and full developer/release workflow carried forward to current branch",
+      "requirements": [
+        "KMR-STAGING-INSTALL-001",
+        "KMR-OPS-001",
+        "KMR-RELEASE-001",
+        "KMR-TOOLING-001",
+        "KMR-PRIVACY-001",
+        "KMR-PLATFORM-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    },
+    {
+      "title": "Design streaming app UI",
+      "scope": "Correct actual app shell versus references, honest artwork/metadata and source UX, safe release prep",
+      "requirements": [
+        "KMR-RUNNING-UI-001",
+        "KMR-NAV-001",
+        "KMR-OVERLAY-001",
+        "KMR-CONTENT-001",
+        "KMR-ART-001",
+        "KMR-PLAYBACK-001",
+        "KMR-RELEASE-001",
+        "KMR-QA-001"
+      ],
+      "status": "requirements_mapped_not_accepted"
+    }
+  ],
+  "provenanceScope": "Project discussion titles and neutral scope labels provide traceability only. Historical requirements are carried forward where still valid; current roadmap, per-domain acceptance and explicit owner release/palette/permissions govern conflicts. Coverage does not attest to exhaustive transcript extraction, feature completion, package approval, issue closure or live branch readiness."
+}

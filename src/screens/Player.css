@@ -1674,14 +1674,29 @@
   }
   .player-bottom {
     padding: 0 10px 8px;
+    min-width: 0;
   }
   .player-dock {
     padding: 6px 10px;
     border-radius: 16px;
     gap: 5px;
+    min-width: 0;
   }
   .player-dock .player-controls {
     gap: 5px;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: 8px;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+    min-width: 0;
+  }
+  /* Touch targets retain their 44px minimum below. Preserve the full controls
+     row and let it scroll rather than shrinking or clipping its trailing actions. */
+  .player-dock .control-family,
+  .player-dock .control-divider {
+    flex: 0 0 auto;
   }
   .control-family {
     gap: 4px;

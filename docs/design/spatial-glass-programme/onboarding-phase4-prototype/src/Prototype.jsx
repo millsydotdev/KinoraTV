@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconClock, IconCloudOff, IconDatabase, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconHome, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPalette, IconPhoto, IconPoint, IconRadio, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX } from '@tabler/icons-react'
+import { IconAdjustmentsHorizontal, IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconClock, IconCloudOff, IconDatabase, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconHome, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPalette, IconPhoto, IconPlayerPlay, IconPoint, IconRadio, IconRocket, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX } from '@tabler/icons-react'
 import { Badge, Button, Checkbox, Input, Modal, SwitchControl } from '@kinora/components/design-system'
-import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, INTERESTS, leaveDraft as leaveSetupDraft, patchSourceDraft, resumeDraft as resumeSetupDraft, validateExampleAddress } from './flow.mjs'
+import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, directionalFocusIndex, INTERESTS, leaveDraft as leaveSetupDraft, patchSourceDraft, resumeDraft as resumeSetupDraft, validateExampleAddress } from './flow.mjs'
 
 const KEY = 'kinora.onboardingPrototype.v1'
-const Tabler = { IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconClock, IconCloudOff, IconDatabase, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconHome, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPalette, IconPhoto, IconPoint, IconRadio, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX }
+const Tabler = { IconAdjustmentsHorizontal, IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconClock, IconCloudOff, IconDatabase, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconHome, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPalette, IconPhoto, IconPlayerPlay, IconPoint, IconRadio, IconRocket, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX }
 const FAMILY = {
   'live-tv': ['Add Live TV', 'IconDeviceTv'], films: ['Add films and series', 'IconMovie'], radio: ['Set up radio', 'IconRadio'],
   music: ['Explore music', 'IconMusic'], podcasts: ['Add a podcast feed', 'IconBroadcast'], audiobooks: ['Explore audiobooks', 'IconHeadphones'], books: ['Add books', 'IconBook'],
@@ -203,6 +203,26 @@ export function Prototype() {
     return <div className="op-studio-task-layout"><section className="op-task-center">{renderTaskContent()}</section><aside className="op-studio-context"><p className="op-eyebrow">CURRENT SECTION</p><h2>{title}</h2><p>{description}</p><div className="op-context-preview"><span>THIS BROWSER TAB</span><strong>{s.fixtures.length ? 'Prototype fixtures saved' : 'No real connections'}</strong><small>{s.integrations && Object.values(s.integrations).some(Boolean) ? 'At least one service result is simulated.' : 'Kinora settings and services are unchanged.'}</small></div><div className="op-studio-selection"><span>Media interests</span><strong>{s.interests.length ? `${s.interests.length} selected` : 'None selected'}</strong>{s.interests.length > 0 && <ul>{INTERESTS.filter((item) => s.interests.includes(item.id)).map((item) => <li key={item.id}>{item.label}</li>)}</ul>}</div><Button variant="secondary" onClick={() => switchMode('easy')}>Use guided setup</Button></aside></div>
   }
 
+  function renderMobileSectionPicker() {
+    const activeSection = GROUPS.flatMap(([group, items]) => items.map(([id, title]) => ({ group, id, title }))).find((item) => item.id === task)
+    const activeTitle = activeSection?.title || 'Workspace overview'
+    function chooseSection(id) {
+      const picker = document.querySelector('.op-mobile-section-picker')
+      if (picker) picker.open = false
+      if (id === 'overview') {
+        setTask('')
+        update({ route: 'advanced' })
+      } else openTask(id)
+    }
+    return <details className="op-mobile-section-picker">
+      <summary><span><small>SPATIAL CONFIGURATION</small><strong>{activeTitle}</strong></span><Icon name="IconChevronRight" /></summary>
+      <div className="op-mobile-section-menu">
+        <button className={!task ? 'is-active' : ''} aria-current={!task ? 'page' : undefined} onClick={() => chooseSection('overview')}><Icon name="IconHome" /><span>Workspace overview</span></button>
+        {GROUPS.map(([group, items]) => <section key={group} aria-label={group}><h2>{group}</h2>{items.map(([id, title]) => <button key={id} className={task === id ? 'is-active' : ''} aria-current={task === id ? 'page' : undefined} onClick={() => chooseSection(id)}><Icon name={NAV_ICON[id] || 'IconSettings'} /><span>{title}</span>{task === id && <Icon name="IconCheck" size={16} />}</button>)}</section>)}
+      </div>
+    </details>
+  }
+
   function restoreBody() { return <div className="op-two-panel"><section className="op-panel"><h2>Backup fixture</h2><p>Use a synthetic preview. No file is read.</p><Action onClick={() => update({ backupPreview: true })}>Load sample backup</Action>{s.backupPreview && <div className="op-result success"><Icon name="IconCircleCheck" />Example settings and source records are ready to review. Nothing was applied.</div>}</section><section className="op-panel"><h2>Restore action</h2><Status tone="warning">NOT APPLIED</Status><p>Merge and replace behavior is undecided. Restore stays disabled.</p><Action onClick={() => update({ backupPreview: false })}>Cancel preview</Action></section></div> }
   function renderSamples() { return <><Heading eyebrow="SAMPLE CONTENT" title="Explore without connecting a source">Illustrative items only. They are not playable and do not enter personal history.</Heading><div className="op-sample-list">{[['Films', 'The Quiet Atlas'], ['Series', 'Harbour Light'], ['Live TV', 'Channel preview']].map(([family, title]) => <div className="op-sample-row" key={title}><span className="op-task-icon"><Icon name={family === 'Films' ? 'IconMovie' : family === 'Series' ? 'IconDeviceTv' : 'IconBroadcast'} /></span><div><strong>{title}</strong><small>{family} · sample detail only</small></div><Status tone="warning">SAMPLE · NO PLAYBACK</Status><Button variant="ghost" onClick={() => setMessage(`${title}: no playback or history entry was created.`)}>Open detail</Button></div>)}</div></> }
   function renderRestore() { return <><Heading eyebrow="RESTORE" title="Inspect before restoring">The preview is read-only. No current data is changed.</Heading>{restoreBody()}</> }
@@ -239,11 +259,11 @@ export function Prototype() {
       if (!modal && !onWelcome) candidates.push(...document.querySelectorAll('.op-footer button:not(:disabled), .op-footer a[href]'))
       const visible = candidates.filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden],[inert],[aria-hidden="true"]')).sort((a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.top - y.top || x.left - y.left })
       const active = document.activeElement
-      if (!visible.includes(active)) { event.preventDefault(); visible[0]?.focus(); return }
-      const a = active.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2
-      const [dx, dy] = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key]
-      const nextItem = visible.filter((el) => el !== active).map((el) => { const r = el.getBoundingClientRect(), x = r.left + r.width / 2 - ax, y = r.top + r.height / 2 - ay, ahead = x * dx + y * dy; return { el, ahead, score: Math.abs(x * dy - y * dx) * 2 + Math.hypot(x, y) * .25 } }).filter((v) => v.ahead > 0).sort((a, b) => a.score - b.score)[0]
-      if (nextItem) { event.preventDefault(); nextItem.el.focus() }
+      if (!visible.length) return
+      if (!visible.includes(active)) { event.preventDefault(); visible[0].focus(); return }
+      const rectangles = visible.map((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return { left, top, width, height } })
+      const nextIndex = directionalFocusIndex(rectangles, visible.indexOf(active), event.key)
+      if (nextIndex >= 0) { event.preventDefault(); visible[nextIndex].focus() }
     }
     window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener)
   }, [s.tvMode, s.route, s.step, modal, returnRoute])
@@ -252,7 +272,7 @@ export function Prototype() {
     <header className="op-topbar"><a className="op-brand" href="#welcome" onClick={(e) => { e.preventDefault(); go('welcome') }}><img src="/kinora-mark.svg" alt="" /><strong>KINORA <span>TV</span></strong></a><div className="op-topbar-right"><span className="op-fixture-label"><i />Prototype preview · no live setup</span>{s.route === 'easy' && <Button variant="ghost" onClick={() => switchMode('advanced')}>Advanced</Button>}{(s.route === 'advanced' || s.route === 'task') && <Button variant="ghost" onClick={() => switchMode('easy')}>Guided Setup</Button>}<Button variant="ghost" onClick={openAccessibility}><Icon name="IconTypography" />Accessibility</Button><Button variant={s.tvMode ? 'accent' : 'ghost'} onClick={() => update({ tvMode: !s.tvMode })}>{s.tvMode ? 'Desktop view' : 'TV view'}</Button></div></header>
     {onEasy && <div className="op-progress"><span>Easy Setup <small>{index + 1} of {path.length}</small></span><div role="progressbar" aria-label="Easy Setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><i style={{ width: `${progress}%` }} /></div></div>}
     <div className={`op-body ${onWelcome ? 'is-welcome' : ''} ${onAdvanced ? 'is-advanced' : ''}`}>
-      {onAdvanced && <aside className="op-rail"><p>SPATIAL CONFIGURATION</p><button className={`op-rail-overview ${!task ? 'is-active' : ''}`} aria-current={!task ? 'page' : undefined} onClick={() => { setTask(''); update({ route: 'advanced' }) }}><Icon name="IconHome" /><span>Welcome</span></button>{GROUPS.map(([group, items]) => <section key={group}><small>{group}</small>{items.map(([id, title]) => <button key={id} className={task === id ? 'is-active' : ''} aria-current={task === id ? 'page' : undefined} onClick={() => openTask(id)}><Icon name={NAV_ICON[id] || 'IconSettings'} /><span>{title}</span></button>)}</section>)}<button className="op-rail-leave" onClick={saveLeave}><Icon name="IconX" /><span>Save and leave</span></button></aside>}
+      {onAdvanced && <><aside className="op-rail"><p>SPATIAL CONFIGURATION</p><button className={`op-rail-overview ${!task ? 'is-active' : ''}`} aria-current={!task ? 'page' : undefined} onClick={() => { setTask(''); update({ route: 'advanced' }) }}><Icon name="IconHome" /><span>Welcome</span></button>{GROUPS.map(([group, items]) => <section key={group}><small>{group}</small>{items.map(([id, title]) => <button key={id} className={task === id ? 'is-active' : ''} aria-current={task === id ? 'page' : undefined} onClick={() => openTask(id)}><Icon name={NAV_ICON[id] || 'IconSettings'} /><span>{title}</span></button>)}</section>)}<button className="op-rail-leave" onClick={saveLeave}><Icon name="IconX" /><span>Save and leave</span></button></aside>{renderMobileSectionPicker()}</>}
       <main className="op-main" ref={pageRef}>{body()}</main>
     </div>
     {footer()}
@@ -272,5 +292,46 @@ function Welcome({ s, beginEasy, beginAdvanced, toggleWelcomeInterests, go, resu
     { ids: ['books', 'audiobooks'], icon: 'IconBook', title: 'Books' },
   ]
   const canResume = ['in_progress', 'paused', 'cancelled'].includes(s.setupStatus)
-  return <section className="op-welcome" aria-label="Welcome"><div className="op-welcome-copy"><div className="op-welcome-version"><span>Kinora</span><small>v0.6.2</small></div><h1>{s.tvMode ? 'Your personal media center, your way' : 'Welcome to Kinora'}</h1><p className="op-welcome-subtitle">Your private multi-media center</p><p className="op-welcome-lede">{s.tvMode ? 'Bring together your own media, TV sources, music, podcasts, books and optional services for a complete experience.' : 'Bring together TV, films, music, podcasts, books, and more from the sources you choose. Set it up your way and make it yours.'}</p><h2 className="op-welcome-prompt">{s.tvMode ? 'What are you interested in?' : 'What do you want to use Kinora for?'}</h2><div className="op-welcome-interests" role="group" aria-label="Optional media interests">{groups.map(({ ids, icon, title }) => { const chosen = ids.filter((id) => s.interests.includes(id)).length; return <Choice key={title} checked={chosen > 0} icon={icon} title={title} detail={chosen > 0 && chosen < ids.length ? `${chosen} of ${ids.length} selected` : ''} onClick={() => toggleWelcomeInterests(ids)} /> })}</div><p className="op-welcome-optional">Optional paths. You can choose one, several, or none and change this later. No Kinora account is required.</p><div className="op-welcome-actions">{canResume && <Action kind="secondary" className="op-resume" onClick={resume}><Icon name="IconHistory" /><span><strong>Resume setup</strong><small>Continue where you left off</small></span></Action>}<Action kind="primary" className="op-easy" onClick={beginEasy}><span><strong>Easy Setup</strong><small>Recommended</small></span><Icon name="IconChevronRight" size={19} /></Action><Action className="op-advanced" onClick={beginAdvanced}><Icon name="IconSettings" size={19} /><span><strong>Advanced Setup</strong></span></Action></div><nav className="op-welcome-links" aria-label="Other setup options"><button onClick={() => go('restore')} data-tv-focusable="true"><Icon name="IconHistory" /><span><strong>Restore a backup</strong><small>Inspect a saved configuration</small></span><Icon className="op-link-arrow" name="IconChevronRight" /></button><button onClick={() => go('samples')} data-tv-focusable="true"><Icon name="IconSparkles" /><span><strong>Explore sample content</strong><small>Look around without connecting sources</small></span><Icon className="op-link-arrow" name="IconChevronRight" /></button><button className="op-defer-action" onClick={saveLeave} data-tv-focusable="true"><Icon name="IconClock" /><span><strong>Set up later</strong><small>Return when you are ready</small></span><Icon className="op-link-arrow" name="IconChevronRight" /></button></nav><p className="op-prototype-note"><i />Prototype preview. No Kinora settings or data are changed.</p></div><div className="op-welcome-art"><button className="op-screen-sample" onClick={() => go('samples')} data-tv-focusable="true"><Icon name="IconSparkles" size={16} />Sample content</button></div></section>
+  const version = <div className="op-welcome-version"><span>Kinora</span><small>v0.6.2</small></div>
+  const interests = <div className="op-welcome-interests" role="group" aria-label="Optional media interests">{groups.map(({ ids, icon, title }) => { const chosen = ids.filter((id) => s.interests.includes(id)).length; return <Choice key={title} checked={chosen > 0} icon={icon} title={title} detail={chosen > 0 && chosen < ids.length ? `${chosen} of ${ids.length} selected` : ''} onClick={() => toggleWelcomeInterests(ids)} /> })}</div>
+  const prototypeNote = <p className="op-prototype-note"><i />Prototype preview. No Kinora settings or data are changed.</p>
+
+  if (s.tvMode) {
+    const actions = [
+      ['Easy Setup', 'Get started with recommended settings.', 'IconRocket', beginEasy],
+      ['Advanced Setup', 'Choose sources, libraries and preferences in detail.', 'IconAdjustmentsHorizontal', beginAdvanced],
+      ['Restore a backup', 'Preview what would be restored from a backup file.', 'IconHistory', () => go('restore')],
+      ['Explore sample content', 'Try a sample library without connecting a source.', 'IconPlayerPlay', () => go('samples')],
+      ['Set up later', 'Skip setup for now and return when you’re ready.', 'IconClock', saveLeave],
+    ]
+    return <section className="op-welcome op-tv-welcome" aria-label="Welcome">
+      <div className="op-tv-welcome-copy">
+        <div className="op-tv-hero">
+          {version}
+          <h1>Your personal media center, your way</h1>
+          <p className="op-welcome-lede">Bring together your TV sources, films, music, podcasts, books and optional services in one place.</p>
+        </div>
+        <div className="op-tv-setup">
+          <h2 id="tv-setup-heading">Choose how to get started</h2>
+          <p className="op-tv-section-help">You can add or change things later. No Kinora account is required.</p>
+          <nav aria-labelledby="tv-setup-heading" className="op-welcome-actions op-tv-action-grid">
+            {actions.map(([title, detail, icon, onClick], index) => <button type="button" key={title} className={`op-tv-card${index === 0 ? ' op-tv-card-primary' : ''}`} aria-labelledby={`tv-action-${index}`} aria-describedby={`tv-action-detail-${index}`} data-tv-focusable="true" onClick={onClick}>
+              <Icon name={icon} className="op-tv-card-icon" />
+              <span className="op-tv-card-heading"><strong id={`tv-action-${index}`}>{title}</strong><Icon name="IconChevronRight" /></span>
+              <small id={`tv-action-detail-${index}`}>{detail}</small>
+            </button>)}
+          </nav>
+          {canResume && <Action className="op-tv-resume" onClick={resume}><Icon name="IconHistory" />Resume setup</Action>}
+        </div>
+        <div className="op-tv-interests">
+          <h2 className="op-welcome-prompt">What are you interested in? <span>Optional</span></h2>
+          {interests}
+          <p className="op-welcome-optional">Choose one, several, or none. Easy Setup uses these choices to suggest what to add.</p>
+        </div>
+        {prototypeNote}
+      </div>
+    </section>
+  }
+
+  return <section className="op-welcome" aria-label="Welcome"><div className="op-welcome-copy">{version}<h1>Welcome to Kinora</h1><p className="op-welcome-subtitle">Your private multi-media center</p><p className="op-welcome-lede">Bring together TV, films, music, podcasts, books, and more from the sources you choose. Set it up your way and make it yours.</p><h2 className="op-welcome-prompt">What do you want to use Kinora for?</h2>{interests}<p className="op-welcome-optional">Optional paths. You can choose one, several, or none and change this later. No Kinora account is required.</p><div className="op-welcome-actions">{canResume && <Action kind="secondary" className="op-resume" onClick={resume}><Icon name="IconHistory" /><span><strong>Resume setup</strong><small>Continue where you left off</small></span></Action>}<Action kind="primary" className="op-easy" onClick={beginEasy}><span><strong>Easy Setup</strong><small>Recommended</small></span><Icon name="IconChevronRight" size={19} /></Action><Action className="op-advanced" onClick={beginAdvanced}><Icon name="IconSettings" size={19} /><span><strong>Advanced Setup</strong></span></Action></div><nav className="op-welcome-links" aria-label="Other setup options"><button onClick={() => go('restore')} data-tv-focusable="true"><Icon name="IconHistory" /><span><strong>Restore a backup</strong><small>Inspect a saved configuration</small></span><Icon className="op-link-arrow" name="IconChevronRight" /></button><button onClick={() => go('samples')} data-tv-focusable="true"><Icon name="IconSparkles" /><span><strong>Explore sample content</strong><small>Look around without connecting sources</small></span><Icon className="op-link-arrow" name="IconChevronRight" /></button><button className="op-defer-action" onClick={saveLeave} data-tv-focusable="true"><Icon name="IconClock" /><span><strong>Set up later</strong><small>Return when you are ready</small></span><Icon className="op-link-arrow" name="IconChevronRight" /></button></nav>{prototypeNote}</div><div className="op-welcome-art"><button className="op-screen-sample" onClick={() => go('samples')} data-tv-focusable="true"><Icon name="IconSparkles" size={16} />Sample content</button></div></section>
 }
