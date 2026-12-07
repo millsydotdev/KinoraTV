@@ -177,7 +177,7 @@ export function ResourceDetailModal({
 
           <div className="res-detail-prop">
             <span className="res-detail-prop-label">Licence / Terms</span>
-            <span className="res-detail-prop-val">{resource.licence ?? 'Not specified / Public service'}</span>
+            <span className="res-detail-prop-val">{resource.licence ?? 'Not specified'}</span>
           </div>
 
           <div className="res-detail-prop">
