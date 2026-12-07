@@ -2043,6 +2043,7 @@ class ContentArtworkEngine {
     }
 
     let fallbackMatch: ArtworkRecord | null = null
+    let fallbackRank = Number.POSITIVE_INFINITY
     for (const record of this.registry.values()) {
       if (type && record.artworkType !== type) continue
       if (!record.sourceUrl || !record.sourceUrl.trim()) continue
@@ -2053,15 +2054,19 @@ class ContentArtworkEngine {
       }
 
       const recNorm = canonicalizeTitle(record.title).cleanTitle.toLowerCase()
-      if (recNorm === norm) {
-        // Prefer external enriched provider over embedded/bundled when both exist, and matching year
-        if (year != null && record.year != null && Math.abs(record.year - year) <= 1) {
-          if (record.sourceProvider !== 'embedded') return record
-          fallbackMatch = record
-        } else if (year == null || record.year == null) {
-          if (record.sourceProvider !== 'embedded') return record
-          if (!fallbackMatch) fallbackMatch = record
-        }
+      if (recNorm !== norm) continue
+
+      const distance = year != null && record.year != null ? Math.abs(record.year - year) : null
+      if (distance != null && distance > 1) continue
+      const isExternal = record.sourceProvider !== 'embedded'
+      if (isExternal && (year == null || distance === 0)) return record
+
+      // Exact release year beats an adjacent or missing year regardless of cache insertion order.
+      // With equal year evidence, prefer enriched artwork over embedded records.
+      const rank = (distance ?? 2) * 2 + (isExternal ? 0 : 1)
+      if (rank < fallbackRank) {
+        fallbackRank = rank
+        fallbackMatch = record
       }
     }
     return fallbackMatch

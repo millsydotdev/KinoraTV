@@ -93,6 +93,37 @@ describe('Content Artwork Engine - Identity Resolution & Disambiguation', () => 
     expect(score.confidence).toBe(0.45)
   })
 
+  it.each([undefined, 2023])('uses an exact cached release year before an earlier %s candidate', (firstYear) => {
+    const title = firstYear === undefined ? 'Cache Identity Yearless Fixture' : 'Cache Identity Offset Fixture'
+    const record: ArtworkRecord = {
+      id: title + '-first',
+      contentId: title + '-first',
+      artworkType: 'movie-poster',
+      title,
+      year: firstYear,
+      sourceUrl: 'https://images.example.test/weak-poster.jpg',
+      sourceProvider: 'tmdb',
+      aspectRatio: '2:3',
+      orientation: 'portrait',
+      retrievalTime: 1,
+      verificationStatus: 'verified',
+      confidence: 1,
+      cacheKey: title + '-first',
+    }
+    artworkEngine.registerArtwork(record)
+    artworkEngine.registerArtwork({
+      ...record,
+      id: title + '-exact',
+      contentId: title + '-exact',
+      year: 2024,
+      sourceUrl: 'https://images.example.test/exact-poster.jpg',
+      cacheKey: title + '-exact',
+    })
+
+    expect(artworkEngine.findArtwork(title, 'movie-poster', 2024)?.sourceUrl)
+      .toBe('https://images.example.test/exact-poster.jpg')
+  })
+
   it('detects generic category graphics and promotional cards with isGenericOrPromoGraphic', () => {
     expect(isGenericOrPromoGraphic('http://jiotv.catchup.cdn.jio.com/dare_images/shows/epgdata/fef7d9e050359f02bbc034eb3ecef417.jpg')).toBe(true)
     expect(isGenericOrPromoGraphic('https://images.metadata.sky.com/pd-image/abc/16-9')).toBe(false)
