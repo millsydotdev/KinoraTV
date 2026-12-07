@@ -2,6 +2,7 @@
 // Run after npm run build: node scripts/e2e/guided-tour.browser.mjs
 // Uses existing Playwright/Chromium tooling and a fresh local profile, never a real source.
 // Set KINORA_BROWSER_TOOLS to the browser tooling's node_modules directory if needed.
+// Set KINORA_TOUR_LANDSCAPE=1 to exercise the same keyboard journey at 568 by 320.
 // Set KINORA_CHROMIUM to use an installed Chromium binary, or KINORA_E2E_EVIDENCE_DIR to save captures.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -20,6 +21,8 @@ const baseUrl = `http://127.0.0.1:${port}`
 const timeout = 8000
 const progressKey = 'kinora.guided_tour.v2.default.getting-started'
 const evidenceDirectory = process.env.KINORA_E2E_EVIDENCE_DIR
+const landscape = process.env.KINORA_TOUR_LANDSCAPE === '1'
+const viewport = landscape ? { width: 568, height: 320 } : { width: 375, height: 812 }
 
 assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Production preview is missing; run npm run build first')
 const { chromium: playwright } = browserRequire('playwright-core')
@@ -53,7 +56,7 @@ async function waitForStep(page, number, title) {
 async function screenshot(page, name) {
   if (!evidenceDirectory) return
   mkdirSync(evidenceDirectory, { recursive: true })
-  await page.screenshot({ path: path.join(evidenceDirectory, `${name}.png`), animations: 'disabled' })
+  await page.screenshot({ path: path.join(evidenceDirectory, `${name}${landscape ? '-landscape' : ''}.png`), animations: 'disabled' })
 }
 
 async function assertTargetAndCalloutFit(page) {
@@ -74,7 +77,7 @@ try {
   await waitForPreview()
   browser = await playwright.launch({ args: chromium?.args, executablePath: process.env.KINORA_CHROMIUM ?? await chromium.executablePath(), headless: true })
   const page = await browser.newPage({
-    viewport: { width: 375, height: 812 },
+    viewport,
     reducedMotion: 'reduce',
     serviceWorkers: 'block',
   })
@@ -99,6 +102,7 @@ try {
   await page.waitForURL((url) => url.pathname === '/')
   await waitForStep(page, 1, 'Open Sources')
   await waitForFocus(page, '[data-tour="nav-toggle"]')
+  await assertTargetAndCalloutFit(page)
   await page.keyboard.press('Enter')
   // With the drawer open, the real Sources link replaces the menu toggle as the tour target.
   await page.getByRole('link', { name: 'Sources', exact: true }).waitFor()
@@ -128,7 +132,7 @@ try {
   await waitForStep(page, 3, 'Choose a source type')
   await waitForFocus(page, '[data-tour="source-type"] .type-picker button')
   assert.deepEqual(errors, [], 'Unexpected browser exceptions')
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375, 'Page overflows the compact viewport')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width, 'Page overflows the compact viewport')
   process.stdout.write('PASS: compact keyboard tour followed real drawer/Sources targets, paused, then resumed after navigation.\n')
 } finally {
   await browser?.close()

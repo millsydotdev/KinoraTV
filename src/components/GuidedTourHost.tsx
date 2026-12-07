@@ -7,7 +7,7 @@ import type { OnboardingInterest } from '../lib/onboarding'
 import './GuidedTourHost.css'
 
 type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
-type Position = { left: number; top: number; arrowOffset: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
+type Position = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
 
 const rectOf = (element: HTMLElement): TargetRect => {
   const rect = element.getBoundingClientRect()
@@ -182,31 +182,42 @@ export function GuidedTourHost() {
 
   useLayoutEffect(() => {
     if (!tourId || !calloutRef.current) return
-    const place = (next: Position) => setPosition((previous) => previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset && previous.placement === next.placement ? previous : next)
-    const width = Math.min(380, window.innerWidth - 24)
-    const sideWidth = Math.min(320, window.innerWidth - 24)
+    const place = (next: Position) => setPosition((previous) =>
+      previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset &&
+      previous.placement === next.placement && previous.sideWidth === next.sideWidth && previous.maxHeight === next.maxHeight
+        ? previous : next)
+    const viewportWidth = window.innerWidth
+    const viewportHeight = window.innerHeight
+    const width = viewportWidth <= 600 ? viewportWidth - 24 : Math.min(380, viewportWidth - 24)
+    const sideWidth = Math.min(320, viewportWidth - 24)
     const calloutRect = calloutRef.current.getBoundingClientRect()
-    const height = calloutSize.height || calloutRect.height || 220
-    const calloutWidth = calloutSize.width || calloutRect.width || width
+    const body = calloutRef.current.firstElementChild
+    const height = body ? calloutRect.height - body.clientHeight + body.scrollHeight : calloutRect.height || 220
+    const visibleHeight = Math.min(height, viewportHeight - 24)
     const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
     if (!targetRect) {
-      place({ left: 12, top: clamp((window.innerHeight - height) / 2, 12, window.innerHeight - height - 12), arrowOffset: 0, placement: 'center' })
+      place({ left: 12, top: clamp((viewportHeight - visibleHeight) / 2, 12, viewportHeight - visibleHeight - 12), arrowOffset: 0, placement: 'center' })
       return
     }
 
-    const rightSpace = window.innerWidth - targetRect.right
-    const leftSpace = targetRect.left
-    const verticalTop = clamp(targetRect.top + (targetRect.height - height) / 2, 12, window.innerHeight - height - 12)
-    if (targetRect.left < window.innerWidth * 0.42 && rightSpace >= sideWidth + 28) {
-      place({ left: targetRect.right + 16, top: verticalTop, arrowOffset: clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, height - 18), placement: 'right' })
-    } else if (targetRect.right > window.innerWidth * 0.58 && leftSpace >= sideWidth + 28) {
-      place({ left: targetRect.left - sideWidth - 16, top: verticalTop, arrowOffset: clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, height - 18), placement: 'left' })
-    } else if (window.innerHeight - targetRect.bottom >= height + 24) {
-      const left = clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12)
-      place({ left, top: targetRect.bottom + 14, arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, calloutWidth - 18), placement: 'below' })
+    const rightSpace = viewportWidth - targetRect.right - 28
+    const leftSpace = targetRect.left - 28
+    const belowSpace = viewportHeight - targetRect.bottom - 26
+    const aboveSpace = targetRect.top - 26
+    const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, 12, viewportHeight - visibleHeight - 12)
+    const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(256, sideWidth) : sideWidth
+    const sideArrow = clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, visibleHeight - 18)
+    if (targetRect.left < viewportWidth * 0.42 && rightSpace >= minimumSideWidth) {
+      place({ left: targetRect.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), placement: 'right' })
+    } else if (targetRect.right > viewportWidth * 0.58 && leftSpace >= minimumSideWidth) {
+      const available = Math.min(sideWidth, leftSpace)
+      place({ left: targetRect.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, placement: 'left' })
     } else {
-      const left = clamp(targetRect.left + (targetRect.width - width) / 2, 12, window.innerWidth - width - 12)
-      place({ left, top: clamp(targetRect.top - height - 14, 12, window.innerHeight - height - 12), arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, calloutWidth - 18), placement: 'above' })
+      const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
+      const maxHeight = Math.max(42, below ? belowSpace : aboveSpace)
+      const top = below ? targetRect.bottom + 14 : targetRect.top - Math.min(height, maxHeight) - 14
+      const left = clamp(targetRect.left + (targetRect.width - width) / 2, 12, viewportWidth - width - 12)
+      place({ left, top: clamp(top, 12, viewportHeight - Math.min(height, maxHeight) - 12), arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), maxHeight, placement: below ? 'below' : 'above' })
     }
   }, [targetRect, target, tourId, tourStep, viewport, calloutSize])
 
@@ -268,7 +279,7 @@ export function GuidedTourHost() {
       data-interaction={currentStep.interaction}
       data-placement={position.placement}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
-      style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px` } as CSSProperties}
+      style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >
       <div className="guided-tour-callout-body">
         <div className="guided-tour-topline">
