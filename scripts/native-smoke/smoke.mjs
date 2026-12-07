@@ -6,6 +6,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
+const phases = new Set([
+  'fresh', 'soak', 'formats', 'playback', 'guide', 'bigplaylist', 'associate', 'release-perf', 'perf',
+  'discovery', 'restart', 'offline', 'offline-all', 'fullscreen', 'removeguide', 'removal', 'dst',
+  'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
+  'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
+  'release-offline', 'release-removal', 'external-link',
+])
+if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
+  console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
+  console.error('Supported phases: %s', [...phases].join(', '))
+  process.exit(2)
+}
+if (app === '--check-phase') process.exit(0)
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`

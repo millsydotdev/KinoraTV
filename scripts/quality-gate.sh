@@ -30,6 +30,7 @@ echo ""
 echo "=== GATE 1: TYPESCRIPT STATIC TYPECHECK (tsc -b) ==="
 npm run typecheck
 npm run test:perf-budget
+node --test scripts/native-smoke/cli.test.mjs
 echo "PASS: TypeScript static compilation passed with 0 errors."
 
 # Gate 2: Frontend Unit, Component and Integration Suite (Vitest)
@@ -58,14 +59,26 @@ echo "PASS: Rust engine, formatting, clippy lints, network policies, and XMLTV/M
 # Gate 5: Isolated Native Smoke Verification
 echo ""
 echo "=== GATE 5: ISOLATED NATIVE SMOKE VERIFICATION ==="
-if [ -f "$REPO/src-tauri/target/debug/kinora" ] && curl -s -m 1 http://127.0.0.1:18765/channels.m3u >/dev/null 2>&1; then
-  bash "$REPO/scripts/native-smoke/run.sh" smoke dev m3u
-  echo "PASS: Native Tauri runtime smoke verification passed."
+if [ -x "$REPO/src-tauri/target/debug/kinora" ] &&
+   command -v tauri-driver >/dev/null && command -v WebKitWebDriver >/dev/null &&
+   curl -fsS -m 1 http://127.0.0.1:18765/channels.m3u >/dev/null 2>&1 &&
+   curl -fsS -m 1 http://localhost:5199/ >/dev/null 2>&1; then
+  smoke_dir=$(mktemp -d)
+  echo "NOTE: Native smoke profile and driver log: $smoke_dir"
+  if KINORA_SMOKE_DIR="$smoke_dir" bash "$REPO/scripts/native-smoke/run.sh" gate dev fresh; then
+    echo "PASS: Native Tauri startup, fresh M3U import and CSP checks passed."
+  else
+    native_status=$?
+    echo "FAIL: Native Tauri fresh smoke did not pass (exit $native_status)." >&2
+    exit "$native_status"
+  fi
+  summary="ALL KINORA QUALITY GATES PASSED"
 else
-  echo "NOTE: Native smoke environment not active (debug binary or fixture server on 18765 offline); skipping native runtime smoke. See scripts/native-smoke/README.md."
+  echo "NOT RUN: Native smoke needs the debug binary, drivers, Vite and fixture server. See scripts/native-smoke/README.md."
+  summary="KINORA GATES 0-4 PASSED; NATIVE GATE 5 NOT RUN"
 fi
 
 echo ""
 echo "=========================================================="
-echo "     ALL KINORA QUALITY GATES PASSED SUCCESSFULLY         "
+echo "     $summary"
 echo "=========================================================="

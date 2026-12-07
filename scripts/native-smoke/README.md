@@ -40,6 +40,12 @@ bash $S B dev dst host America/New_York
 for p in guide-edge guide-errors realguide; do bash $S F dev $p host Europe/London; done
 ```
 
+The application-wide gate (`npm run test:gate`) runs the local fixture-backed `fresh` phase in
+a new temporary profile when the executable, drivers, fixture server and Vite are ready. The
+temporary profile and driver log path are printed. If prerequisites are unavailable, the report
+says `NOT RUN` for Gate 5 even if Gates 0-4 pass. Invalid phase names fail before starting a driver
+or creating a profile.
+
 Long profiling runs can use a hidden X server so they do not keep a desktop window open:
 
 ```bash

@@ -4,8 +4,13 @@
 # user's real folders. "ns" runs Vite, the fixture server, the driver and the app in a network
 # namespace with only loopback (no internet). Only processes started here are stopped.
 set -euo pipefail
+if [ "$#" -lt 3 ]; then
+  echo "Usage: run.sh <env-name> <dev|release> <phase> [ns] [TZ]" >&2
+  exit 2
+fi
 ENV=$1; KIND=$2; PHASE=$3; NS=${4:-host}; TZV=${5:-}
 REPO=$(cd "$(dirname "$0")/../.." && pwd); HERE=$REPO/scripts/native-smoke
+node "$HERE/smoke.mjs" --check-phase "$PHASE" "$KIND"
 D=${KINORA_SMOKE_DIR:-/tmp/kinora-smoke}; E=$D/env-$ENV; mkdir -p $E/data $E/cache $E/config
 BIN=$REPO/src-tauri/target/debug/kinora
 [ "$KIND" = release ] && BIN=$D/pkg/usr/bin/kinora
