@@ -16,12 +16,12 @@ export interface GuidedTour {
   title: string
   steps: Array<{
     id?: string
+    interaction: 'information' | 'explore' | 'navigate' | 'activate'
     title: string
     description: string
     route: string
     targets: string[]
     nextRoute?: string
-    finishOnTargetClick?: boolean
     fallbackDescription?: string
   }>
 }
@@ -51,14 +51,14 @@ const setupChecklistGuides = [
 
 export const GUIDED_TOURS: GuidedTour[] = [
   { id: 'getting-started', title: 'Getting started with Kinora', steps: [
-    { id: 'open-sources', title: 'Open Sources', description: 'Click the highlighted navigation control. On a small screen, open the menu, then select Sources.', route: '/', targets: ['[data-tour="nav-sources"]', '[data-tour="nav-toggle"]'], nextRoute: '/sources' },
-    { id: 'add-source', title: 'Add a source', description: 'Click Add Source to open Kinora’s real, validated source flow. Nothing connects until you choose a type and submit it.', route: '/sources', targets: ['[data-tour="source-add"]'], nextRoute: '/sources/add' },
-    { id: 'choose-source-type', title: 'Choose a source type', description: 'This is the real source type selector. Choose one to see its normal fields, or use Next to keep exploring without adding anything.', route: '/sources/add', targets: ['[data-tour="source-type"] .type-picker button'], nextRoute: '/settings/appearance' },
-    { id: 'choose-look', title: 'Choose your look', description: 'Pick a theme here if you want. It applies through the existing appearance settings and can be changed later.', route: '/settings/appearance', targets: ['[data-tour="appearance-theme"] button[role="radio"]'], fallbackDescription: 'The theme controls could not be found in the current settings layout. You can open Appearance from Settings later.' },
+    { id: 'open-sources', interaction: 'navigate', title: 'Open Sources', description: 'Click the highlighted navigation control. On a small screen, open the menu, then select Sources.', route: '/', targets: ['[data-tour="nav-sources"]', '[data-tour="nav-toggle"]'], nextRoute: '/sources' },
+    { id: 'add-source', interaction: 'navigate', title: 'Add a source', description: 'Click Add Source to open Kinora’s real, validated source flow. Nothing connects until you choose a type and submit it.', route: '/sources', targets: ['[data-tour="source-add"]'], nextRoute: '/sources/add' },
+    { id: 'choose-source-type', interaction: 'navigate', title: 'Choose a source type', description: 'This is the real source type selector. Choose one to see its normal fields, or use Next to keep exploring without adding anything.', route: '/sources/add', targets: ['[data-tour="source-type"] .type-picker button'], nextRoute: '/settings/appearance' },
+    { id: 'choose-look', interaction: 'explore', title: 'Choose your look', description: 'Pick a theme here if you want. It applies through the existing appearance settings and can be changed later.', route: '/settings/appearance', targets: ['[data-tour="appearance-theme"] button[role="radio"]'], fallbackDescription: 'The theme controls could not be found in the current settings layout. You can open Appearance from Settings later.' },
   ] },
   { id: 'live-tv', title: 'Live TV basics', steps: [
-    { id: 'find-channel', title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
-    { id: 'try-channel', title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], finishOnTargetClick: true, fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
+    { id: 'find-channel', interaction: 'explore', title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
+    { id: 'try-channel', interaction: 'activate', title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
   ] },
   { id: 'first-run', title: 'Your Kinora tour', steps: [] },
   ...setupChecklistGuides.map((guide) => ({
@@ -67,10 +67,10 @@ export const GUIDED_TOURS: GuidedTour[] = [
     steps: [{
       title: guide.title,
       id: `setup-${guide.id}`,
+      interaction: 'activate' as const,
       description: guide.description,
       route: '/setup',
       targets: ['[data-tour="setup-current-action"]'],
-      finishOnTargetClick: true,
       fallbackDescription: 'This step has no visible action in the current layout. Read its instructions and use the checklist to continue.',
     }],
   })),
@@ -95,6 +95,7 @@ export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = 
     return [
       {
         id: `open-${interest}`,
+        interaction: 'navigate' as const,
         title: `Open ${area.label}`,
         description: `Use the highlighted navigation to open ${area.label}. On compact screens, open the menu first.`,
         route: '/',
@@ -103,6 +104,7 @@ export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = 
       },
       {
         id: `explore-${interest}`,
+        interaction: 'explore' as const,
         title: `Explore ${area.label}`,
         description: area.description,
         route: area.route,
@@ -114,10 +116,10 @@ export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = 
   return {
     ...tour,
     steps: [
-      { id: 'home', title: 'Home', description: 'Home brings together the areas and activity available to this profile. Use the sidebar or TV navigation ribbon to move around; compact screens start with the menu.', route: '/', targets: ['[data-tour="home-quick-jump"]', '[data-tour="nav-home"]', '[data-tour="nav-toggle"]', '[data-tour="home-featured"]'] },
-      { id: 'search', title: 'Search Kinora', description: 'Search the available catalogue and channels from here. You can leave the field empty and use Next to continue.', route: '/', targets: ['[data-tour="global-search"]'] },
+      { id: 'home', interaction: 'information', title: 'Home', description: 'Home brings together the areas and activity available to this profile. Use the sidebar or TV navigation ribbon to move around; compact screens start with the menu.', route: '/', targets: ['[data-tour="home-quick-jump"]', '[data-tour="nav-home"]', '[data-tour="nav-toggle"]', '[data-tour="home-featured"]'] },
+      { id: 'search', interaction: 'explore', title: 'Search Kinora', description: 'Search the available catalogue and channels from here. You can leave the field empty and use Next to continue.', route: '/', targets: ['[data-tour="global-search"]'] },
       ...selectedAreas,
-      { id: 'help', title: 'Help and learning', description: 'Help contains searchable guidance and lets you restart this tour or open a feature walkthrough later.', route: '/help', targets: ['[data-tour="nav-help"]', '[data-tour="nav-toggle"]'] },
+      { id: 'help', interaction: 'information', title: 'Help and learning', description: 'Help contains searchable guidance and lets you restart this tour or open a feature walkthrough later.', route: '/help', targets: ['[data-tour="nav-help"]', '[data-tour="nav-toggle"]'] },
     ],
   }
 }

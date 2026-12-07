@@ -75,8 +75,9 @@ describe('guided tour', () => {
     expect(document.querySelector('output')?.textContent).toBe('/')
     expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
     expect(document.querySelector('.guided-tour-callout')?.getAttribute('data-placement')).not.toBe('bottom')
+    expect(document.querySelector('.guided-tour-callout')?.getAttribute('data-interaction')).toBe('navigate')
     expect(document.querySelector<HTMLElement>('.guided-tour-callout')?.style.getPropertyValue('--guided-tour-arrow-offset')).toMatch(/px$/)
-    expect(document.querySelector('.guided-tour-callout')?.textContent).toContain('Click the highlighted control to continue')
+    expect(document.querySelector('.guided-tour-callout')?.textContent).toContain('Choose the highlighted control to open the next area')
 
     await act(async () => document.querySelector<HTMLElement>('[data-tour="nav-sources"]')?.click())
     await settle()

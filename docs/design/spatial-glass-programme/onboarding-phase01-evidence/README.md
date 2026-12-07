@@ -54,6 +54,17 @@ These captures were taken from the current local working tree on `v0.6.2` at 144
 
 The tours remain non-modal so highlighted production controls can receive clicks. Reduced-motion settings disable the pulse and animated scrolling. Remote, screen-reader and native behavior remain unverified. These captures use isolated synthetic onboarding state and document implementation only; they do not establish owner acceptance or exact mock fidelity.
 
+## Explicit tour interaction policies (2026-12-07)
+
+Each step declares whether it presents information, invites exploration, navigates to another route, or activates the highlighted action. Only the matching target advances a navigation or activation step. Other application controls remain usable while the tour is open, and their actions do not silently advance it.
+
+| Surface | Viewport | Capture | State shown |
+|---|---:|---|---|
+| Getting Started tour | 1440×900 | [Navigate step](guided-tour-interaction-policies-1440x900.png) | Sources is the live target; the action is labelled as navigation and the callout sits beside it. |
+| Getting Started tour | 375×812 | [Compact navigate step](guided-tour-interaction-policies-375x812.png) | The mobile menu remains the target and the coachmark stays within the viewport. |
+
+Vitest: 13 guided-tour and Help tests passed. TypeScript passed. Chromium was reloaded after HMR changes; the policy renders showed zero console errors and document width matched 375 px. Native, TV remote, keyboard-only, screen-reader and forced-colour policy behavior still needs direct verification.
+
 ## First-run tour (2026-12-06)
 
 The optional Setup review action starts a resumable tour from Home. The tour explains Home and Search, visits only the profile's selected media areas, then points to Help. Each step highlights a live control, places the callout near it, and advances after a real navigation click. On compact screens, the menu opens first and the selected area link receives the highlight. Test state uses synthetic interests `tv` and `podcasts`; no connected source is implied.

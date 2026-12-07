@@ -168,9 +168,9 @@ export function GuidedTourHost() {
   useEffect(() => {
     if (!target || !currentStep) return
     const activate = () => {
-      if (currentStep.nextRoute) pendingRouteRef.current = currentStep.nextRoute
+      if (currentStep.interaction === 'navigate' && currentStep.nextRoute) pendingRouteRef.current = currentStep.nextRoute
       requestAnimationFrame(() => refreshTargetRef.current?.())
-      if (currentStep.finishOnTargetClick) {
+      if (currentStep.interaction === 'activate') {
         pendingRouteRef.current = '__finish__'
         window.setTimeout(() => finish(), 0)
       }
@@ -264,6 +264,7 @@ export function GuidedTourHost() {
       role="region"
       aria-label="Guided tour"
       aria-labelledby="guided-tour-title"
+      data-interaction={currentStep.interaction}
       data-placement={position.placement}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
       style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px` } as CSSProperties}
@@ -278,13 +279,13 @@ export function GuidedTourHost() {
         </div>
         <h2 id="guided-tour-title">{currentStep.title}</h2>
         <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue or skip this tour.' : currentStep.description}</p>
-        {target && <p className="guided-tour-cue">{currentStep.finishOnTargetClick ? 'Click the highlighted control to try it.' : currentStep.nextRoute ? 'Click the highlighted control to continue, or use Next.' : 'Try the highlighted control, then use Next when you are ready.'}</p>}
+        {target && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         <div className="guided-tour-actions">
           <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
           <button type="button" className="btn btn-primary" onClick={() => move(tourStep + 1)}>
-            {currentStep.finishOnTargetClick
+            {currentStep.interaction === 'activate'
               ? 'Finish without trying'
-              : currentStep.nextRoute && target
+              : currentStep.interaction === 'navigate' && target
                 ? 'Skip this step'
                 : tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}
           </button>

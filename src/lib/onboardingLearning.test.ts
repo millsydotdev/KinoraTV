@@ -23,6 +23,18 @@ describe('Help and Learning Centre content', () => {
     expect(getGuidedTour('first-run', [])?.steps.map(({ id }) => id)).toEqual(['home', 'search', 'help'])
   })
 
+  it('declares how every tour step may advance', () => {
+    const configured = [
+      ...getGuidedTour('getting-started')!.steps,
+      ...getGuidedTour('live-tv')!.steps,
+      ...getGuidedTour('first-run', ['tv', 'books'])!.steps,
+      ...getGuidedTour('setup-step-guide')!.steps,
+    ]
+    expect(configured.every((step) => ['information', 'explore', 'navigate', 'activate'].includes(step.interaction))).toBe(true)
+    expect(configured.filter((step) => step.interaction === 'navigate').every((step) => Boolean(step.nextRoute))).toBe(true)
+    expect(configured.filter((step) => step.interaction === 'activate').every((step) => !step.nextRoute)).toBe(true)
+  })
+
   it('guides selected media areas to useful controls instead of their page headings', () => {
     const steps = getGuidedTour('first-run', ['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'])?.steps
     const targets = Object.fromEntries(steps?.filter(({ id }) => id?.startsWith('explore-')).map(({ id, targets }) => [id, targets]) ?? [])
