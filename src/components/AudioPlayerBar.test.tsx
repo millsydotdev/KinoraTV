@@ -157,8 +157,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
 
     await act(async () => { root.render(<AudioPlayerBar {...props} />) })
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
     await act(async () => { root.render(<AudioPlayerBar {...props} isPlaying={false} volume={0.25} />) })
-    vi.mocked(HTMLMediaElement.prototype.play).mockClear()
     resolveOpen({ url: 'kstream://localhost/audio-handle-1', session: 42, format: 'direct' })
     await settle()
 
@@ -204,6 +204,37 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('playback unavailable')
     expect(onTogglePlay).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not report or pause the current track when a superseded resume rejects', async () => {
+    const onTogglePlay = vi.fn()
+    const props = {
+      track: sampleTrack,
+      volume: 0.8,
+      onTogglePlay,
+      onStop: () => {},
+      onVolumeChange: () => {},
+    }
+    await act(async () => { root.render(<AudioPlayerBar {...props} isPlaying={false} />) })
+    await settle()
+
+    let rejectResume: ((reason: Error) => void) | undefined
+    const play = vi.mocked(HTMLMediaElement.prototype.play)
+    play.mockImplementationOnce(() => new Promise((_, reject) => { rejectResume = reject }))
+    await act(async () => { root.render(<AudioPlayerBar {...props} isPlaying />) })
+    expect(rejectResume).toBeTypeOf('function')
+
+    const nextTrack = { ...sampleTrack, id: 'radio-2', streamUrl: 'https://radio.example.com/other.mp3', name: 'Example Next FM' }
+    native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/audio-handle-2', session: 43, format: 'direct' })
+    await act(async () => { root.render(<AudioPlayerBar {...props} track={nextTrack} isPlaying />) })
+    await settle()
+    expect(host.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/audio-handle-2')
+    expect(native.closeStream).toHaveBeenCalledWith(42)
+    expect(native.closeStream).not.toHaveBeenCalledWith(43)
+
+    await act(async () => { rejectResume?.(new Error('Old resume aborted by track switch')) })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(onTogglePlay).not.toHaveBeenCalled()
   })
 
   it('keeps playback errors out of the transport row and lets the listener dismiss them', async () => {

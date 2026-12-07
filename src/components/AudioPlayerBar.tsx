@@ -101,6 +101,7 @@ export function AudioPlayerBar({
   stopVideoRef.current = stopPlayback
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const sourceReadyRef = useRef(false)
   const barRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<number | null>(null)
   const hlsCleanupRef = useRef<(() => void) | null>(null)
@@ -392,6 +393,7 @@ export function AudioPlayerBar({
 
   // Load audio track and enforce audio/video mutual exclusion
   useEffect(() => {
+    sourceReadyRef.current = false
     if (!track) {
       releaseActiveSession()
       setError(null)
@@ -477,6 +479,7 @@ export function AudioPlayerBar({
           el.src = src
         }
 
+        sourceReadyRef.current = true
         if (playIntentRef.current) {
           try {
             if (audioCtxRef.current?.state === 'suspended') {
@@ -512,20 +515,25 @@ export function AudioPlayerBar({
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
     const el = audioRef.current
-    if (!el || !track || loading) return
+    if (!el || !sourceReadyRef.current || loading) return
+    let active = true
     if (isPlaying) {
       if (audioCtxRef.current?.state === 'suspended') {
         audioCtxRef.current.resume().catch(() => {})
       }
       if (el.paused) {
-        el.play().catch(handlePlayFailure)
+        el.play().catch(() => {
+          // A replaced track or newer transport intent owns any subsequent errors.
+          if (active) handlePlayFailure()
+        })
       }
     } else {
       if (!el.paused) {
         el.pause()
       }
     }
-  }, [isPlaying, track, loading, handlePlayFailure])
+    return () => { active = false }
+  }, [isPlaying, track?.id, track?.streamUrl, loading, handlePlayFailure])
 
   // Synchronise volume level and smooth sleep-timer ramp-down
   useEffect(() => {
