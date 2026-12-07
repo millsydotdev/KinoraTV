@@ -43,8 +43,9 @@ The component sample now binds its selected popover/menu/dialog role to the real
 - [Component matrix, compact 1024×768](material-lab-component-matrix-1024x768.png)
 - [Component matrix, mobile 375×812](material-lab-component-matrix-375x812.png)
 - [Highlight switch and strength slider, desktop component sample](material-lab-control-effects-1440x900.png)
+- [Production Notification Center, mobile 375×812](material-lab-notification-drawer-375x812.png)
 
-The matrix files are viewport captures at 1440×900, 1024×768 and 375×812; the focused component sample is 391×653. Chromium reported zero console errors and viewport-width documents at all three sizes. Control interaction checks were performed in Chromium only; these captures do not cover native WebViews, video, assistive technology, TV input, or performance.
+The matrix files are viewport captures at 1440×900, 1024×768 and 375×812; the focused component sample is 391×653. The existing PageHeader notification control opens the production Notification Center, which resolves the `notification` material role; the drawer was closed without mutating its records. Chromium reported zero console errors and a 375px document at a 375px viewport. These checks do not cover native WebViews, video, assistive technology, TV input, or performance.
 
 - [1440×900 desktop](material-lab-1440x900.png)
 - [1024×768 compact](material-lab-1024x768.png)
