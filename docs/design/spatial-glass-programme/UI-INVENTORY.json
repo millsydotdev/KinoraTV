@@ -8110,14 +8110,14 @@
       {
         "id": "KUI-INV-005",
         "classification": "generator-preservation-defect",
-        "status": "confirmed-source-defect",
+        "status": "resolved",
         "severity": "medium",
         "sourceLocation": "scripts/material-inventory.mjs:146-159",
-        "explanation": "The material inventory generator rewrites MATERIAL-ROLE-REGISTER.json from a reduced schema and drops curated review/evidence fields retained in the committed register, including stage interaction notes and per-surface runtime evidence. A full refresh also changes declaration counts and records beyond the consumer mapping because the committed census is historical.",
+        "explanation": "Resolved: the generator now retains the curated register and existing per-surface review/evidence records while adding generated records for new roles. A focused regression test covers root metadata, per-surface evidence and reviewed status. The declaration inventory was refreshed from the current source tree; its records remain source-derived candidates, not individual visual reviews.",
         "affectedSurfaces": "MATERIAL-ROLE-REGISTER.json and MATERIAL-SURFACE-INVENTORY.json; downstream material adoption and verification reporting.",
-        "dependency": "Define generator-owned fields versus curated annotations and add a fixture test before refreshing the generated register.",
+        "dependency": "None for metadata preservation; caller-level mount tracing remains tracked by KUI-INV-001.",
         "proposedPhase": "Phase 01 Workgroups 01 and 05; preserve review provenance before Workgroup 15 acceptance.",
-        "acceptanceRequirement": "Run the generator against a fixture register containing curated root and per-surface evidence; prove it updates source-derived fields while preserving human-reviewed metadata, stable identifiers where source semantics are unchanged, and explicit historical provenance."
+        "acceptanceRequirement": "Keep the regression test in the normal npm test command and verify generator refreshes preserve the curated register and stable identifiers while retaining explicit historical provenance."
       }
     ]
   }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { preserveMaterialRoleMetadata } from './material-role-register.mjs'
 
 const root = process.cwd()
 const sourceRoot = path.join(root, 'src')
@@ -156,5 +157,6 @@ const roleRegister = {
     customisation: consumerMap[id] ? 'inherits global and role defaults; individual numeric overrides are supported' : 'No production consumer yet; this role remains registered for future use.',
   })),
 }
-await writeFile(roleOutput, `${JSON.stringify(roleRegister, null, 2)}\n`)
+const previousRoleRegister = JSON.parse(await readFile(roleOutput, 'utf8'))
+await writeFile(roleOutput, `${JSON.stringify(preserveMaterialRoleMetadata(previousRoleRegister, roleRegister), null, 2)}\n`)
 console.log(`Wrote ${declarations.length} material and appearance declarations to ${path.relative(root, output)}`)
