@@ -1,0 +1,13 @@
+- generic [ref=e2] [box=0,0,780,966]:
+  - link "Skip to content" [ref=e3] [cursor=pointer] [box=12,-60,138,43]:
+    - /url: "#main"
+  - main [ref=e105] [box=0,0,780,966]:
+    - generic [ref=e610] [box=0,0,780,966]:
+      - generic [ref=e622] [box=69,32,89,17]:
+        - generic [ref=e623] [box=69,32,70,17]: KINORA
+        - generic [ref=e624] [box=142,32,16,11]: TV
+      - generic [ref=e625] [box=0,80,780,886]:
+        - region "Welcome to Kinora" [ref=e626] [box=37,96,680,822]:
+          - generic [ref=e627] [box=37,93,680,822]
+        - button "Sample preview" [ref=e681] [cursor=pointer] [box=603,483,149,38]
+  - status [box=390,942,0,0]

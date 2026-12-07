@@ -1,6 +1,33 @@
 {
   "schemaVersion": 1,
   "sourceCaptureId": "kinora-ui-review-2026-12-03",
+  "currentVerificationRuns": [
+    {
+      "id": "wg01-first-run-780x966-2026-12-07",
+      "sourceCommit": "f15f1c3317cfaa0df5a05c19bbcc5812a24f54c3",
+      "branch": "v0.6.2",
+      "route": "/setup",
+      "state": "fresh isolated first-run Welcome",
+      "runtime": "Vite production preview in Chromium via Playwright MCP",
+      "viewport": { "width": 780, "height": 966, "devicePixelRatio": 1 },
+      "screenshot": {
+        "path": "onboarding-phase01-evidence/wg01-current-first-run-780x966-2026-12-07.png",
+        "sha256": "788c5510c01d7d2120193e0dd07afe90f570633088605b2770ea5932f2dd01f2"
+      },
+      "accessibilitySnapshot": {
+        "path": "onboarding-phase01-evidence/wg01-current-first-run-780x966-2026-12-07.yml",
+        "sha256": "b6a114fbbd9039ae44a9d60ef8227423c6fd1b90836ec11e575d75a007c6ef1f"
+      },
+      "results": {
+        "documentSize": { "width": 780, "height": 966 },
+        "consoleErrors": 0,
+        "consoleWarnings": 0,
+        "samplePreviewOverlapsMusicRadioCard": true,
+        "intersectionCssPixels": { "width": 105.296875, "height": 38 },
+        "verificationScope": "One rendered first-run state and viewport only; no input-mode, native, assistive-technology, or complete route coverage."
+      }
+    }
+  ],
   "routeEntries": [
     {
       "id": "home",

@@ -79,3 +79,9 @@ This demonstrates current browser rendering and several useful semantics. It als
 ## Workgroup 01 disposition
 
 **Partial, in progress.** The repository has extensive existing inventories and evidence, and this reconciliation updates stale claims at the present source baseline. Static route-family ancestry is now mapped, but conditional state coverage, current verification coverage, accessibility outcomes and cross-register reconciliation remain incomplete. The original 66 findings are unavailable and remain unreconstructed. Native/physical and assistive input evidence is also incomplete. Workgroup 02 rendering research remains the next dependency before substantial onboarding or tour visual implementation.
+
+## Current first-run verification addendum (2026-12-07)
+
+The latest published source commit is `f15f1c3317cfaa0df5a05c19bbcc5812a24f54c3`, which follows this report's `4cb0122aeea3a3be6ef470bfb3f3d8509623e87f` baseline through documentation-only commits. A fresh isolated Chromium run captured first-run `/setup` at 780x966. The complete run record and evidence hashes are in `UI-STATE-CHECKLIST.json` and `onboarding-phase01-evidence/README.md`.
+
+The document width equals the viewport and the browser reports zero console errors and warnings. The Sample Preview button overlaps the Music & Radio card by 105.296875x38 CSS pixels, including part of the label. This is recorded as `KUI-AUD-016`; the source currently positions the preview absolutely at 50% of the welcome region and only hides it at widths up to 600px. Keyboard, touch, alternate responsive widths, TV layout, native rendering and assistive technology were not verified. KUI-INV-002 is partial after this single direct current-source record; Workgroup 01 remains partial overall.

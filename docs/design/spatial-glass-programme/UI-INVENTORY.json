@@ -1361,12 +1361,15 @@
       ],
       "existingTestCoverage": "file-level tests must be traced separately",
       "screenshotCoverage": [
-        "screenshots/056-setup.png"
+      "screenshots/056-setup.png",
+      "docs/design/spatial-glass-programme/onboarding-phase01-evidence/wg01-current-first-run-780x966-2026-12-07.png"
       ],
-      "knownVisualDefects": [],
+    "knownVisualDefects": [
+      "KUI-AUD-016"
+    ],
       "knownFunctionalDefects": [],
       "plannedRedesignStage": "stage 00 audit pending",
-      "verificationStatus": "source route declaration traced; evidence maps to browser production-preview captures; full mount conditions and nested states remain incomplete"
+    "verificationStatus": "Source route declaration traced. Current Chromium evidence directly captures first-run Welcome at 780x966 and records KUI-AUD-016; other mount conditions, responsive states and input modes remain incomplete."
     },
     {
       "uiId": "route:wildcard",
@@ -10262,14 +10265,14 @@
       {
         "id": "KUI-INV-002",
         "classification": "verification-evidence-gap",
-        "status": "open",
+        "status": "partial",
         "severity": "high",
         "sourceLocation": "docs/design/spatial-glass-programme/UI-STATE-CHECKLIST.json and UI-INVENTORY.json",
-        "explanation": "The detailed 779-item checklist and screenshot/accessibility counts are historical capture evidence and do not establish coverage of the current branch tip or every interaction state.",
+        "explanation": "A current-commit verification run now records one fresh first-run /setup render at 780x966, its screenshot and accessibility snapshot hashes, measured Sample Preview overlap, zero document overflow, and zero browser console errors/warnings. The detailed 779-item checklist and historical capture counts still do not establish current-branch coverage across all routes, interaction states, input modes, platforms or native environments.",
         "affectedSurfaces": "All production routes, overlays, loading/empty/error/recovery states, onboarding and guided tours.",
         "dependency": "Current production build, route/state map, and representative browser/native test environments.",
         "proposedPhase": "Phase 01 Workgroups 01, 14 and 15.",
-        "acceptanceRequirement": "Keep historical artifacts immutable, add a source-commit-bound current verification matrix, and mark each requested state direct, representative, unverified, blocked or unsupported with exact evidence and limits."
+        "acceptanceRequirement": "Keep historical artifacts immutable, extend the source-commit-bound current verification runs across the required routes and states, and mark each requested state direct, representative, unverified, blocked or unsupported with exact evidence and limits."
       },
       {
         "id": "KUI-INV-003",

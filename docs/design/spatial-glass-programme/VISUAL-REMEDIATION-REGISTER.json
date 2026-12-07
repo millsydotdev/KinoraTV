@@ -278,6 +278,23 @@
       "recommendation": "Retain the working target measurement, interaction policies, resumable progress and semantic callout. Compare target-specific soft illumination, group/navigation focus and alternative guidance presentations using the production material system before selecting the final treatment.",
       "owner": "Phase 01 Workgroups 02-05 and 10; existing Roadmap Stages 02, 05, 06B, 07 and 23",
       "acceptanceEvidence": "Inspect full-resolution production captures for multiple target shapes, bright and dark backgrounds, desktop and mobile; verify non-color focus cues, readable context, reduced-motion and reduced-transparency fallbacks, target interaction, keyboard focus and supported remote behavior."
+    },
+    {
+      "id": "KUI-AUD-016",
+      "title": "Sample preview overlaps the Music & Radio choice at 780px",
+      "classification": "responsive-visual-and-interaction-defect",
+      "status": "current source and production-preview evidence; remediation pending",
+      "priority": "P2",
+      "routes": ["/setup"],
+      "components": ["Setup Welcome", "InterestOptions", "Sample preview"],
+      "screenshots": ["onboarding-phase01-evidence/wg01-current-first-run-780x966-2026-12-07.png"],
+      "visualRegion": "The absolute-positioned Sample preview pill crosses the Music & Radio interest card and its label area in the 780x966 desktop Welcome layout.",
+      "source": ["src/screens/Setup.tsx:169", "src/screens/Setup.tsx:244-259", "src/screens/Setup.css:141-142", "src/screens/Setup.css:348"],
+      "principle": "Independent actions must retain distinct hit areas and readable labels at every supported viewport width.",
+      "impact": "The sample action visually obscures part of an interest choice and can intercept pointer or touch input intended for that card.",
+      "recommendation": "After the shared rendering and layout foundation is selected, reposition or reflow the preview action so it never covers an interest choice; retain both actions and their existing behavior.",
+      "owner": "Phase 01 Workgroups 02-06 and 09; existing Roadmap Stages 02-04B, 06B and 07",
+      "acceptanceEvidence": "At 320, 375, 600, 601, 760, 780, 900, 1024, 1440 and 1920px, measure preview-to-interest non-overlap and verify each action independently by pointer, touch and keyboard in both Room and TV Welcome layouts, including long text and text scaling."
     }
   ]
 }

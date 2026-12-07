@@ -1,0 +1,35 @@
+- generic [ref=e2] [box=0,0,780,966]:
+  - link "Skip to content" [ref=e3] [cursor=pointer] [box=12,-60,138,43]:
+    - /url: "#main"
+  - main [ref=e5] [box=0,0,780,966]:
+    - generic [ref=e15] [box=0,0,780,966]:
+      - generic [ref=e27] [box=69,32,89,17]:
+        - generic [ref=e28] [box=69,32,70,17]: KINORA
+        - generic [ref=e29] [box=142,32,16,11]: TV
+      - generic [ref=e30] [box=0,80,780,886]:
+        - region "Welcome to Kinora" [ref=e31] [box=37,96,680,822]:
+          - generic [ref=e32] [box=37,93,680,822]:
+            - generic [ref=e33] [box=37,93,128,34]:
+              - generic [ref=e34] [box=51,98,47,23]: Kinora
+              - generic [ref=e35] [box=108,98,43,23]: v0.6.2
+            - heading "Welcome to Kinora" [level=1] [ref=e36] [box=37,152,398,43]
+            - paragraph [ref=e37] [box=37,203,398,30]: Your private multi-media center
+            - paragraph [ref=e38] [box=37,256,489,81]: Bring together TV, films, music, podcasts, books, and more, from the sources you choose. Set it up your way and make it yours.
+            - group "What do you want to use Kinora for?" [ref=e39] [box=37,380,680,277]:
+              - generic [ref=e41] [box=37,433,672,224]:
+                - button "Live TV" [ref=e42] [cursor=pointer] [box=37,433,216,106]
+                - button "Films & Series" [ref=e47] [cursor=pointer] [box=265,433,216,106]
+                - button "Music & Radio" [ref=e51] [cursor=pointer] [box=493,433,216,106]
+                - button "Podcasts" [ref=e57] [cursor=pointer] [box=37,551,216,106]
+                - button "Books" [ref=e62] [cursor=pointer] [box=265,551,216,106]
+            - paragraph [ref=e67] [box=39,677,536,42]: Optional paths. You can choose one, several, or none and change this later.No Kinora account is required.
+            - generic [ref=e68] [box=37,770,557,62]:
+              - button "Easy Setup" [ref=e69] [cursor=pointer] [box=37,770,267,62]
+              - button "Advanced Setup" [ref=e72] [cursor=pointer] [box=318,770,276,62]
+            - generic [ref=e77] [box=37,865,611,50]:
+              - link "Restore a backup" [ref=e78] [cursor=pointer] [box=39,865,209,50]:
+                - /url: /settings/data?restore=encrypted
+              - button "Explore sample content" [ref=e82] [cursor=pointer] [box=265,865,254,50]
+              - button "Set up later" [ref=e85] [cursor=pointer] [box=565,868,83,44]
+        - button "Sample preview" [ref=e86] [cursor=pointer] [box=603,483,149,38]
+  - status [box=390,942,0,0]

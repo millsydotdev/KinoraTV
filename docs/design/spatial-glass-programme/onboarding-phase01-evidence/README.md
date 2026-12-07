@@ -139,6 +139,18 @@ The browser reported zero console errors and warnings. At 375×812 the callout m
 
 SHA-256: desktop `d7c917f53b8097a3eb82e1bc89b932c47a74f9f5246b847320b3dfcf95dea9b1`; mobile `5dea83df91ef04929f9b193ec8f37c7131d3d4756b1376c08eb0cbf419a68888`.
 
+## Current first-run responsive check (2026-12-07)
+
+A fresh isolated Chromium context opened `/setup` at the current published source commit `f15f1c3317cfaa0df5a05c19bbcc5812a24f54c3`, application version 0.6.2. The 780x966 viewport has no horizontal overflow and the browser reported zero console errors and warnings. No real profile, source, credential, or service was used.
+
+| Surface | Viewport | Capture | Result |
+|---|---:|---|---|
+| Room Welcome, first-run state | 780x966 | [Production-preview screenshot](wg01-current-first-run-780x966-2026-12-07.png) · [Accessibility snapshot](wg01-current-first-run-780x966-2026-12-07.yml) | Sample Preview overlaps the Music & Radio interest card by 105.3x38 CSS pixels, covering its label area. |
+
+This is a directly measured responsive defect, recorded as `KUI-AUD-016`. The check covers this one browser state and viewport only. Pointer/touch and keyboard action separation, alternate widths, TV Welcome, native rendering, and assistive technology remain unverified. SHA-256: screenshot `788c5510c01d7d2120193e0dd07afe90f570633088605b2770ea5932f2dd01f2`; accessibility snapshot `b6a114fbbd9039ae44a9d60ef8227423c6fd1b90836ec11e575d75a007c6ef1f`.
+
+The preceding undated capture files (`wg01-current-first-run-780x966.png` and `.yml`) are retained as generated. Its PNG is byte-identical to the dated screenshot; the dated snapshot is the hash-recorded canonical accessibility capture.
+
 ## Podcasts source step (2026-12-06)
 
 The selected Podcasts setup step now opens the production Podcasts screen through a named onboarding route and offers a direct return to the exact paused step. Successful RSS/Atom subscription or at least one successfully persisted OPML feed completes the step; opening the page alone does not. Existing profile subscriptions count as configured. Browser preview cannot access external feeds, so the screen states that limit and uses no direct browser network request.
