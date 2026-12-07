@@ -1,8 +1,8 @@
 # Spatial Glass rendering architecture decision
 
-Date: 2026-12-06
+Date: 2026-12-07
 
-Baseline: `538dbb3acc1d068479cf7ae76d81e30e1e4fdbc0` (`v0.6.2`)
+Baseline: `b53d2bf` (`v0.6.2`)
 Status: provisional engineering decision; production visual acceptance remains with the owner.
 
 ## Decision
@@ -28,6 +28,14 @@ The existing preference model remains authoritative: preset, global values, role
 The CSS Working Group's [Filter Effects Level 2](https://www.w3.org/TR/filter-effects-2/) draft describes `backdrop-filter` as sampling a Backdrop Root Image, with opacity, filters, masks, clipping, and other effects able to bound the sampled content. The First Public Working Draft itself states the Backdrop Root definition has not reached Working Group consensus. Treat that model as an implementation risk to test across actual engines, not a portability guarantee. This makes DOM ancestry and overlay placement part of material correctness, not just styling. See also [MDN: backdrop-filter](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/backdrop-filter) and [MDN: stacking contexts](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Positioned_layout/Stacking_context).
 
 The WebGPU specification restricts cross-origin image access to origin-clean sources and describes external video textures as explicit imported frame snapshots. HTML canvas pixel-reading APIs likewise reject non-origin-clean sources. WebGL's specification warns that preserving the drawing buffer can significantly reduce performance, and WebGL 2 `readPixels` blocks for preceding GPU work. These constraints argue against a generic shader layer that samples the application or media surface. See [WebGPU origin restrictions](https://gpuweb.github.io/gpuweb/#origin-restrictions), [HTML canvas security](https://html.spec.whatwg.org/multipage/canvas.html#security-with-canvas-elements), [WebGL 1 drawing-buffer guidance](https://registry.khronos.org/webgl/specs/latest/1.0/), and [WebGL 2 pixel readback](https://registry.khronos.org/webgl/specs/latest/2.0/#5.14.12).
+
+## Source check (2026-12-07)
+
+- The current [W3C Filter Effects Level 2 First Public Working Draft](https://www.w3.org/TR/2026/WD-filter-effects-2-20261124/) describes backdrop filtering as copying and filtering a bounded backdrop image, and says the Backdrop Root definition has not reached Working Group consensus. This supports testing ancestry and clipping in each target WebView; it does not establish performance for Kinora's screens.
+- The [Tauri process model](https://v2.tauri.app/concept/process-model/) says WebViews are supplied by the operating system and identifies WebView2 on Windows, WKWebView on macOS, and WebKitGTK on Linux. Therefore browser-only visual evidence cannot stand in for all desktop targets.
+- The [WebGPU Editor's Draft](https://gpuweb.github.io/gpuweb/#origin-restrictions) permits clean image, video and canvas inputs while refusing non-origin-clean sources. Its [external texture API](https://gpuweb.github.io/gpuweb/#dom-gpudevice-importexternaltexture) requires an explicit `HTMLVideoElement` or `VideoFrame` source and a short-lived imported texture. The [HTML canvas security rules](https://html.spec.whatwg.org/multipage/canvas.html#security-with-canvas-elements) prevent pixel export after tainted cross-origin input. These APIs are not a general way to sample arbitrary DOM, native protected video, or remote artwork.
+- The [W3C Filter Effects Level 1 draft](https://www.w3.org/TR/filter-effects-1/) and [SVG 2 Candidate Recommendation](https://www.w3.org/TR/2026/CR-SVG2-20261006/single-page.html) describe offscreen filter rendering and bounded filter regions. The region determines clipping and affects processing work; static SVG effects remain Lab candidates until checked at realistic surface sizes and scale factors.
+- No comparative render measurements were found for Kinora's current target platforms. The research supports the existing provisional CSS-first decision, but cannot replace per-engine and real-device measurements.
 
 ## Repository fit
 
