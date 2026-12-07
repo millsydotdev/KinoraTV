@@ -3,11 +3,13 @@ import { PageHeader } from '../components/PageHeader'
 import { Button, Card, Checkbox, Input } from '../components/design-system'
 import { MATERIAL_PRESETS, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, sanitizeMaterial, type MaterialConfig, type MaterialPreset, type MaterialProperty } from '../lib/material'
 import { useStore } from '../state/store'
+import harbourLightsArtwork from './material-lab-assets/harbour-lights.jpg'
 import './MaterialLab.css'
 
 const environments = [
   ['graphite', 'Graphite'],
   ['mineral', 'Mineral'],
+  ['smoked', 'Smoked'],
   ['warm', 'Warm cinema'],
   ['cool', 'Cool cinema'],
   ['light', 'Light'],
@@ -16,6 +18,9 @@ const environments = [
   ['texture', 'Fine texture'],
   ['highlights', 'Bright highlights'],
   ['gradient', 'Dark gradient'],
+  ['artwork', 'Owned artwork'],
+  ['amber-room', 'Warm glass room'],
+  ['blue-hour-room', 'Blue hour glass room'],
 ] as const
 
 const opticalControls: { key: MaterialProperty; label: string; min: number; max: number; step: number; unit: string }[] = [
@@ -33,6 +38,12 @@ const opticalControls: { key: MaterialProperty; label: string; min: number; max:
 ]
 const previewLayers = ['fill', 'backdrop', 'edge', 'highlight', 'reflection', 'shadow'] as const
 type PreviewLayer = (typeof previewLayers)[number]
+const labOpticalControls = [
+  ['thickness', 'Surface thickness', 1, 6, 1, 'px'],
+  ['curvature', 'Edge curvature', 8, 32, 1, 'px'],
+  ['lightAngle', 'Directional light', 0, 345, 15, '°'],
+] as const
+type LabOpticalControl = (typeof labOpticalControls)[number][0]
 
 function previewConfig(preset: MaterialPreset, config: MaterialConfig): MaterialConfig {
   return { ...config, preset, values: { ...materialPresetValues(preset), tier: config.values.tier }, surfaces: {} }
@@ -41,12 +52,14 @@ function previewConfig(preset: MaterialPreset, config: MaterialConfig): Material
 export function MaterialLab() {
   const { prefs } = useStore()
   const [config, setConfig] = useState<MaterialConfig>(() => structuredClone(defaultSpatialMaterial))
-  const [environment, setEnvironment] = useState<(typeof environments)[number][0]>('graphite')
+  const [environment, setEnvironment] = useState<(typeof environments)[number][0]>('amber-room')
   const [motion, setMotion] = useState(true)
   const [selectedPreset, setSelectedPreset] = useState<MaterialPreset>('spatial')
   const [filter, setFilter] = useState('')
   const [showConstraints, setShowConstraints] = useState(true)
   const [layers, setLayers] = useState<Record<PreviewLayer, boolean>>({ fill: true, backdrop: true, edge: true, highlight: true, reflection: true, shadow: true })
+  const [labOptics, setLabOptics] = useState<Record<LabOpticalControl, number>>({ thickness: 1, curvature: 16, lightAngle: 150 })
+  const [artTone, setArtTone] = useState<'accent' | 'ok' | 'warn' | 'bad'>('accent')
   const [systemEnvironment, setSystemEnvironment] = useState(() => readMaterialEnvironment(prefs.reduceTransparency))
   const [importMessage, setImportMessage] = useState('')
   useEffect(() => {
@@ -59,6 +72,18 @@ export function MaterialLab() {
   }, [prefs.reduceTransparency])
   const resolved = useMemo(() => resolveMaterial(config, systemEnvironment), [config, systemEnvironment])
   const updateValue = (key: MaterialProperty, value: number) => setConfig((current) => ({ ...current, values: { ...current.values, [key]: value } }))
+  const resetPreview = () => {
+    setConfig(structuredClone(defaultSpatialMaterial))
+    setEnvironment('amber-room')
+    setMotion(true)
+    setSelectedPreset('spatial')
+    setFilter('')
+    setShowConstraints(true)
+    setImportMessage('')
+    setLayers({ fill: true, backdrop: true, edge: true, highlight: true, reflection: true, shadow: true })
+    setLabOptics({ thickness: 1, curvature: 16, lightAngle: 150 })
+    setArtTone('accent')
+  }
   const exportConfig = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' }))
     const link = document.createElement('a')
@@ -79,6 +104,29 @@ export function MaterialLab() {
       setImportMessage(error instanceof Error ? error.message : 'Configuration could not be read.')
     }
   }
+  const renderSample = (id: string, preset: MaterialPreset, label: string, opticalCandidate = false, comparison = false) => {
+    const candidate = previewConfig(preset, config)
+    if (opticalCandidate) candidate.values = {
+      ...candidate.values,
+      edge: Math.min(1, candidate.values.edge + 0.12),
+      highlight: Math.min(1, candidate.values.highlight + 0.18),
+    }
+    const result = resolveMaterial(candidate, systemEnvironment)
+    const surface = result.surfaces.popover
+    return <Card key={id} className={`material-lab-sample${opticalCandidate ? ' is-optical-candidate' : ''}${!comparison && selectedPreset === preset ? ' is-selected' : ''}`} style={result.tokens as CSSProperties} data-material-surface="popover" data-lab-preset={id} data-lab-variant={opticalCandidate ? 'candidate' : 'baseline'} data-lab-state={comparison ? 'resting' : undefined}>
+      {opticalCandidate && <span className="material-lab-directional-light" aria-hidden="true" />}
+      <div className="material-lab-sample-top"><span>{label}</span><span className="material-lab-index">{surface.role} · {surface.effective.tier}</span></div>
+      <div className="material-lab-art" role="img" aria-label="Harbour Lights demonstration artwork">
+        <img src={harbourLightsArtwork} alt="" />
+      </div>
+      <div className="material-lab-caption material-surface" data-material-surface="mediaCard">
+        <strong>Harbour Lights</strong><span>Fictional demonstration title</span>
+      </div>
+      <div className="material-lab-controls-row">
+        {comparison ? <Button variant="secondary" size="small" disabled>{opticalCandidate ? 'Candidate preview' : 'Baseline reference'}</Button> : <Button variant={selectedPreset === preset ? 'primary' : 'secondary'} size="small" aria-pressed={selectedPreset === preset} onClick={() => setSelectedPreset(preset)}>{selectedPreset === preset ? 'Selected' : 'Select preset'}</Button>}
+      </div>
+    </Card>
+  }
 
   return <div className="page material-lab-page">
     <PageHeader title="Material Lab" />
@@ -88,7 +136,7 @@ export function MaterialLab() {
         <h2 id="material-lab-title">Compare the same surface in different light</h2>
         <p>Use the production material resolver and design-system components. Preview values stay local to this screen, do not alter saved appearance preferences, and respect this browser's accessibility and rendering limits.</p>
       </div>
-      <Button variant="secondary" onClick={() => setConfig(structuredClone(defaultSpatialMaterial))}>Reset preview</Button>
+      <Button variant="secondary" onClick={resetPreview}>Reset preview</Button>
     </section>
 
     <section className="material-lab-controls" aria-label="Material Lab controls">
@@ -106,35 +154,36 @@ export function MaterialLab() {
       <Button variant={motion ? 'primary' : 'secondary'} aria-pressed={motion} onClick={() => setMotion((value) => !value)}>{motion ? 'Pause environment motion' : 'Resume environment motion'}</Button>
       <Button variant="secondary" onClick={exportConfig}>Export config</Button>
       <label className="material-lab-import">Import config<input type="file" accept="application/json,.json" onChange={(event) => void importConfig(event.currentTarget.files?.[0])} /></label>
+      <label className="material-lab-select">Artwork color
+        <select value={artTone} onChange={(event) => setArtTone(event.target.value as typeof artTone)}>
+          <option value="accent">Theme accent</option><option value="ok">Success</option><option value="warn">Warning</option><option value="bad">Alert</option>
+        </select>
+      </label>
     </section>
     {importMessage && <p className="material-lab-message" role="status">{importMessage}</p>}
+
+    <fieldset className="material-lab-optics">
+      <legend>Lab-only optical geometry</legend>
+      {labOpticalControls.map(([key, label, min, max, step, unit]) => <label key={key} className="material-lab-range">
+        <span>{label}</span><input type="range" min={min} max={max} step={step} value={labOptics[key]} onChange={(event) => setLabOptics((current) => ({ ...current, [key]: Number(event.target.value) }))} />
+        <output>{labOptics[key]}{unit}</output>
+      </label>)}
+    </fieldset>
 
     <fieldset className="material-lab-layers">
       <legend>Preview layers</legend>
       {previewLayers.map((layer) => <Checkbox key={layer} checked={layers[layer]} label={{ fill: 'Surface fill', backdrop: 'Backdrop sampling', edge: 'Edge definition', highlight: 'Highlight', reflection: 'Reflection cue', shadow: 'Contact shadow' }[layer]} onChange={(event) => setLayers((current) => ({ ...current, [layer]: event.target.checked }))} />)}
     </fieldset>
 
-    <section className={`material-lab-environment is-${environment}${motion ? ' is-moving' : ''}`} aria-label={`${environments.find(([id]) => id === environment)?.[1]} material environment`}>
+    <section className={`material-lab-environment is-${environment}${motion ? ' is-moving' : ''}`} data-art-tone={artTone} aria-label={`${environments.find(([id]) => id === environment)?.[1]} material environment`}>
       <div className="material-lab-backdrop" aria-hidden="true" />
-      <div className="material-lab-card-grid" {...Object.fromEntries(previewLayers.map((layer) => [`data-lab-layer-${layer}`, layers[layer] ? 'on' : 'off']))}>
+      <div className="material-lab-card-grid" style={{ '--material-border-width': `${labOptics.thickness}px`, '--lab-curvature': `${labOptics.curvature}px`, '--lab-light-angle': `${labOptics.lightAngle}deg` } as CSSProperties} {...Object.fromEntries(previewLayers.map((layer) => [`data-lab-layer-${layer}`, layers[layer] ? 'on' : 'off']))}>
+        <div className="material-lab-compare-heading"><h3>Controlled Spatial Glass comparison</h3><p>Same role, artwork, title and geometry. The candidate adds edge and highlight strength through the production resolver plus a directional light cue.</p></div>
+        {renderSample('spatial-baseline', 'spatial', 'Spatial Glass baseline', false, true)}
+        {renderSample('spatial-optical-candidate', 'spatial', 'Spatial directional-light candidate', true, true)}
         {(Object.keys(MATERIAL_PRESETS) as MaterialPreset[]).map((preset) => {
           if (!MATERIAL_PRESETS[preset].label.toLowerCase().includes(filter.trim().toLowerCase())) return null
-          const candidate = previewConfig(preset, config)
-          const candidateResult = resolveMaterial(candidate, systemEnvironment)
-          const surface = candidateResult.surfaces.popover
-          return <Card key={preset} className={`material-lab-sample${selectedPreset === preset ? ' is-selected' : ''}`} style={candidateResult.tokens as CSSProperties} data-material-surface="popover" data-lab-preset={preset}>
-            <div className="material-lab-sample-top"><span>{MATERIAL_PRESETS[preset].label}</span><span className="material-lab-index">{surface.role} · {surface.effective.tier}</span></div>
-            <div className="material-lab-art" role="img" aria-label="Abstract Kinora demonstration artwork study">
-              <span className="material-lab-art-light" />
-              <span className="material-lab-art-horizon" />
-            </div>
-            <div className="material-lab-caption material-surface" data-material-surface="mediaCard">
-              <strong>Low Orbit</strong><span>Fictional demonstration title</span>
-            </div>
-            <div className="material-lab-controls-row">
-              <Button variant={selectedPreset === preset ? 'primary' : 'secondary'} size="small" aria-pressed={selectedPreset === preset} onClick={() => setSelectedPreset(preset)}>{selectedPreset === preset ? 'Selected' : 'Select preset'}</Button>
-            </div>
-          </Card>
+          return renderSample(preset, preset, MATERIAL_PRESETS[preset].label)
         })}
         {!Object.keys(MATERIAL_PRESETS).some((preset) => MATERIAL_PRESETS[preset as MaterialPreset].label.toLowerCase().includes(filter.trim().toLowerCase())) && <p className="material-lab-empty">No presets match this filter.</p>}
       </div>

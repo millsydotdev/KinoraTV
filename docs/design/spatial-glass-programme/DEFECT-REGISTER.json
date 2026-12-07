@@ -1318,21 +1318,21 @@
       "id": "KUI-ART-001",
       "category": "artwork presentation",
       "originalObservation": "Artwork may include lettering repeated by adjacent UI titles.",
-      "currentObservation": "Direct inspection of public/art/harbour-lights.jpg confirms that the Harbour Lights artwork contains UI mockup elements baked into the image, including a black player bar and red interface geometry. The contamination is visible in the Movie Detail and player contexts.",
+      "currentObservation": "The contaminated Harbour Lights image was a development mock asset, not the production catalogue entry (src/data/catalog.ts keeps its art field empty). The development-only Material Lab now uses a clean generated harbour image from src/screens/material-lab-assets/harbour-lights.jpg. The generated room scenes remain development-only comparison environments.",
       "severity": "medium",
-      "userImpact": "The hero and player present interface elements as if they were part of the film artwork, reducing media credibility and visual quality.",
-      "sourceLocation": "public/art/ and media card consumers",
+      "userImpact": "The development material comparison showed fake interface elements inside its sample art, making the real card surfaces look malformed.",
+      "sourceLocation": "src/screens/material-lab-assets/ and development-only Material Lab",
       "screenshots": [
-        "evidence/current/routes/movie-detail.png",
-        "evidence/current/routes/player-movie.png",
-        "public/art/harbour-lights.jpg"
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-phase01-card-1440x900.png",
+        "docs/design/spatial-glass-programme/material-lab-evidence/material-lab-phase01-card-375x812.png",
+        "src/screens/material-lab-assets/harbour-lights.jpg"
       ],
-      "implementationStatus": "open",
-      "verificationStatus": "original asset inspected directly; SHA-256 80de70d04db107ed599ff98030e86161f94d17e9d77bd921c763ff22cfd1fa54",
-      "recommendedCorrection": "Replace only with clean, approved artwork. Do not generate replacement artwork without owner approval.",
+      "implementationStatus": "partial",
+      "verificationStatus": "owner confirmed the artwork belongs to the development UI mock; clean generated replacement and room scenes render at 1440x900, 1024x768 and 375x812; production build excludes all three assets",
+      "recommendedCorrection": "Keep mock artwork inside the development-only Material Lab and verify it is excluded from production output.",
       "assignedStage": "10",
       "dependencies": [],
-      "closureCriteria": "The contaminated source is replaced by approved clean art or deliberately removed, and the hero, cards and player are checked in the production build."
+      "closureCriteria": "The clean sample art and both generated room environments render in the development Material Lab, none ship in production output, and no production catalogue consumer points to the mock asset."
     },
     {
       "id": "KUI-HDR-001",

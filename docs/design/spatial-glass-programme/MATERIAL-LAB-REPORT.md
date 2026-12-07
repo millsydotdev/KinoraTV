@@ -61,4 +61,22 @@ The existing production-resolver comparison now exposes six independent, Lab-onl
 
 Updated screenshots and the evidence limits are recorded in the [Material Lab gallery](material-lab-evidence/README.md). At 1440px, 1024px and 375px, 11 presets rendered, document width matched the viewport, and the browser reported zero errors.
 
-Still open: true photographic comparison art, separate edge-curvature and optical-thickness candidates, actual refraction, video/media coexistence, dialog/menu/tour/player scenarios, repeatable performance measurements, native WebViews, television-class hardware, and the full renderer scenario matrix. The Lab still compares production presets; it does not validate a new material preset or establish performance. Rendering research is recorded in [RENDERING-ARCHITECTURE-DECISION.md](RENDERING-ARCHITECTURE-DECISION.md).
+Still open: licensed photographic test art, evidence that any candidate is visually better, actual refraction, video/media coexistence, dialog/menu/tour/player scenarios, repeatable performance measurements, native WebViews, television-class hardware, and the full renderer scenario matrix. The candidate is a controlled experiment and does not establish performance or acceptance. Rendering research is recorded in [RENDERING-ARCHITECTURE-DECISION.md](RENDERING-ARCHITECTURE-DECISION.md).
+
+## Controlled comparison checkpoint (2026-12-07)
+
+The Lab now pins a Spatial Glass baseline next to a test candidate. Both use the production `popover` role, equal card geometry, the same fictional title and artwork, and the same environment. The candidate adds 12 percentage points of edge strength and 18 points of highlight strength before passing through the production resolver; its extra directional-light cue uses an adjustable angle. It is labelled as a candidate, not an accepted improvement.
+
+Lab-only controls now adjust surface border thickness, corner curvature, directional-light angle, and the artwork palette using the current theme's accent/success/warning/alert tokens. Added environments include a smoked surface and repository-owned `low-orbit.jpg`. Reset restores the complete Lab state. These controls do not change saved appearance preferences or production materials.
+
+Browser inspection verified that the baseline/candidate cards are adjacent and have equal geometry and resting states, that thickness/curvature/angle controls update computed CSS, and that the owned artwork resolves as a local image. Updated rendered evidence is in the [Material Lab gallery](material-lab-evidence/README.md).
+
+Current limits: the artwork is generated fictional catalogue art, not licensed photography; repository search found no video files, so moving-media testing remains unavailable. The moving CSS backdrop is labelled as a pattern. No frame-time or memory benchmark has been captured. The candidate has not been visually accepted, tested in native WebViews or evaluated alongside live video. Shadow softness, genuine refraction, scene overlays, guided-tour/spotlight/player component scenarios, repeatable screenshot controls, and target-device measurements remain open.
+
+## Dev mock art and Phase 01 card scene checkpoint (2026-12-07)
+
+The contaminated Harbour Lights mock artwork has been replaced with clean, generated harbour photography at `src/screens/material-lab-assets/harbour-lights.jpg`. It is used only as labelled sample art inside the development-only Material Lab. The production catalogue entry remains without bundled art. Two more generated room scenes live beside the dev screen source: a warm room is now the default Spatial Glass card environment, and a blue-hour room is an optional comparison. No image contains UI, card chrome, controls, lettering or logos.
+
+The warm room is the recommended environment for Phase 01 Spatial Glass card evaluation because it echoes the approved desktop Welcome room while leaving the actual card, edge and highlight rendered by Kinora. The blue-hour room remains a comparison option. This checkpoint does not add artwork or backgrounds to production onboarding.
+
+The current gallery includes Chromium captures at 1440×900, 1024×768 and 375×812, plus the blue-hour alternative at 1440×900. Image widths loaded at 1672px, and document width matched viewport width at the inspected sizes. Browser console errors: zero. No native WebView or physical TV evaluation was performed.
