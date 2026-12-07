@@ -122,20 +122,6 @@ export function Library() {
   const isFav = selectedResource ? mediaLibrary.isResourceFavourite(selectedResource.id) : false
   const notes = selectedResource ? mediaLibrary.getResourceNotes(selectedResource.id) : ''
 
-  const handlePlay = (res: MediaResource) => {
-    const streamUrl = res.playbackUrl || res.url
-    if (streamUrl) {
-      mediaLibrary.playAudio({
-        id: res.id,
-        name: res.name,
-        provider: res.provider,
-        streamUrl,
-        artworkUrl: res.artworkUrl,
-        accentHue: res.accentHue,
-      })
-    }
-  }
-
   return (
     <>
     <PageHeader
@@ -185,8 +171,8 @@ export function Library() {
       onSaveNotes={(n) => selectedResource && mediaLibrary.updateResourceNotes(selectedResource.id, n)}
       onSaveConfig={(updates) => selectedResource && mediaLibrary.updateSourceConfig(selectedResource.id, updates)}
       onVerifyNow={(id) => mediaLibrary.verifyResourceNow(id)}
-      onPlay={handlePlay}
-      isPlaying={selectedResource ? mediaLibrary.currentAudio?.id === selectedResource.id && mediaLibrary.isAudioPlaying : false}
+      onPlay={mediaLibrary.toggleResourcePlayback}
+      isPlaying={selectedResource ? mediaLibrary.isResourcePlaying(selectedResource) : false}
     />
     </>
   )
@@ -333,21 +319,8 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
                 onToggleLibrary={() => mediaLibrary.removeFromPersonalLibrary(item.resourceId)}
                 onToggleFavourite={() => mediaLibrary.toggleResourceFavourite(item.resourceId)}
                 onOpenDetails={() => onSelectResource?.(item.resource)}
-                onPlay={(r) => {
-                  const streamUrl = r.playbackUrl || r.url
-                  if (streamUrl) {
-                    mediaLibrary.playAudio({
-                      id: r.id,
-                      name: r.name,
-                      provider: r.provider,
-                      streamUrl,
-                      artworkUrl: r.artworkUrl,
-                      accentHue: r.accentHue,
-                      mediaType: r.category === 'radio' ? 'radio' : r.category === 'podcasts' ? 'podcast' : r.category === 'audiobooks' ? 'audiobook' : r.category === 'music' ? 'music' : 'stream',
-                    })
-                  }
-                }}
-                isPlaying={mediaLibrary.currentAudio?.id === item.resourceId && mediaLibrary.isAudioPlaying}
+                onPlay={mediaLibrary.toggleResourcePlayback}
+                isPlaying={mediaLibrary.isResourcePlaying(item.resource)}
               />
             ))}
           </div>

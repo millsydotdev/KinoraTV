@@ -221,6 +221,33 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setIsAudioPlaying((prev) => !prev)
   }, [])
 
+  const toggleResourcePlayback = useCallback((resource: MediaResource) => {
+    const streamUrl = resource.playbackUrl
+    if (!streamUrl) return
+    if (currentAudio?.id === resource.id && currentAudio.streamUrl === streamUrl) {
+      toggleAudioPlay()
+      return
+    }
+    const mediaType = resource.category === 'radio' ? 'radio'
+      : resource.category === 'podcasts' ? 'podcast'
+      : resource.category === 'audiobooks' ? 'audiobook'
+      : resource.category === 'music' ? 'music'
+      : 'stream'
+    playAudio({
+      id: resource.id,
+      name: resource.name,
+      provider: resource.provider,
+      streamUrl,
+      artworkUrl: resource.artworkUrl,
+      accentHue: resource.accentHue,
+      mediaType,
+    })
+  }, [currentAudio, playAudio, toggleAudioPlay])
+
+  const isResourcePlaying = useCallback((resource: MediaResource) =>
+    isAudioPlaying && currentAudio?.id === resource.id && currentAudio.streamUrl === resource.playbackUrl,
+  [currentAudio, isAudioPlaying])
+
   // Merged view of all available resources (discovered + custom user additions)
   const allResources = useMemo(() => {
     const list: MediaResource[] = [...DISCOVERED_RESOURCES]
@@ -613,6 +640,8 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     playAudio,
     stopAudio,
     toggleAudioPlay,
+    toggleResourcePlayback,
+    isResourcePlaying,
     setAudioVolume,
     setAudioError,
     addToQueue,

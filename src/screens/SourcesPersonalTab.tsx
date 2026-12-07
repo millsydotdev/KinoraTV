@@ -6,7 +6,6 @@ import { ResourceDetailModal } from '../components/ResourceDetailModal'
 import { StateBlock } from '../components/ui'
 import { useStore } from '../state/store'
 import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
-import type { MediaResource } from '../data/personalLibrary'
 
 export function SourcesPersonalTab() {
   const store = useStore()
@@ -88,22 +87,6 @@ export function SourcesPersonalTab() {
     }
     reader.readAsText(file)
     e.target.value = ''
-  }
-
-  const handlePlay = (res: MediaResource) => {
-    if (res.playbackUrl || res.playbackType === 'audio') {
-      store.mediaLibrary.playAudio({
-        id: res.id,
-        name: res.name,
-        provider: res.provider,
-        streamUrl: res.playbackUrl ?? res.url,
-        artworkUrl: res.artworkUrl,
-        accentHue: res.accentHue,
-        mediaType: res.category === 'radio' ? 'radio' : res.category === 'podcasts' ? 'podcast' : res.category === 'audiobooks' ? 'audiobook' : res.category === 'music' ? 'music' : 'stream',
-      })
-    } else {
-      setDetailResourceId(res.id)
-    }
   }
 
   const enabledCount = mySources.filter((i) => i.enabled !== false).length
@@ -260,8 +243,8 @@ export function SourcesPersonalTab() {
               onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(item.resourceId)}
               onToggleEnabled={() => store.mediaLibrary.toggleSourceEnabled(item.resourceId)}
               onOpenDetails={() => setDetailResourceId(item.resourceId)}
-              onPlay={handlePlay}
-              isPlaying={store.mediaLibrary.currentAudio?.id === item.resourceId && store.mediaLibrary.isAudioPlaying}
+              onPlay={store.mediaLibrary.toggleResourcePlayback}
+              isPlaying={store.mediaLibrary.isResourcePlaying(item.resource)}
             />
           ))}
         </div>
@@ -285,8 +268,8 @@ export function SourcesPersonalTab() {
           onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(detailResource.id, notes)}
           onSaveConfig={(updates) => store.mediaLibrary.updateSourceConfig(detailResource.id, updates)}
           onVerifyNow={(id) => store.mediaLibrary.verifyResourceNow(id)}
-          onPlay={handlePlay}
-          isPlaying={store.mediaLibrary.currentAudio?.id === detailResource.id && store.mediaLibrary.isAudioPlaying}
+          onPlay={store.mediaLibrary.toggleResourcePlayback}
+          isPlaying={store.mediaLibrary.isResourcePlaying(detailResource)}
         />
       )}
     </div>

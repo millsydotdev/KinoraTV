@@ -131,21 +131,6 @@ export function SourcesMasterDiscovery() {
     return allResources.find((r) => r.id === detailResourceId) ?? null
   }, [detailResourceId, allResources])
 
-  const handlePlay = (res: MediaResource) => {
-    if (res.playbackUrl || res.playbackType === 'audio') {
-      store.mediaLibrary.playAudio({
-        id: res.id,
-        name: res.name,
-        provider: res.provider,
-        streamUrl: res.playbackUrl ?? res.url,
-        artworkUrl: res.artworkUrl,
-        accentHue: res.accentHue,
-      })
-    } else {
-      setDetailResourceId(res.id)
-    }
-  }
-
   const handleImportPlaylist = async (res: MediaResource) => {
     if (isPlaylistImported(res.url) || importingId) return
     setImportingId(res.id)
@@ -364,8 +349,8 @@ export function SourcesMasterDiscovery() {
                 }
                 onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
                 onOpenDetails={() => setDetailResourceId(res.id)}
-                onPlay={handlePlay}
-                isPlaying={store.mediaLibrary.currentAudio?.id === res.id && store.mediaLibrary.isAudioPlaying}
+                onPlay={store.mediaLibrary.toggleResourcePlayback}
+                isPlaying={store.mediaLibrary.isResourcePlaying(res)}
               />
             ))}
           </div>
@@ -399,8 +384,8 @@ export function SourcesMasterDiscovery() {
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(detailResource.id)}
           onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(detailResource.id, notes)}
           onVerifyNow={(id) => store.mediaLibrary.verifyResourceNow(id)}
-          onPlay={handlePlay}
-          isPlaying={store.mediaLibrary.currentAudio?.id === detailResource.id && store.mediaLibrary.isAudioPlaying}
+          onPlay={store.mediaLibrary.toggleResourcePlayback}
+          isPlaying={store.mediaLibrary.isResourcePlaying(detailResource)}
           isPlaylistImported={isPlaylistImported(detailResource.url)}
           isGuideImported={isGuideImported(detailResource.url)}
           onImportPlaylist={handleImportPlaylist}
