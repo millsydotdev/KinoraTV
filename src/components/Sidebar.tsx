@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useStore } from '../state/store'
+import { useProfiles } from '../state/profiles'
 import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
 import { Icon, type IconName } from './Icon'
@@ -156,6 +157,16 @@ const navGroups: NavGroup[] = [
 ]
 
 const STORAGE_KEY = 'kinora.sidebar.sections.v2'
+const COMPACT_PINNED_KEY = 'kinora.sidebar.pinned.v1.'
+
+function loadCompactPinned(profileId: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return localStorage.getItem(COMPACT_PINNED_KEY + profileId) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function loadSavedSectionState(): Record<string, boolean> {
   if (typeof window === 'undefined') return { live: true, 'movies-series': true }
@@ -187,11 +198,16 @@ if (typeof document !== 'undefined') {
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { playlists, prefs, setPref, recordings = [], xtreamSources = [], guides = [] } = useStore()
+  const { activeProfile } = useProfiles()
+  const profileId = activeProfile?.id ?? 'default'
   const location = useLocation()
   const { pathname, search } = location
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(loadSavedSectionState)
   const [flyout, setFlyout] = useState<SidebarFlyout | null>(null)
+  const [compactPinnedState, setCompactPinnedState] = useState(() => ({ profileId, value: loadCompactPinned(profileId) }))
+  const [compactPointerInside, setCompactPointerInside] = useState(false)
+  const [compactFocusInside, setCompactFocusInside] = useState(false)
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
   const [isCompactViewport, setIsCompactViewport] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -201,6 +217,10 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
     return window.matchMedia('(max-width: 760px)').matches
   })
+  const compactPinned = compactPinnedState.profileId === profileId
+    ? compactPinnedState.value
+    : loadCompactPinned(profileId)
+  const compactOverlay = isCompactViewport && !isMobileViewport && (compactPinned || compactPointerInside || compactFocusInside)
   const asideRef = useRef<HTMLElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const flyoutRef = useRef<HTMLElement>(null)
@@ -208,7 +228,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const wasMobileOpen = useRef(false)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
-  const collapsed = desktopCollapsed && !open
+  const collapsed = (desktopCollapsed || isCompactViewport) && !open && !compactOverlay
   // The compact desktop breakpoint is a visual icon dock too, even when the
   // user has not explicitly pinned the sidebar closed.
   const iconDock = (collapsed || isCompactViewport) && !isMobileViewport && !open
@@ -272,6 +292,13 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const setCollapsed = (val: boolean | ((c: boolean) => boolean)) => {
     const next = typeof val === 'function' ? val(desktopCollapsed) : val
     setPref('sidebarCollapsed', next)
+  }
+
+  const setCompactPinned = (value: boolean) => {
+    setCompactPinnedState({ profileId, value })
+    try {
+      localStorage.setItem(COMPACT_PINNED_KEY + profileId, String(value))
+    } catch {}
   }
 
   useEffect(() => onClose(), [pathname, search, onClose])
@@ -347,13 +374,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         const isInput = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement
         if (!isInput) {
           e.preventDefault()
-          setCollapsed((c) => !c)
+          if (isCompactViewport && !isMobileViewport) setCompactPinned(!compactPinned)
+          else setCollapsed((c) => !c)
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [collapsed])
+  }, [collapsed, compactPinned, isCompactViewport, isMobileViewport])
 
   const isLeafActive = (leaf: NavLeaf) => {
     if (leaf.to.includes('?')) {
@@ -405,7 +433,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       return pathname === '/radio' || pathname === '/music' || pathname === '/podcasts' || pathname === '/audiobooks'
     }
     if (section.id === 'discover') {
-      return pathname === '/discover' || pathname.startsWith('/genres') || (section.children?.some(isLeafActive) ?? false)
+      return pathname.startsWith('/genres') || (section.children?.some(isLeafActive) ?? false)
     }
     if (section.to) {
       return pathname === section.to || pathname.startsWith(section.to + '/')
@@ -450,12 +478,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <>
       <aside
         ref={asideRef}
-        className={`sidebar material-surface${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`}
+        className={`sidebar material-surface${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}${compactOverlay ? ' is-compact-overlay' : ''}`}
         data-material-surface="sidebar"
         role={isMobileViewport ? 'dialog' : undefined}
         aria-modal={isMobileViewport && open ? true : undefined}
         aria-label={isMobileViewport ? 'Navigation menu' : 'Main navigation'}
         onKeyDown={containMobileTab}
+        onPointerEnter={() => { if (isCompactViewport && !isMobileViewport) setCompactPointerInside(true) }}
+        onPointerLeave={() => setCompactPointerInside(false)}
+        onFocusCapture={() => { if (isCompactViewport && !isMobileViewport) setCompactFocusInside(true) }}
+        onBlurCapture={(event) => {
+          if (isCompactViewport && !isMobileViewport && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setCompactFocusInside(false)
+          }
+        }}
       >
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
@@ -465,9 +501,16 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           <button
             type="button"
             className="sidebar-collapse-btn"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-            title={collapsed ? 'Expand navigation (Ctrl+B)' : 'Collapse navigation (Ctrl+B)'}
+            onClick={() => isCompactViewport
+              ? setCompactPinned(!compactPinned)
+              : setCollapsed((c) => !c)}
+            aria-label={isCompactViewport
+              ? compactPinned ? 'Unpin sidebar' : 'Pin sidebar open'
+              : collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+            aria-pressed={isCompactViewport ? compactPinned : undefined}
+            title={isCompactViewport
+              ? compactPinned ? 'Unpin navigation' : 'Pin navigation open'
+              : collapsed ? 'Expand navigation (Ctrl+B)' : 'Collapse navigation (Ctrl+B)'}
           >
             <Icon name="layoutSidebar" size={18} />
           </button>

@@ -15,6 +15,16 @@ describe('Kinora Premium Sidebar Component Suite', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -90,6 +100,14 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(activeTexts).not.toContain('Live TV')
   })
 
+  it('keeps Browse Genres as the only active destination on its route', async () => {
+    await mount('/discover')
+
+    const activeItems = Array.from(container.querySelectorAll('.is-active'))
+      .map((el) => el.textContent?.trim())
+    expect(activeItems).toEqual(['Browse Genres'])
+  })
+
   it('toggles collapse mode via the collapse button', async () => {
     await mount('/')
     const sidebar = container.querySelector('.sidebar')
@@ -131,6 +149,84 @@ describe('Kinora Premium Sidebar Component Suite', () => {
 
     expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
     expect(document.activeElement).toBe(liveButton)
+  })
+
+  it('reveals the compact rail as an overlay on keyboard focus without moving focus', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const home = container.querySelector<HTMLAnchorElement>('a[title="Home"]')!
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+
+    await act(async () => home.focus())
+
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(sidebar.classList.contains('is-collapsed')).toBe(false)
+    expect(document.activeElement).toBe(home)
+  })
+
+  it('auto-hides the compact overlay after the pointer leaves', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const home = container.querySelector<HTMLAnchorElement>('a[title="Home"]')!
+
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })))
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
+
+    await act(async () => home.focus())
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })))
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    await act(async () => home.blur())
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
+  })
+
+  it('pins compact navigation open per profile and unpins it on request', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const toggle = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
+    expect(toggle.getAttribute('aria-label')).toBe('Pin sidebar open')
+    await act(async () => toggle.click())
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(toggle.getAttribute('aria-label')).toBe('Unpin sidebar')
+    expect(localStorage.getItem('kinora.sidebar.pinned.v1.default')).toBe('true')
+
+    await act(async () => toggle.click())
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
+    expect(localStorage.getItem('kinora.sidebar.pinned.v1.default')).toBe('false')
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {

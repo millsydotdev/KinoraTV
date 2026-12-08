@@ -5,7 +5,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistChannel } from '../lib/native'
 import { createSource } from '../state/playlists'
@@ -62,6 +62,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   root = null
+  vi.restoreAllMocks()
   document.body.replaceChildren()
   localStorage.clear()
 })
@@ -137,6 +138,16 @@ describe('Phase 1 Visual Regression Recovery Suite', () => {
   })
 
   it('REG-11: Sidebar Explore accordion contains 11 categories and expands cleanly', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
     // Mount on an explore route to verify active auto-expansion
     await mount(<Sidebar open={false} onClose={() => {}} />, '/documentaries')
     const sidebar = document.querySelector('.sidebar')
