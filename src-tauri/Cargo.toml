@@ -1,5 +1,6 @@
 [package]
 name = "kinora"
+default-run = "kinora"
 version = "0.6.2"
 description = "Kinora native shell (Tauri 2) hosting the React UI"
 license = "MIT"
