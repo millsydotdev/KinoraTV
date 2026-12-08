@@ -1727,6 +1727,7 @@ export function LiveTV() {
               }}
               style={{ ['--col-w' as string]: `${colW}px`, ['--row-h' as string]: `${ROW_H[prefs.density]}px` }}
             >
+              {showNow && <span className="sr-only guide-current-time-note" role="note">Current time {clock(now, prefs.timeFormat)}.</span>}
               <div className="guide-inner" style={{ width: innerW }} role="grid" aria-label={`Programme guide, ${dayLabel(dayStart, now)}`} aria-rowcount={(isVirtualised ? visible.length : shown.length) + 1} onKeyDown={onGridKey}>
                 <div className="guide-head" role="row">
                   <div className="guide-corner" role="columnheader">
@@ -1757,7 +1758,7 @@ export function LiveTV() {
                         </span>
                       )
                     })}
-                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-label={`Current time ${clock(now, prefs.timeFormat)}`}>{clock(now, prefs.timeFormat)}</span>}
+                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-hidden="true">{clock(now, prefs.timeFormat)}</span>}
                   </div>
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
