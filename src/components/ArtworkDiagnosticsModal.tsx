@@ -204,7 +204,7 @@ export function ArtworkDiagnosticsModal({
         <div className="art-diag-active-section">
           <div className="art-diag-preview-wrap">
             {resolution.src ? (
-              <Art src={resolution.src} alt={title} contentId={`diagnostics:${customKey}`} artworkType={role as CustomArtworkType} fitMode="contain" eager className="art-diag-preview-img" fallbackIcon="film" />
+              <Art src={resolution.src} alt={title} contentId={customKey} artworkType={role as CustomArtworkType} fitMode="contain" eager className="art-diag-preview-img" fallbackIcon="film" />
             ) : (
               <div className="art-diag-missing-preview">
                 <Icon name="film" size={32} />

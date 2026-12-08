@@ -309,7 +309,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
               <article key={entry.id} className="opds-book-card">
                 <div className="opds-book-cover-wrap">
                   {entry.coverUrl ? (
-                    <Art src={entry.coverUrl} alt={entry.title} contentId={`book:${entry.id}`} artworkType="audiobook-cover" fitMode="poster" className="opds-book-cover" fallbackIcon="book" />
+                    <Art src={entry.coverUrl} alt={entry.title} contentId={`book:${entry.id}`} artworkType="book-cover" fitMode="poster" className="opds-book-cover" fallbackIcon="book" />
                   ) : (
                     <div className="opds-book-cover-placeholder">
                       <Icon name="book" size={32} />

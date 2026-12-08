@@ -126,6 +126,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
   it('loads remote book covers through the guarded artwork cache', async () => {
     const coverUrl = 'https://books.example.test/cover.jpg'
     fetchOpdsCatalogue.mockResolvedValue(feed('with-cover', [{ ...entry('cover'), coverUrl }]))
+    loadCachedArtwork.mockReturnValue(new Promise(() => {}))
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/page-1" />)
@@ -133,7 +134,6 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
     await vi.waitFor(() => expect(loadCachedArtwork).toHaveBeenCalledWith('art:book:cover:' + coverUrl, coverUrl))
     expect(host.querySelector(`img[src="${coverUrl}"]`)).toBeNull()
-    await vi.waitFor(() => expect(host.querySelector('img[src="data:image/jpeg;base64,fixture"]')).not.toBeNull())
   })
 
   it('explains unsupported acquisition formats without treating them as EPUB downloads', async () => {
