@@ -168,7 +168,7 @@ export function Setup() {
       </header>}
       <div className="setup-body" ref={setupBodyRef}>
         {store.setupPersistence === 'session_only' && <p role="status" className="setup-storage-notice">Setup progress is available for this session only because persistent storage is unavailable.</p>}
-        {store.setupInterruptedOperations.length > 0 && <p role="status" className="setup-storage-notice">A previous setup request was interrupted before its result was confirmed. Review saved sources before retrying.</p>}
+        {store.setupInterruptedOperations.length > 0 && <p role="status" className="setup-storage-notice">A source request was interrupted before its result could be confirmed. Review saved sources; re-enter the address if it was not added.</p>}
         {step === 'welcome' && (
           <>
           <section className="setup-welcome" aria-labelledby="setup-title">

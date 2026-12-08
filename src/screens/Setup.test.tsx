@@ -378,12 +378,30 @@ describe('a new user', () => {
 
     await mount('/setup')
 
-    expect(text()).toContain('A previous setup request was interrupted before its result was confirmed.')
-    expect(text()).toContain('Review saved sources before retrying.')
+    expect(text()).toContain('A source request was interrupted before its result could be confirmed.')
+    expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(native.fetchGuide).not.toHaveBeenCalled()
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations)
       .toEqual(['playlist-previous-session'])
+  })
+
+  it('marks an interrupted guide request for review on Home and resumes its saved Setup step', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['tv'],
+      completedSteps: ['channels', 'artwork'], pendingOperations: ['guide-previous-session'], unresolvedRequirements: ['guide'],
+      startedAt: 1, updatedAt: 2, completedAt: 3, legacyConfigured: false,
+    }))
+
+    await mount('/')
+
+    expect(text()).toContain('A source request was interrupted before its result could be confirmed.')
+    expect(document.querySelector('[aria-label="TV guide: Review needed. Open this step and highlight its next action."]')).not.toBeNull()
+    await click('TV guide')
+
+    expect(text()).toContain('Electronic Programme Guide (EPG)')
+    expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
+    expect(native.fetchGuide).not.toHaveBeenCalled()
   })
 
   it('does not let a pending guide import move the next profile through Setup', async () => {
@@ -534,15 +552,22 @@ describe('a new user', () => {
 
   it('saves the Studio checkpoint before leaving for Home', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
-      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: ['tv'],
+      completedSteps: [], pendingOperations: ['guide-previous-session'], unresolvedRequirements: [],
       startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
     }))
     await mount('/setup')
+    expect(document.querySelector('[aria-label="TV guide: Review needed. Open this step and highlight its next action."]')).not.toBeNull()
     await click('Save and leave')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
     expect(text()).toContain('Nothing to watch yet')
     expect(text()).toContain('Setup checklist')
     expect(text()).toContain('Review and finish')
+    expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
+    await click('TV guide')
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
+    expect(native.fetchGuide).not.toHaveBeenCalled()
   })
 
   it('keeps source form drafts across Save and leave without persisting credential URLs', async () => {
@@ -680,6 +705,28 @@ describe('a new user', () => {
     expect(document.querySelector('[role="alert"]')).not.toBeNull()
     await click('Add Playlist')
     expect(text()).toContain('Added Sources (1)')
+  })
+
+  it('keeps a failed guide address available for retry and advances only after a successful read', async () => {
+    native.fetchGuide.mockRejectedValueOnce(new Error('offline'))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    await setInput('input[placeholder="https://example.com/epg.xml.gz"]', 'https://guides.example.com/epg.xml.gz')
+
+    await click('Add XMLTV Guide')
+
+    expect(document.querySelector('[role="alert"]')).not.toBeNull()
+    expect((document.querySelector('input[placeholder="https://example.com/epg.xml.gz"]') as HTMLInputElement).value)
+      .toBe('https://guides.example.com/epg.xml.gz')
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+
+    await click('Add XMLTV Guide')
+
+    expect(native.fetchGuide).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('h1')?.textContent).toBe('Logos & Artwork Privacy')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
   })
 
   it('recovers the Setup screen after progress persistence fails', async () => {

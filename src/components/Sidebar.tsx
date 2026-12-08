@@ -685,9 +685,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         )}
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
-          <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={isMobileViewport && pathname === '/' ? onClose : undefined}>
+          <Link to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={isMobileViewport && pathname === '/' ? onClose : undefined}>
             <Logo />
-          </NavLink>
+          </Link>
           <button
             type="button"
             className="sidebar-collapse-btn"
