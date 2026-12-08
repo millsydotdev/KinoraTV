@@ -2,12 +2,23 @@ import { createContext, useCallback, useContext, type ReactNode } from 'react'
 import { NotificationContext, NotificationProvider } from './Notifications'
 
 type ToastAction = { label: string; run: () => void }
-export const ToastContext = createContext<((message: string, action?: ToastAction) => void) | null>(null)
+export interface ToastOptions {
+  action?: ToastAction
+  dedupeKey?: string
+  duration?: number
+}
+export type ToastPush = (message: string, actionOrOptions?: ToastAction | ToastOptions) => void
+
+export const ToastContext = createContext<ToastPush | null>(null)
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const notifications = useContext(NotificationContext)
-  const push = useCallback((message: string, action?: ToastAction) => {
+  const push = useCallback<ToastPush>((message, actionOrOptions) => {
     if (!notifications) return
+    const isAction = Boolean(actionOrOptions && 'label' in actionOrOptions && 'run' in actionOrOptions)
+    const action = isAction ? (actionOrOptions as ToastAction) : (actionOrOptions as ToastOptions | undefined)?.action
+    const dedupeKey = isAction ? undefined : (actionOrOptions as ToastOptions | undefined)?.dedupeKey
+    const duration = isAction ? undefined : (actionOrOptions as ToastOptions | undefined)?.duration
     const lower = message.toLowerCase()
     const level = lower.includes('fail') || lower.includes('error') || lower.includes('could not')
       ? 'error'
@@ -16,7 +27,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         : lower.includes('added') || lower.includes('saved') || lower.includes('ready') || lower.includes('updated')
           ? 'success'
           : 'info'
-    notifications.push('Kinora', message, { level, action, inAppOnly: true, toastStyle: 'legacy' })
+    notifications.push('Kinora', message, { level, action, dedupeKey, duration, inAppOnly: true, toastStyle: 'legacy' })
   }, [notifications])
 
   if (!notifications) {

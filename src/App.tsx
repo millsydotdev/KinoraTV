@@ -81,6 +81,7 @@ import { resolveTypography } from './lib/typography'
 import { resolveMotion } from './lib/motion'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
+import { UIStateProvider } from './state/uiState'
 import { StoreProvider, useStore } from './state/store'
 import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
@@ -981,19 +982,21 @@ export function App() {
   return (
     <BrowserRouter>
       <ProfileProvider>
-        <StoreProvider>
-          <LocalMediaProvider>
-            <NotificationProvider>
-              <BackgroundTaskProvider>
-                <ToastProvider>
-                  <UpdaterProvider>
-                    <Shell />
-                  </UpdaterProvider>
-                </ToastProvider>
-              </BackgroundTaskProvider>
-            </NotificationProvider>
-          </LocalMediaProvider>
-        </StoreProvider>
+        <UIStateProvider>
+          <StoreProvider>
+            <LocalMediaProvider>
+              <NotificationProvider>
+                <BackgroundTaskProvider>
+                  <ToastProvider>
+                    <UpdaterProvider>
+                      <Shell />
+                    </UpdaterProvider>
+                  </ToastProvider>
+                </BackgroundTaskProvider>
+              </NotificationProvider>
+            </LocalMediaProvider>
+          </StoreProvider>
+        </UIStateProvider>
       </ProfileProvider>
     </BrowserRouter>
   )

@@ -2,6 +2,7 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
+import { useOptionalUIState } from '../state/uiState'
 import './Notifications.css'
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error'
@@ -86,6 +87,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const [toasts, setToasts] = useState<AppNotification[]>([])
   const [isCenterOpen, setIsCenterOpen] = useState(false)
+  const uiState = useOptionalUIState()
+  const setDrawerOpen = uiState?.setDrawerOpen
+  useEffect(() => {
+    if (!setDrawerOpen) return
+    setDrawerOpen('notification-center', isCenterOpen, 'right', 380)
+    return () => setDrawerOpen('notification-center', false)
+  }, [setDrawerOpen, isCenterOpen])
   const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number }>())
   const consumedActions = useRef(new Set<string>())
   const notificationsRef = useRef<AppNotification[]>(notifications)
@@ -179,19 +187,21 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       if (!options?.silent) {
         const duration = options?.duration ?? 4500
         setToasts((prev) => {
-          const withoutDupes = dedupeKey
-            ? prev.filter((item) => {
-                if (item.dedupeKey === dedupeKey) {
-                  const existingTimer = timers.current.get(item.id)
-                  if (existingTimer?.timer !== null && existingTimer?.timer !== undefined) {
-                    window.clearTimeout(existingTimer.timer)
-                  }
-                  timers.current.delete(item.id)
-                  return false
-                }
-                return true
-              })
-            : prev
+          // Deduplicate by explicit dedupeKey OR identical active title+message so duplicate pills never stack.
+          const withoutDupes = prev.filter((item) => {
+            const isDuplicate = dedupeKey
+              ? item.dedupeKey === dedupeKey
+              : (item.title === title && item.message === message)
+            if (isDuplicate) {
+              const existingTimer = timers.current.get(item.id)
+              if (existingTimer?.timer !== null && existingTimer?.timer !== undefined) {
+                window.clearTimeout(existingTimer.timer)
+              }
+              timers.current.delete(item.id)
+              return false
+            }
+            return true
+          })
           const overflowCount = Math.max(0, withoutDupes.length - 2)
           for (let i = 0; i < overflowCount; i += 1) {
             const evicted = withoutDupes[i]

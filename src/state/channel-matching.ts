@@ -67,6 +67,11 @@ export function canonicalTvgId(id: string | null | undefined): string {
   return `${channel.toLowerCase()}${effectiveFeed ? `@${effectiveFeed}` : ''}`
 }
 
+const QUALITY_4K_RE = /\b(uhd|4k|2160p)\b/i
+const QUALITY_FHD_RE = /\b(fhd|1080p)\b/i
+const QUALITY_720P_RE = /\b720p\b/i
+const QUALITY_HD_RE = /\b(hd|fhd|1080p|uhd|4k)\b/i
+
 /** Collapse channels with a shared canonical tvg-id, unambiguous XMLTV identity, or strong multi-evidence metadata. */
 export function combineChannels(channels: Channel[], sources: (PlaylistSource | ChannelSourceLike)[], matches: MatchMap): Channel[] {
   // Union-find over identity keys. A channel's canonical tvg-id is its base identity and does
@@ -107,9 +112,11 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
   }
 
   const keys: string[] = []
+  const locations = new Map<Channel, ReturnType<typeof extractChannelLocation>>()
   channels.forEach((channel, index) => {
     const tvg = canonicalTvgId(channel.tvgId)
     const loc = extractChannelLocation(channel)
+    locations.set(channel, loc)
     const cleanName = cleanChannelTitle(channel.name).toLowerCase().replace(/[^a-z0-9]/g, '')
     const countryCode = loc.countryCode?.toLowerCase()
     const hasStrongEvidence = cleanName.length >= 3 && !GENERIC_NAMES.has(cleanName) && Boolean(countryCode)
@@ -144,6 +151,7 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
   })
 
   const sourceOrder = new Map(sources.map((source, index) => [source.id, index]))
+  const sourceById = new Map(sources.map((source) => [source.id, source]))
   const groups = [...buckets.values()]
   const combined = groups.map((group): Channel => {
     group.sort((a, b) => (sourceOrder.get(a.sourceId ?? '') ?? Number.MAX_SAFE_INTEGER) - (sourceOrder.get(b.sourceId ?? '') ?? Number.MAX_SAFE_INTEGER))
@@ -154,14 +162,14 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
       group.find((channel) => channel.logoUrl)?.logoUrl ??
       null
     const streamOptions: StreamVariant[] = group.map((channel, vIdx) => {
-      const loc = extractChannelLocation(channel)
-      const is4k = /\b(uhd|4k|2160p)\b/i.test(channel.name)
-      const isFhd = /\b(fhd|1080p)\b/i.test(channel.name)
-      const is720p = /\b720p\b/i.test(channel.name)
-      const isHd = channel.hd || is720p || /\b(hd|fhd|1080p|uhd|4k)\b/i.test(channel.name)
+      const loc = locations.get(channel) ?? extractChannelLocation(channel)
+      const is4k = QUALITY_4K_RE.test(channel.name)
+      const isFhd = QUALITY_FHD_RE.test(channel.name)
+      const is720p = QUALITY_720P_RE.test(channel.name)
+      const isHd = channel.hd || is720p || QUALITY_HD_RE.test(channel.name)
       const quality = is4k ? '4K' : isFhd ? 'FHD' : is720p ? '720p' : isHd ? 'HD' : 'SD'
       const resolution = is4k ? '3840 × 2160' : isFhd ? '1920 × 1080' : isHd ? '1280 × 720' : '720 × 576'
-      const src = sources.find((source) => source.id === channel.sourceId)
+      const src = channel.sourceId ? sourceById.get(channel.sourceId) : undefined
       const sourceName = src?.name ?? 'Unknown source'
       const variant: StreamVariant = {
         id: `${channel.sourceId ?? 'src'}:${channel.id}`,

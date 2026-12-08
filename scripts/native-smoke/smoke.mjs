@@ -311,7 +311,7 @@ try {
     await clickText('.match-picker li button', 'Fixture Other'); await wait(500)
     ok('hand match saved', (await text()).includes('Matched by hand to fx.other'))
     await js(`document.querySelector('dialog[open] [aria-label="Close"]')?.click()`); await wait(300)
-    for (const [file, re, label] of [['guide-over.xml.gz', /more than 150000 programmes/, 'a guide over the programme cap'], ['guide-bomb.xml.gz', /larger than 128 MB once uncompressed/, 'a gzip bomb']]) {
+    for (const [file, re, label] of [['guide-over.xml.gz', /more than 250000 programmes/, 'a guide over the programme cap'], ['guide-bomb.xml.gz', /larger than 128 MB once uncompressed/, 'a gzip bomb']]) {
       const r = await addUrl(`${S1}/${file}`, null, { guide: true, wait: 60000 })
       ok(`${label} is refused`, re.test(r ?? ''), r)
     }
@@ -419,11 +419,11 @@ try {
         ok('scroll performance budget', failures.length === 0, failures.join('; ') || 'within configured limits')
       }
     }
-    const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => document.querySelector('.date-select').value === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
+    const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => new URLSearchParams(location.search).get('guideDay') === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('next day with programmes (ms)', dayMs)
-    const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => document.querySelector('.mini-player strong')?.textContent.includes('Big Channel')`)
+    const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => (document.querySelector('.pip-title-text, .pip-min-title, .mini-player strong')?.textContent ?? '').includes('Big Channel')`)
     note('tune a channel from the page (ms)', tuneMs)
-    const chMs = await timed(`() => { history.pushState({}, '', '/live?view=channels'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('a.channel-card').length >= 120`)
+    const chMs = await timed(`() => { history.pushState({}, '', '/live?view=channels'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('a.channel-card-primary, a.channel-card').length >= 120`)
     note('Channels view first page of cards (ms)', chMs)
     const searchMs = await timed(`() => { history.pushState({}, '', '/search?q=Big%20Channel%20999'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelector('mark')?.parentElement?.textContent.includes('Big Channel 999')`)
     note('search across 10k channels (ms)', searchMs)
@@ -435,7 +435,7 @@ try {
       `() => (${firstGuideRow})() > ${firstRowBefore}`,
     )
     note('guide: next virtual viewport rendered (ms)', `${pageMs} (after returning in ${moreMs})`)
-    const stepMs = await timed(`() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))`, `() => !!document.querySelector('.mini-player')`)
+    const stepMs = await timed(`() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))`, `() => !!document.querySelector('.pip-dock-container, .mini-player')`)
     note('channel down (ms)', stepMs)
     note('memory after browsing', rss())
     ok('large-input screens completed', [guideMs, chMs, searchMs, moreMs, pageMs].every((v) => v >= 0), `${guideMs}/${chMs}/${searchMs}/${moreMs}/${pageMs}`)

@@ -2,12 +2,18 @@
 // Preserves stream playback across navigation with docked, minimized, and fullscreen modes.
 // Strictly adheres to zero em-dash typography standard.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Art, ChannelMark } from './ui'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useStore } from '../state/store'
+import {
+  nextWidgetCorner,
+  snapCornerFromPoint,
+  useOptionalUIState,
+  type WidgetCorner,
+} from '../state/uiState'
 import { channelRef, resolve } from '../data/refs'
 import { playbackText } from '../lib/playback'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
@@ -24,6 +30,11 @@ function safeDecode(raw: string): string {
 
 export function PersistentPlayerDock() {
   const [touchControlsOpen, setTouchControlsOpen] = useState(false)
+  const [localCorner, setLocalCorner] = useState<WidgetCorner>('bottom-right')
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null)
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null)
+  const suppressClickRef = useRef(false)
+  const uiState = useOptionalUIState()
 
   let navigate: (to: string) => void = () => {}
   let pathname = ''
@@ -59,6 +70,41 @@ export function PersistentPlayerDock() {
 
   const store = useStore()
   const prefs = store?.prefs
+  const corner: WidgetCorner = uiState?.layout.pipCorner ?? localCorner
+
+  const handleCycleCorner = () => {
+    if (uiState) {
+      uiState.cycleWidgetCorner('pip-player')
+    } else {
+      setLocalCorner((prev) => nextWidgetCorner(prev))
+    }
+  }
+
+  const handleSetCorner = (next: WidgetCorner) => {
+    if (uiState) uiState.setWidgetCorner('pip-player', next)
+    else setLocalCorner(next)
+  }
+
+  const isVisibleWidget = Boolean(activeStream) && pipMode !== 'hidden'
+  const registerWidget = uiState?.registerWidget
+  const unregisterWidget = uiState?.unregisterWidget
+  useEffect(() => {
+    if (!registerWidget || !unregisterWidget) return
+    if (!isVisibleWidget) {
+      unregisterWidget('pip-player')
+      return
+    }
+    registerWidget({
+      id: 'pip-player',
+      kind: 'floating',
+      visible: true,
+      mode: pipMode === 'fullscreen' ? 'expanded' : pipMode,
+      reservesLayout: false,
+      width: pipMode === 'minimized' ? 280 : 360,
+      height: pipMode === 'minimized' ? 48 : 202,
+    })
+    return () => unregisterWidget('pip-player')
+  }, [registerWidget, unregisterWidget, isVisibleWidget, pipMode])
 
   const onWatchRoute = pathname.startsWith('/watch/')
   let hasStreamOnRoute = false
@@ -156,11 +202,51 @@ export function PersistentPlayerDock() {
 
   return (
     <aside
-      className={`pip-dock-container is-${pipMode}${touchControlsOpen ? ' is-controls-open' : ''}`}
+      className={`pip-dock-container is-${pipMode}${touchControlsOpen ? ' is-controls-open' : ''}${dragOffset ? ' is-dragging' : ''}`}
+      data-corner={corner}
+      data-widget-id="pip-player"
       hidden={watchRouteInvalidOrRestricted}
-      style={watchRouteInvalidOrRestricted ? { display: 'none' } : undefined}
+      style={
+        watchRouteInvalidOrRestricted
+          ? { display: 'none' }
+          : dragOffset
+            ? { transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }
+            : undefined
+      }
       aria-label="Picture-in-picture player"
+      onPointerDown={(e) => {
+        if (pipMode !== 'docked' && pipMode !== 'minimized') return
+        if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
+        dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false }
+        try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+      }}
+      onPointerMove={(e) => {
+        const drag = dragRef.current
+        if (!drag || drag.pointerId !== e.pointerId) return
+        const dx = e.clientX - drag.startX
+        const dy = e.clientY - drag.startY
+        if (!drag.moved && Math.hypot(dx, dy) < 10) return
+        drag.moved = true
+        setDragOffset({ x: dx, y: dy })
+      }}
+      onPointerUp={(e) => {
+        const drag = dragRef.current
+        if (!drag || drag.pointerId !== e.pointerId) return
+        dragRef.current = null
+        try { e.currentTarget.releasePointerCapture(e.pointerId) } catch {}
+        if (drag.moved) {
+          suppressClickRef.current = true
+          window.setTimeout(() => { suppressClickRef.current = false }, 80)
+          handleSetCorner(snapCornerFromPoint(e.clientX, e.clientY, window.innerWidth, window.innerHeight))
+          setDragOffset(null)
+        }
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null
+        setDragOffset(null)
+      }}
       onClick={(e) => {
+        if (suppressClickRef.current) return
         if (pipMode !== 'docked') return
         if ((e.target as HTMLElement).closest('button')) return
         setTouchControlsOpen((v) => !v)
@@ -214,6 +300,18 @@ export function PersistentPlayerDock() {
               </span>
             </div>
             <div className="pip-actions-cluster">
+              <button
+                type="button"
+                className="pip-btn"
+                title="Move player corner"
+                aria-label="Move player corner"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleCycleCorner()
+                }}
+              >
+                <Icon name="layoutCompact" size={14} />
+              </button>
               <button
                 type="button"
                 className="pip-btn"
@@ -337,6 +435,15 @@ export function PersistentPlayerDock() {
             </span>
           </div>
           <div className="pip-actions-cluster">
+            <button
+              type="button"
+              className="pip-btn"
+              title="Move player corner"
+              aria-label="Move player corner"
+              onClick={handleCycleCorner}
+            >
+              <Icon name="layoutCompact" size={14} />
+            </button>
             <button
               type="button"
               className="pip-btn"

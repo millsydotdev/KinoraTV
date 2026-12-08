@@ -99,7 +99,7 @@ def guide(path, channels, step, span_from, span_to):
     parts.append('</tv>')
     open(path, 'wb').write(gzip.compress(''.join(parts).encode()))
 guide(f'{F}/guide-big.xml.gz', 1000, 5400, -12 * 3600, 8 * 86400)   # 136,000 programmes, under the cap
-guide(f'{F}/guide-over.xml.gz', 1200, 3600, -12 * 3600, 8 * 86400)  # 244,800 programmes, over the cap
+guide(f'{F}/guide-over.xml.gz', 1300, 3600, -12 * 3600, 8 * 86400)  # 265,200 programmes, over the 250,000 cap
 # The small guide matches the fixture playlist by id (different case on purpose) and offers one id for hand matching.
 p = ['<?xml version="1.0" encoding="UTF-8"?>\n<tv><channel id="FX.HLS"><display-name>Fixture HLS (guide)</display-name></channel><channel id="fx.other"><display-name>Fixture Other</display-name></channel>']
 for i in range(-4, 40):

@@ -15,6 +15,7 @@ import {
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import { StoreProvider, useStore } from '../state/store'
+import * as guideMatching from '../state/guides'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
 import { Player } from './Player'
@@ -282,6 +283,7 @@ describe('scoped Guide requests through StoreProvider', () => {
   it('retains both disjoint scopes when the later request completes first', async () => {
     await mount('/sources')
     const probe = captureFutureDay()
+    const resolveSpy = vi.spyOn(guideMatching, 'resolveMatches')
     await probe.request(oneId)
     await probe.request(goneId)
     expect(probe.requests.map(({ queries }) => queries)).toEqual([
@@ -295,6 +297,11 @@ describe('scoped Guide requests through StoreProvider', () => {
     await act(async () => probe.requests[0]!.result.resolve([probe.loadedAnswer('One.uk', 'First scope')]))
     expect(probe.titles(oneId)).toEqual(['First scope'])
     expect(probe.titles(goneId)).toEqual(['Second scope'])
+    const responseScopes = resolveSpy.mock.calls
+      .filter(([, , , answers]) => answers.some((answer) => answer.programmes.some((p) => p.title.endsWith('scope'))))
+      .map(([channels]) => channels.map((channel) => channel.id))
+    expect(responseScopes).toEqual([[goneId], [oneId]])
+    resolveSpy.mockRestore()
   })
 
   it('publishes another day without rebuilding the channel catalogue when Guide identities are unchanged', async () => {

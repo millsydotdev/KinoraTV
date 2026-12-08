@@ -1,11 +1,8 @@
 /* Live TV: compact 2-row utility + category rail above a full-viewport virtualised TV guide.
-   Playback docks through the unified PersistentPlayerDock; programme details open in a side sheet. */
+   Floating playback widgets (PersistentPlayerDock) float in the overlay layer and never shrink or move the guide box. */
 .live {
   position: relative;
-  padding-bottom: calc(32px + var(--audio-bar-height, 0px));
-}
-.live.is-docked-playing {
-  padding-bottom: calc(230px + var(--audio-bar-height, 0px));
+  padding-bottom: calc(18px + var(--audio-bar-height, 0px));
 }
 .live-page-title { display: inline-flex; align-items: baseline; gap: 9px; }
 .live-sample-label {
@@ -43,9 +40,9 @@
 
 .guide-overview {
   display: grid;
-  grid-template-columns: minmax(210px, 260px) minmax(180px, 1fr) minmax(150px, 190px);
+  grid-template-columns: minmax(210px, 260px) minmax(180px, 1fr) auto;
   align-items: center;
-  gap: 18px;
+  gap: 20px;
   min-height: 58px;
   margin: -2px 0 8px;
   padding: 0 4px 8px;

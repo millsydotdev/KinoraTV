@@ -107,6 +107,10 @@ describe('LIVE_TV_CATEGORIES', () => {
     expect(classifyChannelCategory(makeChannel({ group: 'FM Radio Stations' })).category).toBe('Radio')
     expect(classifyChannelCategory(makeChannel({ group: 'History & Documentaries' })).category).toBe('Documentary')
     expect(classifyChannelCategory(makeChannel({ group: 'Food & Cooking' })).category).toBe('Lifestyle')
+    // Repeated classification reuses pre-compiled stateless patterns cleanly.
+    const repeat = makeChannel({ name: 'Premier Sports 1', group: 'UK Live Sports' })
+    expect(classifyChannelCategory(repeat).category).toBe('Sports')
+    expect(classifyChannelCategory(repeat).category).toBe('Sports')
   })
 
   it('formats clean, informative server labels without leaking credentials or URLs', () => {

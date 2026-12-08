@@ -30,6 +30,7 @@ import { EpgMappingModal } from '../components/EpgMappingModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { loadBouquetConfig, applyCategoryPreferences, type BouquetConfig } from '../lib/bouquetManager'
 import { useProfiles } from '../state/profiles'
+import { useOptionalUIState } from '../state/uiState'
 import { useStore } from '../state/store'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
@@ -185,14 +186,23 @@ export function LiveTV() {
       .filter((category) => category.toLowerCase() !== 'catch-up'),
     [channelMode, channels],
   )
+  const tabParam = params.get('tab')
+  const requestedGroup = params.get('group') ?? (tabParam === 'catchup' ? 'Catch-up' : tabParam === 'reminders' ? 'Reminders' : null)
+  const needsCanonicalScan = groupingMode === 'canonical' || (
+    Boolean(requestedGroup) &&
+    !['All', 'Favourites', 'Recently Watched', 'Catch-up', 'Reminders'].includes(requestedGroup!) &&
+    !requestedGroup!.startsWith('bouquet:') &&
+    !providerCategories.includes(requestedGroup!)
+  )
   const canonicalCategories = useMemo(() => {
+    if (!needsCanonicalScan) return []
     const present = new Set<string>()
     for (const c of channels) {
       const cat = classifyChannelCategory(c)
       present.add(cat.category)
     }
     return LIVE_TV_CATEGORIES.map((def) => def.name).filter((name) => present.has(name))
-  }, [channels])
+  }, [channels, needsCanonicalScan])
 
 
   const activeCategories = useMemo(() => {
@@ -206,8 +216,6 @@ export function LiveTV() {
     () => Array.from(new Set(['All', 'Favourites', 'Recently Watched', 'Catch-up', 'Reminders', ...bouquetGroupIds, ...canonicalCategories, ...providerCategories])),
     [bouquetGroupIds, canonicalCategories, providerCategories],
   )
-  const tabParam = params.get('tab')
-  const requestedGroup = params.get('group') ?? (tabParam === 'catchup' ? 'Catch-up' : tabParam === 'reminders' ? 'Reminders' : null)
   const group = requestedGroup && allSelectableGroups.includes(requestedGroup) ? requestedGroup : 'All'
   const hasCatchupChannels = useMemo(() => notHidden.some(isCatchupSupportedChannel), [notHidden])
   const hasReminders = (library.reminders ?? []).length > 0
@@ -226,6 +234,13 @@ export function LiveTV() {
     return Number.isInteger(requested) ? Math.max(-6, Math.min(GUIDE_DAYS - 1, requested)) : 0
   })
   const [selected, setSelected] = useState<Programme | null>(null)
+  const uiState = useOptionalUIState()
+  const setDrawerOpen = uiState?.setDrawerOpen
+  useEffect(() => {
+    if (!setDrawerOpen) return
+    setDrawerOpen('live-programme-sheet', Boolean(selected), 'right', 420)
+    return () => setDrawerOpen('live-programme-sheet', false)
+  }, [setDrawerOpen, selected])
   const [matchingChannel, setMatchingChannel] = useState<Channel | null>(null)
   const dockPlaying = activeStream !== null && pipMode !== 'hidden'
   // "Watching" follows the media element's real state in the unified dock, never just selection.
@@ -277,16 +292,25 @@ export function LiveTV() {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
   }, [store.playlists, notHidden])
 
+  const reminderChannelIds = useMemo(() => {
+    const reminders = library.reminders ?? []
+    if (reminders.length === 0) return null
+    const reminderSet = new Set(reminders)
+    const ids = new Set<string>()
+    for (const c of notHidden) {
+      if (store.schedule(c, now).some((p) => reminderSet.has(p.id))) ids.add(c.id)
+    }
+    return ids
+  }, [library.reminders, notHidden, store, now])
+
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>()
     counts.set('All', notHidden.length)
-    counts.set('Favourites', notHidden.filter((c) => favIdSet.has(c.id)).length)
-    counts.set('Recently Watched', recentChannelIds.filter((id) => notHiddenById.has(id)).length)
-    counts.set('Catch-up', notHidden.filter(isCatchupSupportedChannel).length)
-    const reminderSet = new Set(library.reminders ?? [])
-    counts.set('Reminders', reminderSet.size === 0 ? 0 : notHidden.filter((c) => store.schedule(c, now).some((p) => reminderSet.has(p.id))).length)
-
+    let favCount = 0
+    let catchupCount = 0
     for (const c of notHidden) {
+      if (favIdSet.has(c.id)) favCount++
+      if (isCatchupSupportedChannel(c)) catchupCount++
       if (groupingMode === 'canonical') {
         const cat = classifyChannelCategory(c)
         counts.set(cat.category, (counts.get(cat.category) ?? 0) + 1)
@@ -297,8 +321,12 @@ export function LiveTV() {
         }
       }
     }
+    counts.set('Favourites', favCount)
+    counts.set('Recently Watched', recentChannelIds.filter((id) => notHiddenById.has(id)).length)
+    counts.set('Catch-up', catchupCount)
+    counts.set('Reminders', reminderChannelIds?.size ?? 0)
     return counts
-  }, [notHidden, favIdSet, recentChannelIds, notHiddenById, library.reminders, store, now, groupingMode])
+  }, [notHidden, favIdSet, recentChannelIds, notHiddenById, reminderChannelIds, groupingMode])
 
   const baseVisible = useMemo(() => {
     let list: Channel[]
@@ -313,11 +341,9 @@ export function LiveTV() {
     } else if (group === 'Catch-up') {
       list = notHidden.filter(isCatchupSupportedChannel)
     } else if (group === 'Reminders') {
-      const reminderSet = new Set(library.reminders ?? [])
-      list = reminderSet.size === 0 ? [] : notHidden.filter((c) => {
-        const sched = store.schedule(c, now)
-        return sched.some((p) => reminderSet.has(p.id))
-      })
+      list = !reminderChannelIds || reminderChannelIds.size === 0
+        ? []
+        : notHidden.filter((c) => reminderChannelIds.has(c.id))
     } else if (group.startsWith('bouquet:')) {
       const bqId = group.replace('bouquet:', '')
       const targetBouquet = bouquetConfig.bouquets.find((b) => b.id === bqId)
@@ -351,7 +377,7 @@ export function LiveTV() {
     }
 
     return list
-  }, [notHidden, notHiddenById, group, favIdSet, recentChannelIds, countryFilter, sourceFilter, library.reminders, store, now])
+  }, [notHidden, notHiddenById, group, favIdSet, recentChannelIds, countryFilter, sourceFilter, reminderChannelIds, bouquetConfig.bouquets])
   const filtered = filterQuery.trim()
     ? baseVisible.filter((c) => {
         const needle = filterQuery.trim().toLowerCase()
@@ -663,7 +689,7 @@ export function LiveTV() {
     const started = startDockedChannel(c, announce)
     store.recordView(channelRef(c.id))
     if (announce && started) {
-      toast(`Switched to ${c.number} ${c.name}`)
+      toast(`Switched to ${c.number} ${c.name}`, { dedupeKey: 'live-channel-switch' })
       playChannelSwitchSound()
     }
   }
@@ -725,7 +751,7 @@ export function LiveTV() {
                 row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
               }, 40)
             }
-            toast(`Jumped to '${letter}': ${matchChan.name}`)
+            toast(`Jumped to '${letter}': ${matchChan.name}`, { dedupeKey: 'live-letter-jump' })
           }
         }
       }
@@ -794,9 +820,19 @@ export function LiveTV() {
   const guideRequestStart = Math.floor(startRowIdx / GUIDE_PAGE) * GUIDE_PAGE
   const guideRequestIds = useMemo(() => visible.slice(guideRequestStart, guideRequestStart + GUIDE_PAGE).map((c) => c.id), [visible, guideRequestStart])
   useEffect(() => {
-    requestGuideDay(dayStart, guideRequestIds)
-    requestGuideDay(dayEnd, guideRequestIds)
-  }, [requestGuideDay, dayStart, dayEnd, guideRequestIds])
+    const isTestEnv = typeof window !== 'undefined' && Boolean((window as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT)
+    if (guideRequestStart === 0 || isTestEnv) {
+      requestGuideDay(dayStart, guideRequestIds)
+      requestGuideDay(dayEnd, guideRequestIds)
+      return
+    }
+    // Debounce guide fetches while actively scrolling so scroll frames stay smooth.
+    const timer = window.setTimeout(() => {
+      requestGuideDay(dayStart, guideRequestIds)
+      requestGuideDay(dayEnd, guideRequestIds)
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [requestGuideDay, dayStart, dayEnd, guideRequestIds, guideRequestStart, scrollState.top, scrollState.left])
   const countSummaryTitle = group === 'All'
     ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
     : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`

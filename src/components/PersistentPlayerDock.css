@@ -4,21 +4,61 @@
 
 .pip-dock-container {
   position: fixed;
-  z-index: 85;
+  z-index: var(--z-pip-dock, 85);
   transition:
     width 220ms cubic-bezier(0.16, 1, 0.3, 1),
     height 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    left 220ms cubic-bezier(0.16, 1, 0.3, 1),
     right 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    top 220ms cubic-bezier(0.16, 1, 0.3, 1),
     bottom 220ms cubic-bezier(0.16, 1, 0.3, 1),
     border-radius 220ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1);
   isolation: isolate;
 }
 
-/* Docked 16:9 Mode (Floating bottom-right) */
-.pip-dock-container.is-docked {
-  right: var(--gutter, 28px);
+.pip-dock-container.is-dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+/* Corner positioning for floating widget modes (docked + minimized) without shifting underlying page boxes */
+.pip-dock-container.is-docked[data-corner='bottom-right'],
+.pip-dock-container.is-minimized[data-corner='bottom-right'],
+.pip-dock-container.is-docked:not([data-corner]),
+.pip-dock-container.is-minimized:not([data-corner]) {
+  right: calc(var(--gutter, 28px) + var(--ui-right-drawer-width, 0px));
   bottom: calc(20px + var(--audio-bar-height, 0px));
+  left: auto;
+  top: auto;
+}
+
+.pip-dock-container.is-docked[data-corner='bottom-left'],
+.pip-dock-container.is-minimized[data-corner='bottom-left'] {
+  left: calc(var(--content-inset-left, 0px) + var(--gutter, 24px));
+  bottom: calc(20px + var(--audio-bar-height, 0px));
+  right: auto;
+  top: auto;
+}
+
+.pip-dock-container.is-docked[data-corner='top-right'],
+.pip-dock-container.is-minimized[data-corner='top-right'] {
+  right: calc(var(--gutter, 28px) + var(--ui-right-drawer-width, 0px));
+  top: calc(var(--head-h, 64px) + 12px);
+  left: auto;
+  bottom: auto;
+}
+
+.pip-dock-container.is-docked[data-corner='top-left'],
+.pip-dock-container.is-minimized[data-corner='top-left'] {
+  left: calc(var(--content-inset-left, 0px) + var(--gutter, 24px));
+  top: calc(var(--head-h, 64px) + 12px);
+  right: auto;
+  bottom: auto;
+}
+
+/* Docked 16:9 Mode (Floating corner widget) */
+.pip-dock-container.is-docked {
   width: min(360px, calc(100vw - 24px));
   height: auto;
   aspect-ratio: 16 / 9;
@@ -35,8 +75,6 @@
 
 /* Minimized Pill Mode */
 .pip-dock-container.is-minimized {
-  right: var(--gutter, 28px);
-  bottom: calc(20px + var(--audio-bar-height, 0px));
   width: auto;
   min-width: 248px;
   max-width: calc(100vw - 24px);

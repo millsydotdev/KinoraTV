@@ -2,10 +2,10 @@
 .sidebar {
   position: sticky;
   top: 12px;
-  height: calc(100vh - 24px - var(--audio-bar-height, 0px));
-  height: calc(100dvh - 24px - var(--audio-bar-height, 0px));
-  max-height: calc(100vh - 24px - var(--audio-bar-height, 0px));
-  max-height: calc(100dvh - 24px - var(--audio-bar-height, 0px));
+  height: calc(100vh - 24px);
+  height: calc(100dvh - 24px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   margin: 12px 6px 12px 12px;
   width: calc(var(--side-w, 256px) - 18px);
   border-radius: var(--shell-radius, 20px);

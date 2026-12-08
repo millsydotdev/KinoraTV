@@ -238,6 +238,10 @@ export function getCategoryIcon(categoryName: string): IconName {
   return 'folder'
 }
 
+const FEED_QUALITY_RE = /^(sd|hd|fhd|uhd|4k|ukhd|uksd|ushd|ussd)$/
+const COUNTRY_CODE_RE = /\b(UK|GB|USA|US|CA|AU|NZ|IE|FR|DE|ES|IT|BR|MX|ZA|IN|JP|KR)\b/i
+const REGION_NAME_RE = /\b(Scotland|Wales|Northern Ireland|London|Midlands|Yorkshire|North West|Meridian|Anglia|Tyne Tees|Granada)\b/i
+
 /** Extracts country and region from a channel's metadata. */
 export function extractChannelLocation(channel: Channel): {
   country?: string
@@ -255,7 +259,7 @@ export function extractChannelLocation(channel: Channel): {
     const feedPart = parts[1]
     if (feedPart) {
       const feedClean = feedPart.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
-      if (feedClean && !/^(sd|hd|fhd|uhd|4k|ukhd|uksd|ushd|ussd)$/.test(feedClean)) {
+      if (feedClean && !FEED_QUALITY_RE.test(feedClean)) {
         region = feedPart.trim()
       }
     }
@@ -271,7 +275,7 @@ export function extractChannelLocation(channel: Channel): {
 
   if (!country) {
     const textToCheck = `${channel.name} ${channel.group} ${channel.categories.join(' ')}`
-    const countryMatch = textToCheck.match(/\b(UK|GB|USA|US|CA|AU|NZ|IE|FR|DE|ES|IT|BR|MX|ZA|IN|JP|KR)\b/i)
+    const countryMatch = textToCheck.match(COUNTRY_CODE_RE)
     if (countryMatch && countryMatch[1]) {
       const code = countryMatch[1].toLowerCase()
       const normCode = code === 'usa' ? 'us' : code === 'gb' ? 'uk' : code
@@ -284,7 +288,7 @@ export function extractChannelLocation(channel: Channel): {
 
   if (!region) {
     const textToCheck = `${channel.name} ${channel.group}`
-    const regionMatch = textToCheck.match(/\b(Scotland|Wales|Northern Ireland|London|Midlands|Yorkshire|North West|Meridian|Anglia|Tyne Tees|Granada)\b/i)
+    const regionMatch = textToCheck.match(REGION_NAME_RE)
     if (regionMatch && regionMatch[1]) {
       region = regionMatch[1]
     }
@@ -292,6 +296,33 @@ export function extractChannelLocation(channel: Channel): {
 
   return { country, countryCode, region }
 }
+
+// High-signal priority order so specific genres (Sports, Movies, News, Kids...) are checked before general entertainment
+const PRIORITY_ORDER = [
+  'movies',
+  'sports',
+  'news',
+  'kids',
+  'music',
+  'radio',
+  'documentary',
+  'nature-science',
+  'education',
+  'culture',
+  'lifestyle',
+  'series',
+  'factual',
+  'regional',
+  'international',
+  'entertainment',
+]
+
+// Pre-compile stateless keyword regexes once at module load to avoid per-channel allocations on 10k+ lineups.
+const CATEGORY_KEYWORD_PATTERNS = PRIORITY_ORDER.flatMap((catId) => {
+  const category = CATEGORY_MAP.get(catId)
+  if (!category) return []
+  return [{ category, patterns: category.keywords.map((kw) => new RegExp(`\\b${kw}\\b`, 'i')) }]
+})
 
 /** Classifies any channel into a canonical Kinora category and icon. */
 export function classifyChannelCategory(channel: Channel): {
@@ -301,31 +332,8 @@ export function classifyChannelCategory(channel: Channel): {
 } {
   const text = `${channel.group} ${channel.categories.join(' ')} ${channel.name}`.toLowerCase()
 
-  // High-signal priority order so specific genres (Sports, Movies, News, Kids...) are checked before general entertainment
-  const PRIORITY_ORDER = [
-    'movies',
-    'sports',
-    'news',
-    'kids',
-    'music',
-    'radio',
-    'documentary',
-    'nature-science',
-    'education',
-    'culture',
-    'lifestyle',
-    'series',
-    'factual',
-    'regional',
-    'international',
-    'entertainment',
-  ]
-
-  for (const catId of PRIORITY_ORDER) {
-    const cat = CATEGORY_MAP.get(catId)
-    if (!cat) continue
-    for (const kw of cat.keywords) {
-      const pattern = new RegExp(`\\b${kw}\\b`, 'i')
+  for (const { category: cat, patterns } of CATEGORY_KEYWORD_PATTERNS) {
+    for (const pattern of patterns) {
       if (pattern.test(text)) {
         return {
           category: cat.name,

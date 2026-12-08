@@ -121,6 +121,13 @@ describe('PersistentPlayerDock', () => {
     expect(dock.classList.contains('is-docked')).toBe(true)
     expect(document.querySelector('.pip-center-play-btn')).toBeNull()
     expect(document.querySelector('[aria-label="Mute"]')).not.toBeNull()
+    expect(dock.querySelector('[aria-label="Move player corner"]')).not.toBeNull()
+    expect(dock.dataset.corner).toBe('bottom-right')
+
+    await act(async () => {
+      dock.querySelector<HTMLButtonElement>('[aria-label="Move player corner"]')!.click()
+    })
+    expect(dock.dataset.corner).toBe('bottom-left')
 
     // Tapping dock surface toggles touch controls class
     await act(async () => {

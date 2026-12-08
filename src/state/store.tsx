@@ -343,6 +343,17 @@ const toggleIn = (list: string[], item: string) => (list.includes(item) ? list.f
 
 type Epg = { key: string; matches: Map<string, GuideMatch>; days: Map<number, Map<string, Programme[]>>; failed: Map<number, Set<string>> }
 
+function fingerprintJson(json: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < json.length; i++) {
+    const c = json.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ ((c + i) & 0xffff), 0x85ebca6b) >>> 0
+  }
+  return `${json.length}:${h1.toString(16)}:${h2.toString(16)}`
+}
+
 function sameGuideMatch(previous: GuideMatch | undefined, next: GuideMatch): boolean {
   if (!previous || previous.state !== next.state) return false
   return next.state !== 'matched' || (
@@ -643,7 +654,7 @@ function useStoreValue(
         )
         preserveLegacyConfiguration(list.length > 0 || restoredGuides.length > 0 || restoredXtream.length > 0)
         canSave.current = loaded.notice !== 'newer-version' && loaded.notice !== 'unreadable'
-        lastSaved.current = JSON.stringify({
+        lastSaved.current = fingerprintJson(JSON.stringify({
           sources: list.map(toSaved), guides: restoredGuides.map(toSavedGuide), mappings: loaded.mappings,
           xtreamSources: restoredXtream.map(({ id, name, addedAt, lastSuccess, movies, series, liveChannels, hasLive, hasVod, hasSeries, hasEpg, hasCatchup, status, expDate, enabled }) => ({
             id, name, addedAt, lastSuccess, movies, series,
@@ -657,7 +668,7 @@ function useStoreValue(
             expDate: expDate ?? null,
             enabled: enabled !== false,
           })),
-        })
+        }))
         setPlaylists((current) => (current.length > 0 ? current : list))
         setGuides((current) => (current.length > 0 ? current : restoredGuides))
         setMappings((current) => (current.length > 0 ? current : loaded.mappings))
@@ -782,9 +793,9 @@ function useStoreValue(
         enabled: enabled !== false,
       })),
     }
-    const json = JSON.stringify(saved)
-    if (json === lastSaved.current) return
-    lastSaved.current = json
+    const fingerprint = fingerprintJson(JSON.stringify(saved))
+    if (fingerprint === lastSaved.current) return
+    lastSaved.current = fingerprint
     saveSources(saved).then(
       () => setStorageNotice((n) => (n === 'save-failed' ? null : n)),
       () => setStorageNotice('save-failed'),
@@ -815,6 +826,7 @@ function useStoreValue(
   const setLibrary = demoActive ? setDemoLib : setRealLib
   const playlistChannels = useMemo(() => activeChannels(playlists, demoActive ? demoChannels : []), [playlists, demoActive])
   const allChannels = useMemo(() => [...playlistChannels, ...xtreamChannels], [playlistChannels, xtreamChannels])
+  const allChannelsById = useMemo(() => new Map(allChannels.map((c) => [c.id, c])), [allChannels])
 
   // Guide programmes, fetched from Rust one local day at a time for the matched channels only. Results
   // are keyed by what was asked, so an answer to an older question (before a refresh, a new match or a
@@ -838,9 +850,20 @@ function useStoreValue(
   const requestGuideDay = useCallback((day: number, channelIds?: string[], retry = false) => {
     if (currentKey.current !== epgKey) return
     const requestedIds = requested.forDay(epgKey, day)
-    const selected = channelIds ? new Set(channelIds) : null
-    const scopedChannels = selected ? allChannels.filter((c) => selected.has(c.id)) : allChannels
-    const ids = [...new Set(scopedChannels.map((c) => c.id))]
+    let scopedChannels: Channel[]
+    if (channelIds) {
+      scopedChannels = []
+      const seen = new Set<string>()
+      for (const id of channelIds) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        const ch = allChannelsById.get(id)
+        if (ch) scopedChannels.push(ch)
+      }
+    } else {
+      scopedChannels = allChannels
+    }
+    const ids = scopedChannels.map((c) => c.id)
     const failedIds = epg.key === epgKey ? epg.failed.get(day) : undefined
     const pendingIds = ids.filter((id) => !requestedIds.has(id) && (retry || !failedIds?.has(id)))
     if (pendingIds.length === 0) return
@@ -856,7 +879,9 @@ function useStoreValue(
         return
       }
       if (answers.length === 0 || answers.some((a) => !a.loaded)) release()
-      const resolved = resolveMatches(allChannels, guides, mappings, answers)
+      // Only resolve the channels requested in this batch instead of scanning all 10k+ channels.
+      const resolved = resolveMatches(channelsToLoad, guides, mappings, answers)
+      const dayProgrammes = programmesFor(resolved, answers)
       setEpg((e) => {
         const previousMatches = e.key === epgKey ? e.matches : unloadedMatches
         let matches = previousMatches
@@ -869,10 +894,15 @@ function useStoreValue(
         }
         const days = new Map(e.key === epgKey ? e.days : NO_DAYS)
         const programmes = new Map(days.get(day))
-        for (const [id, items] of programmesFor(matches, answers)) {
-          const combined = new Map((programmes.get(id) ?? []).map((p) => [p.id, p]))
-          items.forEach((p) => combined.set(p.id, p))
-          programmes.set(id, [...combined.values()])
+        for (const [id, items] of dayProgrammes) {
+          const existing = programmes.get(id)
+          if (!existing || existing.length === 0) {
+            programmes.set(id, items)
+          } else if (items.length > 0) {
+            const combined = new Map(existing.map((p) => [p.id, p]))
+            items.forEach((p) => combined.set(p.id, p))
+            programmes.set(id, [...combined.values()])
+          }
         }
         days.set(day, programmes)
         const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
@@ -896,7 +926,7 @@ function useStoreValue(
         return { ...e, key: epgKey, matches: e.key === epgKey ? e.matches : unloadedMatches, failed }
       })
     })
-  }, [epgKey, allChannels, guides, mappings, requested, unloadedMatches, epg.key, epg.failed])
+  }, [epgKey, allChannels, allChannelsById, guides, mappings, requested, unloadedMatches, epg.key, epg.failed])
   useEffect(() => {
     const ids = allChannels.slice(0, 100).map((c) => c.id)
     requestGuideDay(today, ids)

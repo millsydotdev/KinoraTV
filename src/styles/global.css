@@ -1402,7 +1402,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   border-color: transparent;
   box-shadow: none;
 }
-.shell.has-audio-bar .main { padding-bottom: 72px; }
 .main { min-width: 0; position: relative; }
 
 /* Type */

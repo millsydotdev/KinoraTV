@@ -1662,7 +1662,7 @@ export function Player() {
     setStreamSelection({ ref: item.ref, id: variant.id })
     store.setPreferredServer(channelItem?.id ?? '', variant.id)
     selectServer(variant.id)
-    toast(`Switched to ${variant.name || variant.sourceName}`)
+    toast(`Switched to ${variant.name || variant.sourceName}`, { dedupeKey: 'player-variant-switch' })
   }
 
   const handleTestVariant = async (variant: StreamVariant) => {
