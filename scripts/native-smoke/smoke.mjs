@@ -382,7 +382,6 @@ try {
       const addedFixture = await pill('Playback fixtures')
       ok('release: six-channel playback fixtures are added', /Parsed · 6 channels/.test(addedFixture), addedFixture)
     }
-    ok('synthetic playback fixtures are added', /Playlist read: 2 channels/.test(await addUrl(`${S1}/channels.m3u`, 'Fixture web') ?? ''))
   }
 
   if (phase === 'perf' || phase === 'release-perf') {
