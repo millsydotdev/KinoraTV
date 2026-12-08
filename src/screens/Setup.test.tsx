@@ -196,6 +196,39 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
   })
 
+  it('does not save a playlist that finishes after Setup is cancelled', async () => {
+    let finishPlaylist = (_value: PlaylistReport) => {}
+    native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/my-tv.m3u')
+    await click('Add Playlist')
+    await click('Cancel setup')
+
+    await act(async () => { finishPlaylist(report); await Promise.resolve() })
+    await settle()
+
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/my-tv.m3u' })]),
+    }))
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('cancelled')
+  })
+
+  it('keeps the saved Easy Setup checkpoint when backing out of its first step', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    expect(text()).toContain('Add your channel source')
+
+    await click('Back')
+
+    expect(text()).toContain('Welcome to Kinora')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({
+      status: 'in_progress', path: 'easy', step: 'welcome', interests: ['tv'],
+    })
+  })
+
   it('returns from podcast setup and completes only after a feed is persisted', async () => {
     podcast.fetchPodcastFeed.mockResolvedValue({
       podcast: { id: 'show-1', feedUrl: 'https://feeds.example.test/show.xml', title: 'Example Show', description: '', categories: [], episodesCount: 1 },
@@ -339,6 +372,28 @@ describe('a new user', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Welcome to Kinora')
     expect(JSON.parse(localStorage.getItem(`kinora.onboarding.v2.${nextProfileId}`) ?? '{}')).toMatchObject({ status: 'not_started', step: 'welcome' })
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'artwork', completedSteps: ['guide'], unresolvedRequirements: ['channels'] })
+  })
+
+  it('does not add a guide or advance after backing out while its import is pending', async () => {
+    let finishGuide = (_value: { programmes: number; channels: number; start: number; stop: number }) => {}
+    native.fetchGuide.mockImplementationOnce(() => new Promise((resolve) => { finishGuide = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    await setInput('input[placeholder*="epg.xml.gz"]', 'https://epg.example.com/guide.xml.gz')
+    await click('Add XMLTV Guide')
+
+    await click('Back')
+    expect(text()).toContain('Add your channel source')
+
+    await act(async () => { finishGuide({ programmes: 1200, channels: 25, start: 0, stop: 0 }); await Promise.resolve() })
+    await settle()
+
+    expect(text()).toContain('Add your channel source')
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      guides: expect.arrayContaining([expect.objectContaining({ label: 'https://epg.example.com/…' })]),
+    }))
   })
 
   it('can skip every step and is told how to come back', async () => {
