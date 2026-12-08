@@ -83,9 +83,9 @@ describe('local media onboarding', () => {
     await mount()
 
     expect(text()).toContain('Return to setup')
-    expect(text()).toContain('Connecting a local folder requires the Kinora desktop app.')
+    expect(text()).toContain('A browser cannot grant access to arbitrary folders.')
     await click('Connect Folder')
-    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
 
     expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films')
@@ -103,7 +103,7 @@ describe('local media onboarding', () => {
     }))
     await mount()
     await click('Connect Folder')
-    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
 
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'films' })
@@ -112,12 +112,30 @@ describe('local media onboarding', () => {
   })
 
   it('keeps the entered path unchanged when the native folder picker is cancelled', async () => {
-    media.chooseFolder.mockResolvedValue(null)
+    media.chooseFolder.mockResolvedValue({ status: 'cancelled' })
     await mount()
     await click('Connect Folder')
-    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
-    await click('Browse...')
+    await setInput('input[placeholder="Enter a folder path"]', '/media/films')
+    await click('Browse')
 
-    expect(document.querySelector<HTMLInputElement>('input[placeholder="/mnt/storage/Movies"]')?.value).toBe('/media/films')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')?.value).toBe('/media/films')
+  })
+
+  it('explains when browsing is unavailable in browser mode', async () => {
+    media.chooseFolder.mockResolvedValue({ status: 'unsupported' })
+    await mount()
+    await click('Connect Folder')
+    await click('Browse')
+
+    expect(text()).toContain('Browsers cannot grant Kinora access to arbitrary folders.')
+  })
+
+  it('shows folder picker failures separately from cancellation', async () => {
+    media.chooseFolder.mockRejectedValue(new Error('picker unavailable'))
+    await mount()
+    await click('Connect Folder')
+    await click('Browse')
+
+    expect(text()).toContain('Could not open the folder picker. Enter a folder path manually')
   })
 })

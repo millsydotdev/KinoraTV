@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
@@ -97,6 +97,11 @@ const settle = async () => {
 const currentUserRatings = () => (window as typeof window & {
   __kinora_store?: { userPreferences: { preferences: { ratings: Record<string, string> } } }
 }).__kinora_store?.userPreferences.preferences.ratings
+
+function SettingsLocationProbe() {
+  const location = useLocation()
+  return <output data-testid="settings-location">{location.pathname}{location.search}</output>
+}
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   it('restores user preferences into the active profile only', async () => {
@@ -613,12 +618,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
   }, 20_000)
 
-  it('finds the profile section from a direct setting keyword', async () => {
+  it('groups sections and opens the exact matching setting by keyboard without losing route state when cleared', async () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/appearance']}>
           <ToastProvider>
             <StoreProvider>
+              <SettingsLocationProbe />
               <Routes>
                 <Route path="/settings/:section" element={<Settings />} />
               </Routes>
@@ -629,20 +635,37 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
 
-    const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Filter settings sections"]')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Experience & Controls')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Content & Libraries')
+    const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')
     expect(input).not.toBeNull()
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
       input!.dispatchEvent(new Event('input', { bubbles: true }))
     })
 
-    const profileSection = [...document.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')]
-      .find((button) => button.textContent?.includes('User Profile'))
-    expect(profileSection).toBeDefined()
-    await act(async () => profileSection!.click())
+    const result = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+      .find((button) => button.textContent?.includes('Household profiles and parental PIN'))
+    expect(result?.textContent).toContain('User Profile')
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     await settle()
 
     expect(document.getElementById('set-add-household-profile')).not.toBeNull()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'no such control')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelector('.settings-search-results [role="status"]')?.textContent).toBe('No matching settings.')
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(input?.value).toBe('')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
   })
 
   it('strips legacy removed preferences during sanitizePrefs', () => {

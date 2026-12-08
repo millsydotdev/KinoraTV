@@ -88,6 +88,13 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'about', label: 'About Kinora', icon: 'info', blurb: 'Version, licences, documentation' },
 ]
 
+const sectionGroups = [
+  { label: 'Experience & Controls', ids: ['appearance', 'playback', 'audio', 'subtitles', 'epg', 'shortcuts', 'casting', 'notifications'] },
+  { label: 'Content & Libraries', ids: ['sources', 'library', 'storage', 'metadata', 'genres'] },
+  { label: 'Recording & Household', ids: ['dvr', 'profiles', 'privacy'] },
+  { label: 'System', ids: ['data', 'labs', 'about'] },
+] as const
+
 type BoolPref = { [K in keyof Prefs]: Prefs[K] extends boolean ? K : never }[keyof Prefs]
 
 const PENDING = 'Applies to films and series'
@@ -298,33 +305,115 @@ function CastingSettings() {
 }
 
 const SETTING_DIRECT_LINKS = [
-  { label: 'Theme Presets & Appearance Studio', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
-  { label: 'Material, Glass, Blur & Opacity', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth' },
-  { label: 'My Looks & Saved Appearance Profiles', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert' },
-  { label: 'Geometry, Typography & Motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'geometry corner radius typography font text scale line height density motion reduced' },
-  { label: 'Accent Colour & Environment', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary' },
-  { label: 'Layout Mode & TV Mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar' },
-  { label: 'Display Options & Artwork', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
-  { label: 'Video Quality & Buffering', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
-  { label: 'Audio Language & Sound', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
-  { label: 'Subtitle Language & Font Size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
-  { label: 'Subtitle Color & Box Opacity', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color colour opacity box style shadow' },
-  { label: 'Casting, DLNA & Displays', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
-  { label: 'TV Guide, EPG & Timezone', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
-  { label: 'DVR, Recordings & Timeshift', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention padding timeshift' },
-  { label: 'Sources, Playlists & Providers', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds discovery refresh' },
-  { label: 'Library Layout & Viewing History', section: 'library', rowId: 'set-film-layout', keywords: 'library history watched films layout watchlist favourites' },
-  { label: 'Local Media Folders & Storage', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
-  { label: 'Metadata & Enrichment Providers', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment' },
-  { label: 'Genres & Discovery Art', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance' },
-  { label: 'Notifications & Reminders', section: 'notifications', rowId: 'set-notifications', keywords: 'notification alert reminder recording episode toast' },
-  { label: 'Remotes, Gamepads, Voice & Shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone' },
-  { label: 'Parental PIN & Household Profiles', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
-  { label: 'Privacy, Security & Telemetry', section: 'privacy', rowId: 'set-privacy', keywords: 'privacy security telemetry permissions policy pin encryption' },
-  { label: 'Configuration Backup, Restore & Server Mode', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export import restore data json portable server client standalone reset cache performance' },
-  { label: 'Labs & Feature Flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout' },
-  { label: 'About Kinora & Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
+  { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
+  { label: 'Glass material controls', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth' },
+  { label: 'Saved appearance looks', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert' },
+  { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'geometry corner radius typography font text scale line height density motion reduced' },
+  { label: 'Accent colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary' },
+  { label: 'Layout mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar' },
+  { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
+  { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
+  { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
+  { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
+  { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color colour opacity box style shadow' },
+  { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
+  { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
+  { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention padding timeshift' },
+  { label: 'Refresh sources', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds discovery refresh' },
+  { label: 'Film layout and history', section: 'library', rowId: 'set-film-layout', keywords: 'library history watched films layout watchlist favourites' },
+  { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
+  { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment' },
+  { label: 'Genre taxonomy', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance' },
+  { label: 'Notifications', section: 'notifications', rowId: 'set-notifications', keywords: 'notification alert reminder recording episode toast' },
+  { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone' },
+  { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
+  { label: 'Privacy controls', section: 'privacy', rowId: 'set-privacy', keywords: 'privacy security telemetry permissions policy pin encryption' },
+  { label: 'Backup and restore', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export import restore data json portable server client standalone reset cache performance' },
+  { label: 'Feature flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout' },
+  { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
 ]
+
+function SettingsSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const navigate = useNavigate()
+  const listId = useId()
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const needle = value.trim().toLowerCase()
+  const words = needle.split(/\s+/).filter(Boolean)
+  const matches = words.length
+    ? SETTING_DIRECT_LINKS.filter((item) => {
+        const section = sections.find((candidate) => candidate.id === item.section)
+        const text = `${item.label} ${item.keywords} ${section?.label ?? ''}`.toLowerCase()
+        return words.every((word) => text.includes(word))
+      })
+    : []
+
+  useEffect(() => setActiveIndex(-1), [value])
+
+  const openMatch = (index: number) => {
+    const match = matches[index]
+    if (!match) return
+    navigate(`/settings/${match.section}?highlight=${encodeURIComponent(match.rowId)}`)
+  }
+
+  return (
+    <div className="settings-search">
+      <input
+        type="search"
+        className="input"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && matches.length) {
+            event.preventDefault()
+            setActiveIndex((index) => index < matches.length - 1 ? index + 1 : 0)
+          } else if (event.key === 'ArrowUp' && matches.length) {
+            event.preventDefault()
+            setActiveIndex((index) => index > 0 ? index - 1 : matches.length - 1)
+          } else if (event.key === 'Enter' && matches.length) {
+            event.preventDefault()
+            openMatch(activeIndex >= 0 ? activeIndex : 0)
+          } else if (event.key === 'Escape' && value) {
+            event.preventDefault()
+            onChange('')
+          }
+        }}
+        placeholder="Find a setting..."
+        aria-label="Find a setting"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={matches.length > 0}
+        aria-controls={listId}
+        aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+      />
+      {needle && (
+        <div className="settings-search-results">
+          {matches.length ? (
+            <div id={listId} role="listbox" aria-label="Matching settings">
+              {matches.map((match, index) => {
+                const section = sections.find((candidate) => candidate.id === match.section)
+                return (
+                  <button
+                    key={match.rowId}
+                    id={`${listId}-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    className="settings-search-result"
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => openMatch(index)}
+                  >
+                    <span>{match.label}</span>
+                    <span className="settings-search-result-section">{section?.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          ) : <p className="faint" role="status">No matching settings.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function Settings() {
   const { section: routeSection } = useParams()
@@ -351,14 +440,8 @@ export function Settings() {
   const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
   const searchNeedle = settingsSearch.trim().toLowerCase()
   const filteredSections = searchNeedle
-    ? sections.filter((s) => {
-        if (s.label.toLowerCase().includes(searchNeedle) || s.blurb.toLowerCase().includes(searchNeedle)) return true
-        return SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle)))
-      })
+    ? sections.filter((s) => s.id === activeSectionId || s.label.toLowerCase().includes(searchNeedle) || s.blurb.toLowerCase().includes(searchNeedle) || SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle))))
     : sections
-  const mobileSections = activeSectionMeta
-    ? [activeSectionMeta, ...filteredSections.filter((section) => section.id !== activeSectionId)]
-    : filteredSections
 
   return (
     <>
@@ -376,54 +459,47 @@ export function Settings() {
 
         <div className="settings-columns-grid">
           <div className="settings-mobile-nav">
-            <input
-              type="search"
-              className="input"
-              value={settingsSearch}
-              onChange={(e) => setSettingsSearch(e.target.value)}
-              placeholder="Filter settings..."
-              aria-label="Filter settings sections"
-            />
+            <SettingsSearch value={settingsSearch} onChange={setSettingsSearch} />
             <select
               className="input settings-mobile-section-select"
               value={activeSectionId}
               onChange={(e) => navigate(`/settings/${e.target.value}`)}
               aria-label="Settings category"
             >
-              {mobileSections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+              {sectionGroups.map((group) => {
+                const options = group.ids.map((id) => sections.find((section) => section.id === id)!).filter((section) => section.id === activeSectionId || filteredSections.some((item) => item.id === section.id))
+                return options.length ? <optgroup key={group.label} label={group.label}>{options.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}</optgroup> : null
+              })}
             </select>
-            {filteredSections.length === 0 && <p className="faint">No matching settings.</p>}
           </div>
           {/* COLUMN 1: Category Sub-Navigation */}
           <nav className="settings-nav-col" aria-label="Settings sub navigation">
-            <div style={{ padding: '0 0 10px' }}>
-              <input
-                type="search"
-                className="input"
-                value={settingsSearch}
-                onChange={(e) => setSettingsSearch(e.target.value)}
-                placeholder="Filter settings..."
-                aria-label="Filter settings sections"
-              />
-            </div>
-            {filteredSections.map((s) => {
-              const isActive = s.id === activeSectionId
+            <SettingsSearch value={settingsSearch} onChange={setSettingsSearch} />
+            {sectionGroups.map((group) => {
+              const groupSections = group.ids.map((id) => sections.find((section) => section.id === id)!).filter((section) => filteredSections.some((item) => item.id === section.id))
+              if (!groupSections.length) return null
               return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`settings-nav-btn ${isActive ? 'is-active' : ''}`}
-                  onClick={() => navigate(`/settings/${s.id}`)}
-                >
-                  <Icon name={s.icon} size={18} className="settings-nav-icon" />
-                  <span className="settings-nav-label">{s.label}</span>
-                  <Icon name="chevronRight" size={14} className="settings-nav-chevron" />
-                </button>
+                <div className="settings-nav-group" key={group.label}>
+                  <h3>{group.label}</h3>
+                  {groupSections.map((section) => {
+                    const isActive = section.id === activeSectionId
+                    return (
+                      <button
+                        key={section.id}
+                        type="button"
+                        className={`settings-nav-btn ${isActive ? 'is-active' : ''}`}
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => navigate(`/settings/${section.id}`)}
+                      >
+                        <Icon name={section.icon} size={18} className="settings-nav-icon" />
+                        <span className="settings-nav-label">{section.label}</span>
+                        <Icon name="chevronRight" size={14} className="settings-nav-chevron" />
+                      </button>
+                    )
+                  })}
+                </div>
               )
             })}
-            {filteredSections.length === 0 && (
-              <p className="faint" style={{ padding: '8px 12px', fontSize: '0.8125rem' }}>No matching settings.</p>
-            )}
           </nav>
 
           {/* COLUMN 2: Center Stage Configuration */}
@@ -2269,30 +2345,34 @@ function StorageSettingsSection() {
           <span className="muted">
             {hasSummary && totalFree && totalDisk && pctUsed
               ? `${totalFree} free of ${totalDisk} (${pctUsed}% used)`
-              : 'Unavailable outside desktop shell'}
+              : !inNativeShell()
+                ? 'Available in the desktop app'
+                : libraries.length
+                  ? 'Capacity is unavailable for the configured folders'
+                  : 'Add a media folder to see its storage capacity'}
           </span>
         </Row>
         <Row title="Media Indexed by Kinora" hint="Total bytes of personal movies and episodes currently indexed.">
           <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
         </Row>
-        {storageSummary && storageSummary.volumes.length > 0 && (
-          <Row title="Media Volumes" hint="Storage locations containing configured local media folders.">
+        <Row title="Storage volumes" hint="Filesystems used by your configured media folders. Paths identify mount points, not individual folders.">
+          {storageSummary?.volumes.length ? (
             <div className="settings-media-volumes">
               {storageSummary.volumes.map((vol) => (
                 <div key={vol.id} className="settings-media-volume">
                   <code className="settings-media-volume-path" title={vol.mountPoint}>{vol.mountPoint}</code>
                   <span className="muted">{formatBytesHelper(vol.availableBytes)} free of {formatBytesHelper(vol.totalBytes)}</span>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={async () => {
+                  <button type="button" className="btn btn-secondary btn-sm" aria-label={`Open ${vol.mountPoint} in file manager`} onClick={async () => {
                     if (!await openLocalMediaFolder(vol.mountPoint)) toast('This storage location is no longer available.')
-                  }}>Open</button>
+                  }}>Open in file manager</button>
                 </div>
               ))}
               <button type="button" className="btn btn-secondary btn-sm settings-media-refresh" onClick={() => void refreshStorage()}>
                 <Icon name="refresh" size={14} /> Refresh volumes
               </button>
             </div>
-          </Row>
-        )}
+          ) : <span className="muted">{libraries.length ? 'No configured media folder is currently available.' : 'No media folders configured yet.'}</span>}
+        </Row>
       </Group>
 
       <Group title="Personal Artwork Library">
@@ -2305,7 +2385,7 @@ function StorageSettingsSection() {
       </Group>
 
       <Group title="Local Media Libraries">
-        <Row title="Configured Folders" hint="Directories containing movies and series scanned into Kinora.">
+        <Row title="Configured media folders" hint="Directories containing movies and series scanned into Kinora. These are separate from the volumes that contain them.">
           <Link to="/library?tab=local" className="btn btn-secondary btn-sm">
             <Icon name="folder" size={14} />
             Manage Local Folders ({libraries.length})

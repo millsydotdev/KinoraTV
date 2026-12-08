@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -84,6 +84,23 @@ describe('native boundary', () => {
       volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
       percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
     })
+  })
+
+  it('distinguishes browser unavailability, native selection, cancellation, and picker errors', async () => {
+    shell.inside = false
+    await expect(selectLocalMediaFolder('/media/films')).resolves.toEqual({ status: 'unsupported' })
+    expect(shell.invoke).not.toHaveBeenCalled()
+
+    shell.inside = true
+    shell.invoke.mockResolvedValueOnce('/media/selected')
+    await expect(selectLocalMediaFolder('/media/films')).resolves.toEqual({ status: 'selected', path: '/media/selected' })
+    expect(shell.invoke).toHaveBeenLastCalledWith('select_local_media_folder', { folderPath: '/media/films' })
+
+    shell.invoke.mockResolvedValueOnce(null)
+    await expect(selectLocalMediaFolder('/media/films')).resolves.toEqual({ status: 'cancelled' })
+
+    shell.invoke.mockRejectedValueOnce(new Error('native picker failed'))
+    await expect(selectLocalMediaFolder()).rejects.toThrow('Could not open the folder picker.')
   })
 
   it('confirms encrypted metadata and Trakt writes by reading the same profile back', async () => {

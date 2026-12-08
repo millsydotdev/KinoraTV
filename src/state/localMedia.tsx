@@ -9,6 +9,7 @@ import {
   getLocalMediaCatalogue,
   getStorageVolumesInfo,
   selectLocalMediaFolder,
+  type LocalMediaFolderPickerResult,
   type LocalLibrary,
   type LocalMediaCatalogue,
   type LocalScanResult,
@@ -27,7 +28,7 @@ export interface LocalMediaState {
   scanLibrary: (id: string) => Promise<LocalScanResult | null>
   scanAllLibraries: () => Promise<void>
   checkForChanges: () => Promise<LocalScanResult[]>
-  chooseFolder: (defaultPath?: string) => Promise<string | null>
+  chooseFolder: (defaultPath?: string) => Promise<LocalMediaFolderPickerResult>
   refreshStorage: () => Promise<void>
   refreshCatalogue: () => Promise<void>
 }
@@ -233,7 +234,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     }
   }, [reloadAll])
 
-  const chooseFolder = useCallback(async (defaultPath?: string): Promise<string | null> => {
+  const chooseFolder = useCallback(async (defaultPath?: string): Promise<LocalMediaFolderPickerResult> => {
     return selectLocalMediaFolder(defaultPath)
   }, [])
 
@@ -269,7 +270,7 @@ const defaultLocalMediaState: LocalMediaState = {
   scanLibrary: async () => null,
   scanAllLibraries: async () => {},
   checkForChanges: async () => [],
-  chooseFolder: async () => null,
+  chooseFolder: async () => ({ status: 'unsupported' }),
   refreshStorage: async () => {},
   refreshCatalogue: async () => {},
 }
