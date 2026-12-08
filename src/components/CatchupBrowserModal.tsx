@@ -223,6 +223,9 @@ export function CatchupBrowserModal({
                     {item.description && (
                       <div className="catchup-card-desc">{item.description}</div>
                     )}
+                    {item.availability === 'unknown' && (
+                      <div className="catchup-card-desc">Catch-up window not reported by source</div>
+                    )}
                   </div>
 
                   <div className="catchup-card-right">
@@ -232,7 +235,7 @@ export function CatchupBrowserModal({
                       onClick={() => handlePlay(item.ref)}
                     >
                       <Icon name="play" size={14} />
-                      Watch Replay
+                      {item.availability === 'unknown' ? 'Try Replay' : 'Watch Replay'}
                     </button>
                   </div>
                 </div>
