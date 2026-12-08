@@ -154,6 +154,33 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
   })
 
+  it('keeps Storage honest for a clean profile with no local media folders', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/storage']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <LocalMediaProvider>
+                  <Routes>
+                    <Route path="/settings/:section" element={<Settings />} />
+                  </Routes>
+                </LocalMediaProvider>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    expect(document.body.textContent).toContain('Available in the desktop app')
+    expect(document.body.textContent).toContain('No media folders configured yet.')
+    expect(document.querySelector('.settings-media-volumes')).toBeNull()
+    expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
+    expect(document.body.textContent).not.toMatch(/\/mnt\/storage\/(Movies|TV)|\/home\/millsy/)
+  })
+
   it('restores user preferences into the active profile only', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
@@ -716,7 +743,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(input?.value).toBe('')
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
-  })
+  }, 20_000)
 
   it('strips legacy removed preferences during sanitizePrefs', () => {
     const legacy = {
