@@ -338,6 +338,41 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(first.titles(oneId)).toEqual(['First day listing'])
     expect(next.titles(oneId)).toEqual(['Second day listing'])
   })
+
+  it('publishes another day without rebuilding the channel catalogue when Guide identities are unchanged', async () => {
+    await mount('/sources')
+    const first = captureFutureDay(4)
+    await first.request(oneId)
+    await act(async () => first.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'First day listing')]))
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+    const previousCatalogue = activeStore.channels
+
+    const next = captureFutureDay(5)
+    await next.request(oneId)
+    await act(async () => next.requests[0]!.result.resolve([next.loadedAnswer('One.uk', 'Second day listing')]))
+    expect(next.titles(oneId)).toEqual(['Second day listing'])
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+    expect(activeStore.channels === previousCatalogue).toBe(true)
+  })
+
+  it('rebuilds the channel catalogue when the same Guide id resolves to a changed channel identity', async () => {
+    await mount('/sources')
+    const first = captureFutureDay(4)
+    await first.request(oneId)
+    await act(async () => first.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'First day listing', 'One.uk (original)')]))
+    const previousCatalogue = activeStore.channels
+    expect(activeStore.guideMatch(activeStore.findChannel(oneId)!)).toMatchObject({ state: 'matched', channel: 'One.uk (original)' })
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+
+    const next = captureFutureDay(5)
+    await next.request(oneId)
+    await act(async () => next.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'Second day listing', 'One.uk (updated)')]))
+
+    expect(activeStore.channels).not.toBe(previousCatalogue)
+    expect(activeStore.guideMatch(activeStore.findChannel(oneId)!)).toMatchObject({ state: 'matched', channel: 'One.uk (updated)' })
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+    expect(next.titles(oneId)).toEqual(['Second day listing'])
+  })
 })
 
 describe('Live TV with a guide', () => {
