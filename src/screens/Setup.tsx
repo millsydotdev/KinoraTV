@@ -377,12 +377,24 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep }: 
       <nav className="setup-studio-nav" aria-label="Configuration sections">
         <Logo />
         <p className="setup-studio-nav-title">SETUP</p>
-        <div className="setup-studio-nav-links">
-          <button type="button" className="setup-studio-nav-item" aria-current="page" onClick={onBack}><Icon name="home" size={20} />Welcome</button>
-          <Link className="setup-studio-nav-item" to="/settings/appearance" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="adjustments" size={20} />Appearance &amp; Accessibility</Link>
-          <Link className="setup-studio-nav-item" to="/sources" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="link" size={20} />Sources &amp; Services</Link>
-          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media Library</Link>
-          <button type="button" className="setup-studio-nav-item" onClick={onFinish}><Icon name="checkCircle" size={20} />Finish</button>
+        <div className="setup-studio-nav-scroll">
+          <div className="setup-studio-nav-links" onFocus={(event) => {
+            const item = event.target as HTMLElement
+            if (!item.classList.contains('setup-studio-nav-item')) return
+            const strip = event.currentTarget
+            const bounds = strip.getBoundingClientRect()
+            const target = item.getBoundingClientRect()
+            const left = bounds.left + 8
+            const right = bounds.right - 8
+            if (target.left < left) strip.scrollLeft += left - target.left
+            else if (target.right > right) strip.scrollLeft += target.right - right
+          }}>
+            <button type="button" className="setup-studio-nav-item" aria-current="page" onClick={onBack}><Icon name="home" size={20} />Welcome</button>
+            <Link className="setup-studio-nav-item" to="/settings/appearance" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="adjustments" size={20} />Appearance &amp; Accessibility</Link>
+            <Link className="setup-studio-nav-item" to="/sources" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="link" size={20} />Sources &amp; Services</Link>
+            <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media Library</Link>
+            <button type="button" className="setup-studio-nav-item" onClick={onFinish}><Icon name="checkCircle" size={20} />Finish</button>
+          </div>
           <div className="setup-studio-nav-footer">
             <Link to="/settings" className="setup-studio-settings" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="settings" size={17} />Settings</Link>
             <button type="button" className="setup-studio-settings" onClick={() => { if (store.pauseSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={17} />Save and leave</button>

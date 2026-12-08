@@ -496,6 +496,48 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
   })
 
+  it('keeps Studio utility actions outside the horizontally scrolling section links', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    const nav = document.querySelector('.setup-studio-nav')
+    const scroll = nav?.querySelector('.setup-studio-nav-scroll')
+    const links = nav?.querySelector('.setup-studio-nav-links')
+    const footer = nav?.querySelector('.setup-studio-nav-footer')
+    expect(scroll?.parentElement).toBe(nav)
+    expect(footer?.parentElement).toBe(scroll)
+    expect(links?.contains(footer as Node)).toBe(false)
+    expect([...footer!.querySelectorAll('a, button')].map((action) => action.textContent?.trim())).toEqual([
+      'Settings', 'Save and leave', 'Cancel setup',
+    ])
+  })
+
+  it.each([
+    { label: 'left', scrollLeft: 150, left: -90, right: 46, expected: 248 },
+    { label: 'right', scrollLeft: 0, left: 153, right: 407, expected: 95 },
+  ])('scrolls a focused Studio section fully into view from the $label', async ({ scrollLeft, left, right, expected }) => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    const strip = document.querySelector<HTMLElement>('.setup-studio-nav-links')!
+    const appearance = strip.querySelector<HTMLAnchorElement>('a[href="/settings/appearance"]')!
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 320 } as DOMRect)
+    vi.spyOn(appearance, 'getBoundingClientRect').mockReturnValue({ left, right } as DOMRect)
+    strip.scrollLeft = scrollLeft
+
+    await act(async () => { appearance.focus() })
+
+    expect(strip.scrollLeft).toBe(expected)
+  })
+
   it.each(['paused', 'deferred'] as const)('marks a reopened %s Studio checkpoint active without losing progress', async (status) => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status, path: 'advanced', step: 'appearance', interests: ['tv'],
