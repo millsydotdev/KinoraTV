@@ -1998,7 +1998,10 @@ export function LiveTV() {
               </div>
             </div>
             {showMore}
-            {guideFocused && <p className="guide-hint faint" aria-live="polite">Arrow keys move between programmes. Enter opens details. Page Up or Page Down changes channel. Sample mode: channels and schedules are fictional.</p>}
+            <p className={`guide-hint faint${guideFocused ? ' is-visible' : ''}`} aria-live="polite">
+              Arrow keys move between programmes. Enter opens details. Page Up or Page Down changes channel.
+              {channelMode === 'demo' ? ' Sample mode: channels and schedules are fictional.' : ''}
+            </p>
           </section>
         )}
 

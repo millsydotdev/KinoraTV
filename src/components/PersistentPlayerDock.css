@@ -73,6 +73,41 @@
   cursor: pointer;
 }
 
+.pip-dock-container.is-docked[data-size='compact'] {
+  width: min(272px, calc(100vw - 24px));
+}
+
+.pip-dock-container.is-docked[data-size='compact'] .pip-dock-overlay {
+  padding: 6px 8px;
+}
+
+.pip-dock-container.is-docked[data-size='compact'] .pip-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.pip-dock-container.is-docked[data-size='compact'] .pip-actions-cluster,
+.pip-dock-container.is-docked[data-size='compact'] .pip-dock-transport {
+  gap: 3px;
+}
+
+.pip-dock-container.is-docked[data-size='compact'] .pip-status-overlay {
+  gap: 4px;
+  padding: 8px;
+}
+
+.pip-dock-container.is-docked[data-size='compact'] .pip-status-text {
+  font-size: 11px;
+}
+
+.pip-dock-container.is-docked[data-size='compact']:hover .pip-status-overlay,
+.pip-dock-container.is-docked[data-size='compact']:focus-within .pip-status-overlay,
+.pip-dock-container.is-docked[data-size='compact'].is-controls-open .pip-status-overlay {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Minimized Pill Mode */
 .pip-dock-container.is-minimized {
   width: auto;

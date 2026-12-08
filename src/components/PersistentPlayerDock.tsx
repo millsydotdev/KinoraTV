@@ -13,6 +13,7 @@ import {
   snapCornerFromPoint,
   useOptionalUIState,
   type WidgetCorner,
+  type WidgetSize,
 } from '../state/uiState'
 import { channelRef, resolve } from '../data/refs'
 import { playbackText } from '../lib/playback'
@@ -31,6 +32,7 @@ function safeDecode(raw: string): string {
 export function PersistentPlayerDock() {
   const [touchControlsOpen, setTouchControlsOpen] = useState(false)
   const [localCorner, setLocalCorner] = useState<WidgetCorner>('bottom-right')
+  const [localSize, setLocalSize] = useState<WidgetSize>('standard')
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null)
   const suppressClickRef = useRef(false)
@@ -71,12 +73,21 @@ export function PersistentPlayerDock() {
   const store = useStore()
   const prefs = store?.prefs
   const corner: WidgetCorner = uiState?.layout.pipCorner ?? localCorner
+  const size: WidgetSize = uiState?.layout.pipSize ?? localSize
 
   const handleCycleCorner = () => {
     if (uiState) {
       uiState.cycleWidgetCorner('pip-player')
     } else {
       setLocalCorner((prev) => nextWidgetCorner(prev))
+    }
+  }
+
+  const handleToggleSize = () => {
+    if (uiState) {
+      uiState.toggleWidgetSize('pip-player')
+    } else {
+      setLocalSize((prev) => (prev === 'compact' ? 'standard' : 'compact'))
     }
   }
 
@@ -100,11 +111,11 @@ export function PersistentPlayerDock() {
       visible: true,
       mode: pipMode === 'fullscreen' ? 'expanded' : pipMode,
       reservesLayout: false,
-      width: pipMode === 'minimized' ? 280 : 360,
-      height: pipMode === 'minimized' ? 48 : 202,
+      width: pipMode === 'minimized' ? 280 : size === 'compact' ? 272 : 360,
+      height: pipMode === 'minimized' ? 48 : size === 'compact' ? 153 : 202,
     })
     return () => unregisterWidget('pip-player')
-  }, [registerWidget, unregisterWidget, isVisibleWidget, pipMode])
+  }, [registerWidget, unregisterWidget, isVisibleWidget, pipMode, size])
 
   const onWatchRoute = pathname.startsWith('/watch/')
   let hasStreamOnRoute = false
@@ -204,6 +215,7 @@ export function PersistentPlayerDock() {
     <aside
       className={`pip-dock-container is-${pipMode}${touchControlsOpen ? ' is-controls-open' : ''}${dragOffset ? ' is-dragging' : ''}`}
       data-corner={corner}
+      data-size={size}
       data-widget-id="pip-player"
       hidden={watchRouteInvalidOrRestricted}
       style={
@@ -300,6 +312,18 @@ export function PersistentPlayerDock() {
               </span>
             </div>
             <div className="pip-actions-cluster">
+              <button
+                type="button"
+                className="pip-btn"
+                title={size === 'compact' ? 'Use standard player size' : 'Use compact player size'}
+                aria-label={size === 'compact' ? 'Use standard player size' : 'Use compact player size'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleToggleSize()
+                }}
+              >
+                <Icon name={size === 'compact' ? 'zoomIn' : 'zoomOut'} size={14} />
+              </button>
               <button
                 type="button"
                 className="pip-btn"

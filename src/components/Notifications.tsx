@@ -91,7 +91,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const setDrawerOpen = uiState?.setDrawerOpen
   useEffect(() => {
     if (!setDrawerOpen) return
-    setDrawerOpen('notification-center', isCenterOpen, 'right', 380)
+    setDrawerOpen('notification-center', isCenterOpen, 'right', 420)
     return () => setDrawerOpen('notification-center', false)
   }, [setDrawerOpen, isCenterOpen])
   const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number }>())

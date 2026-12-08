@@ -13,9 +13,9 @@ if (!fs.existsSync(path.join(distDir, 'index.html'))) {
   throw new Error('Build dist/ first (npm run build) before running guide-media-books.browser.mjs')
 }
 
-const toolsDir = process.env.KINORA_BROWSER_TOOLS || '/tmp/kinora-browser-tools/node_modules'
-const require = createRequire(import.meta.url)
-const { chromium } = require(path.join(toolsDir, 'playwright-core'))
+const toolsDir = path.resolve(repoRoot, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const require = createRequire(fs.existsSync(toolsDir) ? path.join(toolsDir, '..', 'package.json') : import.meta.url)
+const { chromium } = require('playwright-core')
 
 const evidenceDir = path.join(repoRoot, '.local', 'v0.6.2-browser-evidence')
 fs.mkdirSync(evidenceDir, { recursive: true })
