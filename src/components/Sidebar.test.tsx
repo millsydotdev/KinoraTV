@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useCallback, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { StoreProvider } from '../state/store'
 
@@ -455,6 +455,46 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       )
     })
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('moves focus to main after a mobile navigation route change', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    const Navigation = () => {
+      const [open, setOpen] = useState(false)
+      const close = useCallback(() => setOpen(false), [])
+      const { pathname } = useLocation()
+      return <>
+        <button onClick={() => setOpen(true)}>Open menu</button>
+        <main id="main" tabIndex={-1} data-path={pathname} />
+        <Sidebar open={open} onClose={close} />
+      </>
+    }
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/books']}>
+            <Navigation />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+
+    const openButton = container.querySelector('button')!
+    await act(async () => openButton.click())
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/settings"]')!.click())
+
+    expect(container.querySelector('#main')?.getAttribute('data-path')).toBe('/settings')
+    expect(document.activeElement).toBe(container.querySelector('#main'))
   })
 
   it('displays group divider lines when collapsed', async () => {
