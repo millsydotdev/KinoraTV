@@ -54,10 +54,17 @@ export function BooksScreen() {
 
   const [readerOpen, setReaderOpen] = useState(false)
   const [activeBook, setActiveBook] = useState<ParsedBook | null>(null)
+  const [readerProfileId, setReaderProfileId] = useState(profileId)
   const [bookshelf, setBookshelf] = useState<BookshelfEntry[]>(() => loadBookshelf(profileId))
   const [unavailableBookIds, setUnavailableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
   const openedBookQueryRef = useRef<string | null>(null)
+
+  const openReader = (book: ParsedBook) => {
+    setReaderProfileId(profileId)
+    setActiveBook(book)
+    setReaderOpen(true)
+  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -75,6 +82,9 @@ export function BooksScreen() {
     setBookshelf(loadBookshelf(profileId))
     setUnavailableBookIds([])
     recoveryTargetRef.current = null
+    setReaderOpen(false)
+    setActiveBook(null)
+    setReaderProfileId(profileId)
   }, [profileId])
 
   const recentProgress = Object.values(loadAllBookProgress(profileId))
@@ -113,8 +123,7 @@ export function BooksScreen() {
       if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
-      setActiveBook(openedBook)
-      setReaderOpen(true)
+      openReader(openedBook)
       if (persisted) {
         completeOnboardingStep(requestProfileId)
         toast(recoveryEntry
@@ -160,9 +169,8 @@ export function BooksScreen() {
         const saved = saveBookshelfEntry({ ...entry, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
         if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
         setBookshelf(saved)
-        setActiveBook({ ...parsed, id: entry.id })
+        openReader({ ...parsed, id: entry.id })
         setUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
-        setReaderOpen(true)
         return
       }
     } catch {
@@ -214,8 +222,7 @@ export function BooksScreen() {
       if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((entryId) => entryId !== id))
-      setActiveBook({ ...parsed, id })
-      setReaderOpen(true)
+      openReader({ ...parsed, id })
       toast(shelfSaved
         ? `Opened "${parsed.title}" and saved it to this profile's bookshelf.`
         : `Opened "${parsed.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
@@ -273,8 +280,7 @@ export function BooksScreen() {
     if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
     setBookshelf(loadBookshelf(requestProfileId))
     setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
-    setActiveBook(openedBook)
-    setReaderOpen(true)
+    openReader(openedBook)
     toast(persisted
       ? hasCachedFile
         ? recoveryEntry
@@ -569,14 +575,13 @@ export function BooksScreen() {
                                         })()
                                       : parsePlainTextToChapters(raw, book.title)
                                     if (chapters.length > 0) {
-                                      setActiveBook({
+                                      openReader({
                                         id: `opds-${book.id}`,
                                         title: book.title,
                                         author: book.authors.join(', ') || 'OPDS Catalogue',
                                         format: isHtml ? 'html' : 'txt',
                                         chapters,
                                       })
-                                      setReaderOpen(true)
                                       return
                                     }
                                   }
@@ -618,16 +623,19 @@ export function BooksScreen() {
     </div>
   )
 
+  const readerBook = readerProfileId === profileId ? activeBook : null
+
   return (
     <>
       <MediaCategoryPage categoryId="books" customBannerHero={customHero} cardVariant="compact" />
       <BookReaderModal
-        isOpen={readerOpen}
+        key={`${profileId}:${readerBook?.id ?? 'closed'}`}
+        isOpen={readerOpen && readerBook !== null}
         onClose={() => setReaderOpen(false)}
-        title={activeBook?.title ?? 'Book Reader'}
-        author={activeBook?.author}
+        title={readerBook?.title ?? 'Book Reader'}
+        author={readerBook?.author}
         sourceName="Local Book"
-        initialBook={activeBook}
+        initialBook={readerBook}
       />
       <OpdsCatalogModal
         open={opdsModalOpen}
