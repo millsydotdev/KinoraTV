@@ -681,7 +681,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         )}
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
-          <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home">
+          <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={isMobileViewport ? onClose : undefined}>
             <Logo />
           </NavLink>
           <button
@@ -742,6 +742,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                           data-tour={section.id === 'reading' ? 'nav-books' : section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
                           data-material-surface="sidebarSelection"
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
+                          onClick={isMobileViewport ? onClose : undefined}
                         >
                           <span className="sidebar-icon-box">
                             <Icon name={section.icon} size={20} className="sidebar-icon" />
@@ -818,6 +819,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
                                 data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
+                                onClick={isMobileViewport ? onClose : undefined}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
                                 <span className="sidebar-child-label">{child.label}</span>
@@ -883,6 +885,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               className={`sidebar-root-btn settings-root-btn ${isSettingsActive ? 'is-active' : ''}`}
               data-tour="nav-settings"
               title="Settings"
+              onClick={isMobileViewport ? onClose : undefined}
             >
               <span className="sidebar-icon-box">
                 <Icon name="settings" size={20} className="sidebar-icon" />

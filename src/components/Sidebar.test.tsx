@@ -414,6 +414,49 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it('closes the mobile drawer and restores its opener when the active route is selected', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    opener = document.createElement('button')
+    opener.textContent = 'Open menu'
+    document.body.appendChild(opener)
+    opener.focus()
+    const onClose = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/books']}>
+            <Sidebar open onClose={onClose} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    onClose.mockClear()
+
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[data-tour="nav-books"]')!.click())
+    expect(onClose).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/books']}>
+            <Sidebar open={false} onClose={onClose} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('displays group divider lines when collapsed', async () => {
     await mount('/')
     const toggleBtn = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')
