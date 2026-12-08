@@ -102,6 +102,24 @@ describe('kinoraCapabilities unified service', () => {
     unregister()
   })
 
+  it('rejects empty library, channel, and handoff targets before dispatch', async () => {
+    const toggleFavourite = vi.fn(() => true)
+    const castHandoff = vi.fn(() => true)
+    const unregister = kinoraCapabilities.registerDelegates({ toggleFavourite, castHandoff })
+    const tune = vi.fn()
+    window.addEventListener('kinora:tune_channel', tune)
+
+    expect(kinoraCapabilities.updateLibraryList('favourites', 'add', ' ').code).toBe('INVALID')
+    expect(kinoraCapabilities.tuneChannel({}).code).toBe('INVALID')
+    expect((await kinoraCapabilities.handoffPlayback(' ')).code).toBe('INVALID')
+    expect(toggleFavourite).not.toHaveBeenCalled()
+    expect(castHandoff).not.toHaveBeenCalled()
+    expect(tune).not.toHaveBeenCalled()
+
+    window.removeEventListener('kinora:tune_channel', tune)
+    unregister()
+  })
+
   it('reports library updates unavailable when no application delegate is registered', () => {
     const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
 
