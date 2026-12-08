@@ -1652,7 +1652,7 @@ export function LiveTV() {
         </div>
 
         {view === 'guide' && prefs.guideShowOverview && (
-          <div className="guide-overview" aria-label="Full-day guide navigation">
+          <div className="guide-overview" role="group" aria-label="Full-day guide navigation">
             {guideDateControls}
             <div className="guide-overview-navigator">
               <div className="guide-overview-scale" aria-hidden="true">

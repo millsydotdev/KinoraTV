@@ -59,6 +59,7 @@ afterEach(async () => {
 describe('Live TV with a large playlist', () => {
   it('shows an accessible full-day navigator and keeps the guide viewport bounded', async () => {
     await mount('/live')
+    expect(document.querySelector('[role="group"][aria-label="Full-day guide navigation"]')).toBeTruthy()
     expect(document.querySelector('[aria-label="Move through the full day"]')).toBeTruthy()
     expect(document.querySelector('.guide-overview-window')).toBeTruthy()
     expect(document.querySelectorAll('.guide-overview-tick')).toHaveLength(5)
