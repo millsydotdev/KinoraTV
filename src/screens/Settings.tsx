@@ -2388,11 +2388,34 @@ function StorageSettingsSection() {
       </Group>
 
       <Group title="Local Media Libraries">
-        <Row title="Configured media folders" hint="Directories containing movies and series scanned into Kinora. These are separate from the volumes that contain them.">
-          <Link to="/library?tab=local" className="btn btn-secondary btn-sm">
-            <Icon name="folder" size={14} />
-            Manage Local Folders ({libraries.length})
-          </Link>
+        <Row title="Configured media folders" hint="Directories containing movies and series scanned into Kinora. These are separate from the volumes that contain them." id="set-local-folders">
+          <div className="settings-local-folders">
+            {libraries.length ? (
+              <ul className="settings-local-folder-list" aria-label="Configured media folders">
+                {libraries.flatMap((library) => library.folders.length
+                  ? library.folders.map((folder, index) => (
+                    <li key={`${library.id}:${index}`} className="settings-local-folder">
+                      <strong>{library.name}</strong>
+                      <code className="settings-local-folder-path" title={folder}>{folder}</code>
+                    </li>
+                  ))
+                  : [<li key={library.id} className="settings-local-folder">
+                    <strong>{library.name}</strong>
+                    <span className="muted">No folder configured</span>
+                  </li>])}
+              </ul>
+            ) : (
+              <p className="muted settings-local-folders-empty">No media folders configured yet.</p>
+            )}
+            <div className="settings-local-folder-actions">
+              <Link to="/library?tab=local&addFolder=1" className="btn btn-secondary btn-sm">
+                <Icon name="folder" size={14} /> Add folder
+              </Link>
+              <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
+                Manage folders ({libraries.length})
+              </Link>
+            </div>
+          </div>
         </Row>
         <Row title="Scan Library" hint="Recursively rescan all connected folders for newly added or renamed files.">
           <button

@@ -150,6 +150,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Media Storage')
     expect(document.querySelector('.settings-media-volume-path')?.textContent).toBe('/mnt/Films')
     expect(document.querySelector('.settings-media-volume-label')?.textContent).toBe('Media Storage')
+    expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/media/films')
+    expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
   })
 
   it('restores user preferences into the active profile only', async () => {

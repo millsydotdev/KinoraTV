@@ -30,7 +30,7 @@ function timeAgo(timestamp: number | null): string {
 
 export function LocalMediaTab() {
   const store = useStore()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'films'
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
   const activeProfileIdRef = useRef(store.activeProfile.id)
@@ -68,6 +68,16 @@ export function LocalMediaTab() {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
+
+  useEffect(() => {
+    if (searchParams.get('addFolder') !== '1') return
+    setAddModalOpen(true)
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      next.delete('addFolder')
+      return next
+    }, { replace: true })
+  }, [searchParams, setSearchParams])
 
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current

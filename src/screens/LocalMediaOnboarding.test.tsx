@@ -30,12 +30,12 @@ function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}{useLocation().search}</output>
 }
 
-async function mount() {
+async function mount(initialEntry = '/library?tab=local&onboarding=films') {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
-    root.render(<MemoryRouter initialEntries={['/library?tab=local&onboarding=films']}>
+    root.render(<MemoryRouter initialEntries={[initialEntry]}>
       <StoreProvider><ToastProvider><LocationProbe /><Routes>
         <Route path="/library" element={<LocalMediaTab />} />
         <Route path="/setup" element={<Setup />} />
@@ -119,6 +119,7 @@ describe('local media onboarding', () => {
     await click('Browse')
 
     expect(document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')?.value).toBe('/media/films')
+    expect(media.chooseFolder).toHaveBeenCalledWith('/media/films')
   })
 
   it('explains when browsing is unavailable in browser mode', async () => {
@@ -137,5 +138,12 @@ describe('local media onboarding', () => {
     await click('Browse')
 
     expect(text()).toContain('Could not open the folder picker. Enter a folder path manually')
+  })
+
+  it('opens the existing folder form from the Settings add-folder link', async () => {
+    await mount('/library?tab=local&addFolder=1')
+
+    expect(text()).toContain('Connect Local Media Folder')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local')
   })
 })
