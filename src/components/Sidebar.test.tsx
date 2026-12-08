@@ -115,6 +115,14 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(activeItems).toEqual(['Browse Genres'])
   })
 
+  it('exposes only the active query child as the current navigation page', async () => {
+    await mount('/live?view=channels')
+
+    const active = Array.from(container.querySelectorAll<HTMLAnchorElement>('.sidebar-child-link[aria-current="page"]'))
+
+    expect(active.map((link) => link.getAttribute('href'))).toEqual(['/live?view=channels'])
+  })
+
   it('toggles collapse mode via the collapse button', async () => {
     await mount('/')
     const sidebar = container.querySelector('.sidebar')

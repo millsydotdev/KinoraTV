@@ -818,10 +818,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             const childActive = isLeafActive(child)
                             const favorite = customization.favorites.includes(childId(section, child))
                             return (
-                              <NavLink
+                              <Link
                                 key={childId(section, child)}
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
+                                aria-current={childActive ? 'page' : undefined}
                                 data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
                                 onClick={isMobileViewport && childActive ? onClose : undefined}
                               >
@@ -831,7 +832,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 {child.to === '/recordings' && isAnyRecording && (
                                   <span className="sidebar-rec-dot" title="Active recording" />
                                 )}
-                              </NavLink>
+                              </Link>
                             )
                           })}
                         </div>
