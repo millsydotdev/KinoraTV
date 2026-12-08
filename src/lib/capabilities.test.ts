@@ -40,6 +40,13 @@ describe('kinoraCapabilities unified service', () => {
     unregisterCommand()
   })
 
+  it('reports navigation unavailable without an application handler', () => {
+    const result = kinoraCapabilities.navigate('livetv')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+  })
+
   it('dispatches capability search results once and includes media kind', () => {
     const navSpy = vi.fn()
     const unregister = kinoraCapabilities.registerDelegates({ navigate: navSpy })

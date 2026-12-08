@@ -271,10 +271,15 @@ class KinoraCapabilityService {
     if (denied) return denied as CapabilityResult<{ route: string }>
 
     const route = normalizeRoute(destination)
-    dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' })
+    if (!dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' }, { requireHandler: true })) {
+      const message = 'Navigation is not available right now.'
+      this.recordAudit(caller, 'navigate', 'control:navigation', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
 
-    this.recordAudit(caller, 'navigate', 'control:navigation', 'allowed', `Navigated to ${route}`)
-    return { ok: true, code: 'OK', message: `Navigated to ${destination}`, data: { route } }
+    const message = 'Navigation command dispatched; route change is not confirmed.'
+    this.recordAudit(caller, 'navigate', 'control:navigation', 'allowed', `Dispatched navigation to ${route}; route change is not confirmed`)
+    return { ok: true, code: 'OK', message, data: { route } }
   }
 
   public search(

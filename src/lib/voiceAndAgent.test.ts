@@ -214,11 +214,13 @@ describe('voiceAndAgentManager lifecycle and provider security', () => {
   })
 
   it('processes natural command and updates state', async () => {
+    const unregister = registerCommandHandler('navigate', () => {})
     const res = await voiceAndAgentManager.processNaturalCommand('open guide')
     expect(res.success).toBe(true)
     expect(res.intentType).toBe('navigate')
     expect(voiceAndAgentManager.getLastTranscript()).toBe('open guide')
     expect(voiceAndAgentManager.getLastResult()?.success).toBe(true)
+    unregister()
   })
 
   it('publishes a terminal failure when an agent capability rejects', async () => {
