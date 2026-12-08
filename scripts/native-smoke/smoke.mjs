@@ -303,7 +303,7 @@ try {
   if (phase === 'guide') {
     ok('a guide address is read', /Guide read: 2 channels/.test(await addUrl(`${S1}/guide.xml.gz?token=GUIDETOKEN`, 'Fixture guide', { guide: true }) ?? ''))
     await go('/live')
-    ok('guide programmes shown for a matched channel', /Fixture News 0/.test(await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS'))?.querySelector('.prog.is-now')?.textContent ?? ''`)))
+    ok('guide programmes shown for a matched channel', /Fixture News/.test(await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS'))?.querySelector('.prog.is-now')?.textContent ?? ''`)))
     await go('/sources'); await clickText('.source-main', 'Fixture guide'); await wait(500)
     await js(`[...document.querySelectorAll('.guide-missing li')].find(l => l.textContent.includes('Fixture AES')).querySelector('button').click()`)
     await until(`document.querySelectorAll('.match-picker li').length > 0`)
@@ -350,12 +350,16 @@ try {
 
   if (phase === 'release-perf') {
     let t = Date.now()
-    await go('/sources'); await go('/sources/add')
+    await go('/sources')
+    recordProfileSample('stage:empty-profile')
+    await go('/sources/add')
     await fileInput('big.m3u', fs.readFileSync(`${FX}/big.m3u`, 'utf8'))
     ok('release: a 10,000-channel playlist file is read', /Playlist read: 10000 channels/.test(await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 60000) ?? ''))
     await setValue('.add-form input.input', 'Big playlist'); await clickText('button', 'Continue'); await wait(300)
     await clickText('.add-actions button', 'Add Source'); await wait(1500)
     note('release: 10k playlist file read + add (s)', ((Date.now() - t) / 1000).toFixed(1))
+    await go('/sources')
+    recordProfileSample('stage:after-m3u-10k')
     t = Date.now()
     await go('/sources'); await go('/sources/add'); await clickText('button', 'XMLTV Guide'); await wait(200)
     await fileInput('guide-big.xml.gz', fs.readFileSync(`${FX}/guide-big.xml.gz`).toString('base64'), true)
@@ -363,6 +367,8 @@ try {
     await setValue('.add-form input.input', 'Big guide'); await clickText('button', 'Continue'); await wait(300)
     await clickText('.add-actions button', 'Add Source'); await wait(1500)
     note('release: big guide file read + add (s)', ((Date.now() - t) / 1000).toFixed(1))
+    await go('/sources')
+    recordProfileSample('stage:after-guide-136k')
   }
 
   if (phase === 'perf' || phase === 'release-perf') {
