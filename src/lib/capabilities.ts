@@ -448,18 +448,25 @@ class KinoraCapabilityService {
     const denied = this.checkScope(caller, list, 'control:library', 'Caller lacks library modification capability')
     if (denied) return denied
 
-    if (list === 'favourites' && this.delegates.toggleFavourite) {
-      this.delegates.toggleFavourite(itemRef, action)
-    } else if (list === 'watchlist' && this.delegates.toggleWatchlist) {
-      this.delegates.toggleWatchlist(itemRef, action)
+    const label = list === 'favourites' ? 'favourite' : 'watchlist'
+    const delegate = list === 'favourites' ? this.delegates.toggleFavourite : this.delegates.toggleWatchlist
+    let dispatched = false
+    if (delegate) {
+      dispatched = delegate(itemRef, action)
     } else if (typeof window !== 'undefined') {
       const eventName = list === 'favourites' ? 'kinora:toggle_favourite' : 'kinora:toggle_watchlist'
-      window.dispatchEvent(new CustomEvent(eventName, { detail: { ref: itemRef, action } }))
+      dispatched = window.dispatchEvent(new CustomEvent(eventName, { detail: { ref: itemRef, action } }))
     }
 
-    const label = list === 'favourites' ? 'favourite' : 'watchlist'
-    this.recordAudit(caller, `${list}:${action}`, 'control:library', 'allowed', `Updated ${label} status for ${itemRef}`)
-    return { ok: true, code: 'OK', message: `Updated ${label} status for ${itemRef}` }
+    if (!dispatched) {
+      const message = `The ${label} item could not be updated.`
+      this.recordAudit(caller, `${list}:${action}`, 'control:library', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
+
+    const message = `${label} ${action} command dispatched; final status is not confirmed.`
+    this.recordAudit(caller, `${list}:${action}`, 'control:library', 'allowed', message)
+    return { ok: true, code: 'OK', message }
   }
 
   public async handoffPlayback(

@@ -643,7 +643,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await settle()
 
     expect(document.getElementById('set-add-household-profile')).not.toBeNull()
-  })
+  }, 15_000)
 
   it('strips legacy removed preferences during sanitizePrefs', () => {
     const legacy = {

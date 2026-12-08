@@ -56,8 +56,8 @@ describe('kinoraCapabilities unified service', () => {
   })
 
   it('preserves explicit add and remove actions for library delegates', () => {
-    const add = vi.fn()
-    const remove = vi.fn()
+    const add = vi.fn(() => true)
+    const remove = vi.fn(() => true)
     const unregister = kinoraCapabilities.registerDelegates({ toggleWatchlist: add })
     expect(kinoraCapabilities.updateLibraryList('watchlist', 'add', 'movie:one').ok).toBe(true)
     expect(add).toHaveBeenCalledWith('movie:one', 'add')
@@ -67,6 +67,18 @@ describe('kinoraCapabilities unified service', () => {
     expect(kinoraCapabilities.updateLibraryList('watchlist', 'remove', 'movie:one').ok).toBe(true)
     expect(remove).toHaveBeenCalledWith('movie:one', 'remove')
     unregisterRemove()
+  })
+
+  it('reports a library delegate failure instead of claiming the item changed', () => {
+    const fail = vi.fn(() => false)
+    const unregister = kinoraCapabilities.registerDelegates({ toggleFavourite: fail })
+
+    const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(result.message).toContain('could not be updated')
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+    unregister()
   })
 
   it('rejects invalid or unavailable playback commands and reports handler failure', () => {
