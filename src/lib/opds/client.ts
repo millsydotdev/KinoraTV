@@ -43,6 +43,9 @@ export function buildOpdsSearchUrl(templateUrl: string, searchTerms: string): st
   if (templateUrl.includes('{searchTerms}')) {
     return templateUrl.replace(/\{searchTerms\}/g, encoded)
   }
-  const separator = templateUrl.includes('?') ? '&' : '?'
-  return `${templateUrl}${separator}q=${encoded}`
+  const fragmentIndex = templateUrl.indexOf('#')
+  const url = fragmentIndex === -1 ? templateUrl : templateUrl.slice(0, fragmentIndex)
+  const fragment = fragmentIndex === -1 ? '' : templateUrl.slice(fragmentIndex)
+  const separator = url.includes('?') ? '&' : '?'
+  return `${url}${separator}q=${encoded}${fragment}`
 }
