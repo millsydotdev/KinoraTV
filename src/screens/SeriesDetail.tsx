@@ -745,7 +745,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
         {invalidRouteEpisode && <StateBlock icon="warning" title="Episode not found">The requested episode is not available in this series.</StateBlock>}
 
         {!details && !error && (
-          <p className="faint" role="status">Loading seasons and episodes...</p>
+          <SeriesEpisodesSkeleton label="Loading seasons and episodes..." showSeasonTabs />
         )}
 
         {seasons.length > 0 && (
@@ -1150,6 +1150,33 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
   )
 }
 
+function SeriesEpisodesSkeleton({ label, showSeasonTabs = false, count = 3 }: { label: string; showSeasonTabs?: boolean; count?: number }) {
+  return (
+    <div className="episodes-skeleton" role="status" aria-live="polite" aria-busy="true">
+      <p className="episodes-skeleton-label">{label}</p>
+      {showSeasonTabs && (
+        <div className="episodes-skeleton-tabs" aria-hidden="true">
+          <div className="skeleton episodes-skeleton-tab" />
+          <div className="skeleton episodes-skeleton-tab" />
+          <div className="skeleton episodes-skeleton-tab" />
+        </div>
+      )}
+      <ol className="episode-list" aria-hidden="true">
+        {Array.from({ length: count }, (_, idx) => (
+          <li key={idx} className="episode-card episode-card-skeleton">
+            <div className="episode-still skeleton" />
+            <div className="episode-skeleton-lines">
+              <div className="skeleton episode-skeleton-line is-title" />
+              <div className="skeleton episode-skeleton-line is-meta" />
+              <div className="skeleton episode-skeleton-line is-body" />
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
 function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; serverName: string }) {
   const store = useStore()
   const toast = useToast()
@@ -1159,6 +1186,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   const [loadingSeasons, setLoadingSeasons] = useState(true)
   const [loadingEpisodes, setLoadingEpisodes] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
   const [collecting, setCollecting] = useState(false)
 
   const ref = mediaServerSeriesRef(item.serverId, item.id)
@@ -1168,12 +1196,15 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   useEffect(() => {
     let active = true
     setLoadingSeasons(true)
+    setSeasons([])
+    setSelectedSeasonId('')
+    setEpisodes([])
     setError(null)
     void mediaServerManager.getSeasons(item.serverId, item.id)
       .then((list) => {
         if (!active) return
         setSeasons(list)
-        if (list[0]) setSelectedSeasonId(list[0].id)
+        setSelectedSeasonId(list[0]?.id ?? '')
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load seasons from media server.')
@@ -1182,12 +1213,13 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
         if (active) setLoadingSeasons(false)
       })
     return () => { active = false }
-  }, [item.serverId, item.id])
+  }, [item.serverId, item.id, retryCount])
 
   useEffect(() => {
     if (!selectedSeasonId) return
     let active = true
     setLoadingEpisodes(true)
+    setError(null)
     void mediaServerManager.getEpisodes(item.serverId, item.id, selectedSeasonId)
       .then((list) => {
         if (!active) return
@@ -1201,7 +1233,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
         if (active) setLoadingEpisodes(false)
       })
     return () => { active = false }
-  }, [item.serverId, item.id, selectedSeasonId])
+  }, [item.serverId, item.id, selectedSeasonId, retryCount])
 
   const firstEpRef = episodes[0] ? mediaServerEpisodeRef(item.serverId, item.id, episodes[0].id) : null
 
@@ -1284,8 +1316,29 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
       </header>
 
       <section className="episodes-section" style={{ padding: '24px' }}>
-        {error && <StateBlock icon="info" title="Unable to load episodes">{error}</StateBlock>}
-        {!error && loadingSeasons && <p className="muted">Loading seasons from {serverName}...</p>}
+        {error && (
+          <StateBlock
+            icon="info"
+            title="Unable to load episodes"
+            action={
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() => {
+                  setError(null)
+                  setRetryCount((count) => count + 1)
+                }}
+              >
+                Try again
+              </button>
+            }
+          >
+            {error}
+          </StateBlock>
+        )}
+        {!error && loadingSeasons && (
+          <SeriesEpisodesSkeleton label={`Loading seasons from ${serverName}...`} showSeasonTabs />
+        )}
         {!error && !loadingSeasons && seasons.length > 0 && (
           <>
             <div className="chips" role="tablist" aria-label="Seasons" style={{ marginBottom: 16 }}>
@@ -1303,7 +1356,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
               ))}
             </div>
             {loadingEpisodes ? (
-              <p className="muted">Loading episodes...</p>
+              <SeriesEpisodesSkeleton label="Loading episodes..." />
             ) : episodes.length === 0 ? (
               <StateBlock icon="series" title="No episodes found">This season does not list any playable episodes.</StateBlock>
             ) : (

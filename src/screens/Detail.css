@@ -261,6 +261,17 @@
 }
 .episodes-head .btn { margin-bottom: 8px; }
 .episode-list { display: grid; gap: 14px; list-style: none; padding: 0; margin: 0; }
+.episodes-skeleton { display: grid; gap: 14px; }
+.episodes-skeleton-label { margin: 0; font-size: 0.875rem; color: var(--text-2); }
+.episodes-skeleton-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.episodes-skeleton-tab { width: 96px; height: 36px; border-radius: 9999px; }
+.episode-card-skeleton { pointer-events: none; }
+.episode-card-skeleton .episode-still { min-height: 112px; }
+.episode-skeleton-lines { display: grid; gap: 10px; align-content: start; padding-top: 4px; }
+.episode-skeleton-line { height: 14px; border-radius: var(--r-s); }
+.episode-skeleton-line.is-title { width: min(62%, 280px); height: 18px; }
+.episode-skeleton-line.is-meta { width: min(40%, 170px); height: 12px; }
+.episode-skeleton-line.is-body { width: min(92%, 520px); }
 
 /* Enhanced 16:9 Landscape Episode Card */
 .episode-card {
@@ -553,6 +564,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .episode-card,
+  .episodes-skeleton .skeleton,
   .detail-tab-pill,
   .episodes-head .tab,
   .title-actions-primary .btn-primary {
@@ -563,6 +575,7 @@
 }
 
 [data-motion="reduce"] .episode-card,
+[data-motion="reduce"] .episodes-skeleton .skeleton,
 [data-motion="reduce"] .detail-tab-pill,
 [data-motion="reduce"] .episodes-head .tab,
 [data-motion="reduce"] .title-actions-primary .btn-primary {
