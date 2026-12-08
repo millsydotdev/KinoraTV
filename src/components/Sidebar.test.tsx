@@ -78,6 +78,13 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(container.textContent).toContain('Sources')
   })
 
+  it('provides stable group and link tour targets for Books', async () => {
+    await mount('/books')
+
+    expect(container.querySelector('[data-tour="nav-group-reading"]')).not.toBeNull()
+    expect(container.querySelector('a[data-tour="nav-books"][href="/books"]')).not.toBeNull()
+  })
+
   it('renders Movies & Series as an expandable navigation group', async () => {
     await mount('/movies')
     // On /movies, movies-series should be auto-expanded

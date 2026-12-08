@@ -732,12 +732,12 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
                   if (!hasChildren) {
                     return (
-                      <div key={section.id} className="sidebar-item-wrap">
+                      <div key={section.id} className="sidebar-item-wrap" data-tour={section.id === 'reading' ? 'nav-group-reading' : undefined}>
                         <NavLink
                           to={section.to ?? '/'}
                           end={section.to === '/'}
                           className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active material-surface' : ''}`}
-                          data-tour={section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
+                          data-tour={section.id === 'reading' ? 'nav-books' : section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
                           data-material-surface="sidebarSelection"
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
                         >
