@@ -716,6 +716,9 @@ impl RemoteServerManager {
         }
 
         let chosen_port = port.unwrap_or(state.port);
+        if chosen_port == 0 {
+            return Err("Server port must be greater than zero.".to_string());
+        }
         let mut cfg_changed = false;
         if let Some(pin) = custom_pin {
             if pin.trim().len() >= 4 {
@@ -5592,6 +5595,17 @@ mod tests {
         manager.inner.lock().await.pairing_pin.clear();
         assert!(manager.start(Some(0), None, |_| {}).await.is_err());
         assert!(!manager.inner.lock().await.running);
+    }
+
+    #[tokio::test]
+    async fn remote_server_refuses_port_zero() {
+        let manager = RemoteServerManager::new(None);
+        let result = manager
+            .start(Some(0), Some("4829".to_string()), |_| {})
+            .await;
+        manager.stop().await;
+        assert!(result.is_err());
+        assert_eq!(manager.get_status().await.port, DEFAULT_REMOTE_PORT);
     }
 
     #[tokio::test]
