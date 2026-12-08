@@ -78,12 +78,28 @@ describe('material configuration', () => {
 
   it('keeps Spatial Glass transparent on structural and floating surfaces while dense settings stay legible', () => {
     const resolved = resolveMaterial(defaultSpatialMaterial)
-    expect(resolved.surfaces.sidebar.effective.opacity).toBe(0.47)
-    expect(resolved.surfaces.header.effective.opacity).toBe(0.47)
-    expect(resolved.surfaces.menu.effective.opacity).toBe(0.68)
-    expect(resolved.surfaces.tourGuidance.effective.opacity).toBe(0.76)
+    expect(defaultSpatialMaterial.surfaces).toEqual({})
+    expect(resolved.surfaces.sidebar.effective.opacity).toBeCloseTo(0.47, 3)
+    expect(resolved.surfaces.header.effective.opacity).toBeCloseTo(0.47, 3)
+    expect(resolved.surfaces.menu.effective.opacity).toBeCloseTo(0.68, 3)
+    expect(resolved.surfaces.tourGuidance.effective.opacity).toBeCloseTo(0.76, 3)
     expect(resolved.tokens['--material-tourGuidance-blur']).toBe('22px')
-    expect(resolved.surfaces.settings.effective.opacity).toBe(0.87)
+    expect(resolved.surfaces.settings.effective.opacity).toBeCloseTo(0.87, 3)
+    expect(resolved.surfaces.sidebar.inheritance.opacity).toBe('role')
+  })
+
+  it('cascades global opacity and blur controls to Spatial Glass surfaces without default-override shadowing', () => {
+    const base = resolveMaterial(defaultSpatialMaterial)
+    const raised = resolveMaterial({
+      ...defaultSpatialMaterial,
+      values: { ...defaultSpatialMaterial.values, opacity: 0.85, blur: 10 },
+    })
+    expect(raised.surfaces.sidebar.effective.opacity).toBeGreaterThan(base.surfaces.sidebar.effective.opacity)
+    expect(raised.surfaces.menu.effective.opacity).toBeGreaterThan(base.surfaces.menu.effective.opacity)
+    expect(raised.surfaces.dialog.effective.opacity).toBeGreaterThan(base.surfaces.dialog.effective.opacity)
+    expect(raised.surfaces.sidebar.effective.blur).toBeLessThan(base.surfaces.sidebar.effective.blur)
+    expect(raised.surfaces.tourGuidance.effective.blur).toBeCloseTo(11, 2)
+    expect(raised.surfaces.settings.effective.blur).toBeCloseTo(6, 2)
   })
 
   it('keeps requested global values separate from safe effective values', () => {

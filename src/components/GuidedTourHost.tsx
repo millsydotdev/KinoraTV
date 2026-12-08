@@ -250,6 +250,10 @@ export function GuidedTourHost() {
     if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'paused', context: tourContext })
     close()
   }
+  const defer = () => {
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'deferred', context: tourContext })
+    close()
+  }
   const dismiss = () => {
     if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'dismissed', context: tourContext })
     close()
@@ -304,6 +308,7 @@ export function GuidedTourHost() {
         </div>
         <div className="guided-tour-secondary-actions">
           <button type="button" className="btn btn-ghost" onClick={pause}>Pause tour</button>
+          <button type="button" className="btn btn-ghost" onClick={defer}>Remind me later</button>
           <button type="button" className="btn btn-ghost" onClick={dismiss}>End tour</button>
         </div>
       </div>

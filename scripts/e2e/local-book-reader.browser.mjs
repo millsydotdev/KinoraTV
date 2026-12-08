@@ -17,11 +17,10 @@ const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host',
 
 let browser
 try {
-  const [{ chromium: playwright }, chromiumModule] = await Promise.all([
-    import(pathToFileURL(path.join(browserModules, 'playwright-core/index.mjs'))),
-    import(pathToFileURL(path.join(browserModules, '@sparticuz/chromium/build/index.js'))),
-  ])
-  const chromium = chromiumModule.default
+  const { chromium: playwright } = await import(pathToFileURL(path.join(browserModules, 'playwright-core/index.mjs')))
+  const chromium = process.env.KINORA_CHROMIUM
+    ? null
+    : (await import(pathToFileURL(path.join(browserModules, '@sparticuz/chromium/build/index.js')))).default
 
   let ready = false
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -35,8 +34,8 @@ try {
   if (!ready) throw new Error('Vite did not become ready at /books')
 
   browser = await playwright.launch({
-    args: chromium.args,
-    executablePath: await chromium.executablePath(),
+    args: chromium?.args,
+    executablePath: process.env.KINORA_CHROMIUM ?? await chromium.executablePath(),
     headless: true,
   })
   const page = await browser.newPage()

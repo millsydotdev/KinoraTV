@@ -100,6 +100,78 @@
 .setup-preferences label { display: grid; flex: 1 1 10rem; gap: 4px; font-weight: 600; }
 .setup-preferences select { min-height: 44px; min-width: 0; width: 100%; }
 
+/* Inline Make Kinora Yours (01J) & Devices (01K) steps */
+.setup-appearance-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.setup-appearance-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px;
+  text-align: left;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--geometry-radius-floating, 14px);
+  cursor: pointer;
+  transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+.setup-appearance-card.is-active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.setup-appearance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.setup-appearance-row > label,
+.setup-appearance-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 240px;
+}
+.setup-appearance-row input[type='range'] {
+  width: min(220px, 100%);
+  accent-color: var(--accent);
+}
+.setup-accent-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup-accent-swatch {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  color: #ffffff;
+  cursor: pointer;
+}
+.setup-accent-swatch.is-active {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.setup-device-mode-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+@media (max-width: 640px) {
+  .setup-appearance-presets {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Welcome uses the recovered clean artwork; all interface content stays live. */
 .setup--welcome, .setup--tv { position: relative; isolation: isolate; overflow: hidden; background: var(--bg); }
 .setup--welcome::before, .setup--tv::before {

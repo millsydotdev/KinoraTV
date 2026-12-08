@@ -15,9 +15,10 @@ import { fileURLToPath } from 'node:url'
 import net from 'node:net'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const toolsRoot = process.env.KINORA_BROWSER_TOOLS || path.resolve(root, '../.kinora-browser-tools')
+const rawToolsRoot = process.env.KINORA_BROWSER_TOOLS || path.resolve(root, '../.kinora-browser-tools')
+const toolsRoot = path.basename(rawToolsRoot) === 'node_modules' ? path.dirname(rawToolsRoot) : rawToolsRoot
 const require = createRequire(path.join(toolsRoot, 'package.json'))
-const chromiumBin = require('@sparticuz/chromium').default
+const chromiumBin = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium').default
 const { chromium } = require('playwright-core')
 
 const getPort = async () => new Promise((resolve, reject) => {
@@ -55,8 +56,8 @@ try {
   }
   assert.equal(ready, true, 'Vite should serve the app on loopback')
 
-  const executablePath = await chromiumBin.executablePath()
-  browser = await chromium.launch({ executablePath, args: chromiumBin.args, headless: true })
+  const executablePath = process.env.KINORA_CHROMIUM ?? await chromiumBin.executablePath()
+  browser = await chromium.launch({ executablePath, args: chromiumBin?.args, headless: true })
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1000 } })
   await context.route('**/*', (route) => route.request().url().startsWith(baseURL) ? route.continue() : route.abort())
   const page = await context.newPage()

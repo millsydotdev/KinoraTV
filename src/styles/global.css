@@ -1471,6 +1471,13 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
 .icon-btn-micro:hover { color: var(--text); background: var(--surface-2); }
 .btn-block { width: 100%; }
 .btn[disabled] { opacity: 0.55; color: var(--text-3); cursor: not-allowed; }
+.btn-primary[disabled],
+.force-dark .btn-primary[disabled] {
+  background: var(--surface-3);
+  border-color: var(--line);
+  color: var(--text-2);
+  opacity: 0.85;
+}
 .text-danger { color: var(--bad); }
 .icon-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-m); color: var(--text-2); transition: background-color 150ms var(--ease), color 150ms var(--ease); }
 .icon-btn:hover { color: var(--text); background: var(--surface-2); }

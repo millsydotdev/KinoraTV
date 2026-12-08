@@ -79,20 +79,27 @@ export const classicMaterial: MaterialConfig = {
 export const defaultSpatialMaterial: MaterialConfig = {
   preset: 'spatial',
   values: { ...materialPresetValues('spatial'), tier: 'full' },
-  surfaces: {
-    sidebar: { opacity: 0.47, blur: 20, saturation: 1.30, edge: 0.42, highlight: 0.58, reflection: 0.14, shadow: 0.56 },
-    header: { opacity: 0.47, blur: 18, saturation: 1.28, edge: 0.38, highlight: 0.54, reflection: 0.12 },
-    search: { opacity: 0.52, blur: 18, saturation: 1.28, edge: 0.42, highlight: 0.52, reflection: 0.12 },
-    homeControls: { opacity: 0.54, blur: 18, saturation: 1.28, edge: 0.46, highlight: 0.58, reflection: 0.14 },
-    menu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.62, reflection: 0.16 },
-    contextMenu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.48, highlight: 0.64, reflection: 0.18 },
-    popover: { opacity: 0.68, blur: 20, saturation: 1.30, edge: 0.46, highlight: 0.58, reflection: 0.14 },
-    tourGuidance: { opacity: 0.76, blur: 22, saturation: 1.26, tint: 0.16, edge: 0.52, highlight: 0.62, reflection: 0.16, shadow: 0.72, elevation: 0.76, depth: 0.72, ambient: 0.24 },
-    settings: { opacity: 0.87, blur: 12, edge: 0.28, highlight: 0.32, reflection: 0.06 },
-    content: { opacity: 0.94, edge: 0.22, highlight: 0.24 },
-    dialog: { opacity: 0.88, blur: 22, saturation: 1.24, edge: 0.44, highlight: 0.52, reflection: 0.12 },
-    notification: { opacity: 0.72, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.60, reflection: 0.16 },
-  },
+  surfaces: {},
+}
+
+/**
+ * Spatial Glass preset baseline per surface, applied as relative offsets from global
+ * preset values so global opacity/blur/optical controls always cascade to every surface
+ * unless the user creates an explicit per-surface override.
+ */
+const SPATIAL_SURFACE_BASELINES: Partial<Record<MaterialSurface, MaterialSurfaceOverrides>> = {
+  sidebar: { opacity: 0.47, blur: 20, saturation: 1.30, edge: 0.42, highlight: 0.58, reflection: 0.14, shadow: 0.56 },
+  header: { opacity: 0.47, blur: 18, saturation: 1.28, edge: 0.38, highlight: 0.54, reflection: 0.12 },
+  search: { opacity: 0.52, blur: 18, saturation: 1.28, edge: 0.42, highlight: 0.52, reflection: 0.12 },
+  homeControls: { opacity: 0.54, blur: 18, saturation: 1.28, edge: 0.46, highlight: 0.58, reflection: 0.14 },
+  menu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.62, reflection: 0.16 },
+  contextMenu: { opacity: 0.68, blur: 22, saturation: 1.30, edge: 0.48, highlight: 0.64, reflection: 0.18 },
+  popover: { opacity: 0.68, blur: 20, saturation: 1.30, edge: 0.46, highlight: 0.58, reflection: 0.14 },
+  tourGuidance: { opacity: 0.76, blur: 22, saturation: 1.26, tint: 0.16, edge: 0.52, highlight: 0.62, reflection: 0.16, shadow: 0.72, elevation: 0.76, depth: 0.72, ambient: 0.24 },
+  settings: { opacity: 0.87, blur: 12, edge: 0.28, highlight: 0.32, reflection: 0.06 },
+  content: { opacity: 0.94, edge: 0.22, highlight: 0.24 },
+  dialog: { opacity: 0.88, blur: 22, saturation: 1.24, edge: 0.44, highlight: 0.52, reflection: 0.12 },
+  notification: { opacity: 0.72, blur: 22, saturation: 1.30, edge: 0.46, highlight: 0.60, reflection: 0.16 },
 }
 
 const ranges: Record<MaterialProperty, readonly [number, number]> = {
@@ -243,18 +250,28 @@ export function resolveMaterial(config: unknown, environment: MaterialEnvironmen
       ? `saturate(${cssNumber(requested.saturation)}) blur(${cssNumber(effective.blur)}px)` : 'none',
   }
   const surfaces = {} as Record<MaterialSurface, ResolvedSurfaceMaterial>
+  const spatialPresetBase = MATERIAL_PRESETS.spatial
   for (const id of Object.keys(MATERIAL_SURFACES) as MaterialSurface[]) {
     const [role, label] = MATERIAL_SURFACES[id]
+    const spatialBaseline = clean.preset === 'spatial' ? SPATIAL_SURFACE_BASELINES[id] : undefined
     const roleDefaults = {
       ...requested,
-      opacity: Math.min(1, requested.opacity + (roleOpacityOffset[role] ?? 0)),
-      blur: requested.blur * (roleBlurScale[role] ?? 1),
+      opacity: Math.min(1, Math.max(ranges.opacity[0], spatialBaseline?.opacity !== undefined
+        ? requested.opacity + (spatialBaseline.opacity - spatialPresetBase.opacity)
+        : requested.opacity + (roleOpacityOffset[role] ?? 0))),
+      blur: Math.min(ranges.blur[1], Math.max(0, spatialBaseline?.blur !== undefined
+        ? (spatialPresetBase.blur > 0 ? requested.blur * (spatialBaseline.blur / spatialPresetBase.blur) : requested.blur)
+        : requested.blur * (roleBlurScale[role] ?? 1))),
     }
     for (const key of properties) {
       if (key === 'opacity' || key === 'blur') continue
-      const scale = roleOpticalScales[role]?.[key] ?? 1
       const [min, max] = ranges[key]
-      roleDefaults[key] = Math.min(max, Math.max(min, requested[key] * scale))
+      if (spatialBaseline?.[key] !== undefined) {
+        roleDefaults[key] = Math.min(max, Math.max(min, requested[key] + (spatialBaseline[key]! - spatialPresetBase[key])))
+      } else {
+        const scale = roleOpticalScales[role]?.[key] ?? 1
+        roleDefaults[key] = Math.min(max, Math.max(min, requested[key] * scale))
+      }
     }
     const override = clean.surfaces[id] ?? {}
     const requestedSurface = { ...roleDefaults, ...override }

@@ -2,7 +2,7 @@
 // source index (GitHub repo, Markdown list, or JSON manifest), and XMLTV guide.
 // Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
 // the user explicitly submits an address.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
@@ -23,11 +23,28 @@ import {
 import { uniqueImportName } from '../lib/sourceIndex'
 import { readGuideForPreview } from '../state/guides'
 import { addressLabel, readForPreview } from '../state/playlists'
-import { useStore } from '../state/store'
+import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
 import { getOnboardingWorkflowSteps, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { loadBookshelf } from '../state/bookshelf'
+import {
+  ACCENTS,
+  SPATIAL_ENVIRONMENTS,
+  THEME_PRESETS,
+  applyThemeTokensToElement,
+  type AccentName,
+} from '../lib/theme'
+import {
+  classicMaterial,
+  defaultSpatialMaterial,
+  readMaterialEnvironment,
+  resolveMaterial,
+} from '../lib/material'
+import { defaultGeometry, resolveGeometry } from '../lib/geometry'
+import { resolveTypography } from '../lib/typography'
+import { defaultMotion, resolveMotion } from '../lib/motion'
+import { appearanceLookSettings, type AppearanceLookSettings } from '../lib/appearanceLooks'
 import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
@@ -192,7 +209,21 @@ export function Setup() {
             onBack={() => goBack('artwork')}
           />
         )}
-        {workflow.some(({ id }) => id === step && id !== 'channels' && id !== 'guide' && id !== 'artwork' && id !== 'done') && (
+        {step === 'appearance' && (
+          <AppearanceStep
+            onComplete={() => advance('appearance', 'completed')}
+            onSkip={() => advance('appearance', 'deferred')}
+            onBack={() => goBack('appearance')}
+          />
+        )}
+        {step === 'devices' && (
+          <DevicesStep
+            onComplete={() => advance('devices', 'completed')}
+            onSkip={() => advance('devices', 'deferred')}
+            onBack={() => goBack('devices')}
+          />
+        )}
+        {workflow.some(({ id }) => id === step && id !== 'channels' && id !== 'guide' && id !== 'artwork' && id !== 'appearance' && id !== 'devices' && id !== 'done') && (
           <OnboardingHandoffStep step={workflow.find(({ id }) => id === step)!} onComplete={() => advance(step)} onSkip={() => advance(step, 'deferred')} onBack={() => goBack(step)} />
         )}
         {step === 'done' && (
@@ -810,6 +841,372 @@ function ArtworkStep({
           <Icon name="back" size={18} />
           Back
         </button>
+      </div>
+    </section>
+  )
+}
+
+function AppearanceStep({
+  onComplete,
+  onSkip,
+  onBack,
+}: {
+  onComplete: () => void
+  onSkip: () => void
+  onBack: () => void
+}) {
+  const store = useStore()
+  const savedPrefs = store.prefs
+  const profileId = store.activeProfile.id
+  const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
+  const [reduceMotionDraft, setReduceMotionDraft] = useState(savedPrefs.reduceMotion)
+  const [reduceTransparencyDraft, setReduceTransparencyDraft] = useState(savedPrefs.reduceTransparency)
+  const [saveError, setSaveError] = useState(false)
+
+  useEffect(() => {
+    setDraft(appearanceLookSettings(savedPrefs))
+    setReduceMotionDraft(savedPrefs.reduceMotion)
+    setReduceTransparencyDraft(savedPrefs.reduceTransparency)
+  }, [profileId])
+
+  const systemTheme = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  const dirty = JSON.stringify(draft) !== JSON.stringify(appearanceLookSettings(savedPrefs)) ||
+    reduceMotionDraft !== savedPrefs.reduceMotion ||
+    reduceTransparencyDraft !== savedPrefs.reduceTransparency
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const applyConfig = (config: AppearanceLookSettings, reduceMotion: boolean, reduceTransparency: boolean) => {
+      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, systemTheme)
+      const setTokens = (tokens: Record<string, string>) => {
+        for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
+      }
+      const geometry = resolveGeometry(config.geometry)
+      const typography = resolveTypography(config.typography, savedPrefs.textSize)
+      const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+      const motion = resolveMotion(config.motion, { reduceMotion, animatedTransitions: savedPrefs.animatedTransitions, systemReducedMotion })
+      const environment = readMaterialEnvironment(reduceTransparency)
+      const material = resolveMaterial(config.material, environment)
+      root.dataset.geometryPreset = geometry.config.preset
+      root.dataset.typographyDensity = typography.config.density
+      root.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
+      root.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
+      root.dataset.materialTier = material.effective.tier
+      root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
+      setTokens(geometry.tokens)
+      setTokens(typography.tokens)
+      setTokens(motion.tokens)
+      setTokens(material.tokens)
+    }
+    applyConfig(draft, reduceMotionDraft, reduceTransparencyDraft)
+    return () => applyConfig(appearanceLookSettings(savedPrefs), savedPrefs.reduceMotion, savedPrefs.reduceTransparency)
+  }, [draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs, systemTheme])
+
+  const chooseLook = (profile: 'spatial' | 'classic') => {
+    const preset = THEME_PRESETS.find((item) => item.profile === profile)!
+    setDraft((current) => ({
+      ...current,
+      theme: preset.theme,
+      themeMode: preset.theme,
+      accent: preset.accent,
+      customAccent: preset.accentHex,
+      appearance: profile === 'spatial'
+        ? defaultPrefs.appearance
+        : { accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {} },
+      material: profile === 'spatial' ? defaultSpatialMaterial : classicMaterial,
+      geometry: defaultGeometry,
+      typography: current.typography,
+      motion: defaultMotion,
+    }))
+  }
+
+  const isSpatialActive = draft.material.preset !== 'matte'
+
+  const revertPreview = () => {
+    setDraft(appearanceLookSettings(savedPrefs))
+    setReduceMotionDraft(savedPrefs.reduceMotion)
+    setReduceTransparencyDraft(savedPrefs.reduceTransparency)
+    setSaveError(false)
+  }
+
+  const applyAndContinue = () => {
+    const patch: Partial<Prefs> = {
+      ...draft,
+      reduceMotion: reduceMotionDraft,
+      reduceTransparency: reduceTransparencyDraft,
+    }
+    if (!store.importPrefs(patch)) {
+      setSaveError(true)
+      return
+    }
+    setSaveError(false)
+    onComplete()
+  }
+
+  return (
+    <section className="setup-card setup-wide setup-appearance-step" aria-labelledby="setup-title">
+      <h1 id="setup-title" className="title-l">Make Kinora yours</h1>
+      <p className="muted">
+        Preview Spatial Glass or Kinora Classic, choose your accent and text comfort, and apply the look to this profile.
+        Changes preview live and only save when you apply them.
+      </p>
+
+      <div className="setup-appearance-presets" role="group" aria-label="Choose a Kinora look">
+        <button
+          type="button"
+          className={`setup-appearance-card material-surface${isSpatialActive ? ' is-active' : ''}`}
+          data-material-surface="content"
+          aria-pressed={isSpatialActive}
+          onClick={() => chooseLook('spatial')}
+          data-tour="setup-current-action"
+        >
+          <strong>Spatial Glass</strong>
+          <span className="faint">Layered translucent navigation, floating overlays, and calm readable content cards.</span>
+        </button>
+        <button
+          type="button"
+          className={`setup-appearance-card material-surface${!isSpatialActive ? ' is-active' : ''}`}
+          data-material-surface="content"
+          aria-pressed={!isSpatialActive}
+          onClick={() => chooseLook('classic')}
+        >
+          <strong>Kinora Classic</strong>
+          <span className="faint">Opaque graphite surfaces with crisp borders and zero backdrop blur.</span>
+        </button>
+      </div>
+
+      <div className="setup-card-box">
+        <div className="setup-appearance-row">
+          <label htmlFor="setup-spatial-env">
+            <strong>Spatial environment</strong>
+            <span className="faint">Adjusts translucent surface atmosphere without replacing your accent.</span>
+          </label>
+          <select
+            id="setup-spatial-env"
+            className="select"
+            value={SPATIAL_ENVIRONMENTS.find(({ tint, secondary }) => draft.appearance.environmentTint === tint && draft.appearance.secondaryAccent === secondary)?.tint ?? ''}
+            onChange={(event) => {
+              const env = SPATIAL_ENVIRONMENTS.find(({ tint }) => tint === event.target.value)
+              if (!env) return
+              setDraft((current) => ({
+                ...current,
+                appearance: { ...current.appearance, environmentTint: env.tint, secondaryAccent: env.secondary, secondaryAccentMode: 'custom' },
+              }))
+            }}
+          >
+            <option value="" disabled>Custom environment</option>
+            {SPATIAL_ENVIRONMENTS.map(({ name, tint }) => <option key={tint} value={tint}>{name}</option>)}
+          </select>
+        </div>
+
+        <div className="setup-appearance-row">
+          <div>
+            <strong>Accent colour</strong>
+            <span className="faint">Highlights primary actions, active navigation, and keyboard focus.</span>
+          </div>
+          <div className="setup-accent-swatches" role="radiogroup" aria-label="Onboarding accent colour">
+            {(Object.entries(ACCENTS) as [AccentName, string][]).map(([name, hex]) => {
+              const selected = draft.accent === name
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={`Accent ${name}`}
+                  className={`setup-accent-swatch${selected ? ' is-active' : ''}`}
+                  style={{ background: hex }}
+                  onClick={() => setDraft((current) => ({ ...current, accent: name }))}
+                >
+                  {selected && <Icon name="check" size={14} />}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="setup-appearance-row">
+          <label htmlFor="setup-text-scale">
+            <strong>Text scale ({Math.round(draft.typography.textScale)}%)</strong>
+            <span className="faint">Adjust interface text size for desktop or living-room distance.</span>
+          </label>
+          <input
+            id="setup-text-scale"
+            aria-label="Onboarding text scale"
+            type="range"
+            min="85"
+            max="150"
+            step="5"
+            value={draft.typography.textScale}
+            onChange={(event) => setDraft((current) => ({
+              ...current,
+              typography: { ...current.typography, textScale: Number(event.target.value) },
+            }))}
+          />
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Reduce transparency</strong>
+            <span className="faint">Use solid opaque panels instead of translucent glass.</span>
+          </div>
+          <Switch checked={reduceTransparencyDraft} onChange={setReduceTransparencyDraft} label="Reduce transparency" />
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Reduce motion</strong>
+            <span className="faint">Minimise interface transitions and animations.</span>
+          </div>
+          <Switch checked={reduceMotionDraft} onChange={setReduceMotionDraft} label="Reduce motion" />
+        </div>
+      </div>
+
+      {saveError && <p className="field-error" role="alert">Kinora could not save your appearance settings. Check available storage and try again.</p>}
+
+      <div className="setup-actions">
+        <button type="button" className="btn btn-primary" onClick={applyAndContinue}>
+          {dirty ? 'Apply to this profile & Continue' : 'Keep current look & Continue'}
+          <Icon name="right" size={18} />
+        </button>
+        {dirty && <button type="button" className="btn btn-secondary" onClick={revertPreview}>Revert preview</button>}
+        <button type="button" className="btn btn-ghost" onClick={onSkip}>Continue without configuring</button>
+        <Link className="btn btn-ghost" to="/settings/appearance" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+          Open full Appearance Studio
+        </Link>
+        <button type="button" className="btn btn-ghost" onClick={onBack}><Icon name="back" size={18} />Back</button>
+      </div>
+    </section>
+  )
+}
+
+function DevicesStep({
+  onComplete,
+  onSkip,
+  onBack,
+}: {
+  onComplete: () => void
+  onSkip: () => void
+  onBack: () => void
+}) {
+  const store = useStore()
+  const isNative = inNativeShell()
+  const hasGamepadApi = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
+  const connectedGamepads = useMemo(() => {
+    if (!hasGamepadApi) return 0
+    try {
+      return Array.from(navigator.getGamepads()).filter(Boolean).length
+    } catch {
+      return 0
+    }
+  }, [hasGamepadApi])
+  const hasSpeechApi = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
+
+  const setViewingMode = (mode: 'desktop' | 'tv') => {
+    store.setPref('viewMode', mode)
+    store.setPref('layoutMode', mode === 'tv' ? 'tv' : 'standard')
+  }
+
+  return (
+    <section className="setup-card setup-wide setup-devices-step" aria-labelledby="setup-title">
+      <h1 id="setup-title" className="title-l">Devices and controls</h1>
+      <p className="muted">
+        Kinora checks only what this runtime supports. Nothing scans your network, starts a remote server, or opens your microphone during setup.
+      </p>
+
+      <div className="setup-card-box">
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Navigation &amp; viewing mode</strong>
+            <span className="faint">
+              Keyboard and D-pad navigation are active. Choose 10ft TV Mode for larger remote targets across Kinora.
+            </span>
+          </div>
+          <div className="setup-device-mode-toggle" role="group" aria-label="Viewing mode">
+            <button
+              type="button"
+              className={`chip${store.prefs.viewMode !== 'tv' ? ' is-active' : ''}`}
+              aria-pressed={store.prefs.viewMode !== 'tv'}
+              onClick={() => setViewingMode('desktop')}
+              data-tour="setup-current-action"
+            >
+              Desktop
+            </button>
+            <button
+              type="button"
+              className={`chip${store.prefs.viewMode === 'tv' ? ' is-active' : ''}`}
+              aria-pressed={store.prefs.viewMode === 'tv'}
+              onClick={() => setViewingMode('tv')}
+            >
+              TV Mode (10ft)
+            </button>
+          </div>
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Gamepads &amp; remote shortcuts</strong>
+            <span className="faint">
+              {hasGamepadApi
+                ? connectedGamepads > 0
+                  ? `${connectedGamepads} controller${connectedGamepads === 1 ? '' : 's'} detected by this runtime.`
+                  : 'Gamepad input API is supported. Connect a controller any time; no device is paired yet.'
+                : 'Gamepad API is unavailable in this environment. Standard keyboard shortcuts remain supported.'}
+            </span>
+          </div>
+          <Link className="btn btn-secondary btn-small" to="/settings/shortcuts" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+            Controls
+          </Link>
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Casting &amp; local network receivers</strong>
+            <span className="faint">
+              {isNative
+                ? 'Supported in this desktop app. Network discovery runs only when you choose Scan Network in Casting settings.'
+                : 'Requires the Kinora desktop app. Browser preview cannot scan your local network for receivers.'}
+            </span>
+          </div>
+          <Link className="btn btn-secondary btn-small" to="/settings/casting" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+            Casting
+          </Link>
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Kinora Remote companion</strong>
+            <span className="faint">
+              Off by default. Pair a phone or tablet over your LAN only when you explicitly start the remote service.
+            </span>
+          </div>
+          <Link className="btn btn-secondary btn-small" to="/settings/remote" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+            Remote
+          </Link>
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Voice search &amp; microphone</strong>
+            <span className="faint">
+              {isNative || hasSpeechApi
+                ? 'Optional and permission-gated. Kinora never listens in the background; microphone access starts only when you press Voice Search.'
+                : 'Speech recognition is unavailable in this browser runtime. Typed search and on-screen keyboard are always available.'}
+            </span>
+          </div>
+          <Link className="btn btn-secondary btn-small" to="/settings/audio" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+            Audio
+          </Link>
+        </div>
+      </div>
+
+      <div className="setup-actions">
+        <button type="button" className="btn btn-primary" onClick={onComplete}>
+          I have reviewed devices &amp; controls
+          <Icon name="right" size={18} />
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onSkip}>Continue without configuring</button>
+        <button type="button" className="btn btn-ghost" onClick={onBack}><Icon name="back" size={18} />Back</button>
       </div>
     </section>
   )

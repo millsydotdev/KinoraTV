@@ -226,4 +226,23 @@ describe('guided tour', () => {
     expect(document.querySelector('[data-tour="appearance-motion"]')).not.toBeNull()
     await click('Finish tour')
   })
+
+  it('persists a distinct deferred status when choosing Remind me later and resumes from that step', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+    await settle()
+    await click('Next')
+    expect(document.body.textContent).toContain('Step 2 of 5')
+    await click('Remind me later')
+
+    expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
+    const saved = JSON.parse(localStorage.getItem('kinora.guided_tour.v2.default.appearance') ?? '{}')
+    expect(saved).toMatchObject({ status: 'deferred', step: 1, stepId: 'appearance-environment' })
+
+    // Reopening the tour resumes at the deferred step
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+    await settle()
+    expect(document.body.textContent).toContain('Step 2 of 5')
+  })
 })

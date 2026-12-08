@@ -135,7 +135,7 @@ try {
         context.drawImage(image, 0, 0)
         const pixels = context.getImageData(0, 0, canvas.width, 1).data
         const distance = (x) => Math.max(...base.map((channel, index) => Math.abs(pixels[x * 4 + index] - channel)))
-        const baseline = Math.floor(clipLeft + 32)
+        const baseline = 32
         const firstChanged = Array.from({ length: canvas.width }, (_, index) => index).find((index) => distance(index) > 2)
         return { baselineDelta: distance(baseline), firstChangedX: firstChanged === undefined ? null : clipLeft + firstChanged }
       }, { imageData: screenshot.toString('base64'), clipLeft, base: probe.base })

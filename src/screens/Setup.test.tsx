@@ -374,7 +374,8 @@ describe('a new user', () => {
     expect(appearanceTask).toBeDefined()
     await act(async () => { appearanceTask?.click() })
     await settle()
-    expect(text()).toContain('Open Appearance settings')
+    expect(text()).toContain('Make Kinora yours')
+    expect(text()).toContain('Open full Appearance Studio')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
   })
 
@@ -601,6 +602,53 @@ describe('a new user', () => {
     await click('Easy Setup')
     await click('Cancel setup')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'cancelled', path: 'easy', step: 'channels', completedAt: null })
+  })
+
+  it('previews, reverts, and applies Make Kinora Yours appearance settings to the active profile', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'appearance', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    expect(text()).toContain('Make Kinora yours')
+
+    // Live preview Classic without persisting yet
+    await click('Kinora Classic')
+    expect(document.documentElement.dataset.materialStyle).toBe('solid')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').material?.preset).not.toBe('matte')
+
+    // Revert restores Spatial Glass preview
+    await click('Revert preview')
+    expect(document.documentElement.dataset.materialStyle).toBe('optical')
+
+    // Choose Classic + Teal accent and apply atomically to this profile
+    await click('Kinora Classic')
+    const tealSwatch = document.querySelector<HTMLButtonElement>('button[aria-label="Accent teal"]')
+    expect(tealSwatch).not.toBeNull()
+    await act(async () => { tealSwatch!.click() })
+    await settle()
+    await click('Apply to this profile & Continue')
+
+    const savedPrefs = JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}')
+    expect(savedPrefs.accent).toBe('teal')
+    expect(savedPrefs.material?.preset).toBe('matte')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps).toContain('appearance')
+  }, 20_000)
+
+  it('presents truthful capability-gated Devices and controls setup without auto-probing', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'devices', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    expect(text()).toContain('Devices and controls')
+    expect(text()).toContain('Nothing scans your network, starts a remote server, or opens your microphone during setup.')
+
+    await click('TV Mode (10ft)')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').viewMode).toBe('tv')
+
+    await click('I have reviewed devices & controls')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps).toContain('devices')
   })
 })
 

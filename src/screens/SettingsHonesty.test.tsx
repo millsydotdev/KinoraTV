@@ -785,4 +785,53 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Select Backup File')
     expect(document.body.textContent).toContain('Inspect Backup & Continue')
   })
+
+  it('supports Appearance Studio live stage scenes, duplicate looks, revert preview, and reset to defaults', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+
+    expect(document.body.textContent).toContain('Live Spatial Studio Stage')
+    const warmBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Warm Room')
+    expect(warmBtn).toBeDefined()
+    await act(async () => warmBtn!.click())
+    expect(warmBtn!.getAttribute('aria-pressed')).toBe('true')
+
+    // Preview Classic look -> sticky bar reports unsaved live preview -> Discard preview reverts cleanly
+    const classicBtn = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-preset')].find((b) => b.textContent?.includes('Classic'))
+    expect(classicBtn).toBeDefined()
+    await act(async () => classicBtn!.click())
+    expect(document.body.textContent).toContain('Preview has unapplied changes')
+    expect(document.documentElement.dataset.materialStyle).toBe('solid')
+
+    const discardBtn = [...document.querySelectorAll<HTMLButtonElement>('.appearance-draft-bar button')].find((b) => b.textContent?.trim() === 'Discard preview')
+    expect(discardBtn).toBeDefined()
+    await act(async () => discardBtn!.click())
+    expect(document.body.textContent).toContain('Current profile appearance')
+    expect(document.documentElement.dataset.materialStyle).toBe('optical')
+
+    // Save a look, then Duplicate it
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      nativeSetter.call(nameInput, 'Evening Cinema')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const saveBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Save look')!
+    await act(async () => saveBtn.click())
+    expect(document.body.textContent).toContain('Evening Cinema')
+
+    const dupBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Duplicate')!
+    await act(async () => dupBtn.click())
+    expect(document.body.textContent).toContain('Evening Cinema (Copy)')
+  }, 20_000)
 })

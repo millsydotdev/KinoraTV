@@ -569,6 +569,7 @@ function AppearanceSection({
   const [looksState, setLooksState] = useState(() => ({ profileId, ...loadAppearanceLooks(localStorage, profileId) }))
   const [newLookName, setNewLookName] = useState('')
   const [editingLook, setEditingLook] = useState<{ id: string; name: string } | null>(null)
+  const [studioBackdrop, setStudioBackdrop] = useState<'cinema' | 'warm' | 'detail'>('cinema')
   const importInput = useRef<HTMLInputElement>(null)
   const looks = looksState.profileId === profileId ? looksState.looks : loadAppearanceLooks(localStorage, profileId).looks
   const looksError = looksState.profileId === profileId ? looksState.error : undefined
@@ -659,6 +660,29 @@ function AppearanceSection({
       toast('Look name updated')
     }
   }
+  const duplicateLook = (look: AppearanceLook) => {
+    const now = Date.now()
+    const baseName = look.name.length > 41 ? look.name.slice(0, 41).trim() : look.name
+    const copyName = `${baseName} (Copy)`
+    const copy: AppearanceLook = {
+      id: `look-${crypto.randomUUID()}`,
+      name: copyName,
+      createdAt: now,
+      updatedAt: now,
+      settings: look.settings,
+    }
+    if (commitLooks([...looks, copy])) {
+      toast(`Duplicated ${look.name}`)
+    }
+  }
+  const revertAppearanceDraft = () => {
+    setDraft(appearanceLookSettings(savedPrefs))
+    toast('Preview reverted to saved profile appearance')
+  }
+  const resetAppearanceToDefaults = () => {
+    setDraft(appearanceLookSettings(defaultPrefs))
+    toast('Previewing Kinora default appearance. Choose Apply changes to save.')
+  }
   const exportLooks = () => {
     try {
       const blob = new Blob([JSON.stringify({ app: 'Kinora', kind: 'appearance-looks', version: 1, looks }, null, 2)], { type: 'application/json' })
@@ -720,6 +744,88 @@ function AppearanceSection({
 
   return (
     <>
+      <div
+        className={`appearance-draft-bar material-surface${dirty ? ' is-dirty' : ''}`}
+        data-material-surface="header"
+        role="region"
+        aria-label="Appearance Studio preview status"
+      >
+        <div className="appearance-draft-status">
+          <span className={`appearance-draft-dot${dirty ? ' is-dirty' : ''}`} aria-hidden="true" />
+          <div>
+            <strong>{dirty ? 'Preview has unapplied changes' : 'Current profile appearance'}</strong>
+            <span>{dirty ? 'Changes preview across Kinora right now. Apply saves them to this profile; Revert restores your saved look.' : 'Preview any preset, environment, or fine-tune control before saving to this profile.'}</span>
+          </div>
+        </div>
+        <div className="appearance-draft-actions">
+          <button type="button" className="btn btn-primary btn-small" disabled={!dirty} onClick={applyAppearanceDraft}>Apply changes</button>
+          <button type="button" className="btn btn-secondary btn-small" disabled={!dirty} onClick={revertAppearanceDraft}>Discard preview</button>
+          <button type="button" className="btn btn-ghost btn-small" onClick={resetAppearanceToDefaults}>Reset to defaults</button>
+        </div>
+      </div>
+
+      <section className="settings-section-card material-surface appearance-studio-stage-card" data-material-surface="settings" aria-labelledby="appearance-studio-stage-title">
+        <div className="appearance-foundations-heading">
+          <div>
+            <h3 className="settings-card-title" id="appearance-studio-stage-title">Live Spatial Studio Stage</h3>
+            <p>Inspect how your current preview renders navigation, floating menus, cards and cinema controls over real artwork.</p>
+          </div>
+          <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene">
+            {([
+              ['cinema', 'Cinema Dark'],
+              ['warm', 'Warm Room'],
+              ['detail', 'High Detail'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`chip${studioBackdrop === id ? ' is-active' : ''}`}
+                aria-pressed={studioBackdrop === id}
+                onClick={() => setStudioBackdrop(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={`appearance-studio-stage is-${studioBackdrop}`}>
+          <img
+            src={studioBackdrop === 'warm' ? '/onboarding/welcome-room.png' : studioBackdrop === 'detail' ? '/art/glasshouse.jpg' : '/art/low-orbit.jpg'}
+            alt=""
+            className="appearance-studio-stage-bg"
+          />
+          <div className="appearance-studio-stage-shell">
+            <div className="appearance-studio-stage-nav material-surface" data-material-surface="sidebar">
+              <span className="appearance-studio-stage-nav-item is-active"><Icon name="home" size={14} />Home</span>
+              <span className="appearance-studio-stage-nav-item"><Icon name="live" size={14} />Live TV</span>
+              <span className="appearance-studio-stage-nav-item"><Icon name="film" size={14} />Movies</span>
+              <span className="appearance-studio-stage-nav-item"><Icon name="book" size={14} />Books</span>
+            </div>
+            <div className="appearance-studio-stage-main">
+              <div className="appearance-studio-stage-header material-surface" data-material-surface="header">
+                <span>Featured Preview</span>
+                <span className="appearance-studio-stage-pill material-surface" data-material-surface="search"><Icon name="search" size={12} />Search</span>
+              </div>
+              <div className="appearance-studio-stage-cards">
+                <div className="appearance-studio-stage-panel material-surface" data-material-surface="content">
+                  <strong>{MATERIAL_PRESETS[prefs.material.preset].label}</strong>
+                  <small>Tier: {resolvedMaterial.effective.tier} · Opacity {Math.round(resolvedMaterial.surfaces.sidebar.effective.opacity * 100)}% · Blur {Math.round(resolvedMaterial.surfaces.sidebar.effective.blur)}px</small>
+                  <div className="appearance-studio-stage-controls">
+                    <span className="btn btn-primary btn-small">Watch</span>
+                    <span className="btn btn-secondary btn-small">Details</span>
+                  </div>
+                </div>
+                <div className="appearance-studio-stage-menu material-surface" data-material-surface="menu">
+                  <span className="appearance-studio-stage-menu-row"><Icon name="play" size={12} />Play now</span>
+                  <span className="appearance-studio-stage-menu-row"><Icon name="plus" size={12} />Watchlist</span>
+                  <span className="appearance-studio-stage-menu-row"><Icon name="info" size={12} />Details</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="settings-section-card material-surface appearance-presets" data-material-surface="settings" aria-labelledby="appearance-presets-title">
         <div className="appearance-foundations-heading">
           <div>
@@ -784,6 +890,7 @@ function AppearanceSection({
           <Row key={look.id} title={look.name} hint={`Saved ${new Date(look.updatedAt).toLocaleDateString()}`}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button type="button" className="btn btn-secondary btn-small" onClick={() => { setDraft(look.settings); toast(`Previewing ${look.name}`) }}>Preview</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => duplicateLook(look)}>Duplicate</button>
               {editingLook?.id === look.id ? <>
                 <input className="input" aria-label={`Rename ${look.name}`} maxLength={48} value={editingLook.name} onChange={(event) => setEditingLook({ ...editingLook, name: event.target.value })} />
                 <button type="button" className="btn btn-secondary btn-small" disabled={!editingLook.name.trim()} onClick={() => renameLook(look)}>Save name</button>
@@ -794,14 +901,6 @@ function AppearanceSection({
           </Row>
         ))}
         {looks.length === 0 && <p className="muted">No saved looks in this profile.</p>}
-      </Group>
-      <Group title="Preview and apply">
-        <Row title={dirty ? 'Preview has unapplied changes' : 'Current profile appearance'} hint="Preview updates this app while you edit. Apply saves all appearance values together to this profile.">
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-primary btn-small" disabled={!dirty} onClick={applyAppearanceDraft}>Apply changes</button>
-            <button type="button" className="btn btn-secondary btn-small" disabled={!dirty} onClick={() => setDraft(appearanceLookSettings(savedPrefs))}>Discard preview</button>
-          </div>
-        </Row>
       </Group>
       <details className="appearance-customize">
         <summary data-tour="appearance-fine-tune">Fine-tune colours, surfaces, type, motion and layout</summary>
