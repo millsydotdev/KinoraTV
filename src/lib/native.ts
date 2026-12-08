@@ -123,7 +123,7 @@ export interface PlaylistReport {
 const INGEST_CODES = [
   'invalid-url', 'blocked', 'too-many-redirects', 'timeout', 'too-large', 'too-many-entries',
   'http-status', 'web-page', 'hls-media', 'hls-master', 'not-playlist', 'network', 'busy', 'unsupported-stream', 'storage',
-  'not-guide', 'not-catalogue',
+  'not-guide', 'not-catalogue', 'invalid-schedule',
 ] as const
 /** Codes from `ErrorCode` in ingest.rs, plus `internal` for a failure that did not come from it. */
 export type IngestErrorCode = (typeof INGEST_CODES)[number] | 'internal'
