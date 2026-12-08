@@ -434,6 +434,23 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
   })
 
+  it('previews the selected Studio path and interests from the real setup workflow', async () => {
+    await mount('/setup')
+    await click('Advanced Setup')
+
+    const preview = document.querySelector<HTMLElement>('.setup-preview-plan')
+    expect(preview?.textContent).toContain('Appearance and accessibility')
+    expect(document.querySelector('.setup-studio-compact-preview summary')?.textContent).toBe('Setup preview')
+
+    await click('Easy Setup')
+    await click('Live TV')
+
+    expect(preview?.textContent).toContain('Live TV sources')
+    expect(preview?.textContent).toContain('TV guide')
+    expect(preview?.textContent).toContain('Artwork and privacy')
+    expect(preview?.textContent).not.toContain('Appearance and accessibility')
+  })
+
   it('rebuilds the workflow when changing from Advanced to Easy Setup', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'paused', path: 'advanced', step: 'welcome', interests: ['tv'],

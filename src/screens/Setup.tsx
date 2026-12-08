@@ -201,7 +201,7 @@ export function Setup() {
           <button type="button" className="setup-sample-preview" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/movies/low-orbit', { replace: true }) }}><Icon name="play" size={15} />Sample preview</button>
           </>
         )}
-        {step === 'advanced' && <AdvancedStep onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
+        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
         {step === 'channels' && (
           <ChannelsStep operationEpoch={operationEpoch} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
         )}
@@ -340,7 +340,7 @@ function OnboardingHandoffStep({
   )
 }
 
-function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: () => void; onContinue: () => void; onFinish: () => void; onChooseStep: (id: string) => void }) {
+function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep }: { workflow: OnboardingWorkflowStep[]; onBack: () => void; onContinue: () => void; onFinish: () => void; onChooseStep: (id: string) => void }) {
   const store = useStore()
   const navigate = useNavigate()
   return (
@@ -352,7 +352,7 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
           <button type="button" className="setup-studio-nav-item" aria-current="page" onClick={onBack}><Icon name="home" size={20} />Welcome</button>
           <Link className="setup-studio-nav-item" to="/settings/appearance" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="adjustments" size={20} />Appearance &amp; Accessibility</Link>
           <Link className="setup-studio-nav-item" to="/sources" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="link" size={20} />Sources &amp; Services</Link>
-          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media libraries</Link>
+          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media Library</Link>
           <button type="button" className="setup-studio-nav-item" onClick={onFinish}><Icon name="checkCircle" size={20} />Finish</button>
           <div className="setup-studio-nav-footer">
             <Link to="/settings" className="setup-studio-settings" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="settings" size={17} />Settings</Link>
@@ -389,6 +389,10 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
             <SetupChecklist variant="studio" onSelect={onChooseStep} />
           </section>
         </div>
+        <details className="setup-studio-compact-preview">
+          <summary>Setup preview</summary>
+          <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
+        </details>
         <div className="setup-studio-footer">
           <button type="button" className="btn btn-secondary" onClick={onBack}>Back to Welcome</button>
           <button type="button" className="btn btn-primary" onClick={onContinue}>Continue setup<Icon name="right" size={17} /></button>
@@ -396,8 +400,9 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
       </div>
       <aside className="setup-studio-preview" aria-label="Setup summary">
         <h2>Setup Preview</h2>
-          <p>This shows the steps selected for this setup. Optional work stays optional.</p>
+        <p>This shows the steps selected for this setup. Optional work stays optional.</p>
         <div className="setup-preview-path"><Icon name={store.setupPath === 'easy' ? 'sparkles' : 'adjustments'} size={17} />Path: {store.setupPath === 'easy' ? 'Easy Setup' : 'Advanced Setup'}</div>
+        <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
         <div className="setup-preview-divider" />
         <p className="setup-preview-label setup-preview-catalogue-heading">SAMPLE CATALOGUE <span>SAMPLE</span></p>
         <p className="setup-preview-footnote setup-preview-description">Preview of sample content you can explore during setup.</p>
@@ -417,6 +422,22 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
         </div>
         <p className="setup-preview-footnote">More sample content will be available in the library.</p>
       </aside>
+    </section>
+  )
+}
+
+function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflowStep[]; unresolvedRequirements: string[] }) {
+  const plannedSteps = steps.filter(({ id }) => id !== 'done')
+  return (
+    <section className="setup-preview-plan" aria-label="Steps in this setup">
+      <p className="setup-preview-label">IN THIS PATH</p>
+      {plannedSteps.length > 0 ? <ul>
+        {plannedSteps.map((step) => <li key={step.id}>
+          <span>{step.title}</span>
+          <small>{step.completed ? 'Complete' : unresolvedRequirements.includes(step.id) ? 'Optional' : 'In this path'}</small>
+        </li>)}
+      </ul> : <p className="setup-preview-plan-empty">Choose one or more media areas to preview their setup steps.</p>}
+      <p className="setup-preview-plan-note">Checklist progress does not verify service connectivity or playback.</p>
     </section>
   )
 }
