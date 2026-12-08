@@ -128,6 +128,45 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(host.querySelectorAll('.bh-grid-row').length).toBeGreaterThanOrEqual(2)
   })
 
+  it('keeps Mini Guide programme widths proportional to their durations', async () => {
+    const now = Date.UTC(2026, 0, 1, 12, 20)
+    const channel = demoChannels[0]!
+    const programmes = [
+      { id: 'short', channelId: channel.id, title: 'Five Minute Show', start: Date.UTC(2026, 0, 1, 12, 5), stop: Date.UTC(2026, 0, 1, 12, 10), desc: '', category: '', episode: '' },
+      { id: 'long', channelId: channel.id, title: 'Thirty Minute Show', start: Date.UTC(2026, 0, 1, 12, 20), stop: Date.UTC(2026, 0, 1, 12, 50), desc: '', category: '', episode: '' },
+    ]
+
+    await act(async () => {
+      root.render(
+        <BroadcastHub
+          level="mini-grid"
+          activeChannel={channel}
+          channels={[channel]}
+          recentChannelIds={[]}
+          favouriteIds={[]}
+          now={now}
+          timeFormat="24h"
+          programmeAt={() => programmes[0]}
+          nextProgramme={() => programmes[1]}
+          scheduleFor={() => programmes}
+          onTuneChannel={vi.fn()}
+          onOpenFullGuide={vi.fn()}
+          onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    const slots = [...host.querySelectorAll<HTMLButtonElement>('.bh-grid-slot:not(.is-empty)')]
+    const shortWidth = slots.find((slot) => slot.textContent?.includes('Five Minute Show'))!.style.width
+    const longWidth = slots.find((slot) => slot.textContent?.includes('Thirty Minute Show'))!.style.width
+    expect(shortWidth).not.toBe(longWidth)
+    const shortPercent = Number.parseFloat(shortWidth.match(/[\d.]+(?=%)/)?.[0] ?? 'NaN')
+    const longPercent = Number.parseFloat(longWidth.match(/[\d.]+(?=%)/)?.[0] ?? 'NaN')
+    expect(longPercent / shortPercent).toBeCloseTo(6, 5)
+  })
+
   it('keeps groups beyond the initial six available as accessible Browse filters', async () => {
     const now = Date.now()
     const source = demoChannels[0]!
