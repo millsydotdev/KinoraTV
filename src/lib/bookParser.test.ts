@@ -205,8 +205,16 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     localStorage.setItem('kinora.reading_progress.v1.profile-a', JSON.stringify({
       'epub:valid': {
         bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
-        percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
+        paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
         bookmarks: [{ id: 'bm-1', chapterIndex: 1, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' }, null],
+      },
+      'epub:negative-paragraph': {
+        bookKey: 'epub:negative-paragraph', title: 'Negative', chapterIndex: 0, totalChapters: 1,
+        paragraphIndex: -1, percent: 0, updatedAt: '2026-12-08T00:00:00.000Z',
+      },
+      'epub:fractional-paragraph': {
+        bookKey: 'epub:fractional-paragraph', title: 'Fractional', chapterIndex: 0, totalChapters: 1,
+        paragraphIndex: 0.5, percent: 0, updatedAt: '2026-12-08T00:00:00.000Z',
       },
       'epub:broken': { bookKey: 'epub:broken', title: 'Broken' },
     }))
@@ -214,7 +222,7 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     expect(loadAllBookProgress('profile-a')).toEqual({
       'epub:valid': {
         bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
-        percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
+        paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
         bookmarks: [{ id: 'bm-1', chapterIndex: 1, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' }],
       },
     })

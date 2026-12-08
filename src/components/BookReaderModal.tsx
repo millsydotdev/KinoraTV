@@ -52,6 +52,7 @@ export function BookReaderModal({
   const contentRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const chapterRefs = useRef<(HTMLElement | null)[]>([])
+  const restorePositionRef = useRef<{ chapterIndex: number; paragraphIndex: number } | null>(null)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -73,6 +74,7 @@ export function BookReaderModal({
   const [readerFullscreen, setReaderFullscreen] = useState(false)
 
   const [currentPage, setCurrentPage] = useState(0)
+  const [paragraphIndex, setParagraphIndex] = useState(0)
   const [pdfPageCount, setPdfPageCount] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
   const [readerPreferences, setReaderPreferences] = useState<ReaderPreferences>(() => loadReaderPreferences(profileId))
@@ -148,6 +150,12 @@ export function BookReaderModal({
   )
   const isPdfMode = loadedBook?.format === 'pdf' && Boolean(loadedBook.pdfBytes || loadedBook.pdfBlobUrl)
   const progressPageCount = isPdfMode ? pdfPageCount : effectiveChapters.length
+  const totalParagraphs = Math.max(1, effectiveChapters.reduce((sum, chapter) => sum + Math.max(1, chapter.content.length), 0))
+  const paragraphOffset = effectiveChapters.slice(0, currentPage).reduce((sum, chapter) => sum + Math.max(1, chapter.content.length), 0)
+  const chapterParagraphCount = Math.max(1, activeChapter?.content.length ?? 0)
+  const readingPercent = isPdfMode
+    ? Math.round(((currentPage + 1) / Math.max(1, progressPageCount)) * 100)
+    : Math.round((paragraphOffset + Math.min(paragraphIndex, chapterParagraphCount - 1) + 1) / totalParagraphs * 100)
 
   // Restore saved reading progress & bookmarks on open
   useEffect(() => {
@@ -157,20 +165,33 @@ export function BookReaderModal({
     if (saved) {
       const pageCount = isPdfMode ? saved.totalChapters : effectiveChapters.length
       const clamped = Math.max(0, Math.min(saved.chapterIndex, Math.max(0, pageCount - 1)))
+      const savedParagraph = Math.max(0, Math.min(saved.paragraphIndex ?? 0, Math.max(0, (effectiveChapters[clamped]?.content.length ?? 1) - 1)))
+      restorePositionRef.current = isPdfMode ? null : { chapterIndex: clamped, paragraphIndex: savedParagraph }
       setCurrentPage(clamped)
+      setParagraphIndex(savedParagraph)
       setBookmarks(Array.isArray(saved.bookmarks) ? saved.bookmarks : [])
-      if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[clamped]?.scrollIntoView?.({ block: 'start' })
     } else {
+      restorePositionRef.current = isPdfMode ? null : { chapterIndex: 0, paragraphIndex: 0 }
       setCurrentPage(0)
+      setParagraphIndex(0)
       setBookmarks([])
-      if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[0]?.scrollIntoView?.({ block: 'start' })
     }
   }, [isOpen, bookKey, profileId, effectiveChapters.length, isPdfMode, readingMode])
+
+  useEffect(() => {
+    const position = restorePositionRef.current
+    if (!isOpen || isPdfMode || !position || currentPage !== position.chapterIndex) return
+    const target = chapterRefs.current[position.chapterIndex]?.querySelector<HTMLElement>(`[data-reader-paragraph-index="${position.paragraphIndex}"]`)
+    if (target) {
+      if (readingMode !== 'continuous' && contentRef.current) contentRef.current.scrollTop = 0
+      target.scrollIntoView?.({ block: 'start' })
+    }
+    restorePositionRef.current = null
+  }, [isOpen, isPdfMode, currentPage, readingMode, effectiveChapters.length])
 
   // Persist reading progress automatically whenever chapter changes
   useEffect(() => {
     if (!isOpen || progressPageCount === 0 || useSamplePreview) return
-    const percent = Math.round(((currentPage + 1) / progressPageCount) * 100)
     saveBookProgress(
       {
         bookKey,
@@ -178,14 +199,15 @@ export function BookReaderModal({
         author: effectiveAuthor,
         format: loadedBook?.format ?? 'text',
         chapterIndex: currentPage,
+        ...(isPdfMode ? {} : { paragraphIndex }),
         totalChapters: progressPageCount,
-        percent,
+        percent: readingPercent,
         bookmarks,
         updatedAt: new Date().toISOString(),
       },
       profileId,
     )
-  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, progressPageCount, bookmarks, profileId, useSamplePreview])
+  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex, progressPageCount, readingPercent, bookmarks, profileId, useSamplePreview, isPdfMode])
 
   // Text zoom belongs to the reading surface, not the toolbar or PDF viewer.
   useEffect(() => {
@@ -228,6 +250,8 @@ export function BookReaderModal({
       setLoadedBook(parsed)
       setUseSamplePreview(false)
       setCurrentPage(0)
+      setParagraphIndex(0)
+      restorePositionRef.current = null
       setReaderStatus(`Opened "${parsed.title}" (${parsed.format.toUpperCase()})`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not parse selected book file.'
@@ -261,15 +285,23 @@ export function BookReaderModal({
 
   const goToSection = (index: number) => {
     setCurrentPage(index)
+    setParagraphIndex(0)
     if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[index]?.scrollIntoView?.({ block: 'start' })
+    else if (!isPdfMode && contentRef.current) contentRef.current.scrollTop = 0
   }
 
-  const handleContinuousScroll = () => {
+  const handleReaderScroll = () => {
     const content = contentRef.current
-    if (!content || readingMode !== 'continuous') return
+    if (!content || isPdfMode) return
     const threshold = content.getBoundingClientRect().top + 24
-    const index = chapterRefs.current.findIndex((chapter) => chapter && chapter.getBoundingClientRect().bottom > threshold)
-    if (index >= 0) setCurrentPage((page) => page === index ? page : index)
+    const index = readingMode === 'continuous'
+      ? chapterRefs.current.findIndex((chapter) => chapter && chapter.getBoundingClientRect().bottom > threshold)
+      : currentPage
+    if (index < 0) return
+    if (readingMode === 'continuous') setCurrentPage((page) => page === index ? page : index)
+    const paragraphs = chapterRefs.current[index]?.querySelectorAll<HTMLElement>('[data-reader-paragraph-index]')
+    const visibleParagraph = Array.from(paragraphs ?? []).findIndex((paragraph) => paragraph.getBoundingClientRect().bottom > threshold)
+    setParagraphIndex(visibleParagraph < 0 ? Math.max(0, (paragraphs?.length ?? 1) - 1) : visibleParagraph)
   }
 
   const renderChapter = (chapter: BookChapter, index: number) => (
@@ -292,7 +324,7 @@ export function BookReaderModal({
         ))}
         {chapter.content.map((paragraph, paragraphIndex) => (
           <Fragment key={paragraphIndex}>
-            <p>{paragraph}</p>
+            <p data-reader-paragraph-index={paragraphIndex}>{paragraph}</p>
             {chapter.illustrations?.filter((illustration) => illustration.afterParagraph === paragraphIndex + 1).map((illustration, imageIndex) => (
               <figure className="book-reader-illustration" key={`after-${paragraphIndex}-${imageIndex}`}>
                 <img src={illustration.src} alt={illustration.alt} loading="lazy" />
@@ -591,7 +623,7 @@ export function BookReaderModal({
         role="region"
         aria-label="Reading content"
         tabIndex={0}
-        onScroll={handleContinuousScroll}
+        onScroll={handleReaderScroll}
       >
         {loadError && (
           <div role="alert" style={{ maxWidth: '680px', margin: '16px auto', padding: '12px 16px', borderRadius: '8px', border: '1px solid var(--red, #d44)', color: 'var(--red, #f66)' }}>
@@ -649,10 +681,10 @@ export function BookReaderModal({
 
           <div className="book-reader-page-info">
             <span>
-              Section {currentPage + 1} of {totalPages} ({Math.round(((currentPage + 1) / totalPages) * 100)}%)
+              Section {currentPage + 1} of {totalPages} ({readingPercent}%)
             </span>
-            <div className="book-reader-progress-bar" role="progressbar" aria-label="Reading progress" aria-valuenow={currentPage + 1} aria-valuemin={1} aria-valuemax={totalPages}>
-              <div className="book-reader-progress-fill" style={{ width: `${((currentPage + 1) / totalPages) * 100}%` }} />
+            <div className="book-reader-progress-bar" role="progressbar" aria-label="Reading progress" aria-valuenow={readingPercent} aria-valuemin={0} aria-valuemax={100}>
+              <div className="book-reader-progress-fill" style={{ width: `${readingPercent}%` }} />
             </div>
           </div>
 

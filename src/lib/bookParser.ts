@@ -37,6 +37,7 @@ export interface BookReadingProgress {
   author?: string
   format?: string
   chapterIndex: number
+  paragraphIndex?: number
   totalChapters: number
   percent: number
   bookmarks: BookBookmark[]
@@ -69,6 +70,7 @@ export function loadAllBookProgress(profileId = 'default'): Record<string, BookR
       const entry = value as Record<string, unknown>
       if (typeof entry.bookKey !== 'string' || typeof entry.title !== 'string'
         || !Number.isFinite(entry.chapterIndex) || !Number.isFinite(entry.totalChapters)
+        || (entry.paragraphIndex !== undefined && (!Number.isSafeInteger(entry.paragraphIndex) || (entry.paragraphIndex as number) < 0))
         || !Number.isFinite(entry.percent) || typeof entry.updatedAt !== 'string'
         || (entry.author !== undefined && typeof entry.author !== 'string')
         || (entry.format !== undefined && typeof entry.format !== 'string')
