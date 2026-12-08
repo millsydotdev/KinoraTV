@@ -7,6 +7,7 @@ import { ToastProvider } from '../components/Toast'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
 import { ProfileProvider } from '../state/profiles'
+import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
 import * as native from '../lib/native'
 
@@ -33,6 +34,9 @@ vi.mock('../lib/native', async (original) => {
     getArtworkCacheStats: vi.fn().mockResolvedValue({ totalCount: 12, totalSizeBytes: 1048576, failedCount: 0 }),
     clearArtworkCache: vi.fn().mockResolvedValue(0),
     retryFailedArtwork: vi.fn().mockResolvedValue(true),
+    getLocalLibraries: vi.fn().mockResolvedValue([]),
+    getLocalMediaCatalogue: vi.fn().mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 }),
+    getStorageVolumesInfo: vi.fn().mockResolvedValue(null),
   }
 })
 
@@ -58,6 +62,12 @@ beforeEach(() => {
     trustedDevicesCount: 0,
     activeConnections: 0,
   }))
+  vi.mocked(native.getLocalLibraries).mockResolvedValue([])
+  vi.mocked(native.getLocalMediaCatalogue).mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
+  vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+    volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
+    percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
+  })
   vi.mocked(native.startRemoteServer).mockResolvedValue({
     running: true,
     port: 5198,
@@ -104,6 +114,44 @@ function SettingsLocationProbe() {
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it('shows a storage volume label separately from its mount point', async () => {
+    vi.mocked(native.getLocalLibraries).mockResolvedValue([{
+      id: 'library-films', name: 'Films', mediaType: 'movies', folders: ['/media/films'],
+      lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+    }])
+    vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+      volumes: [{
+        id: 'volume-films', mountPoint: '/mnt/Films', label: 'Media Storage',
+        totalBytes: 2_000_000, availableBytes: 1_000_000, usedBytes: 1_000_000, percentUsed: 50,
+      }],
+      totalDiskBytes: 2_000_000, availableDiskBytes: 1_000_000, usedDiskBytes: 1_000_000,
+      percentUsed: 50, mediaIndexedBytes: 0, mediaItemCount: 0,
+    })
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/storage']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <LocalMediaProvider>
+                  <Routes>
+                    <Route path="/settings/:section" element={<Settings />} />
+                  </Routes>
+                </LocalMediaProvider>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    expect(document.body.textContent).toContain('Media Storage')
+    expect(document.querySelector('.settings-media-volume-path')?.textContent).toBe('/mnt/Films')
+    expect(document.querySelector('.settings-media-volume-label')?.textContent).toBe('Media Storage')
+  })
+
   it('restores user preferences into the active profile only', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },

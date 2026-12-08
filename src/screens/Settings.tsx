@@ -2360,7 +2360,10 @@ function StorageSettingsSection() {
             <div className="settings-media-volumes">
               {storageSummary.volumes.map((vol) => (
                 <div key={vol.id} className="settings-media-volume">
-                  <code className="settings-media-volume-path" title={vol.mountPoint}>{vol.mountPoint}</code>
+                  <div className="settings-media-volume-location">
+                    <strong className="settings-media-volume-label">{vol.label}</strong>
+                    <code className="settings-media-volume-path" title={vol.mountPoint}>{vol.mountPoint}</code>
+                  </div>
                   <span className="muted">{formatBytesHelper(vol.availableBytes)} free of {formatBytesHelper(vol.totalBytes)}</span>
                   <button type="button" className="btn btn-secondary btn-sm" aria-label={`Open ${vol.mountPoint} in file manager`} onClick={async () => {
                     if (!await openLocalMediaFolder(vol.mountPoint)) toast('This storage location is no longer available.')

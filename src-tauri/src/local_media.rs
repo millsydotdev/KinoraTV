@@ -813,7 +813,7 @@ impl LocalMediaEngine {
             let label = if mount_point == "/" {
                 "System Storage".to_string()
             } else {
-                format!("Media Storage ({mount_point})")
+                "Media Storage".to_string()
             };
 
             total_disk_bytes = total_disk_bytes.saturating_add(total);
@@ -1784,6 +1784,18 @@ mod tests {
             .volumes
             .iter()
             .all(|volume| media_dir.starts_with(&volume.mount_point)));
+        assert!(summary.volumes.iter().all(|volume| {
+            volume.label
+                == if volume.mount_point == "/" {
+                    "System Storage"
+                } else {
+                    "Media Storage"
+                }
+        }));
+        assert!(summary
+            .volumes
+            .iter()
+            .all(|volume| !volume.label.contains(&volume.mount_point)));
         let _ = fs::remove_dir_all(temp_dir);
     }
 
