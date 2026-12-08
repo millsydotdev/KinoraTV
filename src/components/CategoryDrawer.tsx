@@ -77,9 +77,10 @@ export function CategoryDrawer({
   }, [open, onClose])
 
   const filteredGroups = useMemo(() => {
-    if (!filter.trim()) return groups
+    const categories = groups.filter((group) => !group.startsWith('bouquet:'))
+    if (!filter.trim()) return categories
     const q = filter.trim().toLowerCase()
-    return groups.filter((g) => g.toLowerCase().includes(q))
+    return categories.filter((g) => g.toLowerCase().includes(q))
   }, [groups, filter])
   const filteredBouquets = useMemo(() => {
     if (!filter.trim()) return bouquets

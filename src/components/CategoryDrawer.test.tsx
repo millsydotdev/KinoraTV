@@ -83,6 +83,28 @@ describe('CategoryDrawer', () => {
     expect(host.textContent).toContain('News')
   })
 
+  it('shows a custom bouquet only in the Custom Bouquets section', async () => {
+    await act(async () => {
+      root.render(
+        <CategoryDrawer
+          open
+          onClose={() => {}}
+          groups={['All', 'bouquet:bq-1', 'Sports']}
+          activeGroup="All"
+          onSelectGroup={() => {}}
+          categoryCounts={new Map()}
+          onOpenManager={() => {}}
+          bouquets={mockBouquets}
+        />,
+      )
+    })
+
+    const bouquetButtons = [...host.querySelectorAll('.category-item-btn')]
+      .filter((button) => button.textContent?.includes('Weekend Sports'))
+    expect(bouquetButtons).toHaveLength(1)
+    expect(host.textContent).not.toContain('bouquet:bq-1')
+  })
+
   it('calls onSelectGroup when a category is clicked', async () => {
     const handleSelect = vi.fn()
     const handleClose = vi.fn()
