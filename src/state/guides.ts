@@ -225,7 +225,8 @@ export async function readGuideForPreview(
 }
 
 /** Short, honest label for a channel row with no programmes in view. */
-export function noListingsText(m: GuideMatch | undefined, loading: boolean): string {
+export function noListingsText(m: GuideMatch | undefined, loading: boolean, failed = false): string {
+  if (failed) return 'Guide request failed'
   if (loading) return 'Loading guide…'
   switch (m?.state) {
     case 'matched': return 'No listings in this period'

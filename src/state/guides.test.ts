@@ -212,6 +212,7 @@ describe('matching playlist channels to guides', () => {
     expect(noListingsText({ state: 'no-id' }, false)).toContain('No guide id')
     expect(noListingsText({ state: 'no-guide' }, false)).toBe('No guide for this playlist')
     expect(noListingsText({ state: 'matched', guide: 'g', channel: 'c', manual: false }, true)).toBe('Loading guide…')
+    expect(noListingsText({ state: 'matched', guide: 'g', channel: 'c', manual: false }, true, true)).toBe('Guide request failed')
   })
 })
 

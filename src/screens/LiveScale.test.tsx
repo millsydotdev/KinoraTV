@@ -4,7 +4,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistChannel } from '../lib/native'
 import { createSource } from '../state/playlists'
@@ -20,16 +20,18 @@ const channel = (i: number): PlaylistChannel => ({
 })
 const big = createSource('pl-big', { name: 'Big', origin: 'url', url: 'https://playlists.example/big.m3u', label: 'https://playlists.example/…' },
   { channels: Array.from({ length: 250 }, (_, i) => channel(i)), skipped: 0, duplicates: 0, warnings: [], host: 'playlists.example' }, Date.now())
+const unsupportedCatchup = createSource('pl-catchup', { name: 'Catch-up', origin: 'url', url: 'https://playlists.example/catchup.m3u', label: 'https://playlists.example/…' },
+  { channels: [{ ...channel(0), group: 'Catch-up', catchupDays: 3 }], skipped: 0, duplicates: 0, warnings: [], host: 'playlists.example' }, Date.now())
 
 let root: Root | null = null
-async function mount(path: string) {
+async function mount(path: string, playlists = [big]) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={[path]}>
-        <StoreProvider initialPlaylists={[big]}>
+        <StoreProvider initialPlaylists={playlists}>
           <PlaybackProvider>
             <ToastProvider><Routes><Route path="/live" element={<LiveTV />} /></Routes></ToastProvider>
           </PlaybackProvider>
@@ -44,6 +46,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   root = null
   document.body.replaceChildren()
+  vi.useRealTimers()
 })
 
 describe('Live TV with a large playlist', () => {
@@ -70,6 +73,28 @@ describe('Live TV with a large playlist', () => {
     expect(document.querySelector('.guide-inner')?.getAttribute('aria-label')).toContain('Tomorrow')
   })
 
+  it('jumps two hours ahead within the selected Guide day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 20, 12).getTime() })
+    await mount('/live')
+    const scroller = document.querySelector<HTMLElement>('.guide-scroll')!
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 })
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 5000 })
+    const scrollTo = vi.fn()
+    Object.defineProperty(scroller, 'scrollTo', { configurable: true, value: scrollTo })
+
+    await click(document.querySelector('[aria-label="Next day"]')!)
+    scrollTo.mockClear()
+    await click(button('Time')!)
+    await click(button('+2 Hours')!)
+
+    expect(scrollTo.mock.lastCall?.[0].left).toBeGreaterThan(0)
+  })
+
+  it('does not expose the Catch-up filter for a category with no playable replay route', async () => {
+    await mount('/live', [unsupportedCatchup])
+    expect([...document.querySelectorAll('.live-chips button')].some((item) => item.textContent?.trim() === 'Catch-up')).toBe(false)
+  })
+
   it('the guide shows a page of rows, outside the grid a button for more, and resets per category', async () => {
     await mount('/live')
     expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
@@ -84,6 +109,24 @@ describe('Live TV with a large playlist', () => {
     await click(odd)
     expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
     expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 1')
+  })
+
+  it('keeps favourites and recent channel lists correct in a large playlist', async () => {
+    await mount('/live')
+    const channelId = document.querySelector('.guide-row')?.id.replace('guide-row-', '')
+    expect(channelId).toBeTruthy()
+
+    await act(async () => {
+      ;(window as any).__kinora_store.toggleFavourite(`channel:${channelId}`)
+      ;(window as any).__kinora_store.restoreHistoryItem(`channel:${channelId}`)
+    })
+    await click([...document.querySelectorAll('.live-chips button')].find((item) => item.textContent?.trim() === 'Favourites')!)
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(1)
+    expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 0')
+
+    await click([...document.querySelectorAll('.live-chips button')].find((item) => item.textContent?.trim() === 'Recently Watched')!)
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(1)
+    expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 0')
   })
 
   it('channel up and down still reach channels beyond the shown page via unified PersistentPlayerDock', async () => {
