@@ -1,7 +1,8 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useStore } from '../state/store'
+import { useProfiles } from '../state/profiles'
 import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
 import { Icon, type IconName } from './Icon'
@@ -156,6 +157,55 @@ const navGroups: NavGroup[] = [
 ]
 
 const STORAGE_KEY = 'kinora.sidebar.sections.v2'
+const COMPACT_PINNED_KEY = 'kinora.sidebar.pinned.v1.'
+const WIDTH_KEY = 'kinora.sidebar.width.v1.'
+const CUSTOMIZATION_KEY = 'kinora.sidebar.customization.v1.'
+const MIN_SIDEBAR_WIDTH = 244
+const MAX_SIDEBAR_WIDTH = 360
+const childId = (section: NavSection, leaf: NavLeaf) => `${section.id}:${leaf.to}`
+const SIDEBAR_ITEM_IDS = navGroups.flatMap((group) => group.sections.flatMap((section) => [section.id, ...(section.children ?? []).map((leaf) => childId(section, leaf))]))
+
+interface SidebarCustomization {
+  order: string[]
+  favorites: string[]
+  hidden: string[]
+  density: 'comfortable' | 'compact'
+}
+
+const defaultCustomization: SidebarCustomization = { order: [], favorites: [], hidden: [], density: 'comfortable' }
+
+function loadCustomization(profileId: string): SidebarCustomization {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CUSTOMIZATION_KEY + profileId) ?? '{}')
+    const valid = (value: unknown) => Array.isArray(value) ? [...new Set(value.filter((id): id is string => SIDEBAR_ITEM_IDS.includes(id)))] : []
+    return {
+      order: valid(saved.order),
+      favorites: valid(saved.favorites),
+      hidden: valid(saved.hidden),
+      density: saved.density === 'compact' ? 'compact' : 'comfortable',
+    }
+  } catch {
+    return defaultCustomization
+  }
+}
+
+function loadSidebarWidth(profileId: string): number | null {
+  try {
+    const value = Number(localStorage.getItem(WIDTH_KEY + profileId))
+    return Number.isFinite(value) && value >= MIN_SIDEBAR_WIDTH && value <= MAX_SIDEBAR_WIDTH ? value : null
+  } catch {
+    return null
+  }
+}
+
+function loadCompactPinned(profileId: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return localStorage.getItem(COMPACT_PINNED_KEY + profileId) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function loadSavedSectionState(): Record<string, boolean> {
   if (typeof window === 'undefined') return { live: true, 'movies-series': true }
@@ -187,11 +237,20 @@ if (typeof document !== 'undefined') {
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { playlists, prefs, setPref, recordings = [], xtreamSources = [], guides = [] } = useStore()
+  const { activeProfile } = useProfiles()
+  const profileId = activeProfile?.id ?? 'default'
   const location = useLocation()
   const { pathname, search } = location
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(loadSavedSectionState)
   const [flyout, setFlyout] = useState<SidebarFlyout | null>(null)
+  const [compactPinnedState, setCompactPinnedState] = useState(() => ({ profileId, value: loadCompactPinned(profileId) }))
+  const [compactPointerInside, setCompactPointerInside] = useState(false)
+  const [compactFocusInside, setCompactFocusInside] = useState(false)
+  const [sidebarWidthState, setSidebarWidthState] = useState(() => ({ profileId, value: loadSidebarWidth(profileId) }))
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  const [customizationState, setCustomizationState] = useState(() => ({ profileId, value: loadCustomization(profileId) }))
+  const [customizeOpen, setCustomizeOpen] = useState(false)
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
   const [isCompactViewport, setIsCompactViewport] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -201,14 +260,22 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
     return window.matchMedia('(max-width: 760px)').matches
   })
+  const compactPinned = compactPinnedState.profileId === profileId
+    ? compactPinnedState.value
+    : loadCompactPinned(profileId)
+  const compactOverlay = isCompactViewport && !isMobileViewport && (compactPinned || compactPointerInside || compactFocusInside)
   const asideRef = useRef<HTMLElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const flyoutRef = useRef<HTMLElement>(null)
   const flyoutTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const returnFocusRef = useRef<{ element: HTMLElement | null; pathname: string } | null>(null)
   const wasMobileOpen = useRef(false)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
-  const collapsed = desktopCollapsed && !open
+  const collapsed = (desktopCollapsed || isCompactViewport) && !open && !compactOverlay
+  const sidebarWidth = sidebarWidthState.profileId === profileId ? sidebarWidthState.value : loadSidebarWidth(profileId)
+  const visibleSidebarWidth = dragWidth ?? sidebarWidth
+  const resizingEnabled = !isCompactViewport && !isMobileViewport && !collapsed && !open
+  const customization = customizationState.profileId === profileId ? customizationState.value : loadCustomization(profileId)
   // The compact desktop breakpoint is a visual icon dock too, even when the
   // user has not explicitly pinned the sidebar closed.
   const iconDock = (collapsed || isCompactViewport) && !isMobileViewport && !open
@@ -231,6 +298,43 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }, [])
 
   useEffect(() => {
+    const root = document.documentElement
+    const previousWidth = root.style.getPropertyValue('--side-w')
+    if (resizingEnabled && visibleSidebarWidth !== null) root.style.setProperty('--side-w', `${visibleSidebarWidth}px`)
+    else root.style.removeProperty('--side-w')
+    return () => {
+      if (previousWidth) root.style.setProperty('--side-w', previousWidth)
+      else root.style.removeProperty('--side-w')
+    }
+  }, [resizingEnabled, visibleSidebarWidth])
+
+  const saveSidebarWidth = (width: number) => {
+    const value = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)))
+    setSidebarWidthState({ profileId, value })
+    try { localStorage.setItem(WIDTH_KEY + profileId, String(value)) } catch {}
+  }
+
+  const currentSidebarWidth = () => sidebarWidth ?? Math.max(MIN_SIDEBAR_WIDTH, (asideRef.current?.getBoundingClientRect().width ?? 226) + 18)
+
+  const resizeFromPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.type === 'pointerdown') {
+      const currentWidth = currentSidebarWidth()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      event.currentTarget.dataset.startX = String(event.clientX)
+      event.currentTarget.dataset.startWidth = String(currentWidth)
+      setDragWidth(currentWidth)
+    } else if (event.type === 'pointermove' && event.currentTarget.hasPointerCapture(event.pointerId)) {
+      const startX = Number(event.currentTarget.dataset.startX)
+      const startWidth = Number(event.currentTarget.dataset.startWidth)
+      setDragWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, startWidth + event.clientX - startX)))
+    } else if ((event.type === 'pointerup' || event.type === 'pointercancel') && dragWidth !== null) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+      saveSidebarWidth(dragWidth)
+      setDragWidth(null)
+    }
+  }
+
+  useEffect(() => {
     const el = asideRef.current
     if (!el) return
     const hiddenOffscreen = isMobileViewport && !open
@@ -246,16 +350,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   useEffect(() => {
     const mobileOpen = open && isMobileViewport
     if (mobileOpen && !wasMobileOpen.current) {
-      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      returnFocusRef.current = {
+        element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+        pathname,
+      }
       asideRef.current?.querySelector<HTMLElement>('.sidebar-mobile-close')?.focus()
     } else if (!mobileOpen && wasMobileOpen.current) {
-      const target = returnFocusRef.current
-      if (target?.isConnected) target.focus()
+      const returnFocus = returnFocusRef.current
+      if (returnFocus?.pathname !== pathname) document.getElementById('main')?.focus()
+      else if (returnFocus?.element?.isConnected) returnFocus.element.focus()
       else document.getElementById('main')?.focus()
       returnFocusRef.current = null
     }
     wasMobileOpen.current = mobileOpen
-  }, [open, isMobileViewport])
+  }, [open, isMobileViewport, pathname])
 
   useEffect(() => {
     if (!open) return
@@ -272,6 +380,13 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const setCollapsed = (val: boolean | ((c: boolean) => boolean)) => {
     const next = typeof val === 'function' ? val(desktopCollapsed) : val
     setPref('sidebarCollapsed', next)
+  }
+
+  const setCompactPinned = (value: boolean) => {
+    setCompactPinnedState({ profileId, value })
+    try {
+      localStorage.setItem(COMPACT_PINNED_KEY + profileId, String(value))
+    } catch {}
   }
 
   useEffect(() => onClose(), [pathname, search, onClose])
@@ -347,13 +462,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         const isInput = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement
         if (!isInput) {
           e.preventDefault()
-          setCollapsed((c) => !c)
+          if (isCompactViewport && !isMobileViewport) setCompactPinned(!compactPinned)
+          else setCollapsed((c) => !c)
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [collapsed])
+  }, [collapsed, compactPinned, isCompactViewport, isMobileViewport])
 
   const isLeafActive = (leaf: NavLeaf) => {
     if (leaf.to.includes('?')) {
@@ -405,7 +521,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       return pathname === '/radio' || pathname === '/music' || pathname === '/podcasts' || pathname === '/audiobooks'
     }
     if (section.id === 'discover') {
-      return pathname === '/discover' || pathname.startsWith('/genres') || (section.children?.some(isLeafActive) ?? false)
+      return pathname.startsWith('/genres') || (section.children?.some(isLeafActive) ?? false)
     }
     if (section.to) {
       return pathname === section.to || pathname.startsWith(section.to + '/')
@@ -415,6 +531,80 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     }
     return false
   }
+
+  const updateCustomization = (next: SidebarCustomization) => {
+    setCustomizationState({ profileId, value: next })
+    try { localStorage.setItem(CUSTOMIZATION_KEY + profileId, JSON.stringify(next)) } catch {}
+  }
+
+  const displayGroups = navGroups.map((group) => ({
+    ...group,
+    sections: [...group.sections]
+      .filter((section) => !customization.hidden.includes(section.id) || isSectionActive(section))
+      .sort((a, b) => {
+        const favoriteDelta = Number(customization.favorites.includes(b.id)) - Number(customization.favorites.includes(a.id))
+        if (favoriteDelta) return favoriteDelta
+        const order = (id: string) => {
+          const index = customization.order.indexOf(id)
+          return index < 0 ? SIDEBAR_ITEM_IDS.indexOf(id) : index
+        }
+        return order(a.id) - order(b.id)
+      }),
+  })).filter((group) => group.sections.length > 0)
+
+  const moveItem = (id: string, direction: -1 | 1, groupIds: string[]) => {
+    const currentOrder = [...SIDEBAR_ITEM_IDS].sort((a, b) => {
+      const rank = (value: string) => {
+        const index = customization.order.indexOf(value)
+        return index < 0 ? SIDEBAR_ITEM_IDS.indexOf(value) : index
+      }
+      return rank(a) - rank(b)
+    })
+    const orderedGroup = currentOrder.filter((sectionId) => groupIds.includes(sectionId))
+    const index = orderedGroup.indexOf(id)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= orderedGroup.length) return
+    ;[orderedGroup[index], orderedGroup[target]] = [orderedGroup[target]!, orderedGroup[index]!]
+    const order = currentOrder.map((sectionId) => groupIds.includes(sectionId) ? orderedGroup.shift()! : sectionId)
+    updateCustomization({ ...customization, order })
+  }
+
+  const visibleChildren = (section: NavSection) => [...(section.children ?? [])]
+    .filter((leaf) => !customization.hidden.includes(childId(section, leaf)) || isLeafActive(leaf))
+    .sort((a, b) => {
+      const aId = childId(section, a)
+      const bId = childId(section, b)
+      const favoriteDelta = Number(customization.favorites.includes(bId)) - Number(customization.favorites.includes(aId))
+      if (favoriteDelta) return favoriteDelta
+      const order = (id: string) => {
+        const index = customization.order.indexOf(id)
+        return index < 0 ? SIDEBAR_ITEM_IDS.indexOf(id) : index
+      }
+      return order(aId) - order(bId)
+    })
+
+  const customizationRow = (label: string, id: string, siblings: string[], child = false) => (
+    <div className={`sidebar-customize-row${child ? ' is-child' : ''}`} key={id}>
+      <span>{label}</span>
+      <div className="sidebar-customize-actions">
+        <button
+          type="button"
+          aria-label={`${customization.favorites.includes(id) ? 'Remove' : 'Add'} ${label} ${customization.favorites.includes(id) ? 'from' : 'to'} favourites`}
+          aria-pressed={customization.favorites.includes(id)}
+          onClick={() => updateCustomization({ ...customization, favorites: customization.favorites.includes(id) ? customization.favorites.filter((item) => item !== id) : [...customization.favorites, id] })}
+        ><Icon name="star" size={14} /></button>
+        <button
+          type="button"
+          aria-label={`${customization.hidden.includes(id) ? 'Show' : 'Hide'} ${label}`}
+          aria-pressed={customization.hidden.includes(id)}
+          disabled={['home', 'sources', 'help'].includes(id)}
+          onClick={() => updateCustomization({ ...customization, hidden: customization.hidden.includes(id) ? customization.hidden.filter((item) => item !== id) : [...customization.hidden, id] })}
+        >{customization.hidden.includes(id) ? 'Show' : 'Hide'}</button>
+        <button type="button" aria-label={`Move ${label} up`} disabled={siblings.indexOf(id) === 0} onClick={() => moveItem(id, -1, siblings)}>↑</button>
+        <button type="button" aria-label={`Move ${label} down`} disabled={siblings.indexOf(id) === siblings.length - 1} onClick={() => moveItem(id, 1, siblings)}>↓</button>
+      </div>
+    </div>
+  )
 
   const isSettingsActive = pathname === '/settings' || pathname.startsWith('/settings/')
   const mediaServerCount = mediaServerManager.loadServers().length
@@ -450,24 +640,67 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <>
       <aside
         ref={asideRef}
-        className={`sidebar material-surface${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`}
+        className={`sidebar material-surface${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}${compactOverlay ? ' is-compact-overlay' : ''}`}
         data-material-surface="sidebar"
+        data-density={customization.density}
         role={isMobileViewport ? 'dialog' : undefined}
         aria-modal={isMobileViewport && open ? true : undefined}
         aria-label={isMobileViewport ? 'Navigation menu' : 'Main navigation'}
         onKeyDown={containMobileTab}
+        onPointerEnter={() => { if (isCompactViewport && !isMobileViewport) setCompactPointerInside(true) }}
+        onPointerLeave={() => setCompactPointerInside(false)}
+        onFocusCapture={() => { if (isCompactViewport && !isMobileViewport) setCompactFocusInside(true) }}
+        onBlurCapture={(event) => {
+          if (isCompactViewport && !isMobileViewport && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setCompactFocusInside(false)
+          }
+        }}
       >
+        {resizingEnabled && (
+          <div
+            className="sidebar-resize-handle"
+            role="separator"
+            aria-label="Sidebar width"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_SIDEBAR_WIDTH}
+            aria-valuemax={MAX_SIDEBAR_WIDTH}
+            aria-valuenow={Math.round(visibleSidebarWidth ?? currentSidebarWidth())}
+            tabIndex={0}
+            onPointerDown={resizeFromPointer}
+            onPointerMove={resizeFromPointer}
+            onPointerUp={resizeFromPointer}
+            onPointerCancel={resizeFromPointer}
+            onKeyDown={(event) => {
+              const currentWidth = currentSidebarWidth()
+              const nextWidth = event.key === 'ArrowLeft' ? currentWidth - 16
+                : event.key === 'ArrowRight' ? currentWidth + 16
+                  : event.key === 'Home' ? MIN_SIDEBAR_WIDTH
+                    : event.key === 'End' ? MAX_SIDEBAR_WIDTH : null
+              if (nextWidth !== null) {
+                event.preventDefault()
+                saveSidebarWidth(nextWidth)
+              }
+            }}
+          />
+        )}
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
-          <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home">
+          <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={isMobileViewport && pathname === '/' ? onClose : undefined}>
             <Logo />
           </NavLink>
           <button
             type="button"
             className="sidebar-collapse-btn"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-            title={collapsed ? 'Expand navigation (Ctrl+B)' : 'Collapse navigation (Ctrl+B)'}
+            onClick={() => isCompactViewport
+              ? setCompactPinned(!compactPinned)
+              : setCollapsed((c) => !c)}
+            aria-label={isCompactViewport
+              ? compactPinned ? 'Unpin sidebar' : 'Pin sidebar open'
+              : collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+            aria-pressed={isCompactViewport ? compactPinned : undefined}
+            title={isCompactViewport
+              ? compactPinned ? 'Unpin navigation' : 'Pin navigation open'
+              : collapsed ? 'Expand navigation (Ctrl+B)' : 'Collapse navigation (Ctrl+B)'}
           >
             <Icon name="layoutSidebar" size={18} />
           </button>
@@ -483,7 +716,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
         {/* Separated Navigation Sections */}
         <nav ref={railRef} className="sidebar-scrollable" aria-label="Primary navigation">
-          {navGroups.map((group, groupIdx) => (
+          {displayGroups.map((group, groupIdx) => (
             <div key={group.id} className="sidebar-group-block">
               {groupIdx > 0 && (
                 <div className="sidebar-section-divider sidebar-group-divider" aria-hidden="true" />
@@ -500,22 +733,26 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   const hasChildren = Boolean(section.children && section.children.length > 0)
                   const isExpanded = Boolean(expandedSections[section.id])
                   const active = isSectionActive(section)
+                  const flyoutOpen = iconDock && flyout?.sectionId === section.id
+                  const inlineChildrenOpen = !collapsed && isExpanded
 
                   if (!hasChildren) {
                     return (
-                      <div key={section.id} className="sidebar-item-wrap">
+                      <div key={section.id} className="sidebar-item-wrap" data-tour={section.id === 'reading' ? 'nav-group-reading' : undefined}>
                         <NavLink
                           to={section.to ?? '/'}
                           end={section.to === '/'}
                           className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active material-surface' : ''}`}
-                          data-tour={section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
+                          data-tour={section.id === 'reading' ? 'nav-books' : section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
                           data-material-surface="sidebarSelection"
                           title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
+                          onClick={isMobileViewport && pathname === (section.to ?? '/') ? onClose : undefined}
                         >
                           <span className="sidebar-icon-box">
                             <Icon name={section.icon} size={20} className="sidebar-icon" />
                           </span>
                           {!collapsed && <span className="sidebar-label">{section.label}</span>}
+                          {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
                           {!collapsed && section.id === 'sources' && totalSources > 0 && (
                             <span className="sidebar-badge">{totalSources}</span>
                           )}
@@ -546,8 +783,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             }
                           }}
                           title={section.label}
-                          aria-expanded={iconDock ? flyout?.sectionId === section.id : isExpanded}
-                          aria-controls={iconDock && flyout?.sectionId === section.id ? `sidebar-flyout-${section.id}` : undefined}
+                          aria-expanded={flyoutOpen || inlineChildrenOpen}
+                          aria-controls={flyoutOpen ? `sidebar-flyout-${section.id}` : inlineChildrenOpen ? `sidebar-children-${section.id}` : undefined}
                           onKeyDown={(event) => {
                             if (event.key === 'Escape' && flyout?.sectionId === section.id) {
                               event.preventDefault()
@@ -559,6 +796,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             <Icon name={section.icon} size={20} className="sidebar-icon" />
                           </span>
                           {!collapsed && <span className="sidebar-label">{section.label}</span>}
+                          {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
                           {!collapsed && section.id === 'live' && isAnyRecording && (
                             <span className="sidebar-badge is-rec" title="Recording active">
                               <span className="sidebar-rec-dot" /> REC
@@ -574,23 +812,27 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                         </button>
                       </div>
 
-                      {!collapsed && isExpanded && (
-                        <div className={`sidebar-children-list ${section.id === 'discover' ? 'sidebar-nav-explore' : ''}`}>
-                          {section.children!.map((child) => {
+                      {!collapsed && isExpanded && visibleChildren(section).length > 0 && (
+                        <div id={`sidebar-children-${section.id}`} className={`sidebar-children-list ${section.id === 'discover' ? 'sidebar-nav-explore' : ''}`}>
+                          {visibleChildren(section).map((child) => {
                             const childActive = isLeafActive(child)
+                            const favorite = customization.favorites.includes(childId(section, child))
                             return (
-                              <NavLink
-                                key={child.to + child.label}
+                              <Link
+                                key={childId(section, child)}
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
+                                aria-current={childActive ? 'page' : undefined}
                                 data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
+                                onClick={isMobileViewport && childActive ? onClose : undefined}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
                                 <span className="sidebar-child-label">{child.label}</span>
+                                {favorite && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
                                 {child.to === '/recordings' && isAnyRecording && (
                                   <span className="sidebar-rec-dot" title="Active recording" />
                                 )}
-                              </NavLink>
+                              </Link>
                             )
                           })}
                         </div>
@@ -606,12 +848,49 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         {/* Visually Separate Settings Area Anchored at the Bottom */}
         <div className="sidebar-bottom">
           <div className="sidebar-section-divider sidebar-bottom-divider" aria-hidden="true" />
+          {!collapsed && (
+            <>
+              <button
+                type="button"
+                className="sidebar-root-btn sidebar-customize-trigger"
+                aria-expanded={customizeOpen}
+                aria-controls="sidebar-customize-panel"
+                onClick={() => setCustomizeOpen((value) => !value)}
+                title="Customize navigation"
+              >
+                <span className="sidebar-icon-box"><Icon name="star" size={18} /></span>
+                <span className="sidebar-label">Customize navigation</span>
+              </button>
+              {customizeOpen && (
+                <div id="sidebar-customize-panel" className="sidebar-customize-panel" role="group" aria-label="Customize navigation">
+                  <label className="sidebar-density-control">
+                    <span>Navigation density</span>
+                    <select
+                      value={customization.density}
+                      onChange={(event) => updateCustomization({ ...customization, density: event.target.value === 'compact' ? 'compact' : 'comfortable' })}
+                    >
+                      <option value="comfortable">Comfortable</option>
+                      <option value="compact">Compact</option>
+                    </select>
+                  </label>
+                  {navGroups.flatMap((group) => group.sections.flatMap((section) => [
+                    customizationRow(section.label, section.id, group.sections.map((item) => item.id)),
+                    ...(section.children ?? []).map((leaf) => {
+                      const siblings = (section.children ?? []).map((item) => childId(section, item))
+                      return customizationRow(leaf.label, childId(section, leaf), siblings, true)
+                    }),
+                  ]))}
+                </div>
+              )}
+            </>
+          )}
           <div className="sidebar-settings-card">
             <NavLink
               to="/settings"
               className={`sidebar-root-btn settings-root-btn ${isSettingsActive ? 'is-active' : ''}`}
               data-tour="nav-settings"
               title="Settings"
+              onClick={isMobileViewport && pathname === '/settings' ? onClose : undefined}
             >
               <span className="sidebar-icon-box">
                 <Icon name="settings" size={20} className="sidebar-icon" />
@@ -647,7 +926,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 to={child.to}
                 className={`sidebar-flyout-link${isLeafActive(child) ? ' is-active' : ''}`}
                 aria-current={isLeafActive(child) ? 'page' : undefined}
-                onClick={() => closeFlyout(false)}
+                onClick={() => closeFlyout(isLeafActive(child))}
               >
                 <Icon name={child.icon} size={17} className="sidebar-child-icon" />
                 <span className="sidebar-child-label">{child.label}</span>

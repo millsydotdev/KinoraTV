@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useCallback, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { StoreProvider } from '../state/store'
 
@@ -15,6 +15,16 @@ describe('Kinora Premium Sidebar Component Suite', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -68,6 +78,13 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(container.textContent).toContain('Sources')
   })
 
+  it('provides stable group and link tour targets for Books', async () => {
+    await mount('/books')
+
+    expect(container.querySelector('[data-tour="nav-group-reading"]')).not.toBeNull()
+    expect(container.querySelector('a[data-tour="nav-books"][href="/books"]')).not.toBeNull()
+  })
+
   it('renders Movies & Series as an expandable navigation group', async () => {
     await mount('/movies')
     // On /movies, movies-series should be auto-expanded
@@ -88,6 +105,22 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     const activeTexts = Array.from(activeItems).map((el) => el.textContent?.trim())
     expect(activeTexts).toContain('TV Guide')
     expect(activeTexts).not.toContain('Live TV')
+  })
+
+  it('keeps Browse Genres as the only active destination on its route', async () => {
+    await mount('/discover')
+
+    const activeItems = Array.from(container.querySelectorAll('.is-active'))
+      .map((el) => el.textContent?.trim())
+    expect(activeItems).toEqual(['Browse Genres'])
+  })
+
+  it('exposes only the active query child as the current navigation page', async () => {
+    await mount('/live?view=channels')
+
+    const active = Array.from(container.querySelectorAll<HTMLAnchorElement>('.sidebar-child-link[aria-current="page"]'))
+
+    expect(active.map((link) => link.getAttribute('href'))).toEqual(['/live?view=channels'])
   })
 
   it('toggles collapse mode via the collapse button', async () => {
@@ -131,6 +164,167 @@ describe('Kinora Premium Sidebar Component Suite', () => {
 
     expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
     expect(document.activeElement).toBe(liveButton)
+  })
+
+  it('returns focus to the dock trigger when its active flyout route is selected', async () => {
+    await mount('/live')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+    await act(async () => liveButton.click())
+    const activeLink = document.querySelector<HTMLAnchorElement>('#sidebar-flyout-live a[aria-current="page"]')!
+
+    await act(async () => activeLink.click())
+
+    expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
+    expect(document.activeElement).toBe(liveButton)
+  })
+
+  it('reveals the compact rail as an overlay on keyboard focus without moving focus', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const home = container.querySelector<HTMLAnchorElement>('a[title="Home"]')!
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+    expect(container.querySelector('.sidebar-resize-handle')).toBeNull()
+
+    await act(async () => home.focus())
+
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(sidebar.classList.contains('is-collapsed')).toBe(false)
+    expect(document.activeElement).toBe(home)
+  })
+
+  it('announces expanded nested routes while the compact overlay shows them inline', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    localStorage.setItem('kinora.sidebar.sections.v2', JSON.stringify({ audio: true }))
+    await mount('/music')
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const audioButton = container.querySelector<HTMLButtonElement>('button[title="Audio"]')!
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(audioButton.getAttribute('aria-expanded')).toBe('true')
+    expect(audioButton.getAttribute('aria-controls')).toBe('sidebar-children-audio')
+    expect(container.querySelector('#sidebar-children-audio a[href="/music"]')).not.toBeNull()
+  })
+
+  it('auto-hides the compact overlay after the pointer leaves', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const home = container.querySelector<HTMLAnchorElement>('a[title="Home"]')!
+
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })))
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
+
+    await act(async () => home.focus())
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })))
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    await act(async () => home.blur())
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
+  })
+
+  it('pins compact navigation open per profile and unpins it on request', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const toggle = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
+    expect(toggle.getAttribute('aria-label')).toBe('Pin sidebar open')
+    await act(async () => toggle.click())
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(toggle.getAttribute('aria-label')).toBe('Unpin sidebar')
+    expect(localStorage.getItem('kinora.sidebar.pinned.v1.default')).toBe('true')
+
+    await act(async () => toggle.click())
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
+    expect(localStorage.getItem('kinora.sidebar.pinned.v1.default')).toBe('false')
+  })
+
+  it('resizes with keyboard and stores the width for the active profile', async () => {
+    await mount('/')
+    const handle = container.querySelector<HTMLElement>('.sidebar-resize-handle')!
+    expect(handle.getAttribute('role')).toBe('separator')
+    expect(Number(handle.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(244)
+
+    await act(async () => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
+
+    expect(handle.getAttribute('aria-valuenow')).toBe('360')
+    expect(localStorage.getItem('kinora.sidebar.width.v1.default')).toBe('360')
+    expect(document.documentElement.style.getPropertyValue('--side-w')).toBe('360px')
+  })
+
+  it('customizes navigation per profile while keeping Home, Sources and Help available', async () => {
+    await mount('/')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-customize-trigger')!.click())
+    const panel = container.querySelector<HTMLElement>('#sidebar-customize-panel')!
+    expect(panel).not.toBeNull()
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Home"]')?.disabled).toBe(true)
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Sources"]')?.disabled).toBe(true)
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Help & Learning"]')?.disabled).toBe(true)
+
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add Help & Learning to favourites"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add TV Guide to favourites"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Channels"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Move Media Library up"]')!.click())
+    const density = panel.querySelector<HTMLSelectElement>('select')!
+    await act(async () => {
+      density.value = 'compact'
+      density.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const saved = JSON.parse(localStorage.getItem('kinora.sidebar.customization.v1.default')!)
+    expect(saved.favorites).toContain('help')
+    expect(saved.favorites).toContain('live:/live')
+    expect(saved.hidden).toContain('live:/live?view=channels')
+    expect(saved.order.indexOf('library')).toBeLessThan(saved.order.indexOf('movies-series'))
+    expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
+    expect(container.querySelector('button[title="Discover"]')).toBeNull()
+    expect(container.querySelector('a[title^="Sources"]')).not.toBeNull()
+    expect(container.querySelector('a[href="/live?view=channels"]')).toBeNull()
+    expect(container.querySelector('a[href="/live"] .sidebar-favorite-mark')).not.toBeNull()
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {
@@ -239,6 +433,118 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       )
     })
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes the mobile drawer and restores its opener when the active route is selected', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    opener = document.createElement('button')
+    opener.textContent = 'Open menu'
+    document.body.appendChild(opener)
+    opener.focus()
+    const onClose = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/books']}>
+            <Sidebar open onClose={onClose} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    onClose.mockClear()
+
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[data-tour="nav-books"]')!.click())
+    expect(onClose).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/books']}>
+            <Sidebar open={false} onClose={onClose} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes the mobile drawer when the active query route is selected', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    const onClose = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/live?view=channels']}>
+            <Sidebar open onClose={onClose} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    onClose.mockClear()
+
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/live?view=channels"]')!.click())
+
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('moves focus to main after a mobile navigation route change', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    const Navigation = () => {
+      const [open, setOpen] = useState(false)
+      const close = useCallback(() => setOpen(false), [])
+      const { pathname } = useLocation()
+      return <>
+        <button onClick={() => setOpen(true)}>Open menu</button>
+        <main id="main" tabIndex={-1} data-path={pathname} />
+        <Sidebar open={open} onClose={close} />
+      </>
+    }
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/books']}>
+            <Navigation />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+
+    const openButton = container.querySelector('button')!
+    await act(async () => openButton.click())
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/settings"]')!.click())
+
+    expect(container.querySelector('#main')?.getAttribute('data-path')).toBe('/settings')
+    expect(document.activeElement).toBe(container.querySelector('#main'))
   })
 
   it('displays group divider lines when collapsed', async () => {
