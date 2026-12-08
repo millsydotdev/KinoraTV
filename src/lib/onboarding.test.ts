@@ -65,12 +65,20 @@ describe('onboarding lifecycle persistence', () => {
 
   it('offers setup once per unfinished profile during the launch session', () => {
     const offeredProfiles = new Set<string>()
-    expect(claimAutomaticSetupOpen('default', false, true, offeredProfiles)).toBe(true)
-    expect(claimAutomaticSetupOpen('default', false, true, offeredProfiles)).toBe(false)
-    expect(claimAutomaticSetupOpen('profile-2', false, true, offeredProfiles)).toBe(true)
-    expect(claimAutomaticSetupOpen('profile-2', true, true, offeredProfiles)).toBe(false)
-    expect(claimAutomaticSetupOpen('profile-3', false, false, offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('default', false, '/', offeredProfiles)).toBe(true)
+    expect(claimAutomaticSetupOpen('default', false, '/', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('profile-2', false, '/', offeredProfiles)).toBe(true)
+    expect(claimAutomaticSetupOpen('profile-2', true, '/', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('profile-3', false, '/settings', offeredProfiles)).toBe(false)
     expect(offeredProfiles).toEqual(new Set(['default', 'profile-2']))
+  })
+
+  it('does not reopen Setup immediately after a direct Setup visit is paused', () => {
+    const offeredProfiles = new Set<string>()
+
+    expect(claimAutomaticSetupOpen('default', false, '/setup', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('default', false, '/', offeredProfiles)).toBe(false)
+    expect(offeredProfiles).toEqual(new Set(['default']))
   })
 
   it('records explicit completion time and clears it when a journey is reopened', () => {
