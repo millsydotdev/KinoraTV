@@ -5,6 +5,12 @@ export function evaluateScrollBudget(measurement, budget) {
   return measurement.p95 > limit ? [`scroll p95 ${measurement.p95} ms exceeds ${limit} ms`] : []
 }
 
+export function evaluateScrollBudgets(measurements, budget) {
+  return Object.entries(measurements).flatMap(([axis, measurement]) =>
+    evaluateScrollBudget(measurement, budget).map((failure) => `${axis} ${failure}`),
+  )
+}
+
 export function evaluateMemoryBudget(measurements, budget) {
   if (!budget || typeof budget !== 'object' || Array.isArray(budget) || !Object.keys(budget).length) {
     throw new Error('memory budget must define at least one process')
@@ -57,6 +63,15 @@ export function summarizeProcessSamples(samples) {
       finalThreads: threadCounts?.at(-1) ?? null,
     }]
   }))
+}
+
+export function summarizeCombinedRss(samples) {
+  const totals = samples.map(({ processes }) => processes.reduce((sum, process) => sum + process.rssBytes, 0))
+  return { baselineBytes: totals[0], peakBytes: Math.max(...totals), finalBytes: totals.at(-1), growthBytes: totals.at(-1) - totals[0] }
+}
+
+export function evaluateMemorySamples(samples, budget) {
+  return evaluateMemoryBudget(summarizeProcessSamples(samples), budget)
 }
 
 export function readPerformanceBudget(file) {
