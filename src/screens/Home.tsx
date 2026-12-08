@@ -1249,7 +1249,9 @@ export function Home() {
             slides={feed.featuredSlides}
             previewChannel={previewChannel}
           />
-          {!store.setupDone && (store.setupStatus === 'paused' || store.setupStatus === 'in_progress') && <SetupChecklist variant="home" onSelect={() => navigate('/setup')} />}
+          {(store.setupInterruptedOperations.length > 0 || (!store.setupDone && (store.setupStatus === 'paused' || store.setupStatus === 'in_progress'))) && (
+            <SetupChecklist variant="home" onSelect={() => navigate('/setup')} />
+          )}
           <HomeQuickJump />
           <div className={`page stack home-body home-density-${cardDensity}`}>
             {!demoTitles && (
