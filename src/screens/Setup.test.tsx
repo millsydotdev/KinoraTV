@@ -552,15 +552,22 @@ describe('a new user', () => {
 
   it('saves the Studio checkpoint before leaving for Home', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
-      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: ['tv'],
+      completedSteps: [], pendingOperations: ['guide-previous-session'], unresolvedRequirements: [],
       startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
     }))
     await mount('/setup')
+    expect(document.querySelector('[aria-label="TV guide: Review needed. Open this step and highlight its next action."]')).not.toBeNull()
     await click('Save and leave')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
     expect(text()).toContain('Nothing to watch yet')
     expect(text()).toContain('Setup checklist')
     expect(text()).toContain('Review and finish')
+    expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
+    await click('TV guide')
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
+    expect(native.fetchGuide).not.toHaveBeenCalled()
   })
 
   it('keeps source form drafts across Save and leave without persisting credential URLs', async () => {
