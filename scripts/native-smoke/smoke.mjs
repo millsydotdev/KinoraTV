@@ -12,6 +12,8 @@ const phases = new Set([
   'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
   'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
   'release-offline', 'release-removal', 'external-link',
+  'settings-storage',
+  'input-ownership',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -22,6 +24,20 @@ if (app === '--check-phase') process.exit(0)
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`
+const SETTINGS_MEDIA_PATH = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/disposable media/${'nested-library/'.repeat(8)}Films`
+if (phase === 'settings-storage') {
+  fs.mkdirSync(SETTINGS_MEDIA_PATH, { recursive: true })
+  fs.mkdirSync(STORE, { recursive: true })
+  fs.writeFileSync(`${STORE}/local_libraries.json`, JSON.stringify([{
+    id: 'library_settings_smoke',
+    name: 'Disposable long path',
+    mediaType: 'movies',
+    folders: [SETTINGS_MEDIA_PATH],
+    lastScannedAt: null,
+    autoScan: false,
+    scanIntervalHours: 6,
+  }]))
+}
 const results = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
 const profileStartedAt = new Date().toISOString()
@@ -121,6 +137,7 @@ const watch = async (name) => {
   return id
 }
 const pressEscape = () => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] })
+const pressKey = (value) => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] })
 const escapePlayer = async () => {
   for (let i = 0; i < 4; i++) {
     if (await js(`return !location.pathname.startsWith('/watch')`)) return true
@@ -170,6 +187,64 @@ try {
     await js(`[...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS')).querySelector('.fav-btn').click()`); await wait(300)
     ok('favourite set', (await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS')).querySelector('.fav-btn').getAttribute('aria-pressed')`)) === 'true')
     await noSecrets()
+  }
+
+  if (phase === 'settings-storage') {
+    await go('/library?tab=local')
+    const pathState = await js(`const p = document.querySelector('.lib-path'); return p ? { title: p.title, clientWidth: p.clientWidth, scrollWidth: p.scrollWidth } : null`)
+    ok('long library paths stay inside their card and remain available on hover', !!pathState && pathState.scrollWidth > pathState.clientWidth && pathState.title === SETTINGS_MEDIA_PATH, JSON.stringify(pathState))
+    await capture('settings-local-media-long-path.png')
+    await go('/settings/storage')
+    const volumeState = await js(`const row = document.querySelector('.settings-media-volumes'); return row ? { text: row.textContent, path: row.querySelector('.settings-media-volume-path')?.textContent, title: row.querySelector('.settings-media-volume-path')?.title, openButtons: row.querySelectorAll('button').length, overflow: document.documentElement.scrollWidth > innerWidth } : null`)
+    ok('storage settings show the library volume, refresh action, and no app-data path', !!volumeState && volumeState.openButtons >= 2 && !volumeState.overflow && !volumeState.text.includes('io.github.millsydotdev.kinora'), JSON.stringify(volumeState))
+    await capture('settings-local-media-storage.png')
+  }
+
+  if (phase === 'input-ownership') {
+    await go('/settings/appearance')
+    await until(`document.querySelector('.header-history-btn')`)
+    await js(`window.__inputSource = 'keyboard'; window.addEventListener('kinora:input-device-changed', e => { window.__inputSource = e.detail.source })`)
+    const headerState = () => js(`return (() => { const b = document.querySelector('[aria-label="Go back"]'); if (!b) return null; const s = getComputedStyle(b); const a = document.activeElement; return { source: window.__inputSource, mode: document.documentElement.dataset.mode, focused: b === a, active: a === document.body ? 'body' : a?.tagName + '.' + a?.className, focusVisible: b.matches(':focus-visible'), remoteFocus: b.dataset.tvFocused === 'true', outlineWidth: s.outlineWidth, outlineColor: s.outlineColor } })()`)
+    const cold = await headerState()
+    ok('PageHeader arrow is present in the cold disposable profile', !!cold, JSON.stringify(cold))
+    ok('cold launch does not leave focus on the PageHeader arrow', !!cold && !cold.focused && !cold.focusVisible && !cold.remoteFocus, JSON.stringify(cold))
+    await capture('input-no-input-baseline.png')
+
+    await go('/movies')
+    await go('/settings/appearance')
+    await until(`document.querySelector('.header-history-btn')`)
+    const routeFallback = await headerState()
+    ok('route focus fallback avoids the PageHeader arrow', !!routeFallback && !routeFallback.focused && !routeFallback.focusVisible && !routeFallback.remoteFocus, JSON.stringify(routeFallback))
+
+    await pointerClickSel('.page-title')
+    await pressKey('\uE004')
+    await wait(200)
+    const desktop = await headerState()
+    ok('real pointer and keyboard input leave no remote focus marker or hints', !!desktop && desktop.source === 'keyboard' && !desktop.remoteFocus && !(await js(`return !!document.querySelector('.remote-hint-bar')`)), JSON.stringify(desktop))
+    await capture('input-after-mouse-keyboard.png')
+
+    await js(`document.documentElement.dataset.mode = 'tv'; document.querySelector('[aria-label="Go back"]')?.focus()`)
+    await pressKey('\uE014')
+    await wait(200)
+    const remote = await js(`return { source: window.__inputSource, mode: document.documentElement.dataset.mode, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('trusted arrow input in explicit TV mode activates remote focus', remote.source === 'remote' && remote.marked, JSON.stringify(remote))
+    await capture('input-after-simulated-remote.png')
+
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`)
+    const synthetic = await js(`return { source: window.__inputSource, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('synthetic input leaves modality and focus provenance unchanged', synthetic.source === 'remote' && synthetic.marked, JSON.stringify(synthetic))
+
+    await pointerClickSel('.page-title')
+    await wait(150)
+    const pointerTakeover = await js(`return { source: window.__inputSource, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('real pointer takeover clears remote focus and modality', pointerTakeover.source === 'pointer' && !pointerTakeover.marked, JSON.stringify(pointerTakeover))
+    await pressKey('\uE004')
+    await wait(150)
+    const keyboardTakeover = await js(`return { source: window.__inputSource, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('real keyboard takeover clears remote focus and modality', keyboardTakeover.source === 'keyboard' && !keyboardTakeover.marked, JSON.stringify(keyboardTakeover))
+    const tabFocus = await js(`return document.activeElement?.matches(':focus-visible') ?? false`)
+    ok('Tab keeps its accessible focus indicator', tabFocus)
+    await capture('input-after-remote-pointer-keyboard.png')
   }
 
   if (phase === 'soak') {

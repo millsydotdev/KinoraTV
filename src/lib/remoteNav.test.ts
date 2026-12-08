@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { playNavTickSound } from './soundEffects'
 import {
   calculateSpatialScore,
+  focusAndReveal,
   getFocusableCandidates,
   initGlobalRemoteNav,
   isTypingActive,
@@ -10,6 +11,7 @@ import {
   restoreRouteFocus,
   saveRouteFocus,
 } from './remoteNav'
+import { getLastInputSource, reportInputActivity, resetInputModality } from './inputManager'
 
 vi.mock('./soundEffects', () => ({ playNavTickSound: vi.fn() }))
 
@@ -17,6 +19,7 @@ describe('Kinora Universal Spatial Navigation', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
+    reportInputActivity({ action: null, source: 'keyboard', profile: 'keyboard', deviceLabel: 'Keyboard', rawInput: 'test-reset' })
     container = document.createElement('div')
     container.id = 'main'
     document.body.appendChild(container)
@@ -267,6 +270,7 @@ describe('Kinora Universal Spatial Navigation', () => {
     container.appendChild(target)
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
     vi.mocked(playNavTickSound).mockClear()
+    reportInputActivity({ action: 'right', source: 'remote', profile: 'pc-remote', deviceLabel: 'Remote', rawInput: 'Right' })
 
     expect(restoreRouteFocus('/tv-route-startup-focus')).toBe(true)
     expect(document.activeElement).toBe(target)
@@ -309,6 +313,67 @@ describe('Kinora Universal Spatial Navigation', () => {
     else document.documentElement.dataset.mode = previousMode
   })
 
+  it('ignores synthetic pointer events for modality and remote focus', () => {
+    const target = document.createElement('button')
+    container.appendChild(target)
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    reportInputActivity({ action: 'right', source: 'remote', profile: 'pc-remote', deviceLabel: 'Remote', rawInput: 'Right' })
+    focusAndReveal(target, false, 'remote')
+    expect(target.getAttribute('data-tv-focused')).toBe('true')
+
+    const cleanup = initGlobalRemoteNav()
+    window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    expect(getLastInputSource()).toBe('remote')
+
+    expect(document.activeElement).toBe(target)
+    expect(target.getAttribute('data-tv-focused')).toBe('true')
+    expect(getLastInputSource()).toBe('remote')
+    cleanup()
+  })
+
+  it('restores route focus without a stale remote marker after pointer takeover', () => {
+    const target = document.createElement('button')
+    target.id = 'route-focus-pointer-takeover'
+    container.appendChild(target)
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    focusAndReveal(target, false, 'remote')
+    saveRouteFocus('/route-focus-pointer-takeover')
+    reportInputActivity({ action: null, source: 'pointer', profile: 'keyboard', deviceLabel: 'Pointer', rawInput: 'pointerdown' })
+    target.blur()
+
+    expect(restoreRouteFocus('/route-focus-pointer-takeover')).toBe(false)
+    expect(document.activeElement).not.toBe(target)
+    expect(target.hasAttribute('data-tv-focused')).toBe(false)
+  })
+
+  it('clears remote focus when the active gamepad disconnects', () => {
+    const target = document.createElement('button')
+    container.appendChild(target)
+    reportInputActivity({ action: 'right', source: 'gamepad', profile: 'generic-gamepad', deviceLabel: 'Pad A', rawInput: 'Right' })
+    focusAndReveal(target, false, 'gamepad')
+    const cleanup = initGlobalRemoteNav()
+
+    resetInputModality()
+    expect(getLastInputSource()).toBe('keyboard')
+    expect(target.hasAttribute('data-tv-focused')).toBe(false)
+    cleanup()
+  })
+
+  it('uses the route heading instead of the PageHeader history arrow for fallback focus', () => {
+    const back = document.createElement('button')
+    back.setAttribute('aria-label', 'Go back')
+    const heading = document.createElement('h1')
+    heading.className = 'page-title'
+    heading.tabIndex = -1
+    container.append(back, heading)
+    vi.spyOn(back, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    reportInputActivity({ action: null, source: 'keyboard', profile: 'keyboard', deviceLabel: 'Keyboard', rawInput: 'Tab' })
+
+    expect(restoreRouteFocus('/route-heading-fallback')).toBe(true)
+    expect(document.activeElement).toBe(heading)
+    expect(back.hasAttribute('data-tv-focused')).toBe(false)
+  })
+
   it('skips invalid default and stale restored focus targets', () => {
     const stale = document.createElement('button')
     stale.id = 'stale-target'
@@ -322,6 +387,7 @@ describe('Kinora Universal Spatial Navigation', () => {
     saveRouteFocus('/invalid-target-test')
     stale.disabled = true
     document.body.focus()
+    reportInputActivity({ action: null, source: 'keyboard', profile: 'keyboard', deviceLabel: 'Keyboard', rawInput: 'Tab' })
 
     expect(navigateSpatial('down')).toBe(true)
     expect(document.activeElement).toBe(fallback)

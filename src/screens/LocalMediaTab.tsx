@@ -30,7 +30,7 @@ function timeAgo(timestamp: number | null): string {
 
 export function LocalMediaTab() {
   const store = useStore()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'films'
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
   const activeProfileIdRef = useRef(store.activeProfile.id)
@@ -69,6 +69,16 @@ export function LocalMediaTab() {
     return () => { mountedRef.current = false }
   }, [])
 
+  useEffect(() => {
+    if (searchParams.get('addFolder') !== '1') return
+    setAddModalOpen(true)
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      next.delete('addFolder')
+      return next
+    }, { replace: true })
+  }, [searchParams, setSearchParams])
+
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
     if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'films') {
@@ -78,17 +88,19 @@ export function LocalMediaTab() {
 
   const handleBrowseFolder = async () => {
     try {
-      const selected = await chooseFolder(addPath || undefined)
-      if (selected) {
-        setAddPath(selected)
+      const result = await chooseFolder(addPath || undefined)
+      if (result.status === 'selected') {
+        setAddPath(result.path)
         if (!addName) {
-          const parts = selected.replace(/[\\/]+$/, '').split(/[\\/]/)
+          const parts = result.path.replace(/[\\/]+$/, '').split(/[\\/]/)
           const leaf = parts[parts.length - 1]
           if (leaf) setAddName(leaf)
         }
+      } else if (result.status === 'unsupported') {
+        toast('Choose local media folders in the Kinora desktop app. Browsers cannot grant Kinora access to arbitrary folders.')
       }
     } catch {
-      toast('Could not open folder picker.')
+      toast('Could not open the folder picker. Enter a folder path manually or check that a desktop folder picker is available.')
     }
   }
 
@@ -149,6 +161,8 @@ export function LocalMediaTab() {
     const ok = await removeLibrary(target.id)
     if (ok) {
       toast(`Disconnected "${target.name}".`)
+    } else {
+      toast(`Could not disconnect "${target.name}". Your library is still configured.`)
     }
   }
 
@@ -169,7 +183,7 @@ export function LocalMediaTab() {
   return (
     <div className="local-media-tab">
       {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('films') ? 'Return to setup review' : 'Return to setup'}</Link>}
-      {fromOnboarding && !inNativeShell() && <p className="muted" role="note">Connecting a local folder requires the Kinora desktop app.</p>}
+      {!inNativeShell() && <p className="muted" role="note">Local folder access requires the Kinora desktop app. A browser cannot grant access to arbitrary folders.</p>}
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
         <section className="storage-overview-card" aria-label="System Storage Overview">
@@ -178,8 +192,8 @@ export function LocalMediaTab() {
               <div className="storage-stat-group">
                 <span className="storage-stat-icon"><Icon name="hardDrive" size={24} /></span>
                 <div>
-                  <h3 className="storage-stat-title">System storage capacity unavailable</h3>
-                  <p className="storage-stat-sub">Capacity is reported by the native app.</p>
+                  <h3 className="storage-stat-title">{libraries.length ? 'Media volume unavailable' : 'No media volumes yet'}</h3>
+                  <p className="storage-stat-sub">{libraries.length ? 'Check that a configured media folder is mounted and accessible.' : 'Add a media folder to see the storage it uses.'}</p>
                 </div>
               </div>
             </div>
@@ -190,9 +204,9 @@ export function LocalMediaTab() {
                 <Icon name="hardDrive" size={24} />
               </span>
               <div>
-                <h3 className="storage-stat-title">Connected Storage Volumes</h3>
+                <h3 className="storage-stat-title">Storage volumes used by your folders</h3>
                 <p className="storage-stat-sub">
-                  {storageSummary.volumes.length} physical drive volume(s) connected
+                  {storageSummary.volumes.length} filesystem volume(s) containing configured media folders
                 </p>
               </div>
             </div>
@@ -542,13 +556,13 @@ export function LocalMediaTab() {
           </div>
 
           <div className="form-field">
-            <label htmlFor={pathId} className="label">Folder Directory Path</label>
+            <label htmlFor={pathId} className="label">Media Folder Path</label>
             <div className="input-group">
               <input
                 id={pathId}
                 type="text"
                 className="input"
-                placeholder={addType === 'movies' ? '/mnt/storage/Movies' : '/mnt/storage/TV'}
+                placeholder="Enter a folder path"
                 value={addPath}
                 onChange={(e) => setAddPath(e.target.value)}
                 required
@@ -559,11 +573,11 @@ export function LocalMediaTab() {
                 onClick={handleBrowseFolder}
                 title="Browse folder via system dialog"
               >
-                <Icon name="folder" size={16} /> Browse...
+                <Icon name="folder" size={16} /> Browse
               </button>
             </div>
             <span className="input-hint">
-              Absolute path to your local media directory. Kinora verifies path containment before playback.
+              Choose a folder containing your {addType === 'movies' ? 'films' : 'TV episodes'}, or enter its path. Kinora checks that it is available before adding it.
             </span>
           </div>
         </form>

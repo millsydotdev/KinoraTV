@@ -9,6 +9,7 @@ import {
   getLocalMediaCatalogue,
   getStorageVolumesInfo,
   selectLocalMediaFolder,
+  type LocalMediaFolderPickerResult,
   type LocalLibrary,
   type LocalMediaCatalogue,
   type LocalScanResult,
@@ -27,7 +28,7 @@ export interface LocalMediaState {
   scanLibrary: (id: string) => Promise<LocalScanResult | null>
   scanAllLibraries: () => Promise<void>
   checkForChanges: () => Promise<LocalScanResult[]>
-  chooseFolder: (defaultPath?: string) => Promise<string | null>
+  chooseFolder: (defaultPath?: string) => Promise<LocalMediaFolderPickerResult>
   refreshStorage: () => Promise<void>
   refreshCatalogue: () => Promise<void>
 }
@@ -161,7 +162,12 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
         autoScan: true,
         scanIntervalHours: 6,
       }
-      const saved = await saveLocalLibrary(newLib)
+      let saved: LocalLibrary
+      try {
+        saved = await saveLocalLibrary(newLib)
+      } catch {
+        return null
+      }
       if (saved) {
         setLibraries((prev) => [...prev.filter((l) => l.id !== newLib.id), saved])
         // Trigger initial scan in background
@@ -179,7 +185,12 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   )
 
   const removeLibrary = useCallback(async (id: string): Promise<boolean> => {
-    const ok = await deleteLocalLibrary(id)
+    let ok = false
+    try {
+      ok = await deleteLocalLibrary(id)
+    } catch {
+      return false
+    }
     if (ok) {
       setLibraries((prev) => prev.filter((l) => l.id !== id))
       await reloadAll()
@@ -223,7 +234,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     }
   }, [reloadAll])
 
-  const chooseFolder = useCallback(async (defaultPath?: string): Promise<string | null> => {
+  const chooseFolder = useCallback(async (defaultPath?: string): Promise<LocalMediaFolderPickerResult> => {
     return selectLocalMediaFolder(defaultPath)
   }, [])
 
@@ -259,7 +270,7 @@ const defaultLocalMediaState: LocalMediaState = {
   scanLibrary: async () => null,
   scanAllLibraries: async () => {},
   checkForChanges: async () => [],
-  chooseFolder: async () => null,
+  chooseFolder: async () => ({ status: 'unsupported' }),
   refreshStorage: async () => {},
   refreshCatalogue: async () => {},
 }

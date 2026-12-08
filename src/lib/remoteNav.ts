@@ -13,9 +13,12 @@ import {
 import {
   dispatchUnifiedInputAction,
   getEffectiveInputProfile,
+  getLastInputActivity,
+  getLastInputSource,
   isInputCaptureMode,
   loadInputConfig,
   reportInputActivity,
+  resetInputModality,
   resolveKeyboardAction,
   type InputAction,
   type InputSourceKind,
@@ -169,7 +172,7 @@ export function calculateSpatialScore(
 }
 
 /** Navigates spatially from the currently focused element in the given direction. */
-export function navigateSpatial(direction: NavDirection): boolean {
+export function navigateSpatial(direction: NavDirection, source: InputSourceKind = getLastInputSource()): boolean {
   if (isTypingActive()) return false
 
   const container = getActiveContainer()
@@ -182,7 +185,7 @@ export function navigateSpatial(direction: NavDirection): boolean {
   if (!current || !container.contains(current) || current === document.body) {
     const defaultItem = candidates.find((candidate) => candidate.matches('[data-nav-default="true"]')) || candidates[0]
     if (defaultItem) {
-      focusAndReveal(defaultItem)
+      focusAndReveal(defaultItem, true, source)
       return true
     }
     return false
@@ -215,14 +218,14 @@ export function navigateSpatial(direction: NavDirection): boolean {
     const mainCandidates = candidates.filter((c) => mainEl.contains(c))
     const bestInMain = pickBest(mainCandidates)
     if (bestInMain) {
-      focusAndReveal(bestInMain)
+      focusAndReveal(bestInMain, true, source)
       return true
     }
     const sidebarCandidates = candidates.filter((c) => sidebarEl.contains(c))
     const activeSidebarItem = sidebarCandidates.find((c) => c.matches('[aria-current="page"], .is-active'))
     const sidebarTarget = activeSidebarItem || pickBest(sidebarCandidates) || sidebarCandidates[0] || null
     if (sidebarTarget) {
-      focusAndReveal(sidebarTarget)
+      focusAndReveal(sidebarTarget, true, source)
       return true
     }
     return false
@@ -233,14 +236,14 @@ export function navigateSpatial(direction: NavDirection): boolean {
     const sidebarCandidates = candidates.filter((c) => sidebarEl.contains(c))
     const bestInSidebar = pickBest(sidebarCandidates)
     if (bestInSidebar) {
-      focusAndReveal(bestInSidebar)
+      focusAndReveal(bestInSidebar, true, source)
       return true
     }
   }
 
   const bestCandidate = pickBest(candidates)
   if (bestCandidate) {
-    focusAndReveal(bestCandidate)
+    focusAndReveal(bestCandidate, true, source)
     return true
   }
 
@@ -248,13 +251,14 @@ export function navigateSpatial(direction: NavDirection): boolean {
 }
 
 /** Sets focus on an element and ensures it is scrolled smoothly into view. */
-export function focusAndReveal(element: HTMLElement, playFeedback = true) {
+export function focusAndReveal(element: HTMLElement, playFeedback = true, source: InputSourceKind = getLastInputSource()) {
   if (!element || typeof element.focus !== 'function') return
   element.focus()
   if (playFeedback && typeof document !== 'undefined' && document.documentElement.dataset.mode === 'tv') {
     playNavTickSound()
   }
-  element.setAttribute('data-tv-focused', 'true')
+  if (source === 'remote' || source === 'gamepad') element.setAttribute('data-tv-focused', 'true')
+  else element.removeAttribute('data-tv-focused')
   element.addEventListener(
     'blur',
     () => {
@@ -299,6 +303,8 @@ export function saveRouteFocus(pathname: string) {
 export function restoreRouteFocus(pathname: string, options: { revealFallback?: boolean } = {}): boolean {
   const revealFallback = options.revealFallback ?? true
   if (typeof document === 'undefined') return false
+  const source = getLastInputSource()
+  if (source === 'pointer' || source === 'touch') return false
   const selector = routeFocusMemory.get(pathname)
   const openModal = document.querySelector(
     'dialog[open], [role="dialog"][aria-modal="true"], .modal-backdrop, .ds-command-backdrop'
@@ -318,14 +324,19 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
     }
   }
 
-  // Fallback to default focusable element on this screen
-  const defaultTarget = candidates.find((candidate) => candidate.matches('[data-nav-default="true"]')) || candidates[0]
+  if (!getLastInputActivity()) return false
 
-  if (defaultTarget) {
+  // Fallback to default focusable element on this screen
+  const defaultTarget = candidates.find((candidate) => candidate.matches('[data-nav-default="true"]'))
+  const routeHeading = container.querySelector<HTMLElement>('.page-title, h1[tabindex="-1"]')
+  const fallbackTarget = defaultTarget || routeHeading || candidates[0]
+
+  if (fallbackTarget) {
     if (revealFallback) {
-      focusAndReveal(defaultTarget, false)
-    } else if (typeof defaultTarget.focus === 'function') {
-      defaultTarget.focus({ preventScroll: true })
+      focusAndReveal(fallbackTarget, false, source)
+    } else if (typeof fallbackTarget.focus === 'function') {
+      fallbackTarget.focus({ preventScroll: true })
+      if (source === 'remote' || source === 'gamepad') fallbackTarget.setAttribute('data-tv-focused', 'true')
     }
     return true
   }
@@ -412,6 +423,7 @@ export function executeInputAction(
     deviceLabel?: string
     rawInput?: string
     fromKeyboard?: boolean
+    trusted?: boolean
   },
 ): boolean {
   if (typeof window === 'undefined') return false
@@ -426,6 +438,7 @@ export function executeInputAction(
     profile,
     deviceLabel,
     rawInput,
+    recordActivity: meta.trusted !== false,
   })
   if (consumedByScreen) return true
 
@@ -436,7 +449,7 @@ export function executeInputAction(
     case 'up':
     case 'down': {
       if (onWatchRoute && !overlayOpen) return false
-      return navigateSpatial(action)
+      return navigateSpatial(action, meta.trusted === false ? getLastInputSource() : meta.source)
     }
     case 'left':
     case 'right': {
@@ -450,7 +463,7 @@ export function executeInputAction(
         }
         return false
       }
-      return navigateSpatial(action)
+      return navigateSpatial(action, meta.trusted === false ? getLastInputSource() : meta.source)
     }
     case 'select': {
       if (meta.fromKeyboard) return false
@@ -559,8 +572,24 @@ export function executeInputAction(
  */
 export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void {
   if (typeof window === 'undefined') return () => {}
+  const clearRemoteFocus = () => {
+    document.querySelectorAll<HTMLElement>('[data-tv-focused="true"]').forEach((element) => {
+      element.removeAttribute('data-tv-focused')
+    })
+  }
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.isTrusted) {
+      reportInputActivity({
+        action: null,
+        source: 'keyboard',
+        profile: 'keyboard',
+        deviceLabel: 'Keyboard',
+        rawInput: 'keyboard-input',
+      })
+      clearRemoteFocus()
+    }
+
     if (e.defaultPrevented || isInputCaptureMode()) return
 
     const typing = isTypingActive()
@@ -580,7 +609,7 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
         active.matches('[role="button"], [role="tab"], [role="menuitem"], .tile, .card, .rail-card, .chip, [data-nav-item="true"]')
       ) {
         e.preventDefault()
-        reportInputActivity({
+        if (e.isTrusted) reportInputActivity({
           action: 'select',
           source: 'keyboard',
           profile: getEffectiveInputProfile(config),
@@ -607,6 +636,7 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
       deviceLabel: resolved.source === 'remote' ? 'Hardware Remote' : 'Keyboard',
       rawInput: e.key || e.code || String(e.keyCode),
       fromKeyboard,
+      trusted: e.isTrusted,
     })
 
     if (handled && resolved.action !== 'back') {
@@ -617,8 +647,34 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
   }
 
   window.addEventListener('keydown', onKeyDown, { capture: false })
+  const onPointerDown = (event: PointerEvent) => {
+    if (!event.isTrusted) return
+    reportInputActivity({
+      action: null,
+      source: event.pointerType === 'touch' ? 'touch' : 'pointer',
+      profile: getEffectiveInputProfile(),
+      deviceLabel: event.pointerType === 'touch' ? 'Touch' : 'Pointer',
+      rawInput: 'pointerdown',
+    })
+    clearRemoteFocus()
+  }
+  window.addEventListener('pointerdown', onPointerDown, { capture: true })
+  const onInputDeviceChanged = (event: Event) => {
+    const source = (event as CustomEvent<{ source?: InputSourceKind }>).detail?.source
+    if (source !== 'remote' && source !== 'gamepad') clearRemoteFocus()
+  }
+  window.addEventListener('kinora:input-device-changed', onInputDeviceChanged)
+  const onBlur = (event: FocusEvent) => {
+    if (!event.isTrusted) return
+    resetInputModality()
+    clearRemoteFocus()
+  }
+  window.addEventListener('blur', onBlur)
 
   return () => {
     window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('pointerdown', onPointerDown, { capture: true })
+    window.removeEventListener('kinora:input-device-changed', onInputDeviceChanged)
+    window.removeEventListener('blur', onBlur)
   }
 }
