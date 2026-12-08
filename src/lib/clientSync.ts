@@ -473,10 +473,10 @@ class ClientSyncManager {
     this.notify()
   }
 
-  public async syncAll(): Promise<void> {
+  public async syncAll(): Promise<boolean> {
     const generation = this.connectionGeneration
     const { serverUrl, authToken } = this.state
-    if (!serverUrl || !authToken) return
+    if (!serverUrl || !authToken) return false
 
     const wasConnected = this.state.status === 'connected'
     this.state.status = 'syncing'
@@ -492,7 +492,7 @@ class ClientSyncManager {
         this.lanRequest(serverUrl, 'GET', '/api/epg', authToken).catch(() => null),
         this.lanRequest(serverUrl, 'GET', '/api/media', authToken).catch(() => null),
       ])
-      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return
+      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return false
 
       const [channels, sources, library, epg, media] = await Promise.all([
         channelsRes.ok ? channelsRes.json<unknown>() : undefined,
@@ -501,7 +501,7 @@ class ClientSyncManager {
         epgRes?.ok ? epgRes.json<unknown>() : undefined,
         mediaRes?.ok ? mediaRes.json<unknown>() : undefined,
       ])
-      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return
+      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return false
       const channelsValid = channelsRes.ok && isRemoteChannels(channels)
       const sourcesValid = sourcesRes.ok && isRemoteSources(sources)
       const libraryValid = libraryRes.ok && isRemoteLibrary(library)
@@ -522,11 +522,13 @@ class ClientSyncManager {
         this.state.status = 'connected'
       }
       this.notify()
+      return !failed
     } catch {
-      if (generation !== this.connectionGeneration) return
+      if (generation !== this.connectionGeneration) return false
       this.state.error = 'Server synchronization failed. Existing data has been retained.'
       this.state.status = wasConnected ? 'connected' : 'error'
       this.notify()
+      return false
     }
   }
 
@@ -834,7 +836,7 @@ export function useClientSync(): ClientSyncState & {
   pairWithServer: (serverUrl: string, pin: string, fingerprint: string, deviceName?: string, deviceType?: string) => Promise<boolean>
   connect: () => Promise<boolean>
   disconnect: () => void
-  syncAll: () => Promise<void>
+  syncAll: () => Promise<boolean>
   syncWatchProgress: (itemRef: string, title: string, position: number, duration: number) => Promise<boolean>
   removeWatchProgress: (itemRef: string) => Promise<boolean>
   toggleLibraryItem: (action: 'toggle_favourite' | 'toggle_watchlist' | 'add_favourite' | 'remove_favourite' | 'add_watchlist' | 'remove_watchlist' | 'mark_watched', id: string) => Promise<boolean>

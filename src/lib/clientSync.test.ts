@@ -118,6 +118,30 @@ describe('clientSyncManager', () => {
     expect(clientSyncManager.getState().channels).toEqual([])
   })
 
+  it('returns a truthful result when a server sync fails and can be retried', async () => {
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      return { ok: !url.endsWith('/api/channels'), json: async () => url.endsWith('/api/library')
+        ? { favourites: [], watchlist: [], watchProgress: [] }
+        : [] } as Response
+    }) as typeof fetch
+
+    expect(await clientSyncManager.syncAll()).toBe(false)
+    expect(clientSyncManager.getState().error).toContain('incomplete')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      return { ok: true, json: async () => url.endsWith('/api/library')
+        ? { favourites: [], watchlist: [], watchProgress: [] }
+        : [] } as Response
+    }) as typeof fetch
+
+    expect(await clientSyncManager.syncAll()).toBe(true)
+    expect(clientSyncManager.getState().status).toBe('connected')
+    expect(clientSyncManager.getState().error).toBeNull()
+  })
+
   it('reports an incomplete initial sync instead of connecting successfully', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
