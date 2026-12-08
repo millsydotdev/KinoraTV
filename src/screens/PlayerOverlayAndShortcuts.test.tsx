@@ -209,6 +209,13 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     expect(host.querySelector('[data-testid="player-control-dock"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="player-header-capsule"]')).not.toBeNull()
 
+    const channelSteps = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Previous channel"], [aria-label="Next channel"]')]
+    expect(channelSteps.map((button) => button.getAttribute('aria-label'))).toEqual(['Previous channel', 'Next channel'])
+    for (const button of channelSteps) {
+      await act(async () => button.focus())
+      expect(document.activeElement).toBe(button)
+    }
+
     // Click Expand pill -> transforms L1 compact -> L2 now-next
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="bh-expand-btn"]')?.click()

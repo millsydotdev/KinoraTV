@@ -1614,6 +1614,21 @@
   outline-offset: 2px;
 }
 
+.player-dock .dock-seg-btn:focus-visible,
+.player-dock .dock-seg-btn[data-tv-focused='true'] {
+  outline: 2px solid var(--focus, var(--accent-text));
+  outline-offset: -2px;
+  border-radius: 8px;
+  z-index: 1;
+}
+
+@media (forced-colors: active) {
+  .player-dock .dock-seg-btn:focus-visible,
+  .player-dock .dock-seg-btn[data-tv-focused='true'] {
+    outline-color: Highlight;
+  }
+}
+
 /* Dedicated Compact Desktop & Tablet Presentation (<= 1040px) */
 @media (max-width: 1040px) {
   .dock-pill-text {
