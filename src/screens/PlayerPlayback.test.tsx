@@ -7,12 +7,12 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { attachHlsMedia, fromDashError, fromHlsError, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
-import { IngestError, type OpenedStream, type PlaylistChannel } from '../lib/native'
+import { IngestError, type OpenedStream, type PlaylistChannel, type Recording } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
 import { Player } from './Player'
 
-const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false) }))
+const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 const shellWindow = vi.hoisted(() => ({ isFullscreen: vi.fn(), setFullscreen: vi.fn(), onResized: vi.fn() }))
 const windowApi = vi.hoisted(() => ({ getCurrentWindow: vi.fn() }))
@@ -112,6 +112,12 @@ const source: PlaylistSource = createSource('pl-a', { name: 'Lineup', origin: 'f
 }, Date.now())
 const [one, two] = source.channels as [PlaylistSource['channels'][number], PlaylistSource['channels'][number]]
 const watch = (id: string) => `/watch/${encodeURIComponent(`channel:${id}`)}`
+const recording: Recording = {
+  id: 'seek-test', channelId: 'channel-one', channelName: 'Channel One', channelLogo: null, programmeId: null,
+  title: 'Recorded programme', description: null, startTime: 0, endTime: 3600, durationSecs: 3600,
+  paddingStartMins: 0, paddingEndMins: 0, status: 'completed', errorMessage: null, filePath: '/fixture.ts',
+  fileSizeBytes: 1, isProtected: false, seriesRuleId: null, createdAt: 0,
+}
 const opened = (session: number): OpenedStream => ({ url: `kstream://localhost/${String(session).padStart(32, '0')}`, session })
 
 let root: Root
@@ -157,6 +163,8 @@ beforeEach(() => {
   native.closeStream.mockReset()
   native.isTauri.mockReset()
   native.isTauri.mockReturnValue(false)
+  native.dvrGetRecordings.mockReset()
+  native.dvrGetRecordings.mockResolvedValue([])
   shellWindow.isFullscreen.mockReset()
   shellWindow.isFullscreen.mockResolvedValue(false)
   shellWindow.setFullscreen.mockReset()
@@ -215,6 +223,22 @@ describe('starting playback', () => {
     await media('waiting')
     expect(text()).toContain('Buffering…')
     expect(live()).toBe(false)
+    expect(document.querySelector('[data-testid="live-no-epg-timeline"] .live-dual-pill')?.textContent).toBe('BUFFERING')
+  })
+
+  it('does not show the live badge while the media is paused', async () => {
+    await mount(watch(one.id))
+    await media('playing')
+    expect(document.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Live')
+    await click(document.querySelector('[data-testid="dock-hub-btn"]') as HTMLButtonElement)
+    expect(document.querySelector('[data-testid="bh-live-badge"]')).not.toBeNull()
+
+    await media('pause')
+    expect(document.querySelector('[data-testid="live-edge-badge"]')).toBeNull()
+    expect(document.querySelector('[data-testid="paused-badge"]')?.textContent).toBe('Paused')
+    expect(document.querySelector('[data-testid="bh-live-badge"]')).toBeNull()
+    expect(document.querySelector('[data-testid="bh-status-paused"]')?.textContent).toBe('Paused')
+    expect(document.querySelector('[data-testid="live-no-epg-timeline"] .live-dual-pill')?.textContent).toBe('PAUSED')
   })
 })
 
@@ -605,5 +629,32 @@ describe('direct media playback', () => {
     await act(async () => { go(watch(two.id)) })
     await settle()
     expect(revoke).toHaveBeenCalledWith('blob:kinora-direct-test')
+  })
+})
+
+describe('VOD seekability', () => {
+  it('hides VOD seek controls until the media exposes a seekable range', async () => {
+    native.dvrGetRecordings.mockResolvedValue([recording])
+    await mount(`/watch/${encodeURIComponent('recording:seek-test')}`, [])
+    await media('loadedmetadata')
+    expect(document.querySelector('[data-testid="vod-dual-timeline"]')).toBeNull()
+    let currentTime = 0
+    Object.defineProperty(video(), 'currentTime', {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => { currentTime = value },
+    })
+    ;(window as unknown as { __kinoraPlayback: { seek: (to: number) => void } }).__kinoraPlayback.seek(30)
+    expect(currentTime).toBe(0)
+
+    Object.defineProperty(video(), 'seekable', {
+      configurable: true,
+      value: { length: 1, start: () => 0, end: () => 3600 },
+    })
+    await media('progress')
+    expect(document.querySelector('[data-testid="vod-dual-timeline"]')).not.toBeNull()
+    expect(control('Back 10 seconds')).not.toBeNull()
+    ;(window as unknown as { __kinoraPlayback: { seek: (to: number) => void } }).__kinoraPlayback.seek(30)
+    expect(currentTime).toBe(30)
   })
 })

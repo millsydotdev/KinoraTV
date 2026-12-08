@@ -503,6 +503,7 @@ export function Player() {
   const durationSec = hasRealStream && !channelItem
     ? (contextDuration > 0 ? Math.floor(contextDuration) : metadataDurationSec)
     : 0
+  const canSeek = durationSec > 0 && playbackCtx.isSeekable
 
   // Media chapters and seekbar markers
   const mediaChapters = useMemo(() => {
@@ -764,7 +765,7 @@ export function Player() {
   const syncPlayMode = isSyncPlayEnabled
 
   const seek = useCallback((to: number) => {
-    if (!durationSec) return
+    if (!canSeek || !videoRef.current?.seekable.length) return
     const target = Math.min(durationSec - 1, Math.max(0, to))
     store.setProgress(ref, target, durationSec)
     contextSeek(target)
@@ -772,7 +773,7 @@ export function Player() {
       const stateStr = playback.state.status === 'playing' ? 'playing' : 'paused'
       syncPlayManager.sendAction('SEEK', target, stateStr)
     }
-  }, [durationSec, store, ref, contextSeek, syncPlayMode, playback.state.status])
+  }, [canSeek, durationSec, store, ref, contextSeek, syncPlayMode, playback.state.status, videoRef])
 
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -1158,10 +1159,10 @@ export function Player() {
   }, [hasRealStream, playback.state.status, contextMuted])
 
   useEffect(() => {
-    if (durationSec > 0) {
+    if (canSeek) {
       updateMediaSessionPositionState(pos, durationSec, playbackSpeed)
     }
-  }, [pos, durationSec, playbackSpeed])
+  }, [pos, durationSec, playbackSpeed, canSeek])
 
   useEffect(() => {
     const unbind = registerMediaSessionHandlers({
@@ -1266,7 +1267,7 @@ export function Player() {
         toggleAudioEnhancement()
         return
       }
-      if (e.key === '.' || e.key === '>') {
+      if (canSeek && (e.key === '.' || e.key === '>')) {
         e.preventDefault()
         const exactTime = videoRef.current?.currentTime ?? pos
         if (videoRef.current && !videoRef.current.paused) {
@@ -1274,13 +1275,10 @@ export function Player() {
         }
         const step = computeFrameStep(exactTime, durationSec, 1)
         seek(step.newTime)
-        if (videoRef.current) {
-          try { videoRef.current.currentTime = step.newTime } catch {}
-        }
         showTransientNotice(`Step: +1 Frame (${step.newTime.toFixed(2)}s)`)
         return
       }
-      if (e.key === ',' || e.key === '<') {
+      if (canSeek && (e.key === ',' || e.key === '<')) {
         e.preventDefault()
         const exactTime = videoRef.current?.currentTime ?? pos
         if (videoRef.current && !videoRef.current.paused) {
@@ -1288,9 +1286,6 @@ export function Player() {
         }
         const step = computeFrameStep(exactTime, durationSec, -1)
         seek(step.newTime)
-        if (videoRef.current) {
-          try { videoRef.current.currentTime = step.newTime } catch {}
-        }
         showTransientNotice(`Step: -1 Frame (${step.newTime.toFixed(2)}s)`)
         return
       }
@@ -1383,12 +1378,12 @@ export function Player() {
         if (e.key === 'ArrowLeft' && !nowNextBarOpen) {
           e.preventDefault()
           if (channelItem) seekTimeshift(-10)
-          else if (durationSec) seek(pos - 10)
+          else if (canSeek) seek(pos - 10)
         }
         if (e.key === 'ArrowRight' && !nowNextBarOpen) {
           e.preventDefault()
           if (channelItem) seekTimeshift(10)
-          else if (durationSec) seek(pos + 10)
+          else if (canSeek) seek(pos + 10)
         }
         if (e.key === 'ArrowUp' && playback.ready) { e.preventDefault(); playback.setVolume(Math.min(1, playback.volume + 0.05)) }
         if (e.key === 'ArrowDown' && playback.ready) { e.preventDefault(); playback.setVolume(Math.max(0, playback.volume - 0.05)) }
@@ -1397,8 +1392,8 @@ export function Player() {
 
       if (!e.shiftKey && (e.key === 'm' || e.key === 'M')) setMuted((m) => !m)
       if (!e.shiftKey && (e.key === 'c' || e.key === 'C')) store.setPref('subtitles', !prefs.subtitles)
-      if (e.key === 'ArrowLeft' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos - 10) }
-      if (e.key === 'ArrowRight' && !nowNextBarOpen && durationSec) { e.preventDefault(); seek(pos + 10) }
+      if (e.key === 'ArrowLeft' && !nowNextBarOpen && canSeek) { e.preventDefault(); seek(pos - 10) }
+      if (e.key === 'ArrowRight' && !nowNextBarOpen && canSeek) { e.preventDefault(); seek(pos + 10) }
       if (e.key === 'ArrowUp') { e.preventDefault(); setVolume((v) => Math.min(100, v + 5)) }
       if (e.key === 'ArrowDown') { e.preventDefault(); setVolume((v) => Math.max(0, v - 5)) }
     }
@@ -1453,13 +1448,13 @@ export function Player() {
         case 'seekBack': {
           ev.preventDefault()
           if (channelItem && hasRealStream) seekTimeshift(-10)
-          else if (durationSec) seek(pos - 10)
+          else if (canSeek) seek(pos - 10)
           return
         }
         case 'seekForward': {
           ev.preventDefault()
           if (channelItem && hasRealStream) seekTimeshift(10)
-          else if (durationSec) seek(pos + 10)
+          else if (canSeek) seek(pos + 10)
           return
         }
         case 'volumeUp': {
@@ -1546,14 +1541,14 @@ export function Player() {
           if (source === 'keyboard' || activeDrawer !== 'none' || nowNextBarOpen) return
           ev.preventDefault()
           if (channelItem && hasRealStream) seekTimeshift(-10)
-          else if (durationSec) seek(pos - 10)
+          else if (canSeek) seek(pos - 10)
           return
         }
         case 'right': {
           if (source === 'keyboard' || activeDrawer !== 'none' || nowNextBarOpen) return
           ev.preventDefault()
           if (channelItem && hasRealStream) seekTimeshift(10)
-          else if (durationSec) seek(pos + 10)
+          else if (canSeek) seek(pos + 10)
           return
         }
         case 'up': {
@@ -1700,7 +1695,7 @@ export function Player() {
       if (clickX < rect.width * 0.4) {
         if (hasRealStream) {
           seekTimeshift(-10)
-        } else if (durationSec) {
+        } else if (canSeek) {
           seek(pos - 10)
         }
         setRippleFeedback({ side: 'left', text: '-10s' })
@@ -1709,7 +1704,7 @@ export function Player() {
       } else if (clickX > rect.width * 0.6) {
         if (hasRealStream) {
           seekTimeshift(10)
-        } else if (durationSec) {
+        } else if (canSeek) {
           seek(pos + 10)
         }
         setRippleFeedback({ side: 'right', text: '+10s' })
@@ -1748,7 +1743,7 @@ export function Player() {
       rect
     )
     if (!state) return
-    if (state.type === 'seek' && durationSec <= 0) return
+    if (state.type === 'seek' && !canSeek) return
 
     setGestureOsd(state)
     if (gestureOsdTimerRef.current !== null) {
@@ -1774,12 +1769,9 @@ export function Player() {
     const { wasGesture } = gestureManagerRef.current.onPointerUp()
     if (wasGesture) {
       suppressNextClickRef.current = true
-      if (gestureOsd && gestureOsd.type === 'seek' && durationSec > 0) {
+      if (gestureOsd && gestureOsd.type === 'seek' && canSeek) {
         const target = Math.max(0, Math.min(durationSec, gestureOsd.value))
         seek(target)
-        if (videoRef.current) {
-          try { videoRef.current.currentTime = target } catch {}
-        }
       }
       if (gestureOsdTimerRef.current !== null) {
         window.clearTimeout(gestureOsdTimerRef.current)
@@ -1914,9 +1906,11 @@ export function Player() {
           ? 'connecting'
           : playback.state.status === 'buffering'
             ? 'buffering'
+        : playback.state.status === 'paused'
+          ? 'paused'
             : playback.state.status === 'error' || playback.state.status === 'unsupported'
               ? 'failed'
-              : 'playing'
+          : 'playing'
 
   const showCentralRecovery = Boolean(
     hasRealStream &&
@@ -2078,7 +2072,7 @@ export function Player() {
                       isTimeshiftDelayed ? (
                         <>
                           <span className="live-dot player-live-badge is-delayed" data-testid="timeshift-delay-badge">
-                            -{timecode(timeshiftOffsetSecs)}
+                            {hubStreamStatus === 'paused' ? `Paused · -${timecode(timeshiftOffsetSecs)}` : `-${timecode(timeshiftOffsetSecs)}`}
                           </span>
                           <button
                             type="button"
@@ -2093,6 +2087,8 @@ export function Player() {
                         <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
                           {hubStreamStatus === 'playing' ? 'Live' : 'Sample Live'}
                         </span>
+                      ) : hubStreamStatus === 'paused' ? (
+                        <span className="player-live-badge is-paused" data-testid="paused-badge">Paused</span>
                       ) : hubStreamStatus === 'connecting' || hubStreamStatus === 'buffering' ? (
                         <span className="player-live-badge is-connecting">
                           {hubStreamStatus === 'buffering' ? 'Buffering' : 'Connecting'}
@@ -2228,7 +2224,7 @@ export function Player() {
       />
 
       {/* Dynamic Chapter & Heuristic Skip Action (Intro, Recap, Credits) */}
-      {activeSkip.active && activeSkip.interval && (
+      {canSeek && activeSkip.active && activeSkip.interval && (
         <button
           type="button"
           className="player-skip-intro-btn material-surface"
@@ -2237,9 +2233,6 @@ export function Player() {
             if (activeSkip.interval) {
               const target = activeSkip.interval.endSec
               seek(target)
-              if (videoRef.current) {
-                try { videoRef.current.currentTime = target } catch {}
-              }
               toast(`Skipped ${activeSkip.interval.label}`)
             }
           }}
@@ -2370,7 +2363,7 @@ export function Player() {
                 <span className="live-dual-pill is-live">LIVE</span>
               ) : (
                 <span className="live-dual-pill is-status">
-                  {hubStreamStatus === 'reconnecting' ? 'RECONNECTING' : hubStreamStatus === 'failed' ? 'OFFLINE' : 'CONNECTING'}
+                  {hubStreamStatus === 'failed' ? 'OFFLINE' : hubStreamStatus.toUpperCase()}
                 </span>
               )}
             </div>
@@ -2380,21 +2373,31 @@ export function Player() {
             <div className="live-status-strip" data-testid="live-no-epg-timeline" aria-label="Live stream status">
               <span className={`live-dual-pill ${isTimeshiftDelayed ? 'is-delayed' : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? 'is-live' : 'is-status'}`}>
                 {isTimeshiftDelayed
-                  ? `DELAYED -${timecode(timeshiftOffsetSecs)}`
+                  ? `${hubStreamStatus === 'paused' ? 'PAUSED · ' : 'DELAYED '}-${timecode(timeshiftOffsetSecs)}`
                   : hubStreamStatus === 'playing'
                     ? 'LIVE'
                     : hubStreamStatus === 'demo'
                       ? 'SAMPLE'
-                      : hubStreamStatus === 'reconnecting'
-                        ? 'RECONNECTING'
-                        : hubStreamStatus === 'failed'
-                          ? 'OFFLINE'
-                          : 'CONNECTING'}
+                      : hubStreamStatus === 'failed' ? 'OFFLINE' : hubStreamStatus.toUpperCase()}
               </span>
               <span className="live-status-copy">
                 {isTimeshiftDelayed
-                  ? 'Timeshift active · Press Jump to Live to rejoin broadcast edge'
-                  : 'Continuous live feed · Programme schedule unavailable'}
+                  ? hubStreamStatus === 'paused'
+                    ? 'Playback paused · Press Jump to Live to rejoin the broadcast edge'
+                    : 'Timeshift active · Press Jump to Live to rejoin the broadcast edge'
+                  : hubStreamStatus === 'paused'
+                    ? 'Playback paused · Press Play to resume'
+                    : hubStreamStatus === 'buffering'
+                      ? 'Waiting for live media'
+                      : hubStreamStatus === 'connecting'
+                        ? 'Connecting to the live stream'
+                        : hubStreamStatus === 'reconnecting'
+                          ? 'Reconnecting to the live stream'
+                          : hubStreamStatus === 'failed'
+                            ? 'Live stream unavailable'
+                            : hubStreamStatus === 'demo'
+                              ? 'Sample stream · Programme schedule unavailable'
+                              : 'Continuous live feed · Programme schedule unavailable'}
               </span>
               {isTimeshiftDelayed && (
                 <button type="button" className="live-status-action" onClick={jumpToLiveEdge}>
@@ -2405,7 +2408,7 @@ export function Player() {
           )}
 
           {/* VOD / Recording Dual-Layer Timeline (Buffered + A-B Repeat Loop + Chapters + Preview) */}
-          {durationSec > 0 && (
+          {canSeek && (
             <div
               className="scrub"
               data-testid="vod-dual-timeline"
@@ -2552,7 +2555,7 @@ export function Player() {
                 </>
               )}
 
-              {durationSec > 0 && (
+              {canSeek && (
                 <div className="dock-seg-group" role="group" aria-label="Seek 10 seconds">
                   <button type="button" className="dock-seg-btn dock-seek-pill" onClick={() => seek(pos - 10)} aria-label="Back 10 seconds" data-tip="Back 10 s">
                     <Icon name="left" size={14} />
@@ -3388,9 +3391,6 @@ export function Player() {
               chapters={mediaChapters}
               onSeekTo={(secs) => {
                 seek(secs)
-                if (videoRef.current) {
-                  try { videoRef.current.currentTime = secs } catch {}
-                }
               }}
               sleepTimerMinutes={sleepTimerMinutes}
               onSelectSleepTimer={(mins, mode = 'minutes') => {
@@ -3447,6 +3447,7 @@ export function Player() {
               onToggleStatsHud={() => setStatsHudOpen((v) => !v)}
               onOpenDiagnostics={() => setActiveDrawer('diagnostics')}
               onTakeSnapshot={() => void takeScreenshot()}
+              canSeek={canSeek}
               onFrameStep={(delta) => {
                 const exactTime = videoRef.current?.currentTime ?? pos
                 if (videoRef.current && !videoRef.current.paused) {
@@ -3454,9 +3455,6 @@ export function Player() {
                 }
                 const step = computeFrameStep(exactTime, durationSec, delta)
                 seek(step.newTime)
-                if (videoRef.current) {
-                  try { videoRef.current.currentTime = step.newTime } catch {}
-                }
                 showTransientNotice(`Step: ${delta > 0 ? '+1' : '-1'} Frame (${step.newTime.toFixed(2)}s)`)
               }}
             />
@@ -3943,8 +3941,15 @@ export function Player() {
               dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
               navigate(`/watch/${encodeURIComponent(channelRef(targetChan.id))}`)
             }}
-            onOpenFullGuide={() => {
-              dispatchOverlay({ type: 'OPEN_DRAWER', drawer: 'epg' })
+            onOpenFullGuide={(guideChannel, selectedProgramme, query) => {
+              const params = new URLSearchParams({
+                channel: channelItem.id,
+                focusChannel: guideChannel.id,
+                fromPlayer: '1',
+              })
+              if (selectedProgramme) params.set('programme', selectedProgramme.id)
+              if (query?.trim()) params.set('q', query.trim())
+              navigate(`/live?${params.toString()}`)
             }}
             onOpenSources={() => {
               dispatchOverlay({ type: 'OPEN_DRAWER', drawer: 'servers' })

@@ -1281,6 +1281,12 @@
   color: #93c5fd;
 }
 
+.player-live-badge.is-paused {
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+
 .player-live-badge.is-offline {
   background: rgba(239, 68, 68, 0.2);
   border-color: rgba(239, 68, 68, 0.45);

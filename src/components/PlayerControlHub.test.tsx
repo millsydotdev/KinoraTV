@@ -104,6 +104,7 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
       onToggleStatsHud: vi.fn(),
       onOpenDiagnostics: vi.fn(),
       onTakeSnapshot: vi.fn(),
+      canSeek: true,
       onFrameStep: vi.fn(),
     }
   }
@@ -138,6 +139,15 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
     expect(host.querySelector('[data-testid="pch-cat-audio"]')?.getAttribute('aria-label')).toContain('No stream')
     expect(host.querySelector('[data-testid="pch-cat-recording"]')?.getAttribute('aria-label')).toContain('Unavailable')
     expect(host.textContent).not.toContain('Diagnostics available')
+  })
+
+  it('hides frame stepping when the media has no seekable range', async () => {
+    const props = baseProps('tools')
+    props.canSeek = false
+    await act(async () => root.render(<PlayerControlHub {...props} />))
+    expect(host.textContent).not.toContain('Step -1 Frame')
+    expect(host.textContent).not.toContain('Step +1 Frame')
+    expect(host.textContent).not.toContain('A-B Repeat Loop')
   })
 
   it('renders the interactive 5-band vertical EQ and live SVG response curve in Audio submenu', async () => {
