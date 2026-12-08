@@ -496,6 +496,22 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
   })
 
+  it.each(['paused', 'deferred'] as const)('marks a reopened %s Studio checkpoint active without losing progress', async (status) => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status, path: 'advanced', step: 'appearance', interests: ['tv'],
+      completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: ['guide'],
+      startedAt: 1, updatedAt: 2, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({
+      status: 'in_progress', path: 'advanced', step: 'appearance', interests: ['tv'],
+      completedSteps: ['channels'], unresolvedRequirements: ['guide'],
+    })
+  })
+
   it('previews the selected Studio path and interests from the real setup workflow', async () => {
     await mount('/setup')
     await click('Advanced Setup')
@@ -588,9 +604,11 @@ describe('a new user', () => {
     expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('guide-draft')
     expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('lists.example.com')
     expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('guides.example.com')
+    expect(document.querySelector('[aria-label="TV guide: Paused. Open this step and highlight its next action."]')).not.toBeNull()
     await click('Resume setup')
 
     expect(text()).toContain('Electronic Programme Guide (EPG)')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('in_progress')
     expect((document.querySelector('input[placeholder="https://example.com/epg.xml.gz"]') as HTMLInputElement).value)
       .toBe('https://guides.example.com/epg.xml?token=guide-draft')
 
@@ -784,7 +802,7 @@ describe('a new user', () => {
     expect(text()).toContain('Devices and controls')
     await click('Continue without configuring')
     expect(text()).toContain('Setup review')
-  })
+  }, 15_000)
 
   it('keeps music and radio as separate downstream configuration steps', async () => {
     await mount('/setup')

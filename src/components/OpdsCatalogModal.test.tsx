@@ -123,6 +123,42 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(await sourceFile.text()).toBe('# Chapter One\n\nThe complete fixture text.')
   })
 
+  it('keeps the newest catalogue result when an older search finishes later', async () => {
+    let resolveOlder!: (value: OpdsFeedResult) => void
+    let resolveNewer!: (value: OpdsFeedResult) => void
+    const searchable = { ...feed('search-root', []), searchUrl: 'https://books.example.test/search' }
+    fetchOpdsCatalogue.mockImplementation((url: string) => {
+      if (url === 'https://books.example.test/page-1') return Promise.resolve(searchable)
+      if (url.includes('older')) return new Promise<OpdsFeedResult>((resolve) => { resolveOlder = resolve })
+      return new Promise<OpdsFeedResult>((resolve) => { resolveNewer = resolve })
+    })
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/page-1" />)
+    })
+    await vi.waitFor(() => expect(host.querySelector('.opds-search-form')).not.toBeNull())
+
+    const input = host.querySelector<HTMLInputElement>('.opds-search-input')!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    const form = host.querySelector('form.opds-search-form')!
+    await act(async () => {
+      setValue?.call(input, 'older')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      setValue?.call(input, 'newer')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+
+    await act(async () => resolveNewer(feed('newer', [entry('newest-result')])))
+    expect(host.textContent).toContain('Book newest-result')
+    await act(async () => resolveOlder(feed('older', [entry('stale-result')])))
+    expect(host.textContent).toContain('Book newest-result')
+    expect(host.textContent).not.toContain('Book stale-result')
+  })
+
   it('shows one pending acquisition and prevents duplicate download starts', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('pending-download', [entry('pending', [
       { rel: 'acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },

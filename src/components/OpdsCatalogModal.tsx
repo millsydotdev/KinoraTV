@@ -49,13 +49,16 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [customUrlInput, setCustomUrlInput] = useState('')
   const [acquiringHref, setAcquiringHref] = useState<string | null>(null)
   const acquisitionInFlightRef = useRef(false)
+  const feedRequestGenerationRef = useRef(0)
 
   const loadFeed = async (url: string, pushHistory = true, catalogId?: string): Promise<boolean> => {
+    const generation = ++feedRequestGenerationRef.current
     setIsLoading(true)
     setFeedLoadError(null)
     setFailedUrl(null)
     try {
       const res = await fetchOpdsCatalogue(url)
+      if (generation !== feedRequestGenerationRef.current) return false
       if (pushHistory && currentUrl && currentUrl !== url) {
         setHistory((prev) => [...prev, currentUrl])
       }
@@ -70,6 +73,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       }
       return true
     } catch (error) {
+      if (generation !== feedRequestGenerationRef.current) return false
       const message = error instanceof Error ? error.message : ''
       setFeedLoadError(message.includes('Authenticated OPDS catalogues are not supported')
         ? 'Authenticated OPDS catalogues are not supported in this build. Use a public catalogue.'
@@ -81,7 +85,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       setFailedUrl(url)
       return false
     } finally {
-      setIsLoading(false)
+      if (generation === feedRequestGenerationRef.current) setIsLoading(false)
     }
   }
 

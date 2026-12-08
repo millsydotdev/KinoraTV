@@ -11,6 +11,7 @@ import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
 import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
+import { clientSyncManager } from '../lib/clientSync'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -102,6 +103,7 @@ afterEach(async () => {
     host = null
   }
   document.body.replaceChildren()
+  clientSyncManager.clearServerConfig()
   vi.restoreAllMocks()
 })
 
@@ -497,6 +499,56 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(serverButton?.className).toContain('btn-ghost')
     expect(document.body.textContent).toContain('Could not start Kinora Server')
     expect(document.body.textContent).not.toContain('Switched to Server Mode')
+  })
+
+  it('keeps Sync Now available while syncing and reports an incomplete refresh', async () => {
+    vi.mocked(native.getPlatformMode).mockResolvedValueOnce({
+      mode: 'client', serverUrl: 'https://192.168.1.50:5198', isServerActive: false,
+      trustedDevicesCount: 0, activeConnections: 0,
+    })
+    clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const body = url.endsWith('/api/info')
+        ? { appName: 'Kinora', version: '0.6.2', mode: 'server' }
+        : url.endsWith('/api/library') ? { favourites: [], watchlist: [], watchProgress: [] } : []
+      return { ok: true, json: async () => body } as Response
+    }) as typeof fetch
+    expect(await clientSyncManager.connect()).toBe(true)
+
+    await renderSettingsLocalMediaFlow('/settings/data')
+    let resolveChannels!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/channels')) {
+        return await new Promise<Response>((resolve) => { resolveChannels = resolve })
+      }
+      const body = url.endsWith('/api/library') ? { favourites: [], watchlist: [], watchProgress: [] } : []
+      return { ok: true, json: async () => body } as Response
+    }) as typeof fetch
+
+    const syncButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Sync Now'))
+    expect(syncButton).toBeDefined()
+    await act(async () => {
+      syncButton!.click()
+      await Promise.resolve()
+    })
+    await settle()
+    const syncingButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Syncing...'))
+    expect(syncingButton).toBeDefined()
+    expect(syncingButton?.disabled).toBe(true)
+
+    resolveChannels({ ok: false, json: async () => [] } as Response)
+    await settle()
+
+    expect(document.querySelector('.toasts')?.textContent).toContain('Server sync was incomplete')
+    expect(document.querySelector('.toasts')?.textContent).not.toContain('Synchronized with Kinora Server')
+    const retryButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Sync Now'))
+    expect(retryButton).toBeDefined()
+    expect(retryButton?.disabled).toBe(false)
   })
 
   it('keeps subtitle styling unchanged when profile storage rejects the save', async () => {

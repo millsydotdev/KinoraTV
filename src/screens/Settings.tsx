@@ -3821,16 +3821,20 @@ function DataSection() {
                 >
                   <Icon name="search" size={14} />Scan LAN
                 </button>
-                {clientSync.status === 'connected' && (
+                {(clientSync.status === 'connected' || clientSync.status === 'syncing') && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
+                    disabled={clientSync.status === 'syncing'}
                     onClick={async () => {
-                      await clientSync.syncAll()
-                      toast('Synchronized with Kinora Server')
+                      toast('Synchronizing with Kinora Server...')
+                      const synced = await clientSync.syncAll()
+                      toast(synced
+                        ? 'Synchronized with Kinora Server'
+                        : 'Server sync was incomplete. Existing data remains available; try again.')
                     }}
                   >
-                    <Icon name="refresh" size={14} />Sync Now
+                    <Icon name="refresh" size={14} />{clientSync.status === 'syncing' ? 'Syncing...' : 'Sync Now'}
                   </button>
                 )}
                 {clientSync.status === 'connected' && (

@@ -830,7 +830,7 @@ export function BroadcastHub({
                                 const s = Math.max(p.start, gridStart)
                                 const e = Math.min(p.stop, gridStart + gridSpanMs)
                                 const leftPct = ((s - gridStart) / gridSpanMs) * 100
-                                const widthPct = Math.max(5, ((e - s) / gridSpanMs) * 100)
+                                const widthPct = ((e - s) / gridSpanMs) * 100
                                 const onAir = p.start <= now && p.stop > now
                                 const isPlaying = onAir && ch.id === activeChannel.id && resolvedStatus === 'playing' && !isDelayed
                                 const currentPlaybackLabel = !onAir || ch.id !== activeChannel.id
@@ -846,7 +846,7 @@ export function BroadcastHub({
                                     key={p.id}
                                     type="button"
                                     className={`bh-grid-slot${onAir ? ' is-on-air' : ''}${isPlaying ? ' is-playing' : ''}${playbackClass}`}
-                                    style={{ left: `${leftPct}%`, width: `calc(${widthPct}% - 3px)` }}
+                                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                                     aria-label={`${p.title}, ${ch.cleanName || cleanChannelTitle(ch.name)}${onAir ? ', scheduled now' : ''}${currentPlaybackLabel}`}
                                     onClick={() => {
                                       setPreviewChannelId(ch.id)
