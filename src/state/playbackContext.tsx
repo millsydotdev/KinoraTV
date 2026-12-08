@@ -191,6 +191,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [activeStream, setActiveStream] = useState<ActiveStreamItem | null>(null)
   const activeStreamRef = useRef<ActiveStreamItem | null>(null)
   activeStreamRef.current = activeStream
+  const activeStreamProfileIdRef = useRef(store.activeProfile.id)
 
   const [pipMode, setPipMode] = useState<PipMode>(() => {
     return pathname.startsWith('/watch/') ? 'fullscreen' : 'hidden'
@@ -351,6 +352,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const prev = activeStreamRef.current
     const isSameStream = Boolean(prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref)
+    activeStreamProfileIdRef.current = storeRef.current.activeProfile.id
 
     setActiveStream((curr) => {
       if (curr && curr.streamUrl === item.streamUrl && curr.ref === item.ref) {
@@ -399,7 +401,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           movie: stream.ref?.includes('movie') ? { title: stream.title } : undefined,
           show: !stream.ref?.includes('movie') ? { title: stream.title } : undefined,
           progress,
-        }, store.activeProfile.id)
+        }, activeStreamProfileIdRef.current)
       }
       const msRef = parseMediaServerRef(stream.ref)
       if (msRef) {
@@ -417,6 +419,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const empty = new Set<string>()
     attemptedServersRef.current = empty
     activeStreamRef.current = null
+    activeStreamProfileIdRef.current = store.activeProfile.id
     lastScrobbleRef.current = null
     lastCurrentTimeRef.current = 0
     lastSavedProgressSecRef.current = -1
@@ -438,6 +441,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setPictureSettings(DEFAULT_PICTURE_SETTINGS)
     setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
   }, [clearTimers, store.activeProfile.id])
+
+  useEffect(() => {
+    if (activeStream && activeStreamProfileIdRef.current !== store.activeProfile.id) {
+      stopPlayback()
+    }
+  }, [activeStream, stopPlayback, store.activeProfile.id])
 
   const selectServer = useCallback((serverId: string) => {
     setActiveStream((prev) => {
@@ -698,7 +707,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       if (stream?.ref && !stream.isLive && el.duration > 0) {
         const pos = Math.floor(nextTime)
         const dur = Math.floor(el.duration)
-        if (pos > 0 && pos % 5 === 0 && pos !== lastSavedProgressSecRef.current) {
+        if (activeStreamProfileIdRef.current === storeRef.current.activeProfile.id && pos > 0 && pos % 5 === 0 && pos !== lastSavedProgressSecRef.current) {
           lastSavedProgressSecRef.current = pos
           storeRef.current.setProgress(stream.ref, pos, dur)
           if (pos % 15 === 0) {
@@ -975,6 +984,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   // Trakt scrobbling on start/pause transitions
   useEffect(() => {
     if (!activeStream || activeStream.isLive || duration <= 0) return
+    if (activeStreamProfileIdRef.current !== store.activeProfile.id) return
     if (!isFeatureEnabled('traktScrobble')) return
 
     const progress = Math.max(0, Math.min(100, (currentTime / duration) * 100))
@@ -989,7 +999,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           progress,
-        }, store.activeProfile.id)
+        }, activeStreamProfileIdRef.current)
       }
     } else if (status === 'paused') {
       const last = lastScrobbleRef.current
@@ -999,7 +1009,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
           progress,
-        }, store.activeProfile.id)
+        }, activeStreamProfileIdRef.current)
       }
     }
   }, [activeStream, playback.state.status, currentTime, duration, store.activeProfile.id])

@@ -12,6 +12,7 @@ import {
 } from './playbackContext'
 import { dispatchKinoraCommand } from '../lib/commands'
 import { StoreProvider } from './store'
+import { ProfileProvider, useProfiles } from './profiles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -19,6 +20,8 @@ describe('Universal PlaybackContext', () => {
   let host: HTMLDivElement
   let root: Root
   let currentContext: UniversalPlaybackContextValue | null = null
+  let addProfile: ReturnType<typeof useProfiles>['addProfile'] | null = null
+  let switchProfile: ReturnType<typeof useProfiles>['switchProfile'] | null = null
 
   function TestConsumer() {
     const ctx = useUniversalPlayback()
@@ -28,8 +31,19 @@ describe('Universal PlaybackContext', () => {
     return null
   }
 
+  function ProfileConsumer() {
+    const profiles = useProfiles()
+    useEffect(() => {
+      addProfile = profiles.addProfile
+      switchProfile = profiles.switchProfile
+    }, [profiles])
+    return null
+  }
+
   beforeEach(() => {
     currentContext = null
+    addProfile = null
+    switchProfile = null
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -156,6 +170,41 @@ describe('Universal PlaybackContext', () => {
     await act(async () => {
       currentContext?.stopPlayback()
     })
+
+    expect(currentContext?.activeStream).toBeNull()
+    expect(currentContext?.pipMode).toBe('hidden')
+  })
+
+  it('stops the active stream when switching profiles', async () => {
+    await act(async () => {
+      root.render(
+        <ProfileProvider>
+          <StoreProvider>
+            <PlaybackProvider>
+              <TestConsumer />
+              <ProfileConsumer />
+            </PlaybackProvider>
+          </StoreProvider>
+        </ProfileProvider>
+      )
+    })
+
+    let child: ReturnType<NonNullable<typeof addProfile>> | undefined
+    await act(async () => {
+      child = addProfile?.('Second profile')
+    })
+    expect(child).toBeDefined()
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'movie:profile-boundary',
+        streamUrl: 'https://example.com/profile-boundary.mp4',
+        title: 'Profile Boundary Fixture',
+      })
+    })
+    expect(currentContext?.activeStream).not.toBeNull()
+
+    await act(async () => switchProfile?.(child!.id))
 
     expect(currentContext?.activeStream).toBeNull()
     expect(currentContext?.pipMode).toBe('hidden')
