@@ -810,11 +810,12 @@ impl LocalMediaEngine {
             };
 
             let mount_point = get_mount_point_label(&path);
-            let label = if mount_point == "/" {
+            let fallback_label = if mount_point == "/" {
                 "System Storage".to_string()
             } else {
                 "Media Storage".to_string()
             };
+            let label = native_volume_label(&path).unwrap_or(fallback_label);
 
             total_disk_bytes = total_disk_bytes.saturating_add(total);
             available_disk_bytes = available_disk_bytes.saturating_add(avail);
@@ -1671,6 +1672,92 @@ fn get_mount_point_label(path: &Path) -> String {
     mount.to_string_lossy().to_string()
 }
 
+#[cfg(target_os = "linux")]
+fn native_volume_label(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("findmnt")
+        .args(["--noheadings", "--target"])
+        .arg(path)
+        .args(["--output", "LABEL"])
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    valid_volume_label(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+#[cfg(target_os = "macos")]
+fn native_volume_label(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("diskutil")
+        .args(["info"])
+        .arg(path)
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    let output = std::str::from_utf8(&output.stdout).ok()?;
+    let label = output.lines().find_map(|line| {
+        line.trim_start()
+            .strip_prefix("Volume Name:")
+            .map(str::trim)
+    })?;
+    valid_volume_label(label)
+}
+
+#[cfg(windows)]
+fn native_volume_label(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut path_wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    path_wide.push(0);
+    let mut root = [0u16; 261];
+    let mut label = [0u16; 261];
+    extern "system" {
+        fn GetVolumePathNameW(
+            file_name: *const u16,
+            volume_path_name: *mut u16,
+            length: u32,
+        ) -> i32;
+        fn GetVolumeInformationW(
+            root_path_name: *const u16,
+            volume_name_buffer: *mut u16,
+            volume_name_size: u32,
+            volume_serial_number: *mut u32,
+            maximum_component_length: *mut u32,
+            file_system_flags: *mut u32,
+            file_system_name_buffer: *mut u16,
+            file_system_name_size: u32,
+        ) -> i32;
+    }
+    unsafe {
+        if GetVolumePathNameW(path_wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0
+            || GetVolumeInformationW(
+                root.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+        {
+            return None;
+        }
+    }
+    valid_volume_label(&String::from_utf16_lossy(&label))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn native_volume_label(_path: &Path) -> Option<String> {
+    None
+}
+
+fn valid_volume_label(label: &str) -> Option<String> {
+    let label = label.lines().next()?.split('\0').next()?.trim();
+    if label.is_empty() || label == "-" || label == "--" || label.chars().any(char::is_control) {
+        return None;
+    }
+    Some(label.chars().take(128).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1784,19 +1871,30 @@ mod tests {
             .volumes
             .iter()
             .all(|volume| media_dir.starts_with(&volume.mount_point)));
-        assert!(summary.volumes.iter().all(|volume| {
-            volume.label
-                == if volume.mount_point == "/" {
-                    "System Storage"
-                } else {
-                    "Media Storage"
-                }
-        }));
+        assert!(summary
+            .volumes
+            .iter()
+            .all(|volume| !volume.label.is_empty()));
         assert!(summary
             .volumes
             .iter()
             .all(|volume| !volume.label.contains(&volume.mount_point)));
         let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn volume_labels_are_trimmed_and_reject_missing_or_controlled_values() {
+        assert_eq!(
+            valid_volume_label("  My Media Disk  \n"),
+            Some("My Media Disk".into())
+        );
+        assert_eq!(
+            valid_volume_label("My Media Disk\0\0"),
+            Some("My Media Disk".into())
+        );
+        assert_eq!(valid_volume_label("--\n"), None);
+        assert_eq!(valid_volume_label("\n"), None);
+        assert_eq!(valid_volume_label("bad\u{7}label"), None);
     }
 
     #[test]
