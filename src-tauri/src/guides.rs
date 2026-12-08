@@ -60,12 +60,13 @@ struct Held {
 
 impl Held {
     fn new(guide: Guide, fetched_at: i64) -> Self {
-        let index = guide
+        let mut index: HashMap<String, usize> = guide
             .channels
             .iter()
             .enumerate()
             .map(|(i, c)| (xmltv::normalize_id(&c.id), i))
             .collect();
+        index.shrink_to_fit();
         let mut loose = HashMap::new();
         for (i, c) in guide.channels.iter().enumerate() {
             if !guide.schedules[i].is_empty() {
@@ -82,6 +83,7 @@ impl Held {
                 }
             }
         }
+        loose.shrink_to_fit();
         // Tier 3: unambiguous normalized display-name within the same 2-letter country suffix.
         let mut name_candidates: HashMap<String, Option<usize>> = HashMap::new();
         for (i, c) in guide.channels.iter().enumerate() {
@@ -98,10 +100,11 @@ impl Held {
                 }
             }
         }
-        let unique_names = name_candidates
+        let mut unique_names: HashMap<String, usize> = name_candidates
             .into_iter()
             .filter_map(|(k, v)| v.map(|i| (k, i)))
             .collect();
+        unique_names.shrink_to_fit();
         Self {
             guide,
             fetched_at,
@@ -263,6 +266,12 @@ impl GuideStore {
             inner.held.insert(id.to_owned(), held.clone());
         }
         self.write_cache(id, generation, &held);
+        // Release freed glibc burst arenas from decoding/parsing large guides back to Linux.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: `malloc_trim(0)` is a thread-safe glibc hint that trims unused free heap pages.
+        unsafe {
+            libc::malloc_trim(0);
+        }
         Ok(summary)
     }
 
@@ -277,11 +286,10 @@ impl GuideStore {
             fetched_at: held.fetched_at,
             guide: &held.guide,
         };
-        let Ok(json) = serde_json::to_vec(&file) else {
-            return;
-        };
         if self.current(id, generation) {
-            let _ = sources::write_atomically(dir, &cache_name(id), &json);
+            let _ = sources::write_atomically_with(dir, &cache_name(id), |writer| {
+                serde_json::to_writer(writer, &file).map_err(std::io::Error::other)
+            });
         }
         // Removed while writing: do not leave a cache behind for a guide that no longer exists.
         if !self.current(id, generation) {
@@ -320,11 +328,13 @@ impl GuideStore {
         if fs::metadata(&path).ok()?.len() > MAX_CACHE_BYTES {
             return None;
         }
-        let file: CacheFile = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+        let reader = std::io::BufReader::new(fs::File::open(&path).ok()?);
+        let mut file: CacheFile = serde_json::from_reader(reader).ok()?;
         let limits = xmltv::Limits::default();
         let guide = &file.guide;
         let text_ok = |s: &str, max: usize| !s.is_empty() && s.chars().count() <= max;
-        let opt_ok = |s: &Option<String>, max: usize| s.as_deref().is_none_or(|s| text_ok(s, max));
+        let opt_ok =
+            |s: &Option<Box<str>>, max: usize| s.as_deref().is_none_or(|s| text_ok(s, max));
         let ok = file.version == CACHE_VERSION
             && file.id == id
             && guide.channels.len() <= limits.max_channels
@@ -346,7 +356,15 @@ impl GuideStore {
                             && opt_ok(&p.episode, xmltv::MAX_EPISODE_CHARS)
                     })
             });
-        ok.then(|| Held::new(file.guide, file.fetched_at))
+        if !ok {
+            return None;
+        }
+        file.guide.channels.shrink_to_fit();
+        file.guide.schedules.shrink_to_fit();
+        for s in &mut file.guide.schedules {
+            s.shrink_to_fit();
+        }
+        Some(Held::new(file.guide, file.fetched_at))
     }
 
     /// The guide's channels, for matching a playlist channel by hand.
@@ -551,7 +569,7 @@ mod tests {
         let titles: Vec<_> = a
             .programmes
             .iter()
-            .map(|p| p.programme.title.as_str())
+            .map(|p| p.programme.title.as_ref())
             .collect();
         assert_eq!(
             titles,
@@ -630,7 +648,7 @@ mod tests {
         let titles: Vec<_> = a
             .programmes
             .iter()
-            .map(|p| p.programme.title.as_str())
+            .map(|p| p.programme.title.as_ref())
             .collect();
         assert_eq!(
             titles,
@@ -658,7 +676,8 @@ mod tests {
         assert_eq!(
             ask(&restarted, &["one.uk"], NOW, NOW + HOUR).programmes[0]
                 .programme
-                .title,
+                .title
+                .as_ref(),
             "Now"
         );
         #[cfg(unix)]
@@ -688,7 +707,8 @@ mod tests {
         assert_eq!(
             ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
                 .programme
-                .title,
+                .title
+                .as_ref(),
             "Good"
         );
         assert_eq!(
@@ -709,7 +729,8 @@ mod tests {
         assert_eq!(
             ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
                 .programme
-                .title,
+                .title
+                .as_ref(),
             "Newer"
         );
     }
@@ -751,7 +772,8 @@ mod tests {
         assert_eq!(
             ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
                 .programme
-                .title,
+                .title
+                .as_ref(),
             "Fresh"
         );
     }

@@ -654,11 +654,13 @@ impl Store {
             .map_err(|_| storage_error("Kinora refused to save sources in an unexpected shape."))?;
         let mut stored = cleaned;
         seal_saved_urls(dir, &mut stored)?;
-        let json = serde_json::to_vec(&SavedFile::new(SCHEMA_VERSION, stored))
-            .map_err(|_| storage_error("Kinora could not save your sources."))?;
+        let saved_file = SavedFile::new(SCHEMA_VERSION, stored);
         let failed = || storage_error("Kinora could not save your sources.");
         let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
-        write_atomically(dir, FILE_NAME, &json).map_err(|_| failed())
+        write_atomically_with(dir, FILE_NAME, |writer| {
+            serde_json::to_writer(writer, &saved_file).map_err(std::io::Error::other)
+        })
+        .map_err(|_| failed())
     }
 }
 
@@ -667,8 +669,12 @@ pub(crate) fn temp_name(name: &str) -> String {
 }
 
 /// Writes `dir/name` so that a crash leaves either the old file or the new one, never a mix: a
-/// private temporary file is written and synced, renamed over the old one, and the folder synced.
-pub(crate) fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+/// private temporary file is written via a buffered stream and synced, renamed over the old one,
+/// and the folder synced.
+pub(crate) fn write_atomically_with<F>(dir: &Path, name: &str, write: F) -> std::io::Result<()>
+where
+    F: FnOnce(&mut std::io::BufWriter<File>) -> std::io::Result<()>,
+{
     fs::create_dir_all(dir)?;
     private(dir, 0o700)?;
     let temp = dir.join(temp_name(name));
@@ -676,9 +682,15 @@ pub(crate) fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> std::io:
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&temp)?;
+    let file = options.open(&temp)?;
     private(&temp, 0o600)?; // in case a temporary file survived with other permissions
-    file.write_all(bytes)?;
+    let mut writer = std::io::BufWriter::new(file);
+    if let Err(err) = write(&mut writer) {
+        drop(writer);
+        let _ = fs::remove_file(&temp);
+        return Err(err);
+    }
+    let file = writer.into_inner().map_err(|e| e.into_error())?;
     file.sync_all()?;
     drop(file);
     fs::rename(&temp, dir.join(name))?;
@@ -690,6 +702,11 @@ pub(crate) fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> std::io:
         }
     }
     Ok(())
+}
+
+/// Writes `dir/name` atomically from a byte slice.
+pub(crate) fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomically_with(dir, name, |writer| writer.write_all(bytes))
 }
 
 #[cfg(test)]

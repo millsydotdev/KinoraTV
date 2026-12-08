@@ -468,12 +468,48 @@ export function LiveTV() {
   // Geometry: the visible window shows `guideZoom` hours across whatever width the guide has.
   const scroller = useRef<HTMLDivElement>(null)
   const scrollRaf = useRef<number | null>(null)
+  const scrollLeftRef = useRef(0)
+  const overviewWindowRef = useRef<HTMLSpanElement>(null)
+  const overviewRangeRef = useRef<HTMLInputElement>(null)
+  const overviewReadoutRef = useRef<HTMLElement>(null)
   const [scrollState, setScrollState] = useState({
     left: 0,
     top: 0,
     clientWidth: 1200,
     clientHeight: 0,
   })
+  const rowH = ROW_H[prefs.density]
+  const preferredColW = { narrow: 184, standard: 248, wide: 312 }[prefs.guideColumnWidth]
+  const colW = compactCol ? Math.max(92, Math.min(preferredColW, Math.round((scrollState.clientWidth || 350) * 0.4))) : preferredColW
+  const rawPpm = (scrollState.clientWidth - colW) / (prefs.guideZoom * 60)
+  const ppm = Number.isFinite(rawPpm) && rawPpm > 0 ? rawPpm : 0.1
+  const dayMinutes = (dayEnd - dayStart) / MIN
+  const geometryRef = useRef({ left: scrollState.left, width: scrollState.clientWidth, colW, ppm })
+
+  const syncOverviewFromLeft = useCallback((leftPx: number) => {
+    const trackW = Math.max(0, (scroller.current?.clientWidth || scrollState.clientWidth) - colW)
+    const totalW = ppm * dayMinutes
+    if (totalW <= 0) return
+    const visibleMins = trackW / ppm
+    const windowW = Math.min(100, (visibleMins / dayMinutes) * 100)
+    const windowL = Math.min(100 - windowW, Math.max(0, (leftPx / totalW) * 100))
+    if (overviewWindowRef.current) {
+      overviewWindowRef.current.style.left = `${windowL}%`
+    }
+    const startMs = dayStart + (leftPx / ppm) * MIN
+    const endMs = Math.min(dayEnd, dayStart + ((leftPx + trackW) / ppm) * MIN)
+    const label = `${clock(startMs, prefs.timeFormat)} to ${clock(endMs, prefs.timeFormat)}`
+    if (overviewReadoutRef.current && overviewReadoutRef.current.textContent !== label) {
+      overviewReadoutRef.current.textContent = label
+    }
+    if (overviewRangeRef.current) {
+      const nextVal = String(Math.round((leftPx / totalW) * 1000))
+      if (overviewRangeRef.current.value !== nextVal) {
+        overviewRangeRef.current.value = nextVal
+      }
+      overviewRangeRef.current.setAttribute('aria-valuetext', label)
+    }
+  }, [colW, dayEnd, dayMinutes, dayStart, ppm, prefs.timeFormat, scrollState.clientWidth])
 
   const onGridScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget
@@ -481,6 +517,8 @@ export function LiveTV() {
     const top = el.scrollTop
     const clientWidth = el.clientWidth || 1200
     const clientHeight = el.clientHeight || 0
+    scrollLeftRef.current = left
+    geometryRef.current.left = left
 
     // In React testing environment (happy-dom), update synchronously for act()
     if (typeof window !== 'undefined' && (window as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) {
@@ -488,24 +526,30 @@ export function LiveTV() {
       return
     }
 
-    if (scrollRaf.current !== null) {
-      cancelAnimationFrame(scrollRaf.current)
-    }
+    if (scrollRaf.current !== null) return
     scrollRaf.current = requestAnimationFrame(() => {
+      scrollRaf.current = null
+      const current = scroller.current
+      const curLeft = current ? current.scrollLeft : left
+      const curTop = current ? current.scrollTop : top
+      const curW = current?.clientWidth || clientWidth
+      const curH = current?.clientHeight || clientHeight
+      scrollLeftRef.current = curLeft
+      geometryRef.current.left = curLeft
+      syncOverviewFromLeft(curLeft)
+      // Only re-render when crossing a row boundary, a large horizontal virtualisation step,
+      // or a viewport resize; sticky CSS keeps programme labels aligned on the compositor.
+      const hStep = Math.max(360, Math.round(Math.max(240, curW - colW) * 0.55))
       setScrollState((prev) => {
-        if (
-          Math.abs(prev.left - left) < 4 &&
-          Math.abs(prev.top - top) < 4 &&
-          prev.clientWidth === clientWidth &&
-          prev.clientHeight === clientHeight
-        ) {
+        const sameRow = Math.floor(prev.top / rowH) === Math.floor(curTop / rowH)
+        const sameHWindow = Math.abs(prev.left - curLeft) < hStep
+        if (sameRow && sameHWindow && prev.clientWidth === curW && prev.clientHeight === curH) {
           return prev
         }
-        return { left, top, clientWidth, clientHeight }
+        return { left: curLeft, top: curTop, clientWidth: curW, clientHeight: curH }
       })
-      scrollRaf.current = null
     })
-  }, [])
+  }, [colW, rowH, syncOverviewFromLeft])
 
   useEffect(() => {
     return () => {
@@ -518,21 +562,25 @@ export function LiveTV() {
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
-    const measure = () => setScrollState((prev) => ({
-      ...prev,
-      left: el.scrollLeft,
-      clientWidth: el.clientWidth || 1200,
-      clientHeight: el.clientHeight || 0,
-    }))
+    const measure = () => {
+      scrollLeftRef.current = el.scrollLeft
+      setScrollState((prev) => {
+        const nextW = el.clientWidth || 1200
+        const nextH = el.clientHeight || 0
+        if (prev.left === el.scrollLeft && prev.clientWidth === nextW && prev.clientHeight === nextH) return prev
+        return {
+          ...prev,
+          left: el.scrollLeft,
+          clientWidth: nextW,
+          clientHeight: nextH,
+        }
+      })
+    }
     const ro = new ResizeObserver(measure)
     measure()
     ro.observe(el)
     return () => ro.disconnect()
   }, [view, channelMode, visible.length])
-  const preferredColW = { narrow: 184, standard: 248, wide: 312 }[prefs.guideColumnWidth]
-  const colW = compactCol ? Math.max(92, Math.min(preferredColW, Math.round((scrollState.clientWidth || 350) * 0.4))) : preferredColW
-  const rawPpm = (scrollState.clientWidth - colW) / (prefs.guideZoom * 60)
-  const ppm = Number.isFinite(rawPpm) && rawPpm > 0 ? rawPpm : 0.1
   const x = (t: number) => {
     const val = ((t - dayStart) / MIN) * ppm
     return Number.isFinite(val) ? val : 0
@@ -542,7 +590,10 @@ export function LiveTV() {
     const el = scroller.current
     const maxLeft = el ? Math.max(0, el.scrollWidth - el.clientWidth) : Number.POSITIVE_INFINITY
     const targetLeft = Math.min(maxLeft, Math.max(0, x(t) - 30 * ppm))
+    scrollLeftRef.current = targetLeft
+    geometryRef.current.left = targetLeft
     scroller.current?.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' })
+    syncOverviewFromLeft(targetLeft)
     if (!smooth) {
       setScrollState((prev) => (prev.left === targetLeft ? prev : { ...prev, left: targetLeft }))
     }
@@ -574,7 +625,6 @@ export function LiveTV() {
     } else scrollToTime(target, true)
   }
 
-  const geometryRef = useRef({ left: scrollState.left, width: scrollState.clientWidth, colW, ppm })
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || el.clientWidth !== scrollState.clientWidth) return
@@ -584,10 +634,11 @@ export function LiveTV() {
       const centerMinute = (previous.left + previousVisibleWidth / 2) / previous.ppm
       const nextLeft = centerMinute * ppm - (el.clientWidth - colW) / 2
       el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, nextLeft))
+      scrollLeftRef.current = el.scrollLeft
       setScrollState((prev) => ({ ...prev, left: el.scrollLeft, clientWidth: el.clientWidth }))
     }
     geometryRef.current = { left: el.scrollLeft, width: scrollState.clientWidth, colW, ppm }
-  }, [ppm, colW, scrollState.clientWidth, scrollState.left])
+  }, [ppm, colW, scrollState.clientWidth])
 
   // Position once per day and presentation, preserving user navigation across filtering and zoom.
   const positioned = useRef('')
@@ -604,7 +655,6 @@ export function LiveTV() {
     else scrollToTime(localTimeOnDay(dayStart, 18, 30), false)
   })
 
-  const rowH = ROW_H[prefs.density]
   useEffect(() => {
     const channelId = params.get('focusChannel')
     if (!channelId || !channels.some((channel) => channel.id === channelId)) return
@@ -835,7 +885,10 @@ export function LiveTV() {
 
   const topPadHeight = isVirtualised ? startRowIdx * rowH : 0
   const bottomPadHeight = isVirtualised ? Math.max(0, (totalRowCount - endRowIdx) * rowH) : 0
-  const renderedChannels = isVirtualised ? guideChannels.slice(startRowIdx, endRowIdx) : shown
+  const renderedChannels = useMemo(
+    () => (isVirtualised ? guideChannels.slice(startRowIdx, endRowIdx) : shown),
+    [isVirtualised, guideChannels, startRowIdx, endRowIdx, shown],
+  )
   const guideRequestStart = Math.floor(startRowIdx / GUIDE_PAGE) * GUIDE_PAGE
   const guideRequestIds = useMemo(() => visible.slice(guideRequestStart, guideRequestStart + GUIDE_PAGE).map((c) => c.id), [visible, guideRequestStart])
   useEffect(() => {
@@ -851,7 +904,7 @@ export function LiveTV() {
       requestGuideDay(dayEnd, guideRequestIds)
     }, 180)
     return () => window.clearTimeout(timer)
-  }, [requestGuideDay, dayStart, dayEnd, guideRequestIds, guideRequestStart, scrollState.top, scrollState.left])
+  }, [requestGuideDay, dayStart, dayEnd, guideRequestIds, guideRequestStart])
   const countSummaryTitle = group === 'All'
     ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
     : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
@@ -972,7 +1025,6 @@ export function LiveTV() {
     }
   }, [focusId, focusChannelId, renderedRows])
 
-  const dayMinutes = (dayEnd - dayStart) / MIN
   const minorTickInterval = [5, 10, 15, 30, 60, 120, 180, 360].find((minutes) => minutes * ppm >= 36) ?? 360
   const tickInterval = [30, 60, 120, 180, 360].find((minutes) => minutes * ppm >= 108) ?? 360
   const ticks = Array.from({ length: Math.ceil(dayMinutes / minorTickInterval) + 1 }, (_, i) => Math.min(dayEnd, dayStart + i * minorTickInterval * MIN))
@@ -994,8 +1046,8 @@ export function LiveTV() {
   }))
   const railGroups = [...new Set(['All', 'Favourites', ...(group !== 'All' && group !== 'Favourites' ? [group] : [])])]
 
-  // Horizontal time-window for 2D programme virtualisation: +/- 2.5 hours (150 min) of visible scroll range
-  const horizontalOverscanPx = Math.round(2.5 * 60 * ppm)
+  // Horizontal time-window for 2D programme virtualisation: +/- 3 hours (180 min) of visible scroll range
+  const horizontalOverscanPx = Math.max(Math.round(scrollState.clientWidth || 1200), Math.round(3 * 60 * ppm))
   const minProgX = isVirtualised ? Math.max(0, scrollState.left - horizontalOverscanPx) : 0
   const maxProgX = isVirtualised ? scrollState.left + (scrollState.clientWidth || 1200) + horizontalOverscanPx : Number.POSITIVE_INFINITY
 
@@ -1660,8 +1712,9 @@ export function LiveTV() {
               </div>
               <div className="guide-overview-track">
                 {showNow && <span className="guide-overview-current" data-edge={nowDayPosition <= 0 ? 'start' : nowDayPosition >= 100 ? 'end' : undefined} style={{ left: `${nowDayPosition}%` }} aria-hidden="true"><span>Now</span></span>}
-                <span className="guide-overview-window" style={{ left: `${overviewWindowLeft}%`, width: `${overviewWindowWidth}%` }} aria-hidden="true" />
+                <span ref={overviewWindowRef} className="guide-overview-window" style={{ left: `${overviewWindowLeft}%`, width: `${overviewWindowWidth}%` }} aria-hidden="true" />
               <input
+                ref={overviewRangeRef}
                 type="range"
                 min="0"
                 max="1000"
@@ -1671,7 +1724,10 @@ export function LiveTV() {
                 aria-valuetext={`${clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to ${clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}`}
                 onChange={(event) => {
                   const left = Math.min(maxScroll, (Number(event.currentTarget.value) / 1000) * ppm * dayMinutes)
+                  scrollLeftRef.current = left
+                  geometryRef.current.left = left
                   scroller.current?.scrollTo({ left, behavior: 'auto' })
+                  syncOverviewFromLeft(left)
                   setScrollState((prev) => ({ ...prev, left }))
                 }}
               />
@@ -1679,7 +1735,7 @@ export function LiveTV() {
             </div>
             <div className="guide-overview-readout">
               <span className="guide-overview-kicker">SHOWING</span>
-              <strong className="tnum">{clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to {clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}</strong>
+              <strong ref={overviewReadoutRef} className="tnum">{clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to {clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}</strong>
               <span className="guide-overview-zone">{Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
             </div>
           </div>
@@ -1725,7 +1781,11 @@ export function LiveTV() {
                   setGuideFocused(false)
                 }
               }}
-              style={{ ['--col-w' as string]: `${colW}px`, ['--row-h' as string]: `${ROW_H[prefs.density]}px` }}
+              style={{
+                ['--col-w' as string]: `${colW}px`,
+                ['--row-h' as string]: `${ROW_H[prefs.density]}px`,
+                ['--guide-track-w' as string]: `${Math.max(120, scrollState.clientWidth - colW - 18)}px`,
+              }}
             >
               {showNow && <span className="sr-only guide-current-time-note" role="note">Current time {clock(now, prefs.timeFormat)}.</span>}
               <div className="guide-inner" style={{ width: innerW }} role="grid" aria-label={`Programme guide, ${dayLabel(dayStart, now)}`} aria-rowcount={(isVirtualised ? visible.length : shown.length) + 1} onKeyDown={onGridKey}>
@@ -1743,7 +1803,6 @@ export function LiveTV() {
                       const isMajor = isHour && tickDate.getHours() % 6 === 0
                       const isLabeled = Math.round((t - dayStart) / MIN) % tickInterval === 0
                       const tickX = x(t)
-                      const tickLabelFits = tickX + 8 >= visibleTrackLeft && tickX + 60 <= visibleTrackRight
                       if (isVirtualised && (tickX < minProgX - 120 || tickX > maxProgX + 120)) {
                         return null
                       }
@@ -1754,7 +1813,7 @@ export function LiveTV() {
                           style={{ left: tickX }}
                         >
                           <span className="tick-mark" aria-hidden="true" />
-                          {isLabeled && tickLabelFits && <span className="tick-label">{clock(t, prefs.timeFormat)}</span>}
+                          {isLabeled && <span className="tick-label">{clock(t, prefs.timeFormat)}</span>}
                         </span>
                       )
                     })}
@@ -1919,10 +1978,6 @@ export function LiveTV() {
                               const left = x(effStart)
                               const w = x(effStop) - left
                               const isProgVisible = (left + w >= minProgX) && (left <= maxProgX)
-                              const trackLeft = visibleTrackLeft
-                              const trackRight = visibleTrackRight
-                              const labelOffset = Math.min(w, Math.max(0, trackLeft - left))
-                              const labelWidth = Math.max(0, Math.min(w, trackRight - left))
                               if (!isProgVisible && p.id !== effectiveFocus && selected?.id !== p.id) {
                                 cursor = Math.max(cursor, effStop)
                                 continue
@@ -1961,7 +2016,7 @@ export function LiveTV() {
                                   title={`${p.title} (${clock(p.start, prefs.timeFormat)} - ${clock(p.stop, prefs.timeFormat)})`}
                                   aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', scheduled now' : ''}${onNow ? playbackAnnouncement : ''}${catchupLabel}${recordingLabel}${library.reminders.includes(p.id) ? ', reminder set' : ''}`}
                                 >
-                                  <span className="prog-label" style={{ width: labelWidth, maxWidth: labelWidth, paddingLeft: labelOffset }}>
+                                  <span className="prog-label">
                                     {prefs.guideArt && p.icon && w >= 180 && (
                                       <ProgrammeArt programme={p} channel={c} alt="" backdropOnly className="prog-thumb-art" />
                                     )}

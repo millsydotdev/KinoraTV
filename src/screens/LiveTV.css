@@ -991,13 +991,13 @@
 }
 
 .prog-label {
-  position: relative;
+  position: sticky;
+  left: calc(var(--col-w) + 9px);
   z-index: 1;
   display: grid;
   gap: 2px;
   min-width: 0;
-  width: 100%;
-  max-width: 100%;
+  max-width: min(100%, var(--guide-track-w, 100%));
   box-sizing: border-box;
   overflow: hidden;
 }

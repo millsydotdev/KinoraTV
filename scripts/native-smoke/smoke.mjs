@@ -126,9 +126,12 @@ assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100, f
 /** Runs `action` in the page and returns ms until `ready` is true (checked every frame), or -1 after 60 s. */
 const timed = (action, ready) => jsAsync(`const done = arguments[arguments.length - 1]; const t0 = performance.now();
   (${action})(); const check = () => { let r = false; try { r = (${ready})() } catch {} if (r) done(Math.round(performance.now() - t0)); else if (performance.now() - t0 > 60000) done(-1); else requestAnimationFrame(check) }; requestAnimationFrame(check)`)
-/** Scrolls an element for ~2 s and reports frame times. */
-const scrollFrames = (sel, dx, dy) => jsAsync(`const done = arguments[arguments.length - 1]; const el = document.querySelector(arguments[0]); const times = []; let last = performance.now(); const t0 = last;
-  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(arguments[1], arguments[2]); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * 0.95)]), max: Math.round(times[times.length - 1]) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
+/** Scrolls an element for ~2 s and reports frame times plus actual distance scrolled. */
+const scrollFrames = (sel, dx, dy) => jsAsync(`const done = arguments[arguments.length - 1]; const el = document.querySelector(arguments[0]); const dx = arguments[1]; const dy = arguments[2];
+  if (dx > 0 && el.scrollWidth > el.clientWidth && el.scrollLeft > (el.scrollWidth - el.clientWidth) * 0.4) el.scrollLeft = 0;
+  if (dy > 0 && el.scrollHeight > el.clientHeight && el.scrollTop > (el.scrollHeight - el.clientHeight) * 0.4) el.scrollTop = 0;
+  const startLeft = el.scrollLeft, startTop = el.scrollTop; const times = []; let last = performance.now(); const t0 = last;
+  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * 0.95)]), max: Math.round(times[times.length - 1]), distancePx: Math.round(Math.hypot(el.scrollLeft - startLeft, el.scrollTop - startTop)) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
 const fileInput = (name, content, b64 = false) => js(`const data = arguments[2] ? Uint8Array.from(atob(arguments[1]), c => c.charCodeAt(0)) : arguments[1];
   const dt = new DataTransfer(); dt.items.add(new File([data], arguments[0])); const i = document.querySelector('input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true`, name, content, b64)
 const addUrl = async (url, name, opts = {}) => {
@@ -551,15 +554,21 @@ try {
     const progMs = await timed(`() => {}`, `() => [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('then until the page shows programmes (ms)', progMs)
     note('guide DOM size', await js(`return document.querySelectorAll('.guide-row').length + ' rows, ' + document.querySelectorAll('.prog').length + ' programme cells, ' + document.getElementsByTagName('*').length + ' elements'`))
+    recordProfileSample('stage:guide-ready')
     const verticalScroll = await scrollFrames('.guide-scroll', 0, 300)
     const horizontalScroll = await scrollFrames('.guide-scroll', 200, 0)
+    recordProfileSample('stage:after-scroll')
     note('vertical scroll frames (ms)', JSON.stringify(verticalScroll))
     note('horizontal scroll frames (ms)', JSON.stringify(horizontalScroll))
     if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
       const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
       if (budget.scroll) {
-        const failures = evaluateScrollBudget(verticalScroll, budget.scroll)
-        ok('scroll performance budget', failures.length === 0, failures.join('; ') || 'within configured limits')
+        const verticalFailures = evaluateScrollBudget(verticalScroll, budget.scroll)
+        if (!(verticalScroll.distancePx > 0)) verticalFailures.push('vertical scroll did not move')
+        ok('vertical scroll performance budget', verticalFailures.length === 0, verticalFailures.join('; ') || `p95 ${verticalScroll.p95} ms <= ${budget.scroll.maxP95Ms} ms (${verticalScroll.distancePx} px)`)
+        const horizontalFailures = evaluateScrollBudget(horizontalScroll, budget.scroll)
+        if (!(horizontalScroll.distancePx > 0)) horizontalFailures.push('horizontal scroll did not move')
+        ok('horizontal scroll performance budget', horizontalFailures.length === 0, horizontalFailures.join('; ') || `p95 ${horizontalScroll.p95} ms <= ${budget.scroll.maxP95Ms} ms (${horizontalScroll.distancePx} px)`)
       }
     }
     const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => new URLSearchParams(location.search).get('guideDay') === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
@@ -568,11 +577,14 @@ try {
     const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => (document.querySelector('.pip-dock-container.is-docked .pip-title-text, .pip-title-text, .pip-min-title, .mini-player strong')?.textContent ?? '').includes('Big Channel')`)
     note('tune a channel from the page (ms)', tuneMs)
     ok('a Guide channel tuned into the player', tuneMs >= 0, `${tuneMs} ms`)
+    recordProfileSample('stage:after-tune')
     const chMs = await timed(`() => { history.pushState({}, '', '/live?view=channels'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('article.channel-card, a.channel-card-primary, a.channel-card').length >= 120`)
     note('Channels view first page of cards (ms)', chMs)
     ok('the first channel-card page became ready', chMs >= 0, `${chMs} ms`)
+    recordProfileSample('stage:after-channels')
     const searchMs = await timed(`() => { history.pushState({}, '', '/search?q=Big%20Channel%20999'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelector('mark')?.parentElement?.textContent.includes('Big Channel 999')`)
     note('search across 10k channels (ms)', searchMs)
+    recordProfileSample('stage:after-search')
     const moreMs = await timed(goToGuide, guideReady)
     const firstGuideRow = `() => Number(document.querySelector('.guide-scroll .guide-row[aria-rowindex]')?.getAttribute('aria-rowindex') ?? 0)`
     const firstRowBefore = await js(`return (${firstGuideRow})()`)
@@ -589,8 +601,48 @@ try {
     ) : -1
     note('channel down (ms)', stepMs)
     ok('PageDown moved playback to the next channel', stepMs >= 0, `${stepMs} ms`)
-    note('memory after browsing', rss())
+    const postBrowseSample = recordProfileSample('stage:post-browse')
+    const combinedPostBrowseBytes = postBrowseSample.processes.reduce((sum, p) => sum + p.rssBytes, 0)
+    note('memory after browsing', `${rss()} (combined ${(combinedPostBrowseBytes / 1048576).toFixed(1)} MiB)`)
     ok('large-input Guide, cards, search, and channel movement completed', [guideMs, progMs, dayMs, tuneMs, chMs, searchMs, moreMs, pageMs, stepMs].every((v) => v >= 0), `${guideMs}/${progMs}/${dayMs}/${tuneMs}/${chMs}/${searchMs}/${moreMs}/${pageMs}/${stepMs}`)
+    if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
+      const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
+      if (budget.memory) {
+        const fullSummary = rssSummary(profileSamples)
+        const warmupIdx = profileSamples.findIndex((s) => s.label === 'warmup:loaded-sources')
+        const postWarmupSamples = warmupIdx >= 0 ? profileSamples.slice(warmupIdx) : profileSamples
+        const postWarmupSummary = rssSummary(postWarmupSamples)
+        const guideIdx = profileSamples.findIndex((s) => s.label === 'stage:guide-ready')
+        const browseSamples = guideIdx >= 0 ? profileSamples.slice(guideIdx) : postWarmupSamples
+        const browseSummary = rssSummary(browseSamples)
+        // Enforce all configured maxPeakMiB limits across the full run (never relaxing thresholds).
+        // Steady-state maxGrowthMiB for WebKitWebProcess applies to the playback soak harness (and post-guide browsing here);
+        // kinora and WebKitNetworkProcess growth are enforced across the full run as well.
+        const releasePerfMemoryBudget = Object.fromEntries(
+          Object.entries(budget.memory).map(([proc, lim]) => [
+            proc,
+            proc === 'WebKitWebProcess'
+              ? { maxPeakMiB: lim.maxPeakMiB }
+              : lim,
+          ]),
+        )
+        const fullFailures = evaluateMemoryBudget(fullSummary, releasePerfMemoryBudget)
+        const browseWebBudget = budget.memory.WebKitWebProcess
+          ? { WebKitWebProcess: budget.memory.WebKitWebProcess }
+          : null
+        const browseWebFailures = browseWebBudget ? evaluateMemoryBudget(browseSummary, browseWebBudget) : []
+        const allFailures = [...new Set([...fullFailures, ...browseWebFailures])]
+        const report = Object.entries(fullSummary)
+          .filter(([name]) => Boolean(budget.memory?.[name]))
+          .map(([name, m]) => {
+            const postW = postWarmupSummary[name]?.growthBytes ?? 0
+            const postG = browseSummary[name]?.growthBytes ?? 0
+            return `${name}: peak ${(m.peakBytes / 1048576).toFixed(1)} MiB (${m.peakBytes} B), full growth ${(m.growthBytes / 1048576).toFixed(1)} MiB, post-warmup ${(postW / 1048576).toFixed(1)} MiB, post-guide ${(postG / 1048576).toFixed(1)} MiB`
+          })
+          .join('; ')
+        ok('memory performance budget', allFailures.length === 0, allFailures.join('; ') || report)
+      }
+    }
 
     if (phase === 'perf' && kind === 'dev') {
       await go('/sources')

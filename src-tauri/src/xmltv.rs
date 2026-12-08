@@ -81,21 +81,21 @@ pub struct Programme {
     pub stop: i64,
     /// The guide gave no stop time; it is the next programme's start (XMLTV's own convention).
     pub stop_estimated: bool,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub desc: Option<String>,
-    pub category: Option<String>,
-    pub episode: Option<String>,
+    pub title: Box<str>,
+    pub subtitle: Option<Box<str>>,
+    pub desc: Option<Box<str>>,
+    pub category: Option<Box<str>>,
+    pub episode: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
+    pub icon: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<String>,
+    pub rating: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_new: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_repeat: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub credits: Option<Vec<String>>,
+    pub credits: Option<Box<[Box<str>]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +357,7 @@ pub fn decode(bytes: Vec<u8>) -> Result<String, IngestError> {
             .take(MAX_XML_BYTES as u64 + 1)
             .read_to_end(&mut out)
             .map_err(|_| not_guide("The guide is compressed, but it could not be decompressed."))?;
+        drop(bytes);
         out
     } else {
         bytes
@@ -673,7 +674,7 @@ impl Builder {
     fn finish(mut self) -> Guide {
         let (now, counts) = (self.now, &mut self.counts);
         counts.undeclared = self.declared.iter().filter(|d| !**d).count() as u32;
-        let schedules = self
+        let schedules: Vec<Vec<Programme>> = self
             .raw
             .into_iter()
             .map(|mut list| {
@@ -686,21 +687,21 @@ impl Builder {
                     ok
                 });
                 list.sort_by_key(|p| (p.start, p.stop.unwrap_or(i64::MAX)));
-                let mut out: Vec<Programme> = Vec::new();
+                let mut out: Vec<Programme> = Vec::with_capacity(list.len());
                 let mut last: Option<(i64, i64)> = None;
                 for i in 0..list.len() {
-                    let p = &list[i];
-                    let (stop, estimated) = match p.stop {
+                    let start = list[i].start;
+                    let (stop, estimated) = match list[i].stop {
                         Some(s) => (s, false),
-                        None => match list[i + 1..].iter().find(|n| n.start > p.start) {
-                            Some(n) if n.start - p.start <= MAX_INFERRED_MS => (n.start, true),
+                        None => match list[i + 1..].iter().find(|n| n.start > start) {
+                            Some(n) if n.start - start <= MAX_INFERRED_MS => (n.start, true),
                             _ => {
                                 counts.no_stop += 1;
                                 continue;
                             }
                         },
                     };
-                    if stop <= p.start || stop - p.start > MAX_DURATION_MS {
+                    if stop <= start || stop - start > MAX_DURATION_MS {
                         counts.bad_time += 1;
                         continue;
                     }
@@ -708,42 +709,50 @@ impl Builder {
                         let prev_title = out
                             .last()
                             .filter(|o| o.start == last_start)
-                            .map(|o| &o.title);
-                        if p.start == last_start
-                            && (prev_title.is_none() || prev_title == Some(&p.title))
+                            .map(|o| o.title.as_ref());
+                        if start == last_start
+                            && (prev_title.is_none() || prev_title == Some(list[i].title.as_str()))
                         {
                             counts.repeats += 1;
                             continue;
                         }
-                        if p.start < last_stop {
+                        if start < last_stop {
                             counts.overlaps += 1;
                             continue;
                         }
                     }
-                    last = Some((p.start, stop));
-                    if stop <= now - KEEP_BEFORE_MS || p.start >= now + KEEP_AFTER_MS {
+                    last = Some((start, stop));
+                    if stop <= now - KEEP_BEFORE_MS || start >= now + KEEP_AFTER_MS {
                         continue;
                     }
                     counts.estimated += u32::from(estimated);
+                    let p = &mut list[i];
                     out.push(Programme {
-                        start: p.start,
+                        start,
                         stop,
                         stop_estimated: estimated,
-                        title: p.title.clone(),
-                        subtitle: p.subtitle.clone(),
-                        desc: p.desc.clone(),
-                        category: p.category.clone(),
-                        episode: p.episode.clone(),
-                        icon: p.icon.clone(),
-                        rating: p.rating.clone(),
+                        title: std::mem::take(&mut p.title).into_boxed_str(),
+                        subtitle: p.subtitle.take().map(String::into_boxed_str),
+                        desc: p.desc.take().map(String::into_boxed_str),
+                        category: p.category.take().map(String::into_boxed_str),
+                        episode: p.episode.take().map(String::into_boxed_str),
+                        icon: p.icon.take().map(String::into_boxed_str),
+                        rating: p.rating.take().map(String::into_boxed_str),
                         is_new: p.is_new,
                         is_repeat: p.is_repeat,
-                        credits: p.credits.clone(),
+                        credits: p.credits.take().map(|c| {
+                            c.into_iter()
+                                .map(String::into_boxed_str)
+                                .collect::<Vec<_>>()
+                                .into_boxed_slice()
+                        }),
                     });
                 }
+                out.shrink_to_fit();
                 out
             })
             .collect();
+        self.channels.shrink_to_fit();
         let c = &self.counts;
         let mut warnings = Vec::new();
         let mut note = |n: u32, one: &str, many: &str| {
@@ -806,16 +815,22 @@ impl Builder {
     }
 }
 
-fn attr(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, IngestError> {
+fn attr_cow<'a>(
+    e: &'a BytesStart<'a>,
+    name: &str,
+) -> Result<Option<std::borrow::Cow<'a, str>>, IngestError> {
     let bad = || not_guide("The guide contains an attribute Kinora cannot read.");
     match e.try_get_attribute(name).map_err(|_| bad())? {
         Some(a) => Ok(Some(
             a.normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|_| bad())?
-                .into_owned(),
+                .map_err(|_| bad())?,
         )),
         None => Ok(None),
     }
+}
+
+fn attr(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, IngestError> {
+    Ok(attr_cow(e, name)?.map(std::borrow::Cow::into_owned))
 }
 
 fn valid_id(raw: Option<String>) -> Option<String> {
@@ -881,14 +896,14 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
             _ => (None, false),
         };
         if let Some(e) = start {
-            let name = e.name().0.to_owned();
+            let name = e.name().0;
             if stack.len() >= limits.max_depth {
                 return Err(not_guide(
                     "The guide is nested too deeply to be an XMLTV guide.",
                 ));
             }
             let parent = stack.last().copied();
-            let elem = match (parent, name.as_str()) {
+            let elem = match (parent, name) {
                 (None, "tv") if !seen_root => {
                     seen_root = true;
                     Elem::Tv
@@ -908,8 +923,8 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                     Elem::Channel
                 }
                 (Some(Elem::Tv), "programme") => {
-                    let start = attr(e, "start")?.and_then(|t| parse_time(&t));
-                    let stop = attr(e, "stop")?.map(|t| parse_time(&t));
+                    let start = attr_cow(e, "start")?.and_then(|t| parse_time(&t));
+                    let stop = attr_cow(e, "stop")?.map(|t| parse_time(&t));
                     programme = Some(Pending {
                         channel: valid_id(attr(e, "channel")?),
                         start,
@@ -944,7 +959,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                             ("sub-title", Some(p)) if p.subtitle.is_none() => Some(Field::SubTitle),
                             ("desc", Some(p)) if p.desc.is_none() => Some(Field::Desc),
                             ("category", Some(p)) if p.category.is_none() => Some(Field::Category),
-                            ("episode-num", Some(p)) => match attr(e, "system")?.as_deref() {
+                            ("episode-num", Some(p)) => match attr_cow(e, "system")?.as_deref() {
                                 Some("onscreen") if p.onscreen.is_none() => Some(Field::Onscreen),
                                 Some("xmltv_ns") if p.xmltv_ns.is_none() => Some(Field::XmltvNs),
                                 _ => None,
@@ -1195,13 +1210,13 @@ mod tests {
                 credits: None,
             }
         );
-        assert_eq!(one[1].title, "Film & Art");
+        assert_eq!(one[1].title.as_ref(), "Film & Art");
         assert_eq!(
             one[1].episode.as_deref(),
             Some("S2 E5"),
             "onscreen wins over xmltv_ns"
         );
-        assert_eq!(g.schedules[1][0].title, "Sport <Live>");
+        assert_eq!(g.schedules[1][0].title.as_ref(), "Sport <Live>");
         assert_eq!((g.skipped, g.duplicates), (0, 0));
         let json = serde_json::to_string(&g).unwrap();
         assert!(
@@ -1336,7 +1351,7 @@ mod tests {
                <programme start="20260329180000" stop="20260329190000"><title>No channel</title></programme>"#,
         );
         let s = &g.schedules[0];
-        let titles: Vec<_> = s.iter().map(|p| p.title.as_str()).collect();
+        let titles: Vec<_> = s.iter().map(|p| p.title.as_ref()).collect();
         assert_eq!(titles, ["No stop, next follows", "Second"]);
         assert!(s[0].stop_estimated);
         assert_eq!(s[0].stop, s[1].start, "a missing stop is the next start");
@@ -1381,7 +1396,7 @@ mod tests {
                <programme start="20260405110000" stop="20260405120000" channel="c"><title>In a week</title></programme>
                <programme start="20260406130000" stop="20260406140000" channel="c"><title>Too far ahead</title></programme>"#,
         );
-        let titles: Vec<_> = g.schedules[0].iter().map(|p| p.title.as_str()).collect();
+        let titles: Vec<_> = g.schedules[0].iter().map(|p| p.title.as_ref()).collect();
         assert_eq!(
             titles,
             ["Catch-up six days ago", "This morning", "In a week"]
@@ -1417,9 +1432,9 @@ mod tests {
             s[0].credits.as_deref(),
             Some(
                 &[
-                    "Jane Doe".to_owned(),
-                    "Alex Smith".to_owned(),
-                    "Sam Patel".to_owned()
+                    Box::<str>::from("Jane Doe"),
+                    Box::<str>::from("Alex Smith"),
+                    Box::<str>::from("Sam Patel"),
                 ][..]
             )
         );
@@ -1505,7 +1520,7 @@ mod tests {
             r#"<programme start="20260329120000" stop="20260329130000" channel="c"><title>  Spaced   out  </title><desc>{desc}</desc></programme>"#
         ));
         let p = &g.schedules[0][0];
-        assert_eq!(p.title, "Spaced out");
+        assert_eq!(p.title.as_ref(), "Spaced out");
         let d = p.desc.as_deref().unwrap();
         assert_eq!(d.chars().count(), MAX_DESC_CHARS);
         assert!(d.ends_with('…'));

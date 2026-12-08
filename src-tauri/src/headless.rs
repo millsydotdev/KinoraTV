@@ -339,13 +339,13 @@ pub async fn hydrate_headless_epg(
                 for chan_id in kinora_ids {
                     remote_epg.push(remote_server::RemoteEpgProgramme {
                         channel_id: chan_id.clone(),
-                        title: listed.programme.title.clone(),
-                        subtitle: listed.programme.subtitle.clone(),
-                        description: listed.programme.desc.clone(),
+                        title: listed.programme.title.to_string(),
+                        subtitle: listed.programme.subtitle.as_deref().map(str::to_owned),
+                        description: listed.programme.desc.as_deref().map(str::to_owned),
                         start: listed.programme.start,
                         stop: listed.programme.stop,
-                        category: listed.programme.category.clone(),
-                        episode: listed.programme.episode.clone(),
+                        category: listed.programme.category.as_deref().map(str::to_owned),
+                        episode: listed.programme.episode.as_deref().map(str::to_owned),
                     });
                 }
             }
