@@ -283,7 +283,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     unmount()
   })
 
-  it('schedules and cancels upcoming programme recordings from the Live TV EPG', async () => {
+  it('does not offer recording controls for sample guide channels without a source', async () => {
     const { host, unmount } = mount('/live')
 
     await act(async () => {
@@ -313,33 +313,9 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
       await new Promise((r) => setTimeout(r, 50))
     })
 
-    const scheduleBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Schedule Recording'),
-    )
-    expect(scheduleBtn).toBeDefined()
-
-    // Schedule recording
-    await act(async () => {
-      scheduleBtn?.click()
-      await new Promise((r) => setTimeout(r, 50))
-    })
-
-    // Button should now offer Cancel Recording
-    const cancelBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Cancel Recording'),
-    )
-    expect(cancelBtn).toBeDefined()
-
-    // Cancel recording
-    await act(async () => {
-      cancelBtn?.click()
-      await new Promise((r) => setTimeout(r, 50))
-    })
-
-    const scheduleAgainBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Schedule Recording'),
-    )
-    expect(scheduleAgainBtn).toBeDefined()
+    expect(host.textContent).toContain('Recording unavailable for this channel.')
+    expect(Array.from(host.querySelectorAll('button')).some((b) => b.textContent?.includes('Schedule Recording'))).toBe(false)
+    expect(Array.from(host.querySelectorAll('button')).some((b) => b.textContent?.includes('Record Series'))).toBe(false)
 
     unmount()
   })

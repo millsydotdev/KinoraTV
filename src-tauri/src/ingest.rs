@@ -33,6 +33,8 @@ pub enum ErrorCode {
     NotGuide,
     /// The source catalogue could not be read (format changed, or not the catalogue at all).
     NotCatalogue,
+    /// A DVR recording's time range is invalid or cannot be represented safely.
+    InvalidSchedule,
 }
 
 /// Safe to show the user: messages name at most the host, never a path, query or credential.

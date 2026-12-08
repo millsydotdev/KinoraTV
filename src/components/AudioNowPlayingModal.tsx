@@ -102,12 +102,12 @@ export function AudioNowPlayingModal({
       {/* Header */}
       <header className="anp-header">
         <div className="anp-badge-group">
-          <span className="anp-live-badge">
-            <span className="anp-live-dot" aria-hidden="true" />
-            <span>{(track.mediaType ?? 'audio').toUpperCase()}</span>
+          <span className={track.mediaType === 'radio' ? 'anp-live-badge' : 'anp-media-badge'}>
+            {track.mediaType === 'radio' && <span className="anp-live-dot" aria-hidden="true" />}
+            <span>{track.mediaType === 'radio' ? 'LIVE RADIO' : (track.mediaType ?? 'audio').toUpperCase()}</span>
           </span>
           <span style={{ fontSize: '0.8125rem', opacity: 0.7 }}>
-            Kinora Audio Engine {analyserNode ? '(Live DSP)' : '(Simulated)'}
+            {analyserNode ? 'Audio analysis active' : 'Audio analysis unavailable'}
           </span>
         </div>
 
@@ -181,22 +181,7 @@ export function AudioNowPlayingModal({
                 showControls={true}
               />
             ) : (
-              <div className="anp-visualizer-bars" aria-hidden="true">
-                {Array.from({ length: 24 }, (_, idx) => {
-                  const delay = ((idx * 0.08) % 1.2).toFixed(2)
-                  const duration = (0.8 + ((idx % 5) * 0.15)).toFixed(2)
-                  return (
-                    <div
-                      key={idx}
-                      className={`anp-bar ${isPlaying ? 'is-animated' : ''}`}
-                      style={{
-                        animationDelay: `${delay}s`,
-                        animationDuration: `${duration}s`,
-                      }}
-                    />
-                  )
-                })}
-              </div>
+              <p className="anp-visualizer-unavailable" role="status">Audio analysis unavailable for this track.</p>
             )}
           </>
         ) : (

@@ -134,9 +134,33 @@ describe('sample activity privacy', () => {
     expect(currentStore).toMatchObject({ setupStatus: 'recovery_required', setupRecoveryIssue: 'corrupt_record' })
     expect(localStorage.getItem('kinora.onboarding.v2')).toBe('{damaged')
 
+    expect(currentStore?.setupDone).toBe(false)
+    await act(async () => { currentStore?.continueSetupRecovery() })
+    expect(currentStore).toMatchObject({ setupDone: true, setupStatus: 'recovery_required', setupRecoveryIssue: 'corrupt_record' })
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe('{damaged')
+
     await act(async () => { currentStore?.resetSetup() })
     expect(currentStore).toMatchObject({ setupStatus: 'not_started', setupPersistence: 'durable' })
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'not_started' })
+  })
+
+  it('starts a clean, offerable onboarding record when setup is restarted after a factory reset', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['tv', 'books'],
+      completedSteps: ['channels'], pendingOperations: ['guide-import'], unresolvedRequirements: ['guide'],
+      startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: true,
+    }))
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+
+    localStorage.clear()
+    await act(async () => { currentStore?.restartSetup() })
+
+    expect(currentStore).toMatchObject({ setupDone: false, setupStatus: 'not_started', setupPath: null, setupStep: 'welcome', setupInterests: [], setupCompletedSteps: [], setupUnresolvedRequirements: [] })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({
+      status: 'not_started', step: 'welcome', legacyConfigured: false, interests: [], completedSteps: [], pendingOperations: [], unresolvedRequirements: [], completedAt: null,
+    })
   })
 })
 

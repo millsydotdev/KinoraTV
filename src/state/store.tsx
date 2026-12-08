@@ -341,8 +341,17 @@ const RESTORE_TIMEOUT_MS = 5000
 
 const toggleIn = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [item, ...list])
 
-type Epg = { key: string; matches: Map<string, GuideMatch>; days: Map<number, Map<string, Programme[]>> }
+type Epg = { key: string; matches: Map<string, GuideMatch>; days: Map<number, Map<string, Programme[]>>; failed: Map<number, Set<string>> }
+
+function sameGuideMatch(previous: GuideMatch | undefined, next: GuideMatch): boolean {
+  if (!previous || previous.state !== next.state) return false
+  return next.state !== 'matched' || (
+    previous.state === 'matched' && previous.guide === next.guide &&
+    previous.channel === next.channel && previous.manual === next.manual
+  )
+}
 const NO_DAYS = new Map<number, Map<string, Programme[]>>()
+const NO_FAILURES = new Map<number, Set<string>>()
 
 /** The real library: loaded and persisted per profile. The default profile uses kinora.library.v2 for backwards compatibility. */
 export function loadProfileLibrary(profileId = 'default'): Library {
@@ -492,6 +501,7 @@ function useStoreValue(
   const setup = setupState.profileId === profileId ? setupState.value : (typeof localStorage === 'undefined'
     ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const }
     : loadOnboardingRecord(localStorage, profileId))
+  const [continuedRecoveryProfile, setContinuedRecoveryProfile] = useState<string | null>(null)
   useEffect(() => {
     setSetupState({ profileId, value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' } : loadOnboardingRecord(localStorage, profileId) })
   }, [profileId])
@@ -823,15 +833,16 @@ function useStoreValue(
   const currentKey = useRef(epgKey)
   currentKey.current = epgKey
   const [requested] = useState(createGuideRequestTracker)
-  const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS })
+  const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS, failed: NO_FAILURES })
   const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
-  const requestGuideDay = useCallback((day: number, channelIds?: string[]) => {
+  const requestGuideDay = useCallback((day: number, channelIds?: string[], retry = false) => {
     if (currentKey.current !== epgKey) return
     const requestedIds = requested.forDay(epgKey, day)
     const selected = channelIds ? new Set(channelIds) : null
     const scopedChannels = selected ? allChannels.filter((c) => selected.has(c.id)) : allChannels
     const ids = [...new Set(scopedChannels.map((c) => c.id))]
-    const pendingIds = ids.filter((id) => !requestedIds.has(id))
+    const failedIds = epg.key === epgKey ? epg.failed.get(day) : undefined
+    const pendingIds = ids.filter((id) => !requestedIds.has(id) && (retry || !failedIds?.has(id)))
     if (pendingIds.length === 0) return
     const pending = new Set(pendingIds)
     const channelsToLoad = scopedChannels.filter((c) => pending.has(c.id))
@@ -847,10 +858,14 @@ function useStoreValue(
       if (answers.length === 0 || answers.some((a) => !a.loaded)) release()
       const resolved = resolveMatches(allChannels, guides, mappings, answers)
       setEpg((e) => {
-        const matches = new Map(e.key === epgKey ? e.matches : unloadedMatches)
+        const previousMatches = e.key === epgKey ? e.matches : unloadedMatches
+        let matches = previousMatches
         for (const id of pendingIds) {
           const match = resolved.get(id)
-          if (match) matches.set(id, match)
+          if (!match || sameGuideMatch(previousMatches.get(id), match)) continue
+          // New listings for another day do not necessarily change channel identities.
+          if (matches === previousMatches) matches = new Map(previousMatches)
+          matches.set(id, match)
         }
         const days = new Map(e.key === epgKey ? e.days : NO_DAYS)
         const programmes = new Map(days.get(day))
@@ -860,10 +875,28 @@ function useStoreValue(
           programmes.set(id, [...combined.values()])
         }
         days.set(day, programmes)
-        return { key: epgKey, matches, days }
+        const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
+        const failedDay = new Set(failed.get(day))
+        pendingIds.forEach((id) => failedDay.delete(id))
+        if (failedDay.size) failed.set(day, failedDay)
+        else failed.delete(day)
+        return { key: epgKey, matches, days, failed }
       })
-    }, release)
-  }, [epgKey, allChannels, guides, mappings, requested, unloadedMatches])
+    }, () => {
+      const current = currentKey.current === epgKey && requested.isCurrent(epgKey, day, requestedIds)
+      release()
+      if (!current) return
+      setEpg((e) => {
+        const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
+        const previous = failed.get(day)
+        if (pendingIds.every((id) => previous?.has(id))) return e
+        const ids = new Set(previous)
+        pendingIds.forEach((id) => ids.add(id))
+        failed.set(day, ids)
+        return { ...e, key: epgKey, matches: e.key === epgKey ? e.matches : unloadedMatches, failed }
+      })
+    })
+  }, [epgKey, allChannels, guides, mappings, requested, unloadedMatches, epg.key, epg.failed])
   useEffect(() => {
     const ids = allChannels.slice(0, 100).map((c) => c.id)
     requestGuideDay(today, ids)
@@ -1217,9 +1250,13 @@ function useStoreValue(
       guideMatch: (c: Channel): GuideMatch | undefined => channelMatch(c),
       /** False while a day's programmes are still being fetched. */
       guideDayLoaded: (day: number) => queries.length === 0 || days.has(day) || clientSync.status === 'connected',
+      guideDayFailed: (day: number, c: Channel) => {
+        const failed = current && epg.failed.get(day)
+        return !!failed && (c.memberIds ?? [c.id]).some((id) => failed.has(id) && ['matched', 'no-data'].includes(matches.get(id)?.state ?? ''))
+      },
       requestGuideDay,
     }
-  }, [clientEpgByChannel, clientSync.status, days, isKidsMode, matches, queries, requestGuideDay])
+  }, [clientEpgByChannel, clientSync.status, days, epg.failed, isKidsMode, matches, queries, requestGuideDay])
   const playlistActions = useMemo(() => {
     const run = (id: string, load: () => Promise<PlaylistReport | null>) => runImport(setPlaylists, id, ++lastOp.current, load)
     return {
@@ -1617,8 +1654,25 @@ function useStoreValue(
       setLibrary((l) => ({ ...l, recentSearches: [q, ...l.recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 8) })),
     removeRecentSearch: (q: string) => setLibrary((l) => ({ ...l, recentSearches: l.recentSearches.filter((s) => s !== q) })),
     clearRecentSearches: () => setLibrary((l) => ({ ...l, recentSearches: [] })),
-    importLibrary: (lib: Library) => setLibrary(lib),
-    importPrefs: (p: Partial<Prefs>) => setPrefs((prev) => ({ ...prev, ...p })),
+    importLibrary: (lib: Library) => {
+      try {
+        localStorage.setItem(demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`, JSON.stringify(lib))
+      } catch {
+        return false
+      }
+      setLibrary(lib)
+      return true
+    },
+    importPrefs: (p: Partial<Prefs>) => {
+      const next = sanitizePrefs({ ...prefs, ...p })
+      try {
+        localStorage.setItem(profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, JSON.stringify(next))
+      } catch {
+        return false
+      }
+      setPrefs(next)
+      return true
+    },
     /** Empties the library in use; in sample mode, puts the sample activity back instead when asked. */
     resetLibrary: (to: 'empty' | 'demo') => setLibrary(to === 'empty' ? emptyLibrary : demoLibrary(Date.now())),
     resetPrefs: () => setPrefs(defaultPrefs),
@@ -1626,13 +1680,14 @@ function useStoreValue(
     removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
     queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
     resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [setLibrary, setPrefs, setSrc, keepHistory])
+  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [seriesRules, setSeriesRules] = useState<SeriesRule[]>([])
   const [dvrConfig, setDvrConfig] = useState<DvrConfig | null>(null)
   const [dvrStorageInfo, setDvrStorageInfo] = useState<StorageInfo | null>(null)
+  const [dvrAvailability, setDvrAvailability] = useState<'checking' | 'available' | 'unavailable'>('checking')
 
   useEffect(() => {
     registerRecordingLookup((id) => recordings.find((r) => r.id === id))
@@ -1646,6 +1701,7 @@ function useStoreValue(
   }, [mediaLibrary.allResources])
 
   const refreshDvrState = useCallback(async () => {
+    setDvrAvailability('checking')
     try {
       const [recs, rules, cfg, storage] = await Promise.all([
         dvrGetRecordings(),
@@ -1657,8 +1713,9 @@ function useStoreValue(
       setSeriesRules(rules)
       setDvrConfig(cfg)
       setDvrStorageInfo(storage)
+      setDvrAvailability('available')
     } catch {
-      // Ignore errors in non-native environments
+      setDvrAvailability('unavailable')
     }
   }, [])
 
@@ -1793,7 +1850,7 @@ function useStoreValue(
 
   return {
     library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions,
-    setupDone: !shouldOfferOnboarding(setup),
+    setupDone: !shouldOfferOnboarding(setup) || (setup.status === 'recovery_required' && continuedRecoveryProfile === profileId),
     setupStep: setup.step,
     setupStatus: setup.status,
     setupRecoveryIssue: setup.recoveryIssue,
@@ -1823,8 +1880,9 @@ function useStoreValue(
     deferSetup: () => updateSetup({ status: 'deferred' }),
     pauseSetup: () => updateSetup({ status: 'paused' }),
     cancelSetup: () => updateSetup({ status: 'cancelled' }),
-    restartSetup: () => updateSetup({ status: 'not_started', path: null, step: 'welcome' }),
+    restartSetup: resetSetup,
     retrySetupPersistence,
+    continueSetupRecovery: () => { if (setup.status === 'recovery_required') setContinuedRecoveryProfile(profileId) },
     resetSetup,
     playlists, ...playlistActions, restored, storageNotice, guides, mappings, ...guideActions, ...guide,
     activeProfile,
@@ -1841,6 +1899,7 @@ function useStoreValue(
     recordings,
     seriesRules,
     dvrConfig,
+    dvrAvailability,
     dvrStorageInfo,
     ...dvrActions,
     /** The channel catalogue every screen shows: playlist channels, synced server channels, the sample set, or nothing. */

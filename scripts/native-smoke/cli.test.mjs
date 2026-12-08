@@ -86,16 +86,25 @@ test('Gate 5 propagates a failed smoke without printing a pass', (t) => {
   assert.doesNotMatch(result.stdout, /PASS: Native|ALL KINORA/)
 })
 
-function probeRunner(t, { fixture = 0, vite = 0, phase = 'fresh' } = {}) {
+function probeRunner(t, { fixture = 0, vite = 0, phase = 'fresh', kind = 'dev', driver = true, binary = true, isolatedPath = false } = {}) {
   const repo = temporaryDirectory(t)
   const bin = join(repo, 'bin')
   const native = join(repo, 'scripts', 'native-smoke')
+  const profile = join(repo, 'profile')
+  const appDir = kind === 'release' ? join(profile, 'pkg', 'usr', 'bin') : join(repo, 'src-tauri', 'target', 'debug')
+  const app = join(appDir, 'kinora')
   mkdirSync(bin)
   mkdirSync(native, { recursive: true })
   copyFileSync(fileURLToPath(new URL('./run.sh', import.meta.url)), join(native, 'run.sh'))
+  executable(join(bin, 'dirname'), 'printf "%s\\n" "${1%/*}"')
   executable(join(bin, 'node'), 'if [[ "$2" != --check-phase ]]; then echo "Reached native test phase"; fi')
-  executable(join(bin, 'tauri-driver'), 'exit 0')
+  if (driver) executable(join(bin, 'tauri-driver'), 'exit 0')
+  executable(join(bin, 'WebKitWebDriver'), 'exit 0')
   executable(join(bin, 'sleep'), 'exit 0')
+  if (binary) {
+    mkdirSync(appDir, { recursive: true })
+    executable(app, 'exit 0')
+  }
   executable(join(bin, 'curl'), [
     'case "${!#}" in',
     '  *:18765/channels.m3u) state="$FIXTURE_STATUS" ;;',
@@ -105,12 +114,28 @@ function probeRunner(t, { fixture = 0, vite = 0, phase = 'fresh' } = {}) {
     'if [[ "$state" == 22 && "$*" != *"-f"* ]]; then exit 0; fi',
     'exit "$state"',
   ].join('\n'))
-  return spawnSync('bash', [join(native, 'run.sh'), 'probe', 'dev', phase], {
-    env: { ...process.env, PATH: bin + ':' + process.env.PATH, KINORA_SMOKE_DIR: join(repo, 'profile'),
+  const result = spawnSync('/bin/bash', [join(native, 'run.sh'), 'probe', kind, phase], {
+    env: { ...process.env, PATH: bin + (isolatedPath ? '' : ':' + process.env.PATH), KINORA_SMOKE_DIR: profile,
       KINORA_SMOKE_READY_TIMEOUT_S: '0', FIXTURE_STATUS: String(fixture), VITE_STATUS: String(vite) },
     encoding: 'utf8', timeout: 3000,
   })
+  result.profile = profile
+  return result
 }
+
+test('native runner reports missing executable or drivers before creating a profile', (t) => {
+  for (const [options, message] of [
+    [{ binary: false, isolatedPath: true }, /native executable not found/],
+    [{ binary: false, kind: 'release', isolatedPath: true }, /native executable not found/],
+    [{ driver: false, isolatedPath: true }, /required native smoke tool 'tauri-driver' not found/],
+  ]) {
+    const result = probeRunner(t, options)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, message)
+    assert.equal(existsSync(result.profile), false)
+    assert.doesNotMatch(result.stdout, /running before|Reached native test phase/)
+  }
+})
 
 test('native runner rejects a fixture HTTP error before the native test phase', (t) => {
   const result = probeRunner(t, { fixture: 22 })

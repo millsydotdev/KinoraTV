@@ -154,9 +154,9 @@ export function toChannels(sourceId: string, entries: ChannelEntry[]): Channel[]
     const meta = parseChannelMetadata(name)
     const isHd = meta.resolution === 'HD' || meta.resolution === '720p' || meta.resolution === '1080p' || meta.resolution === '4K' || /\b(hd|fhd|1080p?|uhd|4k)\b/i.test(name)
     const isDivider = isDividerChannel(name, c.streamUrl)
-    const hasCatchup = Boolean(c.catchup || (c.catchupDays && c.catchupDays > 0) || c.catchupSource)
+    const hasCatchup = c.catchup?.toLowerCase() !== 'none' && Boolean(c.streamUrl && (c.catchup || c.catchupSource))
     const tvArchive = hasCatchup ? 1 : undefined
-    const tvArchiveDuration = c.catchupDays ? c.catchupDays * 24 * 3600 : undefined
+    const tvArchiveDuration = c.catchupDays || undefined
     return {
       id: `${sourceId}~${idSafe(c.key)}`,
       number: c.chno ?? i + 1,

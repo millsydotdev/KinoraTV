@@ -1,10 +1,28 @@
+import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
+import { isExternalItemKidSafe } from '../lib/kidsMode'
 import { useStore } from '../state/store'
 
 export function MusicScreen() {
   const store = useStore()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const openedTrackId = useRef<string | null>(null)
+  const requestedTrackId = searchParams.get('play')
+  useEffect(() => {
+    if (!requestedTrackId) {
+      openedTrackId.current = null
+      return
+    }
+    if (openedTrackId.current === requestedTrackId) return
+    const track = store.mediaLibrary.audioQueue.find((item) => item.id === requestedTrackId && item.mediaType === 'music' && (!store.isKidsMode || isExternalItemKidSafe(item.name, null, item.provider)))
+    if (!track) return
+    openedTrackId.current = requestedTrackId
+    store.mediaLibrary.playAudio(track)
+    const next = new URLSearchParams(searchParams)
+    next.delete('play')
+    setSearchParams(next, { replace: true })
+  }, [requestedTrackId, searchParams, setSearchParams, store.mediaLibrary])
   const fromOnboarding = searchParams.get('onboarding') === 'music'
   const customHero = (
     <div className="media-hero-banner music-hero">

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { VoiceSearchButton } from './VoiceSearchButton'
 
@@ -57,5 +57,44 @@ describe('VoiceSearchButton component', () => {
     const notice = host.querySelector('.voice-hud')
     expect(notice).toBeTruthy()
     expect(notice?.textContent).toContain('Voice search is not supported')
+  })
+
+  it('does not turn a voice fullscreen request into picture-in-picture mode', async () => {
+    let recognition: {
+      onstart: (() => void) | null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+      start: () => void
+      stop: () => void
+    } | null = null
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onend: (() => void) | null = null
+      start = () => this.onstart?.()
+      stop = () => {}
+
+      constructor() {
+        recognition = this
+      }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+    const command = vi.fn()
+    window.addEventListener('kinora:command', command)
+
+    await act(async () => {
+      root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>)
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click()
+    })
+    await act(async () => {
+      recognition?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'fullscreen' } }] })
+      recognition?.onend?.()
+    })
+
+    expect(command).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Voice cannot change fullscreen')
+    window.removeEventListener('kinora:command', command)
   })
 })

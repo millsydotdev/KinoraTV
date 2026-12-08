@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadOnboardingRecord, onboardingStorageKey, shouldOfferOnboarding, updateOnboardingRecord } from './onboarding'
+import { claimAutomaticSetupOpen, loadOnboardingRecord, onboardingStorageKey, shouldOfferOnboarding, updateOnboardingRecord } from './onboarding'
 
 function storage(seed: Record<string, string> = {}): Storage {
   const values = new Map(Object.entries(seed))
@@ -21,6 +21,34 @@ describe('onboarding lifecycle persistence', () => {
     expect(resumed).toMatchObject({ status: 'in_progress', step: 'guide', startedAt: 43 })
   })
 
+  it('preserves an empty legacy setup record for deliberate recovery', () => {
+    const local = storage({ 'kinora.setup.v1': '' })
+
+    expect(loadOnboardingRecord(local, 'default', 44)).toMatchObject({ status: 'recovery_required', recoveryIssue: 'corrupt_record' })
+    expect(local.getItem('kinora.setup.v1')).toBe('')
+    expect(local.getItem(onboardingStorageKey('default'))).toBeNull()
+  })
+
+  it.each(['[]', '42', '"setup"', 'true'])('preserves parseable non-record legacy data %s for recovery', (raw) => {
+    const local = storage({ 'kinora.setup.v1': raw })
+
+    expect(loadOnboardingRecord(local, 'default', 45)).toMatchObject({ status: 'recovery_required', recoveryIssue: 'corrupt_record' })
+    expect(local.getItem('kinora.setup.v1')).toBe(raw)
+    expect(local.getItem(onboardingStorageKey('default'))).toBeNull()
+  })
+
+  it.each([
+    JSON.stringify({ done: 'true' }),
+    JSON.stringify({ step: [] }),
+    JSON.stringify({ done: false, step: 4 }),
+  ])('preserves malformed legacy setup fields %s for recovery', (raw) => {
+    const local = storage({ 'kinora.setup.v1': raw })
+
+    expect(loadOnboardingRecord(local, 'default', 46)).toMatchObject({ status: 'recovery_required', recoveryIssue: 'corrupt_record' })
+    expect(local.getItem('kinora.setup.v1')).toBe(raw)
+    expect(local.getItem(onboardingStorageKey('default'))).toBeNull()
+  })
+
   it('keeps legacy configured installs out of first-run routing without claiming onboarding completed', () => {
     const record = loadOnboardingRecord(storage(), 'default', 1, true)
     expect(record).toMatchObject({ status: 'not_started', legacyConfigured: true })
@@ -33,6 +61,16 @@ describe('onboarding lifecycle persistence', () => {
     expect(onboardingStorageKey('profile-2')).toBe('kinora.onboarding.v2.profile-2')
     expect(profile).toMatchObject({ status: 'not_started', legacyConfigured: false })
     expect(shouldOfferOnboarding(profile)).toBe(true)
+  })
+
+  it('offers setup once per unfinished profile during the launch session', () => {
+    const offeredProfiles = new Set<string>()
+    expect(claimAutomaticSetupOpen('default', false, true, offeredProfiles)).toBe(true)
+    expect(claimAutomaticSetupOpen('default', false, true, offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('profile-2', false, true, offeredProfiles)).toBe(true)
+    expect(claimAutomaticSetupOpen('profile-2', true, true, offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('profile-3', false, false, offeredProfiles)).toBe(false)
+    expect(offeredProfiles).toEqual(new Set(['default', 'profile-2']))
   })
 
   it('records explicit completion time and clears it when a journey is reopened', () => {
@@ -64,6 +102,24 @@ describe('onboarding lifecycle persistence', () => {
     expect(shouldOfferOnboarding(record)).toBe(true)
   })
 
+  it('restores the reason and resume state for persisted recovery records', () => {
+    const record = loadOnboardingRecord(storage({
+      [onboardingStorageKey('default')]: JSON.stringify({
+        version: 2,
+        status: 'recovery_required',
+        recoveryIssue: 'persistence_failed',
+        recoveryResumeStatus: 'paused',
+      }),
+    }), 'default', 5)
+
+    expect(record).toMatchObject({
+      status: 'recovery_required',
+      recoveryIssue: 'persistence_failed',
+      recoveryResumeStatus: 'paused',
+      persistence: 'failed',
+    })
+  })
+
   it('preserves malformed and unsupported records for deliberate recovery', () => {
     const malformed = '{not-json'
     const broken = storage({ [onboardingStorageKey('default')]: malformed })
@@ -74,6 +130,32 @@ describe('onboarding lifecycle persistence', () => {
     const newer = storage({ [onboardingStorageKey('default')]: future })
     expect(loadOnboardingRecord(newer, 'default').recoveryIssue).toBe('unsupported_version')
     expect(newer.getItem(onboardingStorageKey('default'))).toBe(future)
+  })
+
+  it('preserves an empty stored record as corrupt for deliberate recovery', () => {
+    const broken = storage({ [onboardingStorageKey('default')]: '' })
+
+    expect(loadOnboardingRecord(broken, 'default', 5)).toMatchObject({ status: 'recovery_required', recoveryIssue: 'corrupt_record' })
+    expect(broken.getItem(onboardingStorageKey('default'))).toBe('')
+  })
+
+  it.each([
+    { step: 42 },
+    { interests: 'tv' },
+    { path: 'quick' },
+    { completedSteps: 'channels' },
+    { startedAt: 'yesterday' },
+    { completedAt: false },
+    { updatedAt: null },
+    { legacyConfigured: 'false' },
+    { recoveryIssue: 'unknown' },
+    { status: 'recovery_required', recoveryResumeStatus: 'recovery_required' },
+  ])('preserves malformed current setup fields %o for deliberate recovery', (fields) => {
+    const raw = JSON.stringify({ version: 2, status: 'in_progress', ...fields })
+    const local = storage({ [onboardingStorageKey('default')]: raw })
+
+    expect(loadOnboardingRecord(local, 'default', 6)).toMatchObject({ status: 'recovery_required', recoveryIssue: 'corrupt_record' })
+    expect(local.getItem(onboardingStorageKey('default'))).toBe(raw)
   })
 
   it('reports inaccessible storage and a failed initial write without pretending setup is new', () => {

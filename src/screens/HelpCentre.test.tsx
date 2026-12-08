@@ -1,0 +1,76 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StoreProvider } from '../state/store'
+import { HelpCentre } from './HelpCentre'
+
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+let root: Root
+function Path() { return <output>{useLocation().pathname}</output> }
+async function mount() {
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/help']}>
+      <StoreProvider><Routes>
+        <Route path="/help" element={<><HelpCentre /><Path /></>} />
+        <Route path="*" element={<Path />} />
+      </Routes></StoreProvider>
+    </MemoryRouter>,
+  ))
+}
+async function click(label: string) {
+  const control = [...document.querySelectorAll<HTMLElement>('button,a')].find((item) => item.textContent?.includes(label))
+  if (!control) throw new Error(`Missing control ${label}`)
+  await act(async () => control.click())
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.replaceChildren()
+})
+
+describe('Help and Learning Centre actions', () => {
+  it('opens linked product destinations from guidance articles', async () => {
+    await mount()
+    await click('Open Sources and providers')
+    expect(document.querySelector('output')?.textContent).toBe('/sources')
+  })
+
+  it('shows keyboard guidance when searching Help', async () => {
+    await mount()
+    const input = document.querySelector<HTMLInputElement>('#help-centre-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'keyboard')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    expect(document.body.textContent).toContain('Enter or Select')
+    expect(document.body.textContent).toContain('Ctrl+B or Cmd+B')
+  })
+
+  it('hands version history and tour actions to their owning flows', async () => {
+    const versionEvents: Event[] = []
+    const tourEvents: Event[] = []
+    const versionHandler = (event: Event) => versionEvents.push(event)
+    const tourHandler = (event: Event) => tourEvents.push(event)
+    window.addEventListener('kinora:open-whats-new', versionHandler)
+    window.addEventListener('kinora:start-tour', tourHandler)
+    await mount()
+    await click('Open version history')
+    await click('Start or resume the tour')
+
+    expect(versionEvents).toHaveLength(1)
+    expect((tourEvents[0] as CustomEvent).detail).toMatchObject({ tourId: 'appearance', profileId: 'default' })
+    window.removeEventListener('kinora:open-whats-new', versionHandler)
+    window.removeEventListener('kinora:start-tour', tourHandler)
+  })
+})

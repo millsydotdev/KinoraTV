@@ -43,6 +43,35 @@ const ACTIVE_PROFILE_KEY = 'kinora.active_profile.v1'
 const PARENTAL_PIN_KEY = 'kinora.parental_pin.v1'
 const PARENTAL_PIN_SECURE_KEY = 'kinora.parental_pin_secure.v1'
 
+function readParentalPin(): { hash: StoredPinHash | null; invalid: boolean } {
+  try {
+    const secure = localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
+    if (secure !== null) {
+      const value: unknown = JSON.parse(secure)
+      if (value && typeof value === 'object') {
+        const pin = value as Record<string, unknown>
+        const validSalt = typeof pin.salt === 'string' && /^[\da-f]{32,128}$/i.test(pin.salt)
+        const validHash = typeof pin.hash === 'string' && /^[\da-f]{64}$/i.test(pin.hash)
+        const validV1 = (pin.version === 1 || pin.version === undefined) && validSalt && validHash
+        const validV2 = pin.version === 2 && pin.algorithm === 'pbkdf2-sha256' && validSalt && validHash &&
+          typeof pin.iterations === 'number' && Number.isInteger(pin.iterations) && pin.iterations >= 1 && pin.iterations <= 1_000_000
+        if (validV1 || validV2) return { hash: pin as unknown as StoredPinHash, invalid: false }
+      }
+      return { hash: null, invalid: true }
+    }
+
+    const legacy = localStorage.getItem(PARENTAL_PIN_KEY)
+    if (legacy === null) return { hash: null, invalid: false }
+    if (!isValidPinFormat(legacy)) return { hash: null, invalid: true }
+    const hash = hashPin(legacy)
+    localStorage.setItem(PARENTAL_PIN_SECURE_KEY, JSON.stringify(hash))
+    localStorage.removeItem(PARENTAL_PIN_KEY)
+    return { hash, invalid: false }
+  } catch {
+    return { hash: null, invalid: true }
+  }
+}
+
 const DEFAULT_PROFILES: UserProfile[] = [
   {
     id: 'default',
@@ -118,26 +147,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     return 'default'
   })
 
-  const [parentalPinHash, setParentalPinHash] = useState<StoredPinHash | null>(() => {
-    try {
-      const secure = localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
-      if (secure) {
-        const parsed = JSON.parse(secure) as StoredPinHash
-        if (parsed && parsed.salt && parsed.hash) return parsed
-      }
-      // Migrate legacy plaintext PIN if present
-      const legacy = localStorage.getItem(PARENTAL_PIN_KEY)
-      if (legacy && isValidPinFormat(legacy)) {
-        const hashed = hashPin(legacy)
-        localStorage.setItem(PARENTAL_PIN_SECURE_KEY, JSON.stringify(hashed))
-        localStorage.removeItem(PARENTAL_PIN_KEY)
-        return hashed
-      }
-    } catch {
-      // Storage unavailable
-    }
-    return null
-  })
+  const [parentalPin, setParentalPinState] = useState(readParentalPin)
+  const parentalPinHash = parentalPin.hash
 
   useEffect(() => {
     try {
@@ -182,11 +193,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       return { success: false, error: 'Could not access parental PIN settings. Check browser storage and try again.' }
     }
 
-    setParentalPinHash(hashed)
+    setParentalPinState({ hash: hashed, invalid: false })
     return { success: true }
   }
 
   const verifyParentalPin = (pin: string): boolean => {
+    if (parentalPin.invalid) return false
     if (!parentalPinHash) return true
     if (isPinVerificationLockedOut()) return false
 
@@ -207,7 +219,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     if (!target) return false
 
     // If currently in Kids Mode and switching to an adult profile, requires PIN if set
-    if (activeProfile.isKids && !target.isKids && parentalPinHash) {
+    if (activeProfile.isKids && !target.isKids && (parentalPinHash || parentalPin.invalid)) {
       return true
     }
 
@@ -225,6 +237,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   ): { success: boolean; requiresPin?: boolean; error?: string } => {
     const target = profiles.find((p) => p.id === id)
     if (!target) return { success: false, error: 'Profile not found' }
+    if (activeProfile.isKids && !target.isKids && parentalPin.invalid) {
+      return { success: false, requiresPin: true, error: 'Stored parental PIN data is unreadable. Restore valid PIN data before switching profiles.' }
+    }
 
     if (requiresPinToSwitch(id)) {
       if (isPinVerificationLockedOut()) {
@@ -354,7 +369,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         profiles,
         activeProfile,
         isKidsMode: activeProfile.isKids,
-        parentalPin: parentalPinHash ? '****' : null,
+        parentalPin: parentalPinHash || parentalPin.invalid ? '****' : null,
         setParentalPin,
         verifyParentalPin,
         requiresPinToSwitch,

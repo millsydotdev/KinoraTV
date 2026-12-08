@@ -508,9 +508,9 @@ export interface TransactionalRestoreAdapters<TPrefs, TLibrary, TPersonalMedia, 
   aiVoiceStorageKey: string
   storage?: TransactionalRestoreStorage | null
   getPrefs: () => TPrefs
-  importPrefs: (prefs: TPrefs) => void
+  importPrefs: (prefs: TPrefs) => void | boolean
   getLibrary: () => TLibrary
-  importLibrary: (library: TLibrary) => void
+  importLibrary: (library: TLibrary) => void | boolean
   exportPersonalMedia?: () => TPersonalMedia | undefined
   importPersonalMedia?: (media: TPersonalMedia) => void
   loadSources: () => Promise<TSavedState | null>
@@ -603,11 +603,11 @@ export async function executeTransactionalRestore<
 
   try {
     if (options.restorePrefs && payload.prefs && typeof payload.prefs === 'object') {
-      adapters.importPrefs(payload.prefs as unknown as TPrefs)
+      if (adapters.importPrefs(payload.prefs as unknown as TPrefs) === false) throw new Error('Could not persist restored preferences')
     }
 
     if (options.restoreLibrary && payload.library && typeof payload.library === 'object') {
-      adapters.importLibrary(payload.library as unknown as TLibrary)
+      if (adapters.importLibrary(payload.library as unknown as TLibrary) === false) throw new Error('Could not persist restored library')
     }
 
     if (options.restorePrefs && payload.userPreferences && storage) {

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { IngestError, type PlaylistChannel, type PlaylistReport } from '../lib/native'
 import { addressLabel, createSource, type PlaylistSource } from '../state/playlists'
+import * as playlistState from '../state/playlists'
 import { StoreProvider } from '../state/store'
 import { LiveTV } from './LiveTV'
 import { AddSource, Sources } from './Sources'
@@ -91,6 +92,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount())
+  vi.restoreAllMocks()
   host.remove()
   document.body.replaceChildren()
 })
@@ -176,6 +178,25 @@ describe('importing a playlist file', () => {
     await click(button('Add Source'))
     expect(text()).toContain('my lineup')
     expect(text()).toContain('Parsed · 1 channel')
+  })
+
+  it('does not rebuild preview channel groups when the display name changes', async () => {
+    await mount('/sources/add')
+    native.readPlaylistFile.mockResolvedValue(report(entry('tvg:a', 'Alpha One'), entry('tvg:b', 'Bravo Two')))
+    const toChannels = vi.spyOn(playlistState, 'toChannels')
+    await pickFile(new File(['#EXTM3U'], 'my lineup.m3u', { type: 'audio/x-mpegurl' }))
+    const previewCalls = () => toChannels.mock.calls.filter(([sourceId]) => sourceId === 'preview').length
+    expect(previewCalls()).toBe(1)
+
+    const nameInput = [...document.querySelectorAll<HTMLInputElement>('input')].find((input) =>
+      input.closest('label')?.querySelector('span')?.textContent === 'Name',
+    )!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Renamed lineup')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    expect(previewCalls()).toBe(1)
   })
 
   it('reports an unreadable file without adding anything', async () => {

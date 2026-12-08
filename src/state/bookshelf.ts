@@ -3,6 +3,7 @@
  * Lets users reopen local EPUB/PDF/TXT books and OPDS titles across restarts.
  * Strictly adheres to project typography standards: zero em-dashes.
  */
+import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
 
 export interface BookshelfEntry {
   id: string
@@ -14,9 +15,9 @@ export interface BookshelfEntry {
   fileName?: string
   hasCachedFile?: boolean
   opdsHref?: string
+  downloadId?: string
 }
 
-const MAX_CACHED_BOOK_BYTES = 25 * 1024 * 1024
 const DB_NAME = 'kinora.bookshelf.blobs.v1'
 const STORE_NAME = 'books'
 
@@ -82,7 +83,7 @@ function openBlobDb(): Promise<IDBDatabase | null> {
 }
 
 export async function cacheBookFile(id: string, file: File, profileId = 'default'): Promise<boolean> {
-  if (file.size <= 0 || file.size > MAX_CACHED_BOOK_BYTES) return false
+  if (file.size <= 0 || file.size > MAX_BOOK_FILE_BYTES) return false
   const db = await openBlobDb()
   if (!db) return false
   try {

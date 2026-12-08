@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
@@ -22,12 +22,13 @@ import {
 import { useOptionalUpdater } from '../state/updater'
 import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
-import { defaultTypography } from '../lib/typography'
-import { defaultMotion } from '../lib/motion'
+import { defaultTypography, resolveTypography } from '../lib/typography'
+import { defaultMotion, resolveMotion } from '../lib/motion'
+import { appearanceLookSettings, loadAppearanceLooks, parseAppearanceLooks, saveAppearanceLooks, type AppearanceLook, type AppearanceLookSettings } from '../lib/appearanceLooks'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
 import { normalizeProgressPercent } from '../components/design-system/Feedback'
@@ -554,13 +555,33 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
 }
 
 function AppearanceSection({
-  prefs,
-  setPref,
+  prefs: savedPrefs,
+  applyPrefs,
+  profileId,
 }: {
   prefs: Prefs
-  setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
+  applyPrefs: (prefs: Partial<Prefs>) => boolean
+  profileId: string
   toggle?: (key: BoolPref, title: string, hint?: string, pending?: boolean) => ReactNode
 }) {
+  const toast = useToast()
+  const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
+  const [looksState, setLooksState] = useState(() => ({ profileId, ...loadAppearanceLooks(localStorage, profileId) }))
+  const [newLookName, setNewLookName] = useState('')
+  const [editingLook, setEditingLook] = useState<{ id: string; name: string } | null>(null)
+  const importInput = useRef<HTMLInputElement>(null)
+  const looks = looksState.profileId === profileId ? looksState.looks : loadAppearanceLooks(localStorage, profileId).looks
+  const looksError = looksState.profileId === profileId ? looksState.error : undefined
+  const prefs: Prefs = { ...savedPrefs, ...draft }
+  const applyDraftValue: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void = (key, value) => {
+    if ((['theme', 'themeMode', 'accent', 'customAccent', 'appearance', 'material', 'geometry', 'typography', 'motion'] as const).includes(key as keyof AppearanceLookSettings)) {
+      setDraft((previous) => ({ ...previous, [key]: value }) as AppearanceLookSettings)
+    } else if (!applyPrefs({ [key]: value } as Partial<Prefs>)) {
+      toast('Could not save this preference. Check storage and try again.')
+    }
+  }
+  const setPref = applyDraftValue
+  const dirty = JSON.stringify(draft) !== JSON.stringify(appearanceLookSettings(savedPrefs))
   const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
   const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -570,19 +591,123 @@ function AppearanceSection({
   const selectedMaterial = resolvedMaterial.surfaces[materialSurface]
   const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
+  useEffect(() => {
+    setDraft(appearanceLookSettings(savedPrefs))
+  }, [profileId])
+  useEffect(() => {
+    setLooksState({ profileId, ...loadAppearanceLooks(localStorage, profileId) })
+  }, [profileId])
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const apply = (config: AppearanceLookSettings) => {
+      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, systemTheme)
+      const applyTokens = (tokens: Record<string, string>) => {
+        for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
+      }
+      const geometry = resolveGeometry(config.geometry)
+      const typography = resolveTypography(config.typography, savedPrefs.textSize)
+      const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      const motion = resolveMotion(config.motion, { reduceMotion: savedPrefs.reduceMotion, animatedTransitions: savedPrefs.animatedTransitions, systemReducedMotion })
+      const environment = readMaterialEnvironment(savedPrefs.reduceTransparency)
+      const material = resolveMaterial(config.material, environment)
+      root.dataset.geometryPreset = geometry.config.preset
+      root.dataset.typographyDensity = typography.config.density
+      root.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
+      root.dataset.motionSource = systemReducedMotion ? 'system' : savedPrefs.reduceMotion || !savedPrefs.animatedTransitions ? 'application' : 'preference'
+      root.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
+      root.dataset.materialTier = material.effective.tier
+      root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
+      root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
+      applyTokens(geometry.tokens)
+      applyTokens(typography.tokens)
+      applyTokens(motion.tokens)
+      applyTokens(material.tokens)
+    }
+    apply(draft)
+    return () => apply(appearanceLookSettings(savedPrefs))
+  }, [draft, savedPrefs, systemTheme])
+  const commitLooks = (next: AppearanceLook[]) => {
+    if (!saveAppearanceLooks(localStorage, profileId, next)) {
+      toast('Could not save My Looks. Check storage and try again.')
+      return false
+    }
+    setLooksState({ profileId, looks: next })
+    return true
+  }
+  const applyAppearanceDraft = () => {
+    if (!applyPrefs(draft)) {
+      toast('Could not apply this appearance. Check storage and try again.')
+      return
+    }
+    toast('Appearance applied to this profile')
+  }
+  const saveCurrentLook = () => {
+    const name = newLookName.trim()
+    if (!name || name.length > 48) return
+    const now = Date.now()
+    const look: AppearanceLook = { id: `look-${crypto.randomUUID()}`, name, createdAt: now, updatedAt: now, settings: draft }
+    if (commitLooks([...looks, look])) {
+      setNewLookName('')
+      toast(`Saved ${name} to My Looks`)
+    }
+  }
+  const renameLook = (look: AppearanceLook) => {
+    const name = editingLook?.name.trim() ?? ''
+    if (!name || name.length > 48) return
+    if (commitLooks(looks.map((item) => item.id === look.id ? { ...item, name, updatedAt: Date.now() } : item))) {
+      setEditingLook(null)
+      toast('Look name updated')
+    }
+  }
+  const exportLooks = () => {
+    try {
+      const blob = new Blob([JSON.stringify({ app: 'Kinora', kind: 'appearance-looks', version: 1, looks }, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'kinora-appearance-looks.json'
+      anchor.click()
+      URL.revokeObjectURL(url)
+      toast('My Looks downloaded')
+    } catch {
+      toast('Could not export My Looks')
+    }
+  }
+  const importLooks = (file: File) => {
+    const reader = new FileReader()
+    reader.onload = (event) => {
+      try {
+        const imported = parseAppearanceLooks(JSON.parse(String(event.target?.result ?? '')))
+        if (!imported) {
+          toast('This is not a valid Kinora My Looks file')
+          return
+        }
+        const now = Date.now()
+        const additions = imported.map((look) => ({ ...look, id: `look-${crypto.randomUUID()}`, createdAt: now, updatedAt: now }))
+        if (commitLooks([...looks, ...additions])) toast(`Imported ${additions.length} look${additions.length === 1 ? '' : 's'}`)
+      } catch {
+        toast('Could not read the My Looks file')
+      }
+    }
+    reader.onerror = () => toast('Could not read the My Looks file')
+    reader.readAsText(file)
+  }
   const applyAppearance = (profile: 'spatial' | 'classic') => {
     const preset = THEME_PRESETS.find((item) => item.profile === profile)!
-    setPref('theme', preset.theme)
-    setPref('themeMode', preset.theme)
-    setPref('accent', preset.accent)
-    setPref('customAccent', preset.accentHex)
-    setPref('appearance', profile === 'spatial' ? defaultPrefs.appearance : {
+    setDraft((current) => ({
+      ...current,
+      theme: preset.theme,
+      themeMode: preset.theme,
+      accent: preset.accent,
+      customAccent: preset.accentHex,
+      appearance: profile === 'spatial' ? defaultPrefs.appearance : {
       accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {},
-    })
-    setPref('material', profile === 'spatial' ? defaultSpatialMaterial : classicMaterial)
-    setPref('geometry', defaultGeometry)
-    setPref('typography', defaultTypography)
-    setPref('motion', defaultMotion)
+      },
+      material: profile === 'spatial' ? defaultSpatialMaterial : classicMaterial,
+      geometry: defaultGeometry,
+      typography: defaultTypography,
+      motion: defaultMotion,
+    }))
   }
   const productPresetActive = (profile: 'spatial' | 'classic') => {
     const preset = THEME_PRESETS.find((item) => item.profile === profile)!
@@ -599,7 +724,7 @@ function AppearanceSection({
         <div className="appearance-foundations-heading">
           <div>
             <h3 className="settings-card-title" id="appearance-presets-title">Choose your Kinora look</h3>
-            <p>Each look applies a coordinated palette, surfaces, geometry, type and motion. Accessibility settings stay as you set them.</p>
+            <p>Preview a coordinated palette, surfaces, geometry, type and motion. Accessibility settings stay as you set them until you change them separately.</p>
           </div>
         </div>
         <div className="appearance-product-presets">
@@ -623,7 +748,7 @@ function AppearanceSection({
                 </span>
               </span>
               <span className="appearance-product-copy"><strong>{item.name}</strong><span>{item.description}</span></span>
-              <span className="appearance-product-action">{active ? 'Current look' : 'Apply look'}</span>
+              <span className="appearance-product-action">{active ? 'Preview selected' : 'Preview look'}</span>
             </button>
           })}
         </div>
@@ -640,6 +765,44 @@ function AppearanceSection({
           <small className="muted">Applies to translucent materials. Adjust colour and intensity below.</small>
         </div>
       </section>
+      <Group title="My Looks">
+        <Row title="Save this preview" hint="Looks save appearance settings for this profile. They do not include your library, sources, or other settings.">
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input className="input" aria-label="Name this look" maxLength={48} value={newLookName} onChange={(event) => setNewLookName(event.target.value)} placeholder="Name this look" />
+            <button type="button" className="btn btn-primary btn-small" disabled={!newLookName.trim() || Boolean(looksError)} onClick={saveCurrentLook}>Save look</button>
+          </div>
+        </Row>
+        <Row title="Import or export looks" hint="Versioned JSON contains appearance values only and can be moved between profiles.">
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-secondary btn-small" onClick={() => importInput.current?.click()}>Import JSON</button>
+            <button type="button" className="btn btn-secondary btn-small" onClick={exportLooks} disabled={looks.length === 0}>Export JSON</button>
+            <input ref={importInput} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) importLooks(file); event.target.value = '' }} />
+          </div>
+        </Row>
+        {looksError && <p className="field-error" role="alert">{looksError} Import a valid My Looks file to recover this list.</p>}
+        {looks.map((look) => (
+          <Row key={look.id} title={look.name} hint={`Saved ${new Date(look.updatedAt).toLocaleDateString()}`}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button type="button" className="btn btn-secondary btn-small" onClick={() => { setDraft(look.settings); toast(`Previewing ${look.name}`) }}>Preview</button>
+              {editingLook?.id === look.id ? <>
+                <input className="input" aria-label={`Rename ${look.name}`} maxLength={48} value={editingLook.name} onChange={(event) => setEditingLook({ ...editingLook, name: event.target.value })} />
+                <button type="button" className="btn btn-secondary btn-small" disabled={!editingLook.name.trim()} onClick={() => renameLook(look)}>Save name</button>
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingLook(null)}>Cancel</button>
+              </> : <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingLook({ id: look.id, name: look.name })}>Rename</button>}
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (commitLooks(looks.filter((item) => item.id !== look.id))) toast(`Deleted ${look.name}`) }}>Delete</button>
+            </div>
+          </Row>
+        ))}
+        {looks.length === 0 && <p className="muted">No saved looks in this profile.</p>}
+      </Group>
+      <Group title="Preview and apply">
+        <Row title={dirty ? 'Preview has unapplied changes' : 'Current profile appearance'} hint="Preview updates this app while you edit. Apply saves all appearance values together to this profile.">
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-primary btn-small" disabled={!dirty} onClick={applyAppearanceDraft}>Apply changes</button>
+            <button type="button" className="btn btn-secondary btn-small" disabled={!dirty} onClick={() => setDraft(appearanceLookSettings(savedPrefs))}>Discard preview</button>
+          </div>
+        </Row>
+      </Group>
       <details className="appearance-customize">
         <summary data-tour="appearance-fine-tune">Fine-tune colours, surfaces, type, motion and layout</summary>
         <div className="appearance-customize-content">
@@ -647,7 +810,7 @@ function AppearanceSection({
         <div className="appearance-foundations-heading">
           <div>
             <h3 className="settings-card-title" id="appearance-foundations-title">Geometry, type and motion</h3>
-            <p>These settings apply across Kinora and are saved with this profile.</p>
+            <p>These settings update the live preview and save to this profile when you choose Apply changes.</p>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
             setPref('geometry', defaultPrefs.geometry)
@@ -1249,6 +1412,7 @@ function SubtitlesSection({
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
   toggle: (key: BoolPref, title: string, hint?: string, pending?: boolean) => ReactNode
 }) {
+  const toast = useToast()
   const [subColor, setSubColor] = useState(() => {
     try { return localStorage.getItem('kinora.sub_color.v1') ?? '#ffffff' } catch { return '#ffffff' }
   })
@@ -1257,13 +1421,21 @@ function SubtitlesSection({
   })
 
   const updateSubColor = (c: string) => {
-    setSubColor(c)
-    try { localStorage.setItem('kinora.sub_color.v1', c) } catch {}
+    try {
+      localStorage.setItem('kinora.sub_color.v1', c)
+      setSubColor(c)
+    } catch {
+      toast('Could not save subtitle appearance')
+    }
   }
 
   const updateSubOpacity = (op: string) => {
-    setSubBgOpacity(op)
-    try { localStorage.setItem('kinora.sub_bg_opacity.v1', op) } catch {}
+    try {
+      localStorage.setItem('kinora.sub_bg_opacity.v1', op)
+      setSubBgOpacity(op)
+    } catch {
+      toast('Could not save subtitle appearance')
+    }
   }
 
   return (
@@ -1550,7 +1722,7 @@ function Section({ id }: { id: string }) {
 
   switch (id) {
     case 'appearance':
-      return <AppearanceSection prefs={prefs} setPref={setPref} toggle={toggle} />
+      return <AppearanceSection prefs={prefs} applyPrefs={store.importPrefs} profileId={store.activeProfile.id} />
     case 'playback':
       return (
         <>
@@ -2147,14 +2319,18 @@ function MetadataSection() {
   const handleClearCache = async () => {
     const freed = await clearArtworkCache()
     refreshCacheStats()
-    toast(`Cleared artwork disk cache (${(freed / (1024 * 1024)).toFixed(1)} MB freed).`)
+    toast(freed === null
+      ? 'Could not clear the offline artwork cache. In-memory artwork entries were cleared.'
+      : `Cleared artwork disk cache (${(freed / (1024 * 1024)).toFixed(1)} MB freed).`)
   }
 
   const handleRetryFailed = async () => {
     artworkEngine.retryFailed()
-    await retryFailedArtwork()
+    const retried = await retryFailedArtwork()
     refreshCacheStats()
-    toast('Failed artwork records reset. Next view or refresh will retry.')
+    toast(retried
+      ? 'Failed artwork records reset. Next view or refresh will retry.'
+      : 'In-memory retry state was reset, but offline failure records could not be cleared.')
   }
 
   const tmdbHealth = getProviderHealth('tmdb')
@@ -2555,12 +2731,14 @@ function ProfilesSection() {
   })
 
   const saveCurfew = (next: { enabled: boolean; bedtimeHour: number; dailyLimitMinutes: number }) => {
-    setCurfewEnabled(next.enabled)
-    setBedtimeHour(next.bedtimeHour)
-    setDailyLimitMins(next.dailyLimitMinutes)
     try {
       localStorage.setItem('kinora.kids_curfew.v1', JSON.stringify(next))
-    } catch {}
+      setCurfewEnabled(next.enabled)
+      setBedtimeHour(next.bedtimeHour)
+      setDailyLimitMins(next.dailyLimitMinutes)
+    } catch {
+      toast('Could not save the household viewing limit')
+    }
   }
 
   // Parental PIN management state
@@ -2612,9 +2790,9 @@ function ProfilesSection() {
   const handlePinSwitchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!pinSwitchTarget) return
-    const ok = switchProfileWithPin(pinSwitchTarget.id, pinSwitchInput)
-    if (!ok) {
-      setPinSwitchError('Incorrect parental PIN.')
+    const result = switchProfileWithPin(pinSwitchTarget.id, pinSwitchInput)
+    if (!result.success) {
+      setPinSwitchError(result.error ?? 'Incorrect parental PIN.')
       return
     }
     toast(`Switched to profile “${pinSwitchTarget.name}”`)
@@ -3076,7 +3254,7 @@ function DataSection() {
   const store = useStore()
   const navigate = useNavigate()
   const toast = useToast()
-  const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void }>(null)
+  const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void | Promise<void> }>(null)
   const importFileInput = useRef<HTMLInputElement>(null)
   const [cacheStatus, setCacheStatus] = useState('Not measured')
   const [params] = useSearchParams()
@@ -3111,22 +3289,26 @@ function DataSection() {
   }, [])
 
   const exportData = () => {
-    const backup = {
-      app: 'Kinora',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      prefs: store.prefs,
-      library: store.library,
-      userPreferences: store.userPreferences?.preferences,
-      personalMedia: store.mediaLibrary.exportPersonalLibrary(),
+    try {
+      const backup = {
+        app: 'Kinora',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        prefs: store.prefs,
+        library: store.library,
+        userPreferences: store.userPreferences?.preferences,
+        personalMedia: store.mediaLibrary.exportPersonalLibrary(),
+      }
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `kinora-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(a.href)
+      toast('Backup downloaded')
+    } catch {
+      toast('Could not download the backup')
     }
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `kinora-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-    toast('Backup downloaded')
   }
 
   const exportDiagnostics = async () => {
@@ -3134,7 +3316,8 @@ function DataSection() {
     try {
       appInfo = await getAppInfo()
     } catch {}
-    const report = {
+    try {
+      const report = {
       generatedAt: new Date().toISOString(),
       app: {
         name: 'Kinora',
@@ -3168,14 +3351,17 @@ function DataSection() {
         historyCount: store.library.history.length,
         collectionsCount: store.library.collections.length,
       },
+      }
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `kinora-diagnostics-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(a.href)
+      toast('Diagnostic report downloaded')
+    } catch {
+      toast('Could not download the diagnostic report')
     }
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `kinora-diagnostics-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-    toast('Diagnostic report downloaded')
   }
 
   const handleImportFile = (file: File) => {
@@ -3188,19 +3374,30 @@ function DataSection() {
           toast('Invalid backup file: not valid JSON')
           return
         }
+        if (parsed.userPreferences) {
+          if (!store.userPreferences.restorePreferences(parsed.userPreferences)) {
+            toast('Could not restore user preferences to this profile. Check storage and try again.')
+            return
+          }
+        }
         if (parsed.prefs && typeof parsed.prefs === 'object') {
-          store.importPrefs(parsed.prefs)
+          if (!store.importPrefs(parsed.prefs)) {
+            toast('Could not restore settings to this profile. Check storage and try again.')
+            return
+          }
         }
         if (parsed.library && typeof parsed.library === 'object') {
-          store.importLibrary(parsed.library)
-        }
-        if (parsed.userPreferences) {
-          try {
-            localStorage.setItem('kinora.userPreferences.v1', JSON.stringify(parsed.userPreferences))
-          } catch {}
+          if (!store.importLibrary(parsed.library)) {
+            toast('Could not restore the library to this profile. Check storage and try again.')
+            return
+          }
         }
         if (parsed.personalMedia) {
-          store.mediaLibrary.importPersonalLibrary(parsed.personalMedia)
+          const result = store.mediaLibrary.importPersonalLibrary(parsed.personalMedia)
+          if (!result.success) {
+            toast('Could not restore personal media data from this backup.')
+            return
+          }
         }
         toast('Backup restored successfully.')
       } catch {
@@ -3210,12 +3407,12 @@ function DataSection() {
     reader.readAsText(file)
   }
 
-  const ask = (title: string, body: string, action: string, run: () => void) => setConfirm({ title, body, action, run })
+  const ask = (title: string, body: string, action: string, run: () => void | Promise<void>) => setConfirm({ title, body, action, run })
 
   return (
     <>
       <Group title="Your data">
-        <Row title="Export a backup" hint="Preferences, library, ratings, collections and media sources as a JSON file.">
+        <Row title="Export a backup" hint="Preferences, library, user preferences, and personal media data as a JSON file. Playlist and guide sources are not included.">
           <button type="button" className="btn btn-ghost btn-small" onClick={exportData}><Icon name="download" size={16} />Export</button>
         </Row>
         <Row title="Restore from backup" hint="Import a previously saved Kinora JSON configuration and preferences backup.">
@@ -3261,25 +3458,33 @@ function DataSection() {
                 type="button"
                 className={`btn ${platformMode === m ? 'btn-primary' : 'btn-ghost'} btn-small`}
                 onClick={async () => {
-                  setPlatformModeState(m)
-                  try {
-                    localStorage.setItem('kinora.platform.mode.v1', m)
-                  } catch {}
-                  await setPlatformMode(m, m === 'client' ? (serverTargetUrl.trim() || undefined) : undefined)
+                  const previousMode = platformMode
+                  const updated = await setPlatformMode(m, m === 'client' ? (serverTargetUrl.trim() || undefined) : undefined)
+                  if (!updated || updated.mode !== m) {
+                    toast('Could not change platform mode. Try again.')
+                    return
+                  }
                   if (m === 'server') {
-                    clientSync.disconnect()
                     const started = await startRemoteServer()
-                    if (started?.running) {
-                      toast(`Kinora Server active on ${started.serverUrl}`)
-                    } else {
-                      toast('Switched to Server Mode')
+                    if (!started?.running) {
+                      const restored = await setPlatformMode(previousMode)
+                      toast(restored?.mode === previousMode
+                        ? 'Could not start Kinora Server. Previous mode restored.'
+                        : 'Could not start Kinora Server. Check the current mode and try again.')
+                      return
                     }
+                    clientSync.disconnect()
+                    toast(`Kinora Server active on ${started.serverUrl}`)
                   } else if (m === 'standalone') {
                     clientSync.disconnect()
                     toast('Switched to Standalone Mode')
                   } else {
                     toast('Switched to Client Mode')
                   }
+                  setPlatformModeState(m)
+                  try {
+                    localStorage.setItem('kinora.platform.mode.v1', m)
+                  } catch {}
                 }}
                 style={{ textTransform: 'capitalize' }}
               >
@@ -3561,6 +3766,11 @@ function DataSection() {
             className="btn btn-ghost btn-small"
             onClick={async () => {
               const freedBytes = await clearArtworkCache()
+              if (freedBytes === null) {
+                setCacheStatus('Offline artwork cache could not be cleared')
+                toast('Could not clear the offline artwork cache. In-memory artwork entries were cleared.')
+                return
+              }
               const stats = await getArtworkCacheStats().catch(() => null)
               const remaining = stats ? `${Math.round(stats.totalBytes / 1024)} KB` : '0 KB'
               setCacheStatus(`${remaining} (cleared ${Math.round(freedBytes / 1024)} KB)`)
@@ -3707,10 +3917,10 @@ function DataSection() {
 
                     try {
                       if (updatedCount > 0) {
-                        store.importPrefs(nextPrefs)
+                        if (!store.importPrefs(nextPrefs)) throw new Error('Preference storage failed')
                       }
                       if (doc.library && typeof doc.library === 'object') {
-                        store.importLibrary(doc.library)
+                        if (!store.importLibrary(doc.library)) throw new Error('Library storage failed')
                         extraCount++
                       }
                       if (doc.userPreferences && typeof doc.userPreferences === 'object') {
@@ -3775,9 +3985,7 @@ function DataSection() {
         </Row>
         <Row title="Erase all data (Factory reset)" hint="Permanently deletes all playlists, guides, preferences, personal library, and cached credentials on this device. Restarts into first-run setup.">
           <button type="button" className="btn btn-ghost btn-small" style={{ color: 'var(--red, #f44)' }} onClick={() => ask('Erase all data on this device?', 'This will permanently remove all playlists, EPG guides, preferences, personal collections, watch history, and cached metadata. Kinora will return to its clean initial state.', 'Erase everything', async () => {
-            try {
-              await saveSources({ sources: [], guides: [], mappings: [] })
-            } catch {}
+            await saveSources({ sources: [], guides: [], mappings: [] })
             if (typeof localStorage !== 'undefined') {
               const keys = Object.keys(localStorage).filter((k) => k.startsWith('kinora.'))
               keys.forEach((k) => localStorage.removeItem(k))
@@ -3796,7 +4004,15 @@ function DataSection() {
         title={confirm?.title ?? ''}
         footer={<>
           <button type="button" className="btn btn-secondary" onClick={() => setConfirm(null)}>Cancel</button>
-          <button type="button" className="btn btn-danger" onClick={() => { confirm?.run(); toast('Done'); setConfirm(null) }}>{confirm?.action}</button>
+          <button type="button" className="btn btn-danger" onClick={async () => {
+            try {
+              await confirm?.run()
+              toast('Done')
+              setConfirm(null)
+            } catch {
+              toast('Action failed. Check the current state and try again.')
+            }
+          }}>{confirm?.action}</button>
         </>}
       >
         <p className="muted">{confirm?.body}</p>

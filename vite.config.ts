@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => ({
   },
   // Tauri's devUrl points at localhost:5199. Bind to '::' (dual-stack) so both IPv6 localhost (::1) and IPv4 (127.0.0.1) connect reliably in WebKitGTK.
   server: { host: '::', port: 5199, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
-  test: { exclude: [...configDefaults.exclude, '**/.local/**', 'scripts/native-smoke/**/*.test.mjs', 'src-tauri/target/**', 'docs/design/spatial-glass-programme/onboarding-phase4-prototype/**'] },
+  test: { exclude: [...configDefaults.exclude, '**/.local/**', 'scripts/native-smoke/**/*.test.mjs', 'scripts/e2e/**/*.test.mjs', 'src-tauri/target/**', 'docs/design/spatial-glass-programme/onboarding-phase4-prototype/**'] },
   // Keep Rust compiler output visible when running under `tauri dev`.
   clearScreen: false,
   // Small font subsets would otherwise be inlined as data: URLs, which the Tauri CSP (font-src 'self') blocks.

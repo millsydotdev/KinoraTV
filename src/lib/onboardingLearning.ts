@@ -172,7 +172,7 @@ export function clearGuidedTourProgress(profileId: string, tourId: string): void
 
 export const HELP_ARTICLES: HelpArticle[] = [
   { id: 'getting-started', title: 'Getting started', section: 'Basics', summary: 'Choose optional media interests, follow setup, or return to Settings later.', keywords: 'welcome easy advanced setup onboarding', route: '/setup' },
-  { id: 'navigation', title: 'Navigate Kinora', section: 'Basics', summary: 'Use the sidebar, search, page history, and view-mode controls to move around.', keywords: 'home menu sidebar search keyboard remote', route: '/' },
+  { id: 'navigation', title: 'Navigate Kinora', section: 'Basics', summary: 'Use the sidebar, search, page history, and view-mode controls to move around. Use arrow keys or a remote or controller’s directional controls to move focus, then press Enter or Select. Press Ctrl+B or Cmd+B to collapse the sidebar.', keywords: 'home menu sidebar search keyboard remote', route: '/' },
   { id: 'sources', title: 'Sources and providers', section: 'Media', summary: 'Add only sources you are allowed to use. A successful import does not prove playback.', keywords: 'playlist m3u xmltv epg provider server', route: '/sources' },
   { id: 'local-library', title: 'Local media libraries', section: 'Media', summary: 'Review available storage volumes and local media indexing options.', keywords: 'folder drive network plex jellyfin emby', route: '/settings/storage' },
   { id: 'live-tv', title: 'Live TV and guides', section: 'Media', summary: 'A channel source and an XMLTV programme guide are separate configuration items.', keywords: 'television channels m3u xmltv schedule', route: '/live' },

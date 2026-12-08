@@ -30,7 +30,7 @@ function TourPages() {
       <Link to="/sources" data-tour="nav-sources">Sources</Link>
     </>}
     {path === '/sources' && <Link to="/sources/add" data-tour="source-add">Add Source</Link>}
-    {path === '/sources/add' && <div data-tour="source-type"><div className="type-picker"><button type="button">M3U Playlist</button></div></div>}
+    {path === '/sources/add' && <div data-tour="source-type"><div className="type-picker"><button type="button" onClick={() => localStorage.setItem('tour-source-type-activated', 'true')}>M3U Playlist</button></div></div>}
     {path === '/settings/appearance' && <><button type="button" data-tour="appearance-product-preset">Classic</button><select aria-label="Spatial environment" data-tour="appearance-environment" /><details><summary data-tour="appearance-fine-tune">Fine tune</summary><div><input type="range" aria-label="Global text scale" data-tour="appearance-text-scale" /><select aria-label="Motion intensity" data-tour="appearance-motion" /></div></details></>}
     {(path === '/live' || path === '/podcasts') && <h1 data-tour="page-heading">{path === '/live' ? 'Live TV' : 'Podcasts'}</h1>}
     {path === '/help' && <Link to="/help" data-tour="nav-help">Help &amp; Learning</Link>}
@@ -88,8 +88,10 @@ describe('guided tour', () => {
     await settle()
     expect(document.querySelector('output')?.textContent).toBe('/sources/add')
     expect(document.body.textContent).toContain('Step 3 of 4')
+    expect(localStorage.getItem('tour-source-type-activated')).toBeNull()
     expect(document.body.textContent).toContain('Skip this step')
     await click('Skip this step')
+    expect(localStorage.getItem('tour-source-type-activated')).toBeNull()
     expect(document.querySelector('output')?.textContent).toBe('/settings/appearance')
     expect(document.body.textContent).toContain('Step 4 of 4')
     await click('Finish tour')
@@ -117,6 +119,36 @@ describe('guided tour', () => {
     await settle()
     expect(document.body.textContent).toContain('Step 1 of 4')
     expect(document.querySelector('output')?.textContent).toBe('/')
+  })
+
+  it('keeps Back, Skip, Pause, Resume, and Finish progress ordered and resumable', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
+    await settle()
+
+    const progress = () => document.querySelector('[role="progressbar"][aria-label="Tour progress"]')?.getAttribute('aria-valuenow')
+    expect(progress()).toBe('1')
+    expect(document.querySelector<HTMLButtonElement>('.guided-tour-actions .btn-ghost')?.disabled).toBe(true)
+    await click('Skip this step')
+    expect(progress()).toBe('2')
+    await click('Back')
+    expect(progress()).toBe('1')
+    await click('Skip this step')
+    await click('Pause tour')
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"paused"')
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"stepId":"add-source"')
+
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'getting-started' } })))
+    await settle()
+    expect(progress()).toBe('2')
+    expect(document.querySelector('output')?.textContent).toBe('/sources')
+    await click('Skip this step')
+    expect(progress()).toBe('3')
+    await click('Skip this step')
+    expect(progress()).toBe('4')
+    await click('Finish tour')
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"completed"')
   })
 
   it('ends after the user activates the highlighted channel', async () => {

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EpisodeDetailModal } from './EpisodeDetailModal'
+import { artworkEngine } from '../data/artworkEngine'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -94,7 +95,9 @@ describe('EpisodeDetailModal focus lifecycle', () => {
       </MemoryRouter>,
     ))
     expect(mount.querySelector('.episode-detail-hero-play')).not.toBeNull()
-    expect(Array.from(mount.querySelectorAll('a'), (link) => link.textContent).join(' ')).toContain('Watch Now')
+    expect(mount.querySelectorAll('.episode-detail-hero-play')).toHaveLength(1)
+    expect(mount.querySelectorAll('a')).toHaveLength(1)
+    expect(mount.querySelector('.episode-detail-actions')?.textContent).not.toMatch(/Watch Now|Resume Episode/)
   })
 
   it('shows the provider season numbers as supplied', async () => {
@@ -127,5 +130,69 @@ describe('EpisodeDetailModal focus lifecycle', () => {
       </MemoryRouter>,
     ))
     expect(mount.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('uses the series backdrop instead of same-title artwork from another series identity', async () => {
+    artworkEngine.registerRecord({
+      id: 'episode:still:unrelated-series:1:1',
+      contentId: 'episode:still:unrelated-series:1:1',
+      artworkType: 'episode-still',
+      title: 'Twin Show S1E1',
+      seasonNumber: 1,
+      episodeNumber: 1,
+      sourceUrl: 'https://images.example.test/wrong-series-still.jpg',
+      sourceProvider: 'tvmaze',
+      aspectRatio: '16:9',
+      orientation: 'landscape',
+      retrievalTime: Date.now(),
+      verificationStatus: 'verified',
+      confidence: 1,
+      cacheKey: 'episode:still:unrelated-series:1:1',
+    })
+    await act(async () => root.render(
+      <MemoryRouter>
+        <EpisodeDetailModal
+          open onClose={() => {}} seriesId="target-series" seriesTitle="Twin Show"
+          seriesBackdropUrl="https://images.example.test/target-series-backdrop.jpg"
+          seasonNumber={1} episodesInSeason={[{ id: 'target-episode', number: 1, title: 'Pilot' }]}
+          currentEpisodeId="target-episode" onSelectEpisode={() => {}}
+        />
+      </MemoryRouter>,
+    ))
+
+    expect(mount.querySelector<HTMLImageElement>('.episode-detail-hero img')?.getAttribute('src')).toBe('https://images.example.test/target-series-backdrop.jpg')
+    expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
+  })
+
+  it('shows the verified metadata provider beside the episode still', async () => {
+    artworkEngine.registerRecord({
+      id: 'episode:still:target-series:1:1',
+      contentId: 'episode:still:target-series:1:1',
+      artworkType: 'episode-still',
+      title: 'Twin Show S1E1',
+      seasonNumber: 1,
+      episodeNumber: 1,
+      sourceUrl: 'https://images.example.test/target-series-still.jpg',
+      sourceProvider: 'tvmaze',
+      aspectRatio: '16:9',
+      orientation: 'landscape',
+      retrievalTime: Date.now(),
+      verificationStatus: 'verified',
+      confidence: 1,
+      cacheKey: 'episode:still:target-series:1:1',
+      attribution: 'Television schedule data and episode stills provided by TVmaze.',
+    })
+    await act(async () => root.render(
+      <MemoryRouter>
+        <EpisodeDetailModal
+          open onClose={() => {}} seriesId="target-series" seriesTitle="Twin Show"
+          seasonNumber={1} episodesInSeason={[{ id: 'target-episode', number: 1, title: 'Pilot' }]}
+          currentEpisodeId="target-episode" onSelectEpisode={() => {}}
+        />
+      </MemoryRouter>,
+    ))
+
+    expect(mount.textContent).toContain('Artwork from TVmaze')
+    expect(mount.querySelector('[aria-label="Artwork source"]')?.getAttribute('title')).toContain('provided by TVmaze')
   })
 })

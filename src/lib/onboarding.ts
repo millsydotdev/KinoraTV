@@ -27,6 +27,7 @@ export interface OnboardingRecord {
 
 const statusValues = new Set<OnboardingStatus>(['not_started', 'in_progress', 'paused', 'deferred', 'completed', 'cancelled', 'recovery_required'])
 const interestValues = new Set<OnboardingInterest>(['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'])
+const recoveryIssueValues = new Set<OnboardingRecoveryIssue>(['corrupt_record', 'unsupported_version', 'storage_unavailable', 'persistence_failed'])
 
 export function onboardingStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.onboarding.v2' : `kinora.onboarding.v2.${profileId}`
@@ -56,6 +57,17 @@ function parseRecord(raw: string, now: number): OnboardingRecord | null {
   try {
     const value = JSON.parse(raw) as Partial<OnboardingRecord>
     if (value.version !== ONBOARDING_VERSION || !value.status || !statusValues.has(value.status)) return null
+    if (value.path !== undefined && value.path !== null && value.path !== 'easy' && value.path !== 'advanced') return null
+    if (value.step !== undefined && (typeof value.step !== 'string' || value.step.length > 80)) return null
+    if (value.interests !== undefined && !Array.isArray(value.interests)) return null
+    if ([value.completedSteps, value.pendingOperations, value.unresolvedRequirements].some((items) => items !== undefined && !Array.isArray(items))) return null
+    if ((value.startedAt !== undefined && value.startedAt !== null && typeof value.startedAt !== 'number') || (value.completedAt !== undefined && value.completedAt !== null && typeof value.completedAt !== 'number') || (value.updatedAt !== undefined && typeof value.updatedAt !== 'number')) return null
+    if (value.legacyConfigured !== undefined && typeof value.legacyConfigured !== 'boolean') return null
+    if (value.recoveryIssue !== undefined && value.recoveryIssue !== null && (value.status !== 'recovery_required' || !recoveryIssueValues.has(value.recoveryIssue))) return null
+    if (value.recoveryResumeStatus !== undefined && value.recoveryResumeStatus !== null && (value.status !== 'recovery_required' || !statusValues.has(value.recoveryResumeStatus) || value.recoveryResumeStatus === 'recovery_required')) return null
+    const recoveryIssue = value.status === 'recovery_required' && typeof value.recoveryIssue === 'string' && recoveryIssueValues.has(value.recoveryIssue)
+      ? value.recoveryIssue
+      : value.status === 'recovery_required' ? 'corrupt_record' : null
     return {
       ...emptyOnboardingRecord(now),
       ...value,
@@ -70,9 +82,11 @@ function parseRecord(raw: string, now: number): OnboardingRecord | null {
       updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : now,
       completedAt: typeof value.completedAt === 'number' ? value.completedAt : null,
       legacyConfigured: value.legacyConfigured === true,
-      recoveryIssue: null,
-      recoveryResumeStatus: null,
-      persistence: 'durable',
+      recoveryIssue,
+      recoveryResumeStatus: value.status === 'recovery_required' ? value.recoveryResumeStatus ?? null : null,
+      persistence: recoveryIssue === 'persistence_failed' || recoveryIssue === 'storage_unavailable'
+        ? 'failed'
+        : recoveryIssue ? 'corrupted' : 'durable',
     }
   } catch {
     return null
@@ -98,7 +112,7 @@ export function loadOnboardingRecord(
   } catch {
     return recoveryRecord(now, 'storage_unavailable')
   }
-  if (current) {
+  if (current !== null) {
     const parsed = parseRecord(current, now)
     if (parsed) return parsed
     let issue: OnboardingRecoveryIssue = 'corrupt_record'
@@ -113,9 +127,13 @@ export function loadOnboardingRecord(
   if (profileId === 'default') {
     let legacyRaw: string | null
     try { legacyRaw = storage.getItem(ONBOARDING_LEGACY_KEY) } catch { return recoveryRecord(now, 'storage_unavailable') }
-    if (legacyRaw) {
+    if (legacyRaw !== null) {
       try {
-        const legacy = JSON.parse(legacyRaw) as { done?: unknown; step?: unknown }
+        const parsed: unknown = JSON.parse(legacyRaw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return recoveryRecord(now, 'corrupt_record')
+        const legacy = parsed as { done?: unknown; step?: unknown }
+        if (legacy.done !== undefined && typeof legacy.done !== 'boolean') return recoveryRecord(now, 'corrupt_record')
+        if (legacy.step !== undefined && typeof legacy.step !== 'string') return recoveryRecord(now, 'corrupt_record')
         if (legacy.done === true) {
           record.status = 'completed'
           record.completedAt = now
@@ -150,4 +168,10 @@ export function updateOnboardingRecord(record: OnboardingRecord, changes: Partia
 
 export function shouldOfferOnboarding(record: OnboardingRecord): boolean {
   return !record.legacyConfigured && (record.status === 'not_started' || record.status === 'in_progress' || record.status === 'paused' || record.status === 'recovery_required')
+}
+
+export function claimAutomaticSetupOpen(profileId: string, setupDone: boolean, onHome: boolean, offeredProfiles: Set<string>): boolean {
+  if (setupDone || !onHome || offeredProfiles.has(profileId)) return false
+  offeredProfiles.add(profileId)
+  return true
 }

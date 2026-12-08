@@ -1,0 +1,244 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OpdsCatalogModal } from './OpdsCatalogModal'
+import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
+
+const { fetchOpdsCatalogue, fetchMetadata, startDownload, toast } = vi.hoisted(() => ({
+  fetchOpdsCatalogue: vi.fn(),
+  fetchMetadata: vi.fn(),
+  startDownload: vi.fn(),
+  toast: vi.fn(),
+}))
+
+vi.mock('../lib/opds', () => ({
+  fetchOpdsCatalogue,
+  buildOpdsSearchUrl: (url: string, terms: string) => `${url}?q=${encodeURIComponent(terms)}`,
+  classifyEbookFormat: (type = '', href = '') => {
+    const mime = type.toLowerCase()
+    const path = href.split('?')[0]?.toLowerCase() ?? ''
+    if (mime.includes('epub') || path.endsWith('.epub')) return 'epub'
+    if (mime.includes('pdf') || path.endsWith('.pdf')) return 'pdf'
+    if (mime.includes('html') || /\.(html?|xhtml)$/.test(path)) return 'html'
+    if (mime.includes('text/plain') || mime.includes('text/markdown') || /\.(txt|md)$/.test(path)) return 'txt'
+    return 'other'
+  },
+}))
+vi.mock('../state/opdsCatalogs', () => ({
+  getOpdsCatalogs: () => [{ id: 'catalogue', name: 'Fixture catalogue', url: 'https://books.example.test/page-1', isDefault: true }],
+  markOpdsCatalogValidated: () => true,
+  saveOpdsCatalog: () => true,
+}))
+vi.mock('../lib/native', () => ({
+  fetchMetadata,
+  inNativeShell: () => true,
+  startDownload,
+}))
+vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
+vi.mock('./Icon', () => ({ Icon: () => null }))
+vi.mock('./Toast', () => ({ useToast: () => toast }))
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const entry = (id: string, acquisitionLinks: OpdsEntry['acquisitionLinks'] = []): OpdsEntry => ({
+  id,
+  title: `Book ${id}`,
+  authors: ['Fixture Author'],
+  summary: '',
+  acquisitionLinks,
+  supportedFormats: [],
+})
+
+const feed = (id: string, entries: OpdsEntry[], nextPageUrl: string | null = null): OpdsFeedResult => ({
+  id,
+  title: 'Fixture catalogue',
+  navigation: [],
+  entries,
+  nextPageUrl,
+})
+
+describe('OPDS catalogue browse and acquisition flow', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    fetchOpdsCatalogue.mockReset()
+    fetchMetadata.mockReset()
+    startDownload.mockReset()
+    toast.mockReset()
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+  })
+
+  it('shows feeds larger than 24, follows the next page, and supports download and verified text open', async () => {
+    const firstPage = feed('page-1', [
+      entry('download', [{ rel: 'acquisition', href: 'https://books.example.test/book.pdf', type: 'application/pdf', title: 'PDF edition' }]),
+      ...Array.from({ length: 29 }, (_, index) => entry(`first-${index}`)),
+    ], 'https://books.example.test/page-2')
+    const textBook = entry('text', [{ rel: 'acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' }])
+    fetchOpdsCatalogue.mockImplementation(async (url: string) => url.endsWith('page-2')
+      ? feed('page-2', [textBook])
+      : firstPage)
+    fetchMetadata.mockResolvedValue('# Chapter One\n\nThe complete fixture text.')
+    startDownload.mockResolvedValue({ id: 'download-1', status: 'queued' })
+    const onOpenBook = vi.fn()
+    const onDownloadStarted = vi.fn()
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/page-1" onOpenBook={onOpenBook} onDownloadStarted={onDownloadStarted} />)
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Book first-28'))
+    expect(host.textContent).toContain('Book download')
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn')).find((button) => button.textContent?.includes('PDF edition'))?.click()
+    })
+    expect(startDownload).toHaveBeenCalledWith('https://books.example.test/book.pdf', 'Book download', 'book', 'pdf', null)
+    expect(onDownloadStarted).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book download' }), expect.objectContaining({ id: 'download-1' }))
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Next Page'))?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Book text'))
+    expect(fetchOpdsCatalogue).toHaveBeenLastCalledWith('https://books.example.test/page-2')
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn')).find((button) => button.textContent?.includes('Text edition'))?.click()
+    })
+    expect(fetchMetadata).toHaveBeenCalledWith('https://books.example.test/book.txt')
+    expect(onOpenBook).toHaveBeenCalledOnce()
+    const [openedBook, sourceFile] = onOpenBook.mock.calls[0] as [ { title: string; format: string }, File ]
+    expect(openedBook).toMatchObject({ title: 'Book text', format: 'txt' })
+    expect(sourceFile.name).toBe('Book text.txt')
+    expect(await sourceFile.text()).toBe('# Chapter One\n\nThe complete fixture text.')
+  })
+
+  it('explains unsupported acquisition formats without treating them as EPUB downloads', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('unsupported', [entry('kindle', [
+      { rel: 'acquisition', href: 'https://books.example.test/book.mobi', type: 'application/x-mobipocket-ebook', title: 'Kindle edition' },
+    ])]))
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/unsupported" />)
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Kinora Reader does not support this format yet.'))
+
+    expect(host.textContent).toContain('Kindle edition')
+    expect(host.querySelector('.opds-acq-btn')).toBeNull()
+    expect(startDownload).not.toHaveBeenCalled()
+    expect(fetchMetadata).not.toHaveBeenCalled()
+  })
+
+  it('does not download an unreadable text edition as EPUB and offers retry', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('text-retry', [entry('text', [
+      { rel: 'acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' },
+    ])]))
+    fetchMetadata.mockRejectedValueOnce(new Error('Fixture fetch failed')).mockResolvedValueOnce('The recovered text.')
+    const onOpenBook = vi.fn()
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/text-retry" onOpenBook={onOpenBook} />)
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Text edition'))
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.opds-acq-btn')?.click()
+    })
+
+    expect(startDownload).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith(
+      'Could not open the text edition of Book text in Kinora Reader.',
+      expect.objectContaining({ label: 'Retry', run: expect.any(Function) }),
+    )
+    const retry = toast.mock.calls.at(-1)?.[1]?.run
+    await act(async () => retry?.())
+    expect(startDownload).not.toHaveBeenCalled()
+    expect(onOpenBook).toHaveBeenCalledOnce()
+  })
+
+  it('offers retry when the native OPDS download is not queued', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
+      { rel: 'acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
+    ])]))
+    startDownload.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'download-retried', status: 'queued' })
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('EPUB edition'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn'))[0]?.click()
+    })
+
+    expect(startDownload).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith('Could not start download for Book epub.', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
+    const retry = toast.mock.calls.find(([message]) => message === 'Could not start download for Book epub.')?.[1]?.run
+    await act(async () => retry?.())
+    expect(startDownload).toHaveBeenCalledTimes(2)
+    expect(toast).toHaveBeenCalledWith('Download started: Book epub', expect.objectContaining({ label: 'View Downloads' }))
+  })
+
+  it('offers retry when the native OPDS download command throws', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
+      { rel: 'acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
+    ])]))
+    startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockResolvedValueOnce({ id: 'download-retried', status: 'queued' })
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('EPUB edition'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn'))[0]?.click()
+    })
+
+    expect(toast).toHaveBeenCalledWith('Native queue unavailable', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
+    const retry = toast.mock.calls.find(([message]) => message === 'Native queue unavailable')?.[1]?.run
+    await act(async () => retry?.())
+    expect(startDownload).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a recoverable catalogue page error and retries the failed feed', async () => {
+    fetchOpdsCatalogue
+      .mockRejectedValueOnce(new Error('Catalogue unavailable'))
+      .mockResolvedValueOnce(feed('recovered', [entry('recovered')]))
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/retry" />)
+    })
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load this catalogue page.'))
+    expect(host.textContent).toContain('Retry')
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Retry')?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Book recovered'))
+    expect(fetchOpdsCatalogue).toHaveBeenCalledTimes(2)
+    expect(fetchOpdsCatalogue).toHaveBeenLastCalledWith('https://books.example.test/retry')
+  })
+
+  it('distinguishes unsupported authentication from feed parse failure without exposing raw errors', async () => {
+    fetchOpdsCatalogue
+      .mockRejectedValueOnce(new Error('Authenticated OPDS catalogues are not supported in this build.'))
+      .mockRejectedValueOnce(new Error('Failed to parse OPDS catalogue: /private/feed?token=fixture-secret'))
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/auth" />)
+    })
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Authenticated OPDS catalogues are not supported'))
+    expect(host.textContent).toContain('Use a public catalogue.')
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Retry')?.click()
+    })
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Kinora could not read this catalogue response.'))
+    expect(host.textContent).not.toContain('fixture-secret')
+    expect(host.textContent).not.toContain('/private/feed')
+  })
+})

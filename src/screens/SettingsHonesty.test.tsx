@@ -5,7 +5,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
+import { createSource } from '../state/playlists'
+import { ProfileProvider } from '../state/profiles'
 import { Settings } from './Settings'
+import * as native from '../lib/native'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -25,7 +28,11 @@ vi.mock('../lib/native', async (original) => {
     loadSources: vi.fn().mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null }),
     saveSources: vi.fn().mockResolvedValue(undefined),
     getPlatformMode: vi.fn().mockResolvedValue({ mode: 'standalone' }),
+    setPlatformMode: vi.fn().mockResolvedValue({ mode: 'standalone' }),
+    startRemoteServer: vi.fn().mockResolvedValue({ running: true, serverUrl: 'https://localhost:5198' }),
     getArtworkCacheStats: vi.fn().mockResolvedValue({ totalCount: 12, totalSizeBytes: 1048576, failedCount: 0 }),
+    clearArtworkCache: vi.fn().mockResolvedValue(0),
+    retryFailedArtwork: vi.fn().mockResolvedValue(true),
   }
 })
 
@@ -37,6 +44,31 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   localStorage.clear()
+  vi.mocked(native.getPlatformMode).mockResolvedValue({
+    mode: 'standalone',
+    serverUrl: null,
+    isServerActive: false,
+    trustedDevicesCount: 0,
+    activeConnections: 0,
+  })
+  vi.mocked(native.setPlatformMode).mockImplementation(async (mode) => ({
+    mode,
+    serverUrl: null,
+    isServerActive: mode === 'server',
+    trustedDevicesCount: 0,
+    activeConnections: 0,
+  }))
+  vi.mocked(native.startRemoteServer).mockResolvedValue({
+    running: true,
+    port: 5198,
+    localIp: '127.0.0.1',
+    pairingPin: '7492',
+    serverUrl: 'https://127.0.0.1:5198',
+    tlsFingerprint: '',
+    connectedClients: 0,
+    mode: 'server',
+    trustedDevicesCount: 0,
+  })
 })
 
 afterEach(async () => {
@@ -51,6 +83,7 @@ afterEach(async () => {
     host = null
   }
   document.body.replaceChildren()
+  vi.restoreAllMocks()
 })
 
 const settle = async () => {
@@ -61,7 +94,495 @@ const settle = async () => {
   }
 }
 
+const currentUserRatings = () => (window as typeof window & {
+  __kinora_store?: { userPreferences: { preferences: { ratings: Record<string, string> } } }
+}).__kinora_store?.userPreferences.preferences.ratings
+
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it('restores user preferences into the active profile only', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'junior', name: 'Junior', avatarColor: '#123456', avatarIcon: 'user', isKids: true, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'junior')
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <Routes>
+                  <Route path="/settings/:section" element={<Settings />} />
+                </Routes>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    expect(fileInput).not.toBeNull()
+    const backup = new File([JSON.stringify({
+      userPreferences: { version: 1, ratings: { 'movie:fixture-title': 'love' } },
+    })], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
+    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(localStorage.getItem('kinora.userPreferences.v1.junior')).toContain('movie:fixture-title')
+    expect(localStorage.getItem('kinora.userPreferences.v1')).toBeNull()
+    expect(currentUserRatings()?.['movie:fixture-title']).toBe('love')
+  })
+
+  it('reports when profile-scoped backup preferences cannot be saved', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'junior', name: 'Junior', avatarColor: '#123456', avatarIcon: 'user', isKids: true, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'junior')
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <Routes>
+                  <Route path="/settings/:section" element={<Settings />} />
+                </Routes>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'kinora.userPreferences.v1.junior') throw new Error('Synthetic storage failure')
+      originalSetItem(key, value)
+    })
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    const backup = new File([JSON.stringify({
+      userPreferences: { version: 1, ratings: { 'movie:fixture-title': 'love' } },
+    })], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
+    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(document.body.textContent).toContain('Could not restore user preferences to this profile')
+    expect(document.body.textContent).not.toContain('Backup restored successfully')
+    expect(localStorage.getItem('kinora.userPreferences.v1')).toBeNull()
+    expect(currentUserRatings()?.['movie:fixture-title']).toBeUndefined()
+  })
+
+  it('does not claim a malformed personal-media backup was restored', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    const backup = new File([JSON.stringify({ personalMedia: '{not-json' })], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
+    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(document.body.textContent).toContain('Could not restore personal media data')
+    expect(document.body.textContent).not.toContain('Backup restored successfully')
+  })
+
+  it.each([
+    ['kinora.prefs.v2', { prefs: { reduceTransparency: true } }, 'Could not restore settings'],
+    ['kinora.library.v2', { library: { watchlist: ['movie:fixture-title'] } }, 'Could not restore the library'],
+  ])('reports backup persistence failure for %s', async (key, payload, message) => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+    const previous = localStorage.getItem(key)
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation((writeKey, value) => {
+      if (writeKey === key) throw new Error('Synthetic storage failure')
+      originalSetItem(writeKey, value)
+    })
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    const backup = new File([JSON.stringify(payload)], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
+    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    setItemSpy.mockRestore()
+
+    expect(document.body.textContent).toContain(message)
+    expect(document.body.textContent).not.toContain('Backup restored successfully')
+    expect(localStorage.getItem(key)).toBe(previous)
+  })
+
+  it('does not select a platform mode when the native update fails', async () => {
+    vi.mocked(native.setPlatformMode).mockResolvedValueOnce(null)
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const serverButton = [...document.querySelectorAll<HTMLButtonElement>('.set-row button')]
+      .find((button) => button.textContent?.trim() === 'server')
+    expect(serverButton).toBeDefined()
+    await act(async () => serverButton!.click())
+    await settle()
+
+    expect(native.startRemoteServer).not.toHaveBeenCalled()
+    expect(serverButton?.className).toContain('btn-ghost')
+    expect(localStorage.getItem('kinora.platform.mode.v1')).toBeNull()
+    expect(document.body.textContent).toContain('Could not change platform mode')
+  })
+
+  it('keeps the previous mode and reports server startup failure', async () => {
+    vi.mocked(native.startRemoteServer).mockResolvedValueOnce(null)
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const serverButton = [...document.querySelectorAll<HTMLButtonElement>('.set-row button')]
+      .find((button) => button.textContent?.trim() === 'server')
+    expect(serverButton).toBeDefined()
+    await act(async () => serverButton!.click())
+    await settle()
+
+    expect(native.startRemoteServer).toHaveBeenCalledOnce()
+    expect(native.setPlatformMode).toHaveBeenNthCalledWith(2, 'standalone')
+    expect(localStorage.getItem('kinora.platform.mode.v1')).toBeNull()
+    expect(serverButton?.className).toContain('btn-ghost')
+    expect(document.body.textContent).toContain('Could not start Kinora Server')
+    expect(document.body.textContent).not.toContain('Switched to Server Mode')
+  })
+
+  it('keeps subtitle styling unchanged when profile storage rejects the save', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/subtitles']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'kinora.sub_color.v1') throw new Error('Synthetic storage failure')
+      originalSetItem(key, value)
+    })
+
+    const yellow = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Yellow'))
+    expect(yellow).toBeDefined()
+    await act(async () => yellow!.click())
+
+    expect(yellow!.className).not.toContain('is-active')
+    expect(document.body.textContent).toContain('Could not save subtitle appearance')
+  })
+
+  it('previews appearance, applies it atomically, saves a look and reopens it for this profile', async () => {
+    const original = { ...defaultPrefs, reduceTransparency: true, audioLanguage: 'Welsh' }
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify(original))
+    const renderSettings = async () => act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await renderSettings()
+    await settle()
+    const classic = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
+      .find((button) => button.textContent?.includes('Kinora Classic'))
+    expect(classic).toBeDefined()
+    await act(async () => classic!.click())
+
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe(original.theme)
+    expect(document.body.textContent).toContain('Preview has unapplied changes')
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Apply changes')!.click())
+    await settle()
+    const applied = JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
+    expect(applied.theme).toBe('dark')
+    expect(applied.reduceTransparency).toBe(true)
+    expect(applied.audioLanguage).toBe('Welsh')
+
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Night cinema')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Save look')!.click())
+    await settle()
+    const savedLooks = JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!)
+    expect(savedLooks.version).toBe(1)
+    expect(savedLooks.looks[0].name).toBe('Night cinema')
+    expect(JSON.stringify(savedLooks)).not.toContain('audioLanguage')
+    expect(JSON.stringify(savedLooks)).not.toContain('streamUrl')
+    const exports: Blob[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      if (!(blob instanceof Blob)) throw new Error('Expected an appearance-only JSON Blob')
+      exports.push(blob)
+      return 'blob:appearance-looks-test'
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Export JSON')!.click())
+    expect(exports).toHaveLength(1)
+    const exportedText = await exports[0]!.text()
+    expect(exportedText).toContain('appearance-looks')
+    expect(exportedText).not.toContain('audioLanguage')
+    expect(exportedText).not.toContain('streamUrl')
+    const importInput = document.querySelector<HTMLInputElement>('input[type="file"][accept=".json,application/json"]')!
+    Object.defineProperty(importInput, 'files', { configurable: true, value: [new File([exportedText], 'looks.json', { type: 'application/json' })] })
+    await act(async () => importInput.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
+
+    const spatial = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
+      .find((button) => button.textContent?.includes('Spatial Glass'))
+    await act(async () => spatial!.click())
+    expect(document.documentElement.dataset.theme).toBe('slate')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Preview')!.click())
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
+
+    await act(async () => { root!.unmount() })
+    root = null
+    host!.remove()
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await renderSettings()
+    await settle()
+    expect(document.body.textContent).toContain('Night cinema')
+    expect([...document.querySelectorAll<HTMLButtonElement>('button')].some((button) => button.textContent?.trim() === 'Rename')).toBe(true)
+    expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
+  }, 30_000)
+
+  it('does not claim the plain JSON backup contains media source addresses', async () => {
+    const sourceUrl = 'https://playlist.invalid/list?token=fixture-only'
+    const source = createSource('fixture-source', {
+      name: 'Fixture playlist',
+      origin: 'url',
+      url: sourceUrl,
+      label: 'https://playlist.invalid/…',
+    }, { channels: [], skipped: 0, duplicates: 0, warnings: [], host: 'playlist.invalid' }, 1)
+    const exported: Blob[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      if (!(blob instanceof Blob)) throw new Error('Expected the JSON backup Blob')
+      exported.push(blob)
+      return 'blob:settings-backup-test'
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider initialPlaylists={[source]}>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const backupRow = [...document.querySelectorAll('.set-row')]
+      .find((item) => item.textContent?.includes('Export a backup'))
+    expect(backupRow).toBeDefined()
+    expect(backupRow?.textContent).toContain('personal media')
+    expect(backupRow?.textContent).not.toContain('media sources')
+
+    const exportButton = [...backupRow!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Export')
+    await act(async () => exportButton?.click())
+    expect(exported).toHaveLength(1)
+    const backupBlob = exported[0]
+    if (!backupBlob) throw new Error('Expected the export action to create a backup Blob')
+    const backupText = await backupBlob.text()
+    expect(backupText).toContain('"prefs"')
+    expect(backupText).toContain('"library"')
+    expect(backupText).toContain('"personalMedia"')
+    expect(backupText).not.toContain(sourceUrl)
+  }, 20_000)
+
+  it('reports a failed plain JSON backup download instead of claiming success', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      throw new Error('Synthetic download failure')
+    })
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const backupRow = [...document.querySelectorAll('.set-row')]
+      .find((item) => item.textContent?.includes('Export a backup'))
+    const exportButton = [...(backupRow?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent?.trim() === 'Export')
+    await act(async () => exportButton?.click())
+
+    expect(document.body.textContent).toContain('Could not download the backup')
+    expect(document.body.textContent).not.toContain('Backup downloaded')
+  })
+
+  it.each([
+    ['metadata', 'Offline Artwork Cache'],
+    ['data', 'Artwork & image cache'],
+  ])('reports failed artwork cache deletion on the %s Settings route', async (section, rowTitle) => {
+    vi.mocked(native.clearArtworkCache).mockResolvedValue(null)
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={[`/settings/${section}`]}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const row = [...document.querySelectorAll('.set-row')]
+      .find((item) => item.textContent?.includes(rowTitle))
+    const clearButton = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent?.trim() === 'Clear Cache')
+    expect(clearButton).toBeDefined()
+    await act(async () => clearButton!.click())
+
+    expect(document.body.textContent).toContain('Could not clear the offline artwork cache')
+    expect(document.body.textContent).toContain('In-memory artwork entries were cleared')
+    expect(document.body.textContent).not.toContain('Artwork and session caches cleared')
+  })
+
+  it('does not report artwork enrichment complete when every metadata provider is disabled', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/metadata']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const refreshButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Refresh Metadata & Art')
+    expect(refreshButton).toBeDefined()
+    await act(async () => refreshButton!.click())
+
+    expect(document.body.textContent).toContain('No artwork refresh: enable a metadata provider in Settings.')
+    expect(document.body.textContent).not.toContain('Complete. Cached locally in Rust engine.')
+  })
+
+  it('reports when persisted artwork retry state could not be reset', async () => {
+    vi.mocked(native.retryFailedArtwork).mockResolvedValue(false)
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/metadata']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const row = [...document.querySelectorAll('.set-row')]
+      .find((item) => item.textContent?.includes('Offline Artwork Cache'))
+    const retryButton = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent?.trim() === 'Retry Failed')
+    expect(retryButton).toBeDefined()
+    await act(async () => retryButton!.click())
+
+    expect(document.body.textContent).toContain('In-memory retry state was reset, but offline failure records could not be cleared')
+    expect(document.body.textContent).not.toContain('Failed artwork records reset. Next view or refresh will retry.')
+  })
+
   it('persists the reduced-transparency preference from Appearance settings', async () => {
     await act(async () => {
       root!.render(
@@ -90,6 +611,38 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
 
     expect(input?.checked).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
+  }, 20_000)
+
+  it('finds the profile section from a direct setting keyword', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Filter settings sections"]')
+    expect(input).not.toBeNull()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const profileSection = [...document.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')]
+      .find((button) => button.textContent?.includes('User Profile'))
+    expect(profileSection).toBeDefined()
+    await act(async () => profileSection!.click())
+    await settle()
+
+    expect(document.getElementById('set-add-household-profile')).not.toBeNull()
   })
 
   it('strips legacy removed preferences during sanitizePrefs', () => {

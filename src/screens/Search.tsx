@@ -7,6 +7,7 @@ import {
   channelRef,
   episodeCode,
   episodeRef,
+  localEpisodeRef,
   localMovieRef,
   mediaServerMovieRef,
   mediaServerSeriesRef,
@@ -33,6 +34,8 @@ import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { useToast } from '../components/Toast'
+import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { loadBookshelf } from '../state/bookshelf'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
   filterKidSafeChannels,
@@ -68,9 +71,27 @@ interface SavedSearch {
   savedAt: number
 }
 
-type Group = 'channels' | 'tv' | 'films' | 'series' | 'episodes' | 'resources'
-const groupLabels: Record<Group, string> = { channels: 'Live TV', tv: 'On TV Today', films: 'Movies', series: 'TV Shows', episodes: 'Episodes', resources: 'Media Resources' }
-const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', films: 'film', series: 'series', episodes: 'play', resources: 'sources' }
+const VALID_SAVED_SEARCH_TYPES = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'audiobooks', 'books', 'resources']
+
+function loadSavedSearches(key: string): { key: string; searches: SavedSearch[]; error: boolean } {
+  try {
+    const saved = localStorage.getItem(key)
+    const parsed: unknown = saved ? JSON.parse(saved) : []
+    if (!Array.isArray(parsed) || parsed.some((item) =>
+      !item || typeof item !== 'object' || typeof item.id !== 'string' || typeof item.query !== 'string' ||
+      !item.query.trim() || !Number.isFinite(item.savedAt) ||
+      (item.type !== undefined && !VALID_SAVED_SEARCH_TYPES.includes(item.type)) ||
+      (item.hdOnly !== undefined && typeof item.hdOnly !== 'boolean')
+    )) return { key, searches: [], error: true }
+    return { key, searches: parsed as SavedSearch[], error: false }
+  } catch {
+    return { key, searches: [], error: true }
+  }
+}
+
+type Group = 'channels' | 'tv' | 'films' | 'series' | 'episodes' | 'audio' | 'audiobooks' | 'books' | 'resources'
+const groupLabels: Record<Group, string> = { channels: 'Live TV', tv: 'On TV Today', films: 'Movies', series: 'TV Shows', episodes: 'Episodes', audio: 'Music', audiobooks: 'Audiobooks', books: 'Books', resources: 'Media Resources' }
+const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', films: 'film', series: 'series', episodes: 'play', audio: 'music', audiobooks: 'book', books: 'book', resources: 'sources' }
 const PER_GROUP = 8
 
 type Hit = { key: string; ref?: string; to: string; thumb: ReactNode; title: string; sub: string; badge?: ReactNode; sortYear?: number }
@@ -164,27 +185,27 @@ export function Search() {
   const profileId = store.activeProfile?.id ?? 'default'
   const savedKey = profileId === 'default' ? 'kinora.saved_searches.v1' : `kinora.saved_searches.v1.${profileId}`
 
-  const [savedSearches, setSavedSearches] = useState<SavedSearch[]>(() => {
-    try {
-      const saved = localStorage.getItem(savedKey)
-      return saved ? (JSON.parse(saved) as SavedSearch[]) : []
-    } catch {
-      return []
-    }
-  })
+  const [savedSearchState, setSavedSearchState] = useState(() => loadSavedSearches(savedKey))
+  const savedSearches = savedSearchState.key === savedKey ? savedSearchState.searches : []
+  const savedSearchLoadFailed = savedSearchState.key === savedKey && savedSearchState.error
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(savedKey)
-      setSavedSearches(saved ? (JSON.parse(saved) as SavedSearch[]) : [])
-    } catch {}
+    setSavedSearchState(loadSavedSearches(savedKey))
   }, [savedKey])
 
   const persistSavedSearches = (list: SavedSearch[]) => {
-    setSavedSearches(list)
+    if (savedSearchState.key !== savedKey || savedSearchState.error) {
+      toast('Could not load this profile’s saved searches. Retry before changing them.')
+      return false
+    }
     try {
       localStorage.setItem(savedKey, JSON.stringify(list))
-    } catch {}
+      setSavedSearchState({ key: savedKey, searches: list, error: false })
+      return true
+    } catch {
+      toast('Could not save search changes')
+      return false
+    }
   }
 
   const isCurrentSaved = savedSearches.some((s) => s.query.toLowerCase() === q.trim().toLowerCase())
@@ -193,8 +214,9 @@ export function Search() {
     const trimmed = q.trim()
     if (!trimmed) return
     if (isCurrentSaved) {
-      persistSavedSearches(savedSearches.filter((s) => s.query.toLowerCase() !== trimmed.toLowerCase()))
-      toast(`Removed “${trimmed}” from saved searches`)
+      if (persistSavedSearches(savedSearches.filter((s) => s.query.toLowerCase() !== trimmed.toLowerCase()))) {
+        toast(`Removed “${trimmed}” from saved searches`)
+      }
     } else {
       const newItem: SavedSearch = {
         id: `search-${Date.now()}`,
@@ -203,14 +225,12 @@ export function Search() {
         hdOnly: hdOnly || undefined,
         savedAt: Date.now(),
       }
-      persistSavedSearches([newItem, ...savedSearches])
-      toast(`Saved search “${trimmed}”`)
+      if (persistSavedSearches([newItem, ...savedSearches])) toast(`Saved search “${trimmed}”`)
     }
   }
 
   const removeSavedSearch = (id: string) => {
-    persistSavedSearches(savedSearches.filter((s) => s.id !== id))
-    toast('Saved search removed')
+    if (persistSavedSearches(savedSearches.filter((s) => s.id !== id))) toast('Saved search removed')
   }
 
   const applySavedSearch = (s: SavedSearch) => {
@@ -237,8 +257,46 @@ export function Search() {
 
   const has = (...fields: (string | undefined | null)[]) => fields.some((f) => Boolean(f && f.toLowerCase().includes(needle)))
   const isSafeSearchBlocked = store.isKidsMode && needle ? !isSearchQueryKidSafe(needle) : false
-  const groups: Record<Group, Hit[]> = { channels: [], tv: [], films: [], series: [], episodes: [], resources: [] }
+  const groups: Record<Group, Hit[]> = { channels: [], tv: [], films: [], series: [], episodes: [], audio: [], audiobooks: [], books: [], resources: [] }
   if (needle && !isSafeSearchBlocked) {
+    const musicTracks = [...new Map(store.mediaLibrary.audioQueue
+      .filter((track) => track.mediaType === 'music' && has(track.name, track.provider) && (!store.isKidsMode || isExternalItemKidSafe(track.name, null, track.provider)))
+      .map((track) => [track.id, track])).values()]
+    groups.audio = musicTracks.map((track) => ({
+      key: `music:${track.id}`,
+      to: `/music?play=${encodeURIComponent(track.id)}`,
+      thumb: <Art src={track.artworkUrl || ''} alt={track.name} contentId={`audio:${track.id}`} artworkType="album-artwork" fitMode="cover" fallbackIcon="music" />,
+      title: track.name,
+      sub: track.provider,
+      badge: <span className="res-provenance-pill">Queued Music</span>,
+    }))
+    const audiobookTracks = [...new Map(store.mediaLibrary.audioQueue
+      .filter((track) => track.mediaType === 'audiobook' && has(track.name, track.provider) && (!store.isKidsMode || isExternalItemKidSafe(track.name, null, track.provider)))
+      .map((track) => [track.id, track])).values()]
+    groups.audiobooks = audiobookTracks.map((track) => ({
+      key: `audiobook:${track.id}`,
+      to: `/audiobooks?play=${encodeURIComponent(track.id)}`,
+      thumb: <Art src={track.artworkUrl || ''} alt={track.name} contentId={`audio:${track.id}`} artworkType="audiobook-cover" fitMode="cover" fallbackIcon="book" />,
+      title: track.name,
+      sub: track.provider,
+      badge: <span className="res-provenance-pill">Queued Audiobook</span>,
+    }))
+
+    const savedBooks = loadBookshelf(profileId).filter((book) =>
+      has(book.title, book.author, book.fileName) &&
+      (!store.isKidsMode || isExternalItemKidSafe(book.title, null, book.author)),
+    )
+    const bookshelfKeys = new Set(savedBooks.map((book) => `book:${book.id}`))
+    groups.books = savedBooks.map((book) => ({
+      key: `book:${book.id}`,
+      ref: `book:${book.id}`,
+      to: `/books?open=${encodeURIComponent(book.id)}`,
+      thumb: <Art src="" alt={book.title} contentId={`book:${book.id}`} fitMode="poster" fallbackIcon="book" />,
+      title: book.title,
+      sub: `${book.author} · ${book.format.toUpperCase()}`,
+      badge: <span className="res-provenance-pill">Bookshelf</span>,
+    }))
+
     const rawResources = filterKidSafeResources(store.mediaLibrary.allResources, store.isKidsMode)
     groups.resources = rawResources
       .filter((r) => has(r.name, r.provider, r.category, r.subcategory, r.description, ...(r.tags ?? [])))
@@ -285,6 +343,23 @@ export function Search() {
           ),
         }
       })
+
+    const savedPodcastEpisodes = getPodcastSubscriptions(profileId).flatMap((sub) =>
+      getPodcastEpisodes(sub.id, profileId)
+        .filter((ep) => has(ep.title, ep.description))
+        .filter((ep) => !store.isKidsMode || isExternalItemKidSafe(ep.title, null, ep.description))
+        .map((ep) => ({ sub, ep })),
+    )
+    const podcastEpisodeKeys = new Set(savedPodcastEpisodes.map(({ ep }) => `podcast-episode:${ep.id}`))
+    const podcastEpisodeHits: Hit[] = savedPodcastEpisodes.map(({ sub, ep }) => ({
+      key: `podcast-episode:${ep.id}`,
+      to: `/podcasts?play=${encodeURIComponent(ep.id)}`,
+      thumb: <Art src={ep.artworkUrl || sub.artworkUrl || ''} alt={ep.title} contentId={`podcast:${ep.id}`} artworkType="podcast-artwork" fallbackIcon="podcast" />,
+      title: ep.title,
+      sub: `${sub.title} · ${sub.author || 'RSS Feed'}${ep.publishedDate ? ` · ${ep.publishedDate}` : ''}`,
+      sortYear: Date.parse(ep.publishedDate || '') || 0,
+      badge: <span className="res-provenance-pill">Podcast</span>,
+    }))
 
     const safeChannels = filterKidSafeChannels(channels, store.isKidsMode)
     groups.channels = safeChannels
@@ -595,6 +670,25 @@ export function Search() {
         ),
       }))
 
+    const localEpisodeHits: Hit[] = localCatalogue.series.flatMap((s) => s.seasons.flatMap((season) =>
+      season.episodes
+        .filter((ep) => has(ep.title ?? '', s.title))
+        .map((ep) => {
+          const ref = localEpisodeRef(ep.id)
+          const title = ep.title || `Episode ${ep.episodeNumber}`
+          return {
+            key: ref,
+            ref,
+            to: `/watch/${encodeURIComponent(ref)}`,
+            thumb: <Art src={ep.artPath || ''} alt={title} contentId={ref} fitMode="backdrop" fallbackIcon="series" />,
+            title,
+            sub: `${s.title} · S${ep.seasonNumber} E${ep.episodeNumber}${ep.durationSecs ? ` · ${Math.round(ep.durationSecs / 60)} min` : ''}`,
+            sortYear: s.year ?? 0,
+            badge: <span className="res-provenance-pill">Local Library</span>,
+          }
+        }),
+    ))
+
     const openMovieHits: Hit[] = filterKidSafeTitles(OPEN_MOVIES, store.isKidsMode)
       .filter((m) => has(m.title, m.synopsis, m.director, ...(m.cast ?? []), ...m.genres))
       .map((m) => {
@@ -728,6 +822,7 @@ export function Search() {
           })),
         )
       : openEpisodeHits
+    groups.episodes.push(...localEpisodeHits, ...podcastEpisodeHits)
     if (scope === 'library') {
       const inLibrary = (h: Hit) => {
         const ref = h.ref ?? h.key
@@ -736,6 +831,8 @@ export function Search() {
           library.favourites.includes(ref) ||
           library.watched.includes(ref) ||
           Boolean(library.progress[ref]) ||
+          podcastEpisodeKeys.has(h.key) ||
+          bookshelfKeys.has(h.key) ||
           h.key.startsWith('local-movie:') ||
           h.key.startsWith('local-series:') ||
           h.key.startsWith('movie:ms:') ||
@@ -752,6 +849,9 @@ export function Search() {
       groups.films = []
       groups.series = []
       groups.episodes = []
+      groups.audio = []
+      groups.books = []
+      groups.audiobooks = []
       groups.resources = []
     }
     if (unwatchedOnly) {
@@ -765,7 +865,7 @@ export function Search() {
       groups.episodes = groups.episodes.filter((h) => (h.sortYear ?? 0) >= minYearFilter)
     }
   }
-  const order: Group[] = ['channels', 'tv', 'films', 'series', 'episodes', 'resources']
+  const order: Group[] = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'audiobooks', 'books', 'resources']
 
   if (sortBy === 'title') {
     for (const g of order) {
@@ -980,6 +1080,13 @@ export function Search() {
         )}
       </div>
       <p id="search-help" className="faint search-help">Searches your live channels, programme guide, on-demand titles, and media library. Down arrow moves into results, Escape clears.</p>
+
+      {savedSearchLoadFailed && (
+        <p role="alert" className="field-error">
+          Saved searches for this profile could not be loaded. Stored data has not been changed.{' '}
+          <button type="button" className="text-link" onClick={() => setSavedSearchState(loadSavedSearches(savedKey))}>Try again</button>
+        </p>
+      )}
 
       <div className="search-scope-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '8px 0 16px', alignItems: 'center' }}>
         <span className="faint" style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Scope:</span>

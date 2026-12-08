@@ -130,12 +130,17 @@ export function EpisodeDetailModal({
   const playRoute = `/watch/${encodeURIComponent(epRef)}`
 
   // Artwork resolution
-  let resolvedStill = episode.still
-  if (!resolvedStill && !episode.artworkKey) {
-    const engineStill = artworkEngine.getArtwork(`episode:still:${seriesId}:${seasonNumber}:${episode.number}`)?.sourceUrl
-      || artworkEngine.findArtwork(`${seriesTitle} S${seasonNumber}E${episode.number}`, 'episode-still')?.sourceUrl
-    if (engineStill) resolvedStill = engineStill
-  }
+  const engineStill = !episode.still && !episode.artworkKey
+    ? artworkEngine.getArtwork(`episode:still:${seriesId}:${seasonNumber}:${episode.number}`, 'episode-still')
+    : null
+  const resolvedStill = episode.still || engineStill?.sourceUrl
+  const artworkSource = engineStill?.sourceProvider === 'tvmaze'
+    ? 'TVmaze'
+    : engineStill?.sourceProvider === 'tmdb'
+      ? 'TMDB'
+      : engineStill?.sourceProvider === 'tvdb'
+        ? 'TheTVDB'
+        : null
 
   const isFallback = !resolvedStill && !episode.artworkKey && Boolean(seriesBackdropUrl)
   const displayStill = resolvedStill || seriesBackdropUrl || ''
@@ -180,6 +185,9 @@ export function EpisodeDetailModal({
             <XtreamArt
               artworkKey={episode.artworkKey}
               alt={episode.title}
+              contentId={epRef}
+              artType="episode-still"
+              autoEnrich={false}
               className="episode-detail-hero-media"
               fallbackTitle={episode.title}
               fallbackIcon="series"
@@ -197,6 +205,12 @@ export function EpisodeDetailModal({
           )}
 
           <div className="episode-detail-hero-scrim" />
+
+          {artworkSource && (
+            <span className="episode-detail-artwork-source" aria-label="Artwork source" title={engineStill?.attribution}>
+              Artwork from {artworkSource}
+            </span>
+          )}
 
           {/* Fallback indicator */}
           {isFallback && (
@@ -253,11 +267,6 @@ export function EpisodeDetailModal({
 
           {/* PRIMARY ACTIONS */}
           <div className="episode-detail-actions">
-            {playable && <Link to={playRoute} className="btn btn-primary">
-              <Icon name="play" size={18} />
-              <span>{prog != null ? 'Resume Episode' : 'Watch Now'}</span>
-            </Link>}
-
             <button
               type="button"
               className={`btn btn-secondary ${watched ? 'is-active' : ''}`}

@@ -23,8 +23,7 @@ interface PdfDocumentLike {
 
 /**
  * CSP-safe canvas PDF renderer powered by pdfjs-dist.
- * Uses `isEvalSupported: false` and a bundled same-origin worker asset so Kinora's
- * strict `script-src 'self'` CSP remains completely intact across WebKitGTK, WKWebView, and WebView2.
+ * Uses a bundled same-origin worker asset so Kinora's strict script CSP remains intact across WebViews.
  */
 export function PdfCanvasViewer({
   bytes,

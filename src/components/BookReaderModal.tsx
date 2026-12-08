@@ -81,6 +81,7 @@ export function BookReaderModal({
   const setLineHeight: Dispatch<SetStateAction<number>> = (value) => setReaderPreferences((current) => ({ ...current, lineHeight: typeof value === 'function' ? value(current.lineHeight) : value }))
   const [showSettings, setShowSettings] = useState(false)
   const [showToc, setShowToc] = useState(false)
+  const [bookSearch, setBookSearch] = useState('')
 
   useEffect(() => {
     if (readerPreferencesProfile === profileId) return
@@ -97,6 +98,7 @@ export function BookReaderModal({
     setUseSamplePreview(false)
     setLoadError(null)
     setReaderStatus('')
+    setBookSearch('')
   }, [initialBook, isOpen])
 
   // Clean up PDF object URLs when unmounting or swapping books
@@ -118,6 +120,12 @@ export function BookReaderModal({
   const bookKey = loadedBook?.id ?? `book:${effectiveTitle.toLowerCase().trim()}`
   const totalPages = Math.max(1, effectiveChapters.length)
   const activeChapter = effectiveChapters[currentPage] ?? effectiveChapters[0] ?? null
+  const searchTerm = bookSearch.trim().toLocaleLowerCase()
+  const visibleChapters = effectiveChapters.flatMap((chapter, index) =>
+    !searchTerm || chapter.title.toLocaleLowerCase().includes(searchTerm) || chapter.content.some((paragraph) => paragraph.toLocaleLowerCase().includes(searchTerm))
+      ? [{ chapter, index }]
+      : [],
+  )
   const isPdfMode = loadedBook?.format === 'pdf' && Boolean(loadedBook.pdfBytes || loadedBook.pdfBlobUrl)
 
   // Restore saved reading progress & bookmarks on open
@@ -391,18 +399,28 @@ export function BookReaderModal({
           aria-label="Table of contents and bookmarks"
           style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px', maxHeight: '220px', overflowY: 'auto' }}
         >
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span>Find in book</span>
+            <input
+              type="search"
+              aria-label="Search this book"
+              value={bookSearch}
+              onChange={(event) => setBookSearch(event.target.value)}
+            />
+          </label>
+          {searchTerm && visibleChapters.length === 0 && <p role="status">No matching sections in this book.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {effectiveChapters.map((ch, idx) => (
+            {visibleChapters.map(({ chapter, index }) => (
               <button
-                key={idx}
+                key={index}
                 type="button"
-                className={`book-reader-tool-btn ${idx === currentPage ? 'is-active' : ''}`}
+                className={`book-reader-tool-btn ${index === currentPage ? 'is-active' : ''}`}
                 onClick={() => {
-                  setCurrentPage(idx)
+                  setCurrentPage(index)
                   setShowToc(false)
                 }}
               >
-                {idx + 1}. {ch.title}
+                {index + 1}. {chapter.title}
               </button>
             ))}
           </div>

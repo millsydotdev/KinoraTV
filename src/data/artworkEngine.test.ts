@@ -354,18 +354,23 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     expect(missingProg?.reason).toContain('TMDB and TVmaze are disabled in Settings')
   })
 
-  it('runs asynchronous background enrichment and notifies subscribers', async () => {
-    const states: string[] = []
+  it('does not report artwork enrichment complete when no provider is enabled', async () => {
+    const states: { currentStage: string; processed: number; succeeded: number }[] = []
     const unsubscribe = artworkEngine.subscribe((progress) => {
-      states.push(progress.currentStage)
+      states.push({
+        currentStage: progress.currentStage,
+        processed: progress.processed,
+        succeeded: progress.succeeded,
+      })
     })
 
-    artworkEngine.runEnrichment()
-    expect(states.length).toBeGreaterThan(0)
-
-    // Wait for simulated async batches
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    expect(states.some((s) => s.includes('Complete'))).toBe(true)
+    await artworkEngine.runEnrichment()
+    expect(states.at(-1)).toEqual({
+      currentStage: 'No artwork refresh: enable a metadata provider in Settings.',
+      processed: 0,
+      succeeded: 0,
+    })
+    expect(states.some((state) => state.currentStage.includes('Complete'))).toBe(false)
 
     unsubscribe()
   })

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MediaResource } from '../data/personalLibrary'
 import { PodcastFeedModal } from './PodcastFeedModal'
 
-const { store, fetchPodcastFeed } = vi.hoisted(() => ({
+const { store, fetchPodcastFeed, getProgress, toast, saveSubscription } = vi.hoisted(() => ({
   store: {
     activeProfile: { id: 'profile-1' },
     prefs: { demoMode: true },
@@ -13,15 +13,18 @@ const { store, fetchPodcastFeed } = vi.hoisted(() => ({
     mediaLibrary: { playAudio: vi.fn(), addToQueue: vi.fn() },
   },
   fetchPodcastFeed: vi.fn(),
+  getProgress: vi.fn((): { positionMs: number; isFinished: boolean } | null => null),
+  toast: vi.fn(),
+  saveSubscription: vi.fn(),
 }))
 
 vi.mock('../state/store', () => ({ useStore: () => store }))
 vi.mock('../lib/podcast', () => ({ fetchPodcastFeed }))
 vi.mock('../state/podcastSubscriptions', () => ({
-  getEpisodePlaybackProgress: () => null,
+  getEpisodePlaybackProgress: getProgress,
   getPodcastEpisodes: () => [],
   saveEpisodePlaybackProgress: vi.fn(),
-  savePodcastSubscription: vi.fn(),
+  savePodcastSubscription: saveSubscription,
   isPodcastSubscribed: () => false,
   removePodcastSubscription: vi.fn(),
 }))
@@ -29,7 +32,7 @@ vi.mock('../lib/native', () => ({ startDownload: vi.fn() }))
 vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 vi.mock('./Icon', () => ({ Icon: () => null }))
 vi.mock('./ui', () => ({ Art: () => null }))
-vi.mock('./Toast', () => ({ useToast: () => () => {} }))
+vi.mock('./Toast', () => ({ useToast: () => toast }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -55,6 +58,10 @@ describe('PodcastFeedModal', () => {
   } as MediaResource
 
   beforeEach(() => {
+    store.mediaLibrary.playAudio.mockReset()
+    getProgress.mockReset().mockReturnValue(null)
+    toast.mockReset()
+    saveSubscription.mockReset().mockResolvedValue(true)
     mount = document.createElement('div')
     document.body.appendChild(mount)
     root = createRoot(mount)
@@ -76,5 +83,31 @@ describe('PodcastFeedModal', () => {
     expect(mount.textContent).toContain('No episodes are available.')
     expect(mount.textContent).not.toContain('Origins and Ancient Crossings')
     expect(mount.querySelector('[aria-label^="Play "]')).toBeNull()
+  })
+
+  it('labels and starts a saved in-progress episode as a resume action', async () => {
+    fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: 'podcast-1', feedUrl: podcast.url, title: podcast.name, author: 'Actual Feed Author', description: '', categories: [], episodesCount: 1 },
+      episodes: [{
+        id: 'episode-1', podcastId: 'podcast-1', guid: 'episode-guid-1', title: 'A Fixture Episode', description: 'Synthetic test episode',
+        publishedDate: '2026-12-01', duration: '10:00', audioUrl: 'https://audio.example.test/fixture.mp3', mimeType: 'audio/mpeg', episodeNumber: 1,
+      }],
+    })
+    getProgress.mockReturnValue({ positionMs: 125000, isFinished: false })
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={{ ...podcast, provider: 'Catalogue Provider' }} />))
+    await vi.waitFor(() => expect(mount.querySelector('[aria-label="Play A Fixture Episode"]')?.textContent).toContain('Resume'))
+
+    await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Play A Fixture Episode"]')?.click())
+    expect(store.mediaLibrary.playAudio).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'episode-1',
+      name: 'A Fixture Episode',
+      provider: 'Actual Feed Author',
+      streamUrl: 'https://audio.example.test/fixture.mp3',
+      mediaType: 'podcast',
+    }))
+    expect(toast).toHaveBeenCalledWith('Resuming: A Fixture Episode')
+
+    await act(async () => mount.querySelector<HTMLButtonElement>('.podcast-feed-header-actions button')?.click())
+    expect(saveSubscription).toHaveBeenCalledWith(expect.objectContaining({ author: 'Actual Feed Author' }), expect.any(Array), 'profile-1')
   })
 })

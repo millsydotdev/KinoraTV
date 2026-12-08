@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import {
   collectCatchupProgrammes,
   getCatchupDayBuckets,
   getCatchupWatchRef,
   isCatchupSupportedChannel,
   isProgrammeCatchupAvailable,
+  getProgrammeCatchupAvailability,
 } from './xtreamCatchup'
 import type { Channel, Programme } from '../data/types'
+
+process.env.TZ = 'Europe/London'
+afterAll(() => { delete process.env.TZ })
 
 describe('Xtream & M3U Catch-up Programme Linkage', () => {
   const baseChannel: Channel = {
@@ -54,6 +58,7 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
     expect(isCatchupSupportedChannel(baseChannel)).toBe(true)
     expect(isCatchupSupportedChannel(m3uChannel)).toBe(true)
     expect(isCatchupSupportedChannel(noArchiveChannel)).toBe(false)
+    expect(isCatchupSupportedChannel({ ...m3uChannel, catchupType: 'none', catchupSource: null })).toBe(false)
     expect(isCatchupSupportedChannel(null)).toBe(false)
   })
 
@@ -99,6 +104,32 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
     expect(isProgrammeCatchupAvailable(noArchiveChannel, pastProg, now)).toBe(false)
   })
 
+  it('keeps a missing archive duration unknown and rejects programmes outside a known window', () => {
+    const now = 1731636000000
+    const programme: Programme = {
+      id: 'p-archive', channelId: baseChannel.id, title: 'Archive Show', desc: '', category: '',
+      episode: null, start: now - 2 * 86400000, stop: now - 86400000,
+    }
+    const unknownDuration = { ...baseChannel, tvArchiveDuration: 0 }
+
+    expect(getProgrammeCatchupAvailability(unknownDuration, programme, now)).toBe('unknown')
+    expect(isProgrammeCatchupAvailable(unknownDuration, programme, now)).toBe(false)
+    expect(getProgrammeCatchupAvailability(baseChannel, programme, now)).toBe('available')
+    expect(getProgrammeCatchupAvailability({ ...baseChannel, tvArchiveDuration: 1 }, programme, now)).toBe('unavailable')
+  })
+
+  it('includes the exact archive cutoff and excludes the first millisecond outside it', () => {
+    const now = 1731636000000
+    const atCutoff: Programme = {
+      id: 'p-cutoff', channelId: baseChannel.id, title: 'Cutoff Show', desc: '', category: '', episode: null,
+      start: now - 86400000, stop: now - 82800000,
+    }
+    expect(getProgrammeCatchupAvailability({ ...baseChannel, tvArchiveDuration: 1 }, atCutoff, now)).toBe('available')
+    expect(getProgrammeCatchupAvailability({ ...baseChannel, tvArchiveDuration: 1 }, {
+      ...atCutoff, start: atCutoff.start - 1,
+    }, now)).toBe('unavailable')
+  })
+
   it('generates exact catch-up playback references for Xtream and M3U', () => {
     const prog: Programme = {
       id: 'p-match',
@@ -132,6 +163,13 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
     expect(buckets[2]?.label).toBe('2 days ago')
   })
 
+  it('uses local calendar boundaries on 23-hour and 25-hour days', () => {
+    const springBuckets = getCatchupDayBuckets(1, new Date(2026, 2, 30, 12).getTime())
+    const autumnBuckets = getCatchupDayBuckets(1, new Date(2026, 9, 26, 12).getTime())
+    expect(springBuckets[1]!.endOfDay - springBuckets[1]!.startOfDay + 1).toBe(23 * 60 * 60 * 1000)
+    expect(autumnBuckets[1]!.endOfDay - autumnBuckets[1]!.startOfDay + 1).toBe(25 * 60 * 60 * 1000)
+  })
+
   it('collects and filters catch-up programmes by channel and search query', () => {
     const now = 1731636000000
     const prog1: Programme = {
@@ -155,13 +193,17 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
       stop: now - 10800000,
     }
 
+    const unknownWindowChannel = { ...baseChannel, id: 'ch-xt-unknown', tvArchiveDuration: 0 }
+    const unknownProg = { ...prog1, id: 'p-unknown-window', channelId: unknownWindowChannel.id }
     const schedules = {
       'ch-xt-1': [prog1],
       'ch-m3u-1': [prog2],
+      [unknownWindowChannel.id]: [unknownProg],
     }
 
-    const all = collectCatchupProgrammes([baseChannel, m3uChannel], schedules, { now })
-    expect(all).toHaveLength(2)
+    const all = collectCatchupProgrammes([baseChannel, m3uChannel, unknownWindowChannel], schedules, { now })
+    expect(all).toHaveLength(3)
+    expect(all.find((item) => item.channelId === unknownWindowChannel.id)?.availability).toBe('unknown')
 
     // Filter by channel
     const onlyBbc = collectCatchupProgrammes([baseChannel, m3uChannel], schedules, {
@@ -184,5 +226,20 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
       searchQuery: 'nonexistent-query-string',
     })
     expect(searchNone).toHaveLength(0)
+  })
+
+  it('does not list an in-progress programme as a completed replay', () => {
+    const now = 1731636000000
+    const currentlyAiring: Programme = {
+      id: 'p-live', channelId: baseChannel.id, title: 'Live Show', desc: '', category: '', episode: null,
+      start: now - 30 * 60_000, stop: now + 30 * 60_000,
+    }
+    const completed: Programme = {
+      ...currentlyAiring, id: 'p-ended', title: 'Ended Show', start: now - 60 * 60_000, stop: now - 30 * 60_000,
+    }
+    const results = collectCatchupProgrammes([baseChannel], {
+      [baseChannel.id]: [currentlyAiring, completed],
+    }, { now })
+    expect(results.map((item) => item.programmeId)).toEqual(['p-ended'])
   })
 })

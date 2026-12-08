@@ -350,12 +350,16 @@ try {
 
   if (phase === 'release-perf') {
     let t = Date.now()
-    await go('/sources'); await go('/sources/add')
+    await go('/sources')
+    recordProfileSample('stage:empty-profile')
+    await go('/sources/add')
     await fileInput('big.m3u', fs.readFileSync(`${FX}/big.m3u`, 'utf8'))
     ok('release: a 10,000-channel playlist file is read', /Playlist read: 10000 channels/.test(await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 60000) ?? ''))
     await setValue('.add-form input.input', 'Big playlist'); await clickText('button', 'Continue'); await wait(300)
     await clickText('.add-actions button', 'Add Source'); await wait(1500)
     note('release: 10k playlist file read + add (s)', ((Date.now() - t) / 1000).toFixed(1))
+    await go('/sources')
+    recordProfileSample('stage:after-m3u-10k')
     t = Date.now()
     await go('/sources'); await go('/sources/add'); await clickText('button', 'XMLTV Guide'); await wait(200)
     await fileInput('guide-big.xml.gz', fs.readFileSync(`${FX}/guide-big.xml.gz`).toString('base64'), true)
@@ -363,13 +367,33 @@ try {
     await setValue('.add-form input.input', 'Big guide'); await clickText('button', 'Continue'); await wait(300)
     await clickText('.add-actions button', 'Add Source'); await wait(1500)
     note('release: big guide file read + add (s)', ((Date.now() - t) / 1000).toFixed(1))
+    await go('/sources')
+    recordProfileSample('stage:after-guide-136k')
+
+    await go('/sources/add')
+    await fileInput('channels.m3u', fs.readFileSync(`${FX}/channels.m3u`, 'utf8'))
+    const fixtureRead = await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 60000)
+    const hasSixFixtureChannels = /Playlist read: 6 channels/.test(fixtureRead ?? '')
+    ok('release: six-channel playback fixtures are read from a local file', hasSixFixtureChannels, fixtureRead)
+    if (hasSixFixtureChannels) {
+      await setValue('.add-form input.input', 'Playback fixtures'); await clickText('button', 'Continue'); await wait(300)
+      await clickText('.add-actions button', 'Add Source'); await wait(1500)
+      await go('/sources')
+      const addedFixture = await pill('Playback fixtures')
+      ok('release: six-channel playback fixtures are added', /Parsed · 6 channels/.test(addedFixture), addedFixture)
+    }
+    ok('synthetic playback fixtures are added', /Playlist read: 2 channels/.test(await addUrl(`${S1}/channels.m3u`, 'Fixture web') ?? ''))
   }
 
   if (phase === 'perf' || phase === 'release-perf') {
     const hasBigPlaylist = await js(`return [...document.querySelectorAll('.source-row strong')].some(e => e.textContent === 'Big playlist')`)
     if (!hasBigPlaylist) {
-      const imported = await addUrl(`${S1}/big.m3u?token=PROFILETOKEN`, 'Big playlist', { wait: 120000 })
-      ok('profile fixture imports 10,000 channels', /Playlist read: 10000 channels/.test(imported ?? ''), imported)
+      if (kind === 'release') {
+        ok('release: 10,000-channel profile fixture was imported from a local file', false, 'Big playlist is missing')
+      } else {
+        const imported = await addUrl(`${S1}/big.m3u?token=PROFILETOKEN`, 'Big playlist', { wait: 120000 })
+        ok('profile fixture imports 10,000 channels', /Playlist read: 10000 channels/.test(imported ?? ''), imported)
+      }
     }
     await go('/sources')
     await until(`[...document.querySelectorAll('.source-row .pill')].every(p => !/Importing|Updating/.test(p.textContent))`, 120000)

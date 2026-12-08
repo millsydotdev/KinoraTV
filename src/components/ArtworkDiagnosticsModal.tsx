@@ -150,19 +150,22 @@ export function ArtworkDiagnosticsModal({
     onClose()
   }
 
-  const handleRefreshEnrichment = () => {
+  const handleRefreshEnrichment = async () => {
     setIsRefreshing(true)
     const id = itemRef || `${mediaKind}:${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
-    artworkEngine.requestEnrichment({
-      id,
-      title,
-      year: typeof year === 'number' ? year : undefined,
-      type: mediaKind === 'movie' ? 'movie' : 'series',
-    })
-    setTimeout(() => {
+    try {
+      const enriched = await artworkEngine.requestEnrichment({
+        id,
+        title,
+        year: typeof year === 'number' ? year : undefined,
+        type: mediaKind === 'movie' ? 'movie' : 'series',
+      })
+      toast(enriched ? `Artwork updated for ${title}` : 'No artwork was added. Check metadata settings or try again later.')
+    } catch {
+      toast('Artwork refresh failed. Check metadata settings or try again later.')
+    } finally {
       setIsRefreshing(false)
-      toast(`Refreshed metadata enrichment for ${title}`)
-    }, 1200)
+    }
   }
 
   return (

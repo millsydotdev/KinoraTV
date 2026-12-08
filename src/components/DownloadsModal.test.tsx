@@ -90,6 +90,7 @@ describe('DownloadsModal', () => {
     })
     host.remove()
     vi.clearAllMocks()
+    vi.useRealTimers()
   })
 
   it('does not render when open is false', () => {
@@ -130,7 +131,7 @@ describe('DownloadsModal', () => {
       'Downloads & Offline Playback',
     )
     expect(document.getElementById(descriptionId as string)?.textContent).toContain(
-      'Manage downloaded VOD movies, episodes, and offline media',
+      'Manage downloaded movies, episodes, audio, and books on this device',
     )
   })
 
@@ -229,6 +230,74 @@ describe('DownloadsModal', () => {
     expect(nativeModule.resumeDownload).toHaveBeenCalledWith('dl-3')
   })
 
+  it('offers Retry for failed downloads and refreshes after resume', async () => {
+    const failed = { ...mockItems[0]!, status: 'failed' as const, errorMessage: 'Fixture connection failure' }
+    const resumed = { ...failed, status: 'downloading' as const, errorMessage: null }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([failed])
+      .mockResolvedValueOnce([resumed])
+    vi.mocked(nativeModule.resumeDownload).mockResolvedValueOnce(resumed)
+
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+
+    const retry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry download Interstellar"]')
+    expect(retry).not.toBeNull()
+    expect(host.textContent).toContain('Fixture connection failure')
+
+    await act(async () => retry!.click())
+
+    expect(nativeModule.resumeDownload).toHaveBeenCalledWith('dl-1')
+    expect(host.textContent).toContain('Downloading')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('shows operation failure and keeps the last loaded download row', async () => {
+    vi.mocked(nativeModule.pauseDownload).mockRejectedValueOnce(new Error('/private/downloads/video.mp4 failed'))
+
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+
+    const pause = host.querySelector<HTMLButtonElement>('button[aria-label="Pause Interstellar"]')
+    expect(pause).not.toBeNull()
+    await act(async () => pause!.click())
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not update this download')
+    expect(host.querySelector('[role="alert"]')?.textContent).not.toContain('/private/downloads')
+    expect(host.textContent).toContain('Interstellar')
+  })
+
+  it('ignores an older poll result after a newer operation refresh', async () => {
+    vi.useFakeTimers()
+    const paused = { ...mockItems[0]!, status: 'paused' as const }
+    const latestItems = [paused, mockItems[1]!, mockItems[2]!]
+    let resolvePoll!: (items: nativeModule.DownloadItem[]) => void
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce(mockItems)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePoll = resolve }))
+      .mockResolvedValueOnce(latestItems)
+    vi.mocked(nativeModule.pauseDownload).mockResolvedValueOnce(paused)
+
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    const pause = host.querySelector<HTMLButtonElement>('button[aria-label="Pause Interstellar"]')
+    await act(async () => pause!.click())
+    const interstellar = [...host.querySelectorAll<HTMLElement>('.download-row')]
+      .find((row) => row.textContent?.includes('Interstellar'))
+    expect(interstellar?.querySelector('.download-status-badge')?.textContent).toBe('Paused')
+
+    await act(async () => resolvePoll(mockItems))
+
+    expect(interstellar?.querySelector('.download-status-badge')?.textContent).toBe('Paused')
+  })
+
   it('triggers delete operation', async () => {
     await act(async () => {
       root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
@@ -263,6 +332,24 @@ describe('DownloadsModal', () => {
     )
   })
 
+  it('routes a completed book download to the reader instead of video playback', async () => {
+    const book = { ...mockItems[1]!, id: 'book-1', title: 'The Fixture Book', kind: 'book' as const, extension: 'epub' }
+    const onOpenBookItem = vi.fn()
+    const onPlay = vi.fn()
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue([book])
+    await act(async () => {
+      root.render(<DownloadsModal open onClose={vi.fn()} onPlayItem={onPlay} onOpenBookItem={onOpenBookItem} />)
+    })
+
+    const openBook = host.querySelector<HTMLButtonElement>('button[title="Open book in Kinora Reader"]')!
+    expect(openBook.textContent).toContain('Open book')
+    expect(host.querySelector('button[title="Play offline stream"]')).toBeNull()
+    await act(async () => openBook.click())
+
+    expect(onOpenBookItem).toHaveBeenCalledWith(expect.objectContaining({ id: 'book-1', kind: 'book' }))
+    expect(onPlay).not.toHaveBeenCalled()
+  })
+
   it('renders empty state when no items match', async () => {
     vi.mocked(nativeModule.getDownloads).mockResolvedValue([])
 
@@ -271,5 +358,30 @@ describe('DownloadsModal', () => {
     })
 
     expect(host.textContent).toContain('No downloads saved on this device')
+  })
+
+  it('shows a pending and failed downloads read, then recovers on retry', async () => {
+    let rejectLoad!: (reason: Error) => void
+    vi.mocked(nativeModule.getDownloads).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectLoad = reject
+    }))
+
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+    expect(host.textContent).toContain('Loading downloads...')
+    expect(host.textContent).not.toContain('No downloads saved on this device')
+    expect(nativeModule.getDownloads).toHaveBeenCalledWith(true)
+
+    await act(async () => rejectLoad(new Error('Synthetic downloads read failure')))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load downloads')
+    expect(host.textContent).not.toContain('No downloads saved on this device')
+
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([mockItems[1]!])
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Retry loading downloads"]')!.click()
+    })
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.textContent).toContain('Dune: Part Two')
   })
 })

@@ -7,11 +7,11 @@ process.env.TZ = 'Europe/London'
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import {
-  IngestError, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type SavedGuide,
+  IngestError, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type Recording, type SavedGuide,
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import { StoreProvider, useStore } from '../state/store'
@@ -25,6 +25,7 @@ const native = vi.hoisted(() => ({
   inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(),
+  dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 vi.mock('hls.js', () => ({
@@ -37,6 +38,10 @@ const MIN = 60_000
 const GUIDE_URL = 'https://guides.example/epg.xml.gz?token=GUIDETOKEN'
 const STREAM = 'https://cdn.example/live/1.m3u8?token=STREAMTOKEN'
 const SECRETS = ['GUIDETOKEN', 'STREAMTOKEN', 'cdn.example', 'epg.xml.gz']
+const DVR_CONFIG = {
+  storagePath: '/fixture/recordings', maxStorageBytes: 10_000_000, minFreeDiskSpaceBytes: 1000,
+  defaultPaddingStartMins: 2, defaultPaddingEndMins: 5, retentionDays: 30, autoDeleteUnprotected: true, timeshiftBufferMins: 60,
+}
 
 const playlist: SavedSource = {
   id: 'pl-url1', name: 'Web lineup', origin: 'url', url: 'https://playlists.example/list.m3u', label: 'https://playlists.example/…', addedAt: 1000, lastSuccess: 2000,
@@ -84,9 +89,12 @@ function deferred<T>() {
 let root: Root | null = null
 let host: HTMLDivElement
 let go: NavigateFunction
+let locationKey = ''
 let activeStore: ReturnType<typeof useStore>
 function Navigator() {
   go = useNavigate()
+  const location = useLocation()
+  locationKey = `${location.pathname}${location.search}`
   activeStore = useStore()
   return null
 }
@@ -157,6 +165,12 @@ beforeEach(() => {
   native.guideProgrammes.mockImplementation(answerWith((p) => p.title))
   native.guideChannels.mockResolvedValue([{ id: 'One.uk', name: 'One' }, { id: 'Gone.Real', name: 'Gone (real id)' }])
   native.removeGuide.mockResolvedValue(undefined)
+  native.dvrGetRecordings.mockResolvedValue([])
+  native.dvrGetRules.mockResolvedValue([])
+  native.dvrGetConfig.mockResolvedValue(DVR_CONFIG)
+  native.dvrGetStorageInfo.mockResolvedValue(null)
+  native.dvrScheduleRecording.mockResolvedValue({ id: 'rec-fixture', status: 'scheduled' })
+  native.dvrStartRecording.mockResolvedValue({ id: 'rec-live-fixture', status: 'recording' })
   native.openStream.mockResolvedValue({ url: `kstream://localhost/${'1'.repeat(32)}`, session: 1 })
   native.closeStream.mockResolvedValue(undefined)
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
@@ -173,10 +187,10 @@ describe('scoped Guide requests through StoreProvider', () => {
   const oneId = channelId('tvg:one')
   const goneId = channelId('tvg:gone')
 
-  function captureFutureDay() {
+  function captureFutureDay(offset = 4) {
     // Use a day outside the store's automatic today/tomorrow warmup.
     const date = new Date(now)
-    date.setDate(date.getDate() + 4)
+    date.setDate(date.getDate() + offset)
     date.setHours(0, 0, 0, 0)
     const day = date.getTime()
     const requests: Array<{ queries: GuideQuery[]; result: ReturnType<typeof deferred<GuideAnswer[] | null>> }> = []
@@ -189,11 +203,12 @@ describe('scoped Guide requests through StoreProvider', () => {
     })
     return {
       requests,
-      request: async (id: string) => { await act(async () => activeStore.requestGuideDay(day, [id])) },
+      request: async (id: string, retry = false) => { await act(async () => activeStore.requestGuideDay(day, [id], retry)) },
+      failed: (id: string) => activeStore.guideDayFailed(day, activeStore.findChannel(id)!),
       titles: (id: string) => activeStore.schedule(activeStore.findChannel(id)!, day).map((p) => p.title),
-      loadedAnswer: (xmlId: string, title: string): GuideAnswer => ({
-        guide: savedGuide.id, loaded: true, matches: [{ id: xmlId, channel: xmlId }],
-        programmes: [show(title, 0, 0, { channel: xmlId, start: day + MIN, stop: day + 10 * MIN })],
+      loadedAnswer: (xmlId: string, title: string, channel = xmlId): GuideAnswer => ({
+        guide: savedGuide.id, loaded: true, matches: [{ id: xmlId, channel }],
+        programmes: [show(title, 0, 0, { channel, start: day + MIN, stop: day + 10 * MIN })],
       }),
     }
   }
@@ -217,7 +232,7 @@ describe('scoped Guide requests through StoreProvider', () => {
     })
     expect(probe.titles(oneId)).toEqual(failure === 'rejection' ? [] : ['Usable partial listing'])
 
-    await probe.request(oneId)
+    await probe.request(oneId, failure === 'rejection')
     expect(probe.requests).toHaveLength(2)
     expect(probe.requests[1]?.queries).toEqual(probe.requests[0]?.queries)
     await act(async () => probe.requests[1]!.result.resolve([
@@ -227,6 +242,23 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(probe.titles(oneId)).toEqual(['Listing after retry'])
     await probe.request(oneId)
     expect(probe.requests).toHaveLength(2)
+  })
+
+  it('marks a rejected channel request failed, then clears it when retrying successfully', async () => {
+    await mount('/sources')
+    const probe = captureFutureDay()
+    await probe.request(oneId)
+    await act(async () => probe.requests[0]!.result.reject(new Error('Fixture request failed')))
+    await settle()
+    expect(probe.failed(oneId)).toBe(true)
+
+    await probe.request(oneId, true)
+    await settle()
+    expect(probe.requests).toHaveLength(2)
+    expect(probe.failed(oneId)).toBe(true)
+    await act(async () => probe.requests[1]!.result.resolve([probe.loadedAnswer('One.uk', 'Recovered listing')]))
+    expect(probe.titles(oneId)).toEqual(['Recovered listing'])
+    expect(probe.failed(oneId)).toBe(false)
   })
 
   it('ignores the original in-flight A result after a replacement A has published', async () => {
@@ -264,6 +296,41 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(probe.titles(oneId)).toEqual(['First scope'])
     expect(probe.titles(goneId)).toEqual(['Second scope'])
   })
+
+  it('publishes another day without rebuilding the channel catalogue when Guide identities are unchanged', async () => {
+    await mount('/sources')
+    const first = captureFutureDay(4)
+    await first.request(oneId)
+    await act(async () => first.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'First day listing')]))
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+    const previousCatalogue = activeStore.channels
+
+    const next = captureFutureDay(5)
+    await next.request(oneId)
+    await act(async () => next.requests[0]!.result.resolve([next.loadedAnswer('One.uk', 'Second day listing')]))
+    expect(next.titles(oneId)).toEqual(['Second day listing'])
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+    expect(activeStore.channels === previousCatalogue).toBe(true)
+  })
+
+  it('rebuilds the channel catalogue when the same Guide id resolves to a changed channel identity', async () => {
+    await mount('/sources')
+    const first = captureFutureDay(4)
+    await first.request(oneId)
+    await act(async () => first.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'First day listing', 'One.uk (original)')]))
+    const previousCatalogue = activeStore.channels
+    expect(activeStore.guideMatch(activeStore.findChannel(oneId)!)).toMatchObject({ state: 'matched', channel: 'One.uk (original)' })
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+
+    const next = captureFutureDay(5)
+    await next.request(oneId)
+    await act(async () => next.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'Second day listing', 'One.uk (updated)')]))
+
+    expect(activeStore.channels).not.toBe(previousCatalogue)
+    expect(activeStore.guideMatch(activeStore.findChannel(oneId)!)).toMatchObject({ state: 'matched', channel: 'One.uk (updated)' })
+    expect(first.titles(oneId)).toEqual(['First day listing'])
+    expect(next.titles(oneId)).toEqual(['Second day listing'])
+  })
 })
 
 describe('Live TV with a guide', () => {
@@ -282,6 +349,179 @@ describe('Live TV with a guide', () => {
     expect(text()).toContain('Europe/London')
     expect(text()).not.toContain('Now Playing') // nothing is tuned until the user chooses a channel
     for (const s of SECRETS) expect(document.documentElement.outerHTML).not.toContain(s)
+  })
+
+  it('clears a programme selection when moving to another Guide day', async () => {
+    await mount('/live')
+    const current = [...row('Channel One').querySelectorAll('.prog')]
+      .find((programme) => programme.textContent?.includes('Current Show'))!
+    await click(current)
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('Current Show')
+
+    await click(document.querySelector('[aria-label="Next day"]')!)
+
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    const params = new URLSearchParams(locationKey.split('?')[1])
+    expect(params.get('guideDay')).toBe('1')
+    expect(params.has('programme')).toBe(false)
+  })
+
+  it('shows rejected programme requests separately and retries them without masking missing IDs', async () => {
+    await mount('/live')
+    const tomorrow = new Date(now)
+    tomorrow.setHours(0, 0, 0, 0)
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    native.guideProgrammes.mockImplementation((queries: GuideQuery[], from: number, to: number) =>
+      from > tomorrow.getTime() ? Promise.reject(new Error('synthetic Guide failure')) : answerWith((p) => p.title)(queries, from, to))
+    await click(document.querySelector('[aria-label="Next day"]')!)
+    await click(document.querySelector('[aria-label="Next day"]')!)
+
+    expect(row('Channel One').textContent).toContain('Guide request failed')
+    expect(row('Channel One').querySelector('[aria-label="Retry guide for Channel One"]')).toBeTruthy()
+    expect(row('No Id Channel').textContent).toContain('No guide id; match it in Sources')
+
+    native.guideProgrammes.mockImplementation(answerWith((p) => p.title))
+    await click(row('Channel One').querySelector('[aria-label="Retry guide for Channel One"]')!)
+
+    expect(row('Channel One').textContent).toContain('No listings in this period')
+    expect(row('Channel One').textContent).not.toContain('Guide request failed')
+    expect(row('Channel One').querySelector('[aria-label="Retry guide for Channel One"]')).toBeNull()
+  })
+
+  it('hides schedule actions while DVR status is unavailable and reports a failed schedule attempt', async () => {
+    native.dvrGetConfig.mockRejectedValueOnce(new Error('synthetic DVR status failure'))
+    await mount('/live')
+    await click([...row('Channel One').querySelectorAll('.prog')].find((cell) => cell.textContent?.includes('Next Show'))!)
+
+    expect(text()).toContain('DVR status unavailable.')
+    expect(button('Schedule Recording')).toBeUndefined()
+    await click(document.querySelector('[aria-label="Retry DVR status check"]')!)
+    expect(button('Schedule Recording')).toBeTruthy()
+
+    native.dvrScheduleRecording.mockRejectedValueOnce(new Error('synthetic schedule failure'))
+    await click(button('Schedule Recording'))
+    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('synthetic schedule failure')
+    expect(text()).not.toContain('Scheduled recording for "Next Show"')
+  })
+
+  it('keeps selected, scheduled-now, and actually-playing states distinct when tuning another channel', async () => {
+    const otherStream = 'https://cdn.example/live/2.m3u8?token=STREAMTOKEN'
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((channel) => channel.key === 'tvg:gone' ? { ...channel, streamUrl: otherStream } : channel),
+    })
+    native.openStream.mockResolvedValueOnce({ url: `kstream://localhost/${'2'.repeat(32)}`, session: 2 })
+      .mockResolvedValueOnce({ url: `kstream://localhost/${'3'.repeat(32)}`, session: 3 })
+    await mount('/live')
+    const currentProgramme = () => [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((programme) => programme.textContent?.includes('Current Show'))!
+
+    expect(currentProgramme().className).toContain('is-now')
+    expect(currentProgramme().className).not.toContain('is-selected')
+    expect(currentProgramme().className).not.toContain('is-playing')
+    expect(currentProgramme().getAttribute('aria-label')).toContain('scheduled now')
+    expect(currentProgramme().getAttribute('aria-label')).not.toContain('currently playing')
+
+    await click(currentProgramme())
+    expect(currentProgramme().getAttribute('aria-selected')).toBe('true')
+    expect(currentProgramme().className).toContain('is-selected')
+    expect(currentProgramme().className).not.toContain('is-playing')
+
+    await click(button('Watch Channel One'))
+    const video = document.querySelector<HTMLVideoElement>('.player-video')!
+    await act(async () => video.dispatchEvent(new Event('playing')))
+    expect(currentProgramme().className).toContain('is-now')
+    expect(currentProgramme().className).toContain('is-playing')
+    expect(currentProgramme().className).not.toContain('is-selected')
+    expect(currentProgramme().getAttribute('aria-label')).toContain('currently playing')
+
+    await act(async () => video.dispatchEvent(new Event('waiting')))
+    expect(currentProgramme().className).not.toContain('is-playing')
+    expect(currentProgramme().className).toContain('is-buffering')
+    expect(currentProgramme().getAttribute('aria-label')).toContain('playback buffering')
+    Object.defineProperty(video, 'currentTime', { configurable: true, value: 1 })
+    await act(async () => video.dispatchEvent(new Event('playing')))
+    await act(async () => video.dispatchEvent(new Event('pause')))
+    expect(currentProgramme().className).not.toContain('is-playing')
+    expect(currentProgramme().className).toContain('is-paused')
+    expect(currentProgramme().getAttribute('aria-label')).toContain('playback paused')
+    await act(async () => video.dispatchEvent(new Event('playing')))
+
+    const otherTuneButton = [...row('Gone Channel').querySelectorAll<HTMLButtonElement>('.guide-channel-tune')][0]!
+    await click(otherTuneButton)
+    await act(async () => video.dispatchEvent(new Event('playing')))
+    expect(row('Channel One').className).not.toContain('is-playing')
+    expect(currentProgramme().className).toContain('is-now')
+    expect(currentProgramme().className).not.toContain('is-playing')
+    expect(currentProgramme().getAttribute('aria-label')).not.toContain('currently playing')
+    expect(row('Gone Channel').className).toContain('is-playing')
+    expect(native.openStream).toHaveBeenCalledWith(STREAM)
+    expect(native.openStream).toHaveBeenCalledWith(otherStream)
+  })
+
+  it('states when the catch-up window is unknown and lets the user try the advertised adapter', async () => {
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((channel) => channel.key === 'tvg:one'
+        ? { ...channel, catchup: 'default', catchupSource: '?start=${start}' }
+        : channel),
+    })
+    await mount('/live')
+    const earlier = [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((programme) => programme.textContent?.includes('Earlier Show'))!
+
+    expect(earlier.getAttribute('aria-label')).toContain('catch-up window not reported by source')
+    await click(earlier)
+    expect(text()).toContain('Catch-up window not reported by source')
+    expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Try Catch-up'))).toBe(true)
+    expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Watch on Catch-up'))).toBe(false)
+    expect(text()).not.toContain('7 days available')
+  })
+
+  it('keeps a failed recording visible in programme detail with a route to its diagnostics', async () => {
+    await mount('/live')
+    const channel = activeStore.findChannel(channelId('tvg:one'))!
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    const programme = activeStore.schedule(channel, day.getTime()).find((item) => item.title === 'Earlier Show')!
+    const failed: Recording = {
+      id: 'rec-failed-fixture', channelId: channel.id, channelName: channel.name, channelLogo: null,
+      programmeId: programme.id, title: programme.title, description: null,
+      startTime: Math.floor(programme.start / 1000), endTime: Math.floor(programme.stop / 1000),
+      durationSecs: 3600, paddingStartMins: 0, paddingEndMins: 0,
+      status: 'failed', errorMessage: 'Fixture recording failure', filePath: null, fileSizeBytes: 0,
+      isProtected: false, seriesRuleId: null, createdAt: Math.floor(now / 1000),
+    }
+    native.dvrGetRecordings.mockResolvedValueOnce([failed])
+    await act(async () => activeStore.refreshDvrState())
+    await click([...row('Channel One').querySelectorAll('.prog')].find((cell) => cell.textContent?.includes('Earlier Show'))!)
+
+    expect(text()).toContain('Recording failed: Fixture recording failure')
+    expect([...document.querySelectorAll('a')].some((link) =>
+      link.textContent?.includes('View recording diagnostics') && link.getAttribute('href') === '/recordings',
+    )).toBe(true)
+  })
+
+  it('announces a scheduled recording in the guide programme label', async () => {
+    await mount('/live')
+    const channel = activeStore.findChannel(channelId('tvg:one'))!
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    const programme = activeStore.schedule(channel, day.getTime()).find((item) => item.title === 'Next Show')!
+    const scheduled: Recording = {
+      id: 'rec-scheduled-fixture', channelId: channel.id, channelName: channel.name, channelLogo: null,
+      programmeId: programme.id, title: programme.title, description: null,
+      startTime: Math.floor(programme.start / 1000), endTime: Math.floor(programme.stop / 1000),
+      durationSecs: 3600, paddingStartMins: 0, paddingEndMins: 0,
+      status: 'scheduled', errorMessage: null, filePath: null, fileSizeBytes: 0,
+      isProtected: false, seriesRuleId: null, createdAt: Math.floor(now / 1000),
+    }
+    native.dvrGetRecordings.mockResolvedValueOnce([scheduled])
+    await act(async () => activeStore.refreshDvrState())
+
+    const cell = [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((item) => item.textContent?.includes('Next Show'))!
+    expect(cell.getAttribute('aria-label')).toContain('recording scheduled')
   })
 
   it('a programme opens its details, and the channel opens in the player', async () => {
@@ -303,6 +543,82 @@ describe('Live TV with a guide', () => {
     await navigate(open.getAttribute('href')!)
     expect(text()).toContain('Current Show · until')
     expect(native.openStream).toHaveBeenCalledWith(STREAM)
+  })
+
+  it('carries a searched Hub preview into the exact Guide programme, tunes, and restores that Guide context', async () => {
+    const otherStream = 'https://cdn.example/live/2.m3u8?token=SECOND'
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((item) => item.key === 'tvg:gone' ? { ...item, streamUrl: otherStream } : item),
+    })
+    listings['gone.uk'] = { id: 'Gone.uk', programmes: [
+      show('Other Earlier Show', -90, -30),
+      show('Other Current Show', -30, 30, { subtitle: 'Local bulletin', desc: 'A second channel fixture.', category: 'News' }),
+      show('Other Next Show', 30, 90),
+    ] }
+    const activeId = channelId('tvg:one')
+    const previewId = channelId('tvg:gone')
+    const activeRef = `channel:${activeId}`
+    await mount(`/watch/${encodeURIComponent(activeRef)}`)
+    await click(document.querySelector('[data-testid="dock-hub-btn"]')!)
+    await click(document.querySelector('[data-testid="bh-mode-browse"]')!)
+    await typeInto(document.querySelector<HTMLInputElement>('.bh-search-box input')!, 'Gone')
+    await settle()
+    await click(document.querySelector('.bh-ch-card-select')!)
+    expect(document.querySelector('.bh-id-text')?.textContent).toContain('Gone Channel')
+    expect(text()).toContain('Currently watching: Channel One (undisturbed)')
+
+    await click(document.querySelector('[data-testid="bh-mode-mini-grid"]')!)
+    const miniSlot = [...document.querySelectorAll<HTMLButtonElement>('.bh-grid-slot:not(.is-empty)')]
+      .find((slot) => slot.textContent?.includes('Other Current Show'))!
+    await click(miniSlot)
+    expect(document.querySelector('.bh-synopsis-title')?.textContent).toBe('Other Current Show')
+    expect(document.querySelector('.bh-synopsis-layout')?.textContent).toContain('On Now')
+    const opensBeforeGuide = native.openStream.mock.calls.length
+    await click(button('Full Guide'))
+
+    expect(locationKey).toContain('/live?')
+    let guideParams = new URLSearchParams(locationKey.split('?')[1])
+    expect(guideParams.get('channel')).toBe(activeId)
+    expect(guideParams.get('focusChannel')).toBe(previewId)
+    expect(guideParams.get('q')).toBe('Gone')
+    expect(native.openStream).toHaveBeenCalledTimes(opensBeforeGuide)
+    expect(text()).toContain('A second channel fixture.')
+    const selectedCell = [...document.querySelectorAll<HTMLElement>('.prog')]
+      .find((cell) => cell.textContent?.includes('Other Current Show'))!
+    expect(selectedCell.className).toContain('is-selected')
+    expect(selectedCell.getAttribute('aria-label')).toContain('scheduled now')
+    expect(selectedCell.getAttribute('aria-label')).not.toContain('currently playing')
+    expect(button('Record Now')).toBeTruthy()
+    expect(text()).not.toContain('Catch-up available')
+    expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Catch-up'))).toBe(false)
+
+    await click(button('Record Now'))
+    expect(native.dvrStartRecording).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('Recording "Other Current Show" on Gone Channel')
+    await click(button('Watch Gone Channel'))
+    guideParams = new URLSearchParams(locationKey.split('?')[1])
+    expect(guideParams.get('channel')).toBe(previewId)
+    expect(guideParams.get('programme')).toBeTruthy()
+    expect(native.openStream.mock.calls.length).toBeGreaterThan(opensBeforeGuide)
+    expect(native.openStream).toHaveBeenLastCalledWith(otherStream)
+    const opensAfterTune = native.openStream.mock.calls.length
+
+    await click([...document.querySelectorAll<HTMLAnchorElement>('a')]
+      .find((link) => link.textContent?.includes('Return to Player'))!)
+    expect(locationKey).toContain(`/watch/${encodeURIComponent(`channel:${previewId}`)}`)
+    expect(native.openStream).toHaveBeenCalledTimes(opensAfterTune)
+    await act(async () => go(-1))
+    await settle()
+    expect(locationKey).toContain('/live?')
+    guideParams = new URLSearchParams(locationKey.split('?')[1])
+    expect(guideParams.get('channel')).toBe(previewId)
+    expect(guideParams.get('focusChannel')).toBe(previewId)
+    expect(guideParams.get('programme')).toBeTruthy()
+    expect(guideParams.get('q')).toBe('Gone')
+    expect(guideParams.get('guideDay')).toBe('0')
+    expect(text()).toContain('Other Current Show')
+    expect(text()).toContain('Return to Player')
   })
 
   it('channels view and other days use the same guide data', async () => {

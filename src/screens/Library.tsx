@@ -188,7 +188,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const findMovie = (sId: string, id: string) => xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
   const safeRef = (r: string) => isRefKidSafe(r, isKidsMode, findChannel, findCatalogTitle)
-  const resume = continueWatching(library, demoTitles).filter((r) => safeRef(r.ref))
+  const resume = continueWatching(library, demoTitles, findMovie, findSeries).filter((r) => safeRef(r.ref))
   const favRefs = isKidsMode ? library.favourites.filter(safeRef) : library.favourites
   const favs = resolveAll(favRefs, now, findChannel, programmeAt, demoTitles, findMovie, findSeries)
   const channels = favs.filter((r) => r.kind === 'channel')

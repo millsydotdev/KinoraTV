@@ -4,8 +4,8 @@ import { Icon } from './Icon'
 import { DEFAULT_HOME_SECTIONS, type HomeSectionSetting } from '../state/userPreferences'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
-import { useToast } from './Toast'
 import './HomeCustomizeModal.css'
+import { SaveIndicator } from './design-system/Feedback'
 
 interface HomeCustomizeModalProps {
   open: boolean
@@ -14,11 +14,11 @@ interface HomeCustomizeModalProps {
 
 export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
   const store = useStore()
-  const toast = useToast()
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const profileKey = `kinora.home_sections.v1.${profileId}`
   const userPrefs = store.userPreferences
+  const [storageErrorProfile, setStorageErrorProfile] = useState<string | null>(null)
 
   const currentSections = (() => {
     try {
@@ -46,7 +46,10 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
     userPrefs?.setHomeSectionsConfig(next)
     try {
       localStorage.setItem(profileKey, JSON.stringify(next))
-    } catch {}
+      setStorageErrorProfile(null)
+    } catch {
+      setStorageErrorProfile(profileId)
+    }
   }
 
   const handleMove = (index: number, direction: 'up' | 'down') => {
@@ -64,7 +67,10 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
     userPrefs?.setHomeSectionsConfig(reordered)
     try {
       localStorage.setItem(profileKey, JSON.stringify(reordered))
-    } catch {}
+      setStorageErrorProfile(null)
+    } catch {
+      setStorageErrorProfile(profileId)
+    }
   }
 
   const handleReset = () => {
@@ -73,8 +79,10 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
     userPrefs?.setCardDensity('comfortable')
     try {
       localStorage.removeItem(profileKey)
-    } catch {}
-    toast('Home screen layout reset to default')
+      setStorageErrorProfile(null)
+    } catch {
+      setStorageErrorProfile(profileId)
+    }
   }
 
   return (
@@ -97,7 +105,6 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
                 aria-pressed={currentDensity === d.id}
                 onClick={() => {
                   userPrefs?.setCardDensity(d.id)
-                  toast(`Density set to ${d.label}`)
                 }}
               >
                 <strong>{d.label}</strong>
@@ -157,6 +164,7 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
         </section>
       </div>
       <div className="dialog-actions">
+        <SaveIndicator status={storageErrorProfile === profileId ? 'error' : userPrefs?.saveState ?? 'idle'} />
         <button type="button" className="btn btn-primary" onClick={onClose}>
           Done
         </button>

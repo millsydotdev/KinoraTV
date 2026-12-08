@@ -176,10 +176,17 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   padding: 1rem 1.5rem;
   border-top: 1px solid var(--line);
   background: var(--surface-2);
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.whats-new-actions {
+  display: flex;
+  gap: 0.5rem;
 }
 
 .whats-new-creator-credit {

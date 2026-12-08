@@ -5,6 +5,7 @@ import {
   isVoiceSupported,
   VoiceRecognitionController,
 } from './voiceCommand'
+import * as commands from './commands'
 
 describe('Voice Command Subsystem', () => {
   beforeEach(() => {
@@ -133,6 +134,26 @@ describe('Voice Command Subsystem', () => {
       const navigate = vi.fn()
       const handled = executeVoiceAction({ type: 'playback', command: 'pause' }, navigate)
       expect(handled).toBe(true)
+    })
+
+    it('adjusts current volume by one tenth for voice volume commands', () => {
+      const dispatch = vi.spyOn(commands, 'dispatchKinoraCommand')
+      const navigate = vi.fn()
+
+      executeVoiceAction({ type: 'playback', command: 'volume_up' }, navigate)
+      executeVoiceAction({ type: 'playback', command: 'volume_down' }, navigate)
+
+      expect(dispatch).toHaveBeenNthCalledWith(1, {
+        type: 'adjustVolume',
+        payload: { delta: 0.1 },
+        source: 'voice',
+      })
+      expect(dispatch).toHaveBeenNthCalledWith(2, {
+        type: 'adjustVolume',
+        payload: { delta: -0.1 },
+        source: 'voice',
+      })
+      dispatch.mockRestore()
     })
   })
 

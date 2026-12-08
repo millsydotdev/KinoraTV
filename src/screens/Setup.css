@@ -278,6 +278,8 @@
 @media (max-width: 900px) {
   .setup--welcome::before { background-position: 58% center; }
   .setup-welcome { width: min(680px, 92vw); }
+  .setup--welcome .setup-body { flex-direction: column; }
+  .setup--welcome .setup-sample-preview { position: static; align-self: flex-end; margin: 12px 0 0; }
   .setup-studio { grid-template-columns: 190px minmax(0, 1fr); }
   .setup-studio-preview { display: none; }
   .setup-tv-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -317,7 +319,7 @@
   .setup-studio-settings { margin: 0; padding-inline: 9px; }
   .setup-studio-workspace { min-height: 420px; padding: 22px 18px; }
   .setup-studio-workspace h1 { font-size: 2rem; }
-  .setup-studio-subtitle { margin: -8px 0 -4px; font-size: 1.15rem; }
+  .setup-studio-subtitle { margin: 5px 0 8px 6px; font-size: 1.15rem; }
   .setup-studio-description, .setup-studio-privacy { margin-left: 0; }
   .setup-studio-lower { top: 0; grid-template-columns: 1fr; gap: 18px; margin-top: 18px; }
   .setup-studio-interests { padding-right: 0; }
@@ -352,6 +354,18 @@
   .setup-tv-actions > * > svg:last-child { top: 40px; right: 16px; }
   .setup--tv::before { background-position: 54% center; }
   .setup-sample-preview { display: none; }
+}
+/* The approved background is right-aligned at 56vh. On very wide viewports fade
+   from the edge of one artwork instance instead of allowing a second tile. */
+@media (min-width: 3000px) {
+  .setup--tv::before {
+    --setup-tv-art-start: max(0px, calc(100% - 56vh * 1376 / 768));
+    background-image:
+      linear-gradient(90deg, var(--bg) var(--setup-tv-art-start), rgb(var(--bg-rgb) / .66) calc(var(--setup-tv-art-start) + 8%), rgb(var(--bg-rgb) / .12) calc(var(--setup-tv-art-start) + 31%), transparent 100%),
+      linear-gradient(0deg, var(--bg) 0%, rgb(var(--bg-rgb) / .72) 12%, transparent 72%),
+      url('/onboarding/low-orbit.jpg');
+    background-repeat: no-repeat;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   .setup-interest, .setup-tv-actions > *, .setup-studio-nav, .setup-studio-preview, .setup-studio-current { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--surface); }

@@ -248,10 +248,10 @@ export function navigateSpatial(direction: NavDirection): boolean {
 }
 
 /** Sets focus on an element and ensures it is scrolled smoothly into view. */
-export function focusAndReveal(element: HTMLElement) {
+export function focusAndReveal(element: HTMLElement, playFeedback = true) {
   if (!element || typeof element.focus !== 'function') return
   element.focus()
-  if (typeof document !== 'undefined' && document.documentElement.dataset.mode === 'tv') {
+  if (playFeedback && typeof document !== 'undefined' && document.documentElement.dataset.mode === 'tv') {
     playNavTickSound()
   }
   element.setAttribute('data-tv-focused', 'true')
@@ -313,7 +313,7 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
       // A stale or malformed selector falls back to a validated focus target.
     }
     if (target && candidates.includes(target)) {
-      focusAndReveal(target)
+      focusAndReveal(target, false)
       return true
     }
   }
@@ -323,7 +323,7 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
 
   if (defaultTarget) {
     if (revealFallback) {
-      focusAndReveal(defaultTarget)
+      focusAndReveal(defaultTarget, false)
     } else if (typeof defaultTarget.focus === 'function') {
       defaultTarget.focus({ preventScroll: true })
     }

@@ -81,6 +81,23 @@ describe('VirtualKeyboard component', () => {
     expect(container.textContent).toContain('Clipboard access unavailable')
   })
 
+  it('reports clipboard permission rejection without changing the text', async () => {
+    const onChange = vi.fn()
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { readText: vi.fn().mockRejectedValue(new Error('Permission denied')) },
+      configurable: true,
+    })
+    await act(async () => {
+      root!.render(<VirtualKeyboard open value="typed" onChange={onChange} onSubmit={vi.fn()} onClose={vi.fn()} />)
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')?.click()
+    })
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Clipboard access unavailable')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('appends characters on key click', () => {
     const onChange = vi.fn()
     act(() => {

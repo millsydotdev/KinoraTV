@@ -43,8 +43,12 @@ export interface BookReadingProgress {
 }
 
 import { htmlToText } from './htmlText'
+import { MAX_BOOK_FILE_BYTES } from './bookLimits'
 
 const READING_PROGRESS_PREFIX = 'kinora.reading_progress.v1'
+const MAX_EPUB_ENTRIES = 4096
+const MAX_EPUB_TEXT_ENTRY_BYTES = 8 * 1024 * 1024
+const MAX_EPUB_TEXT_BYTES = 32 * 1024 * 1024
 
 export function readingProgressStorageKey(profileId = 'default'): string {
   return profileId === 'default' ? READING_PROGRESS_PREFIX : `${READING_PROGRESS_PREFIX}.${profileId}`
@@ -176,16 +180,43 @@ function readU32LE(bytes: Uint8Array, offset: number): number {
   )
 }
 
-async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+async function inflateRawBytes(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('EPUB DEFLATE decompression requires DecompressionStream support in this runtime.')
   }
   const ds = new DecompressionStream('deflate-raw')
   const writer = ds.writable.getWriter()
-  await writer.write(compressed as unknown as BufferSource)
-  await writer.close()
-  const out = await new Response(ds.readable).arrayBuffer()
-  return new Uint8Array(out)
+  const reader = ds.readable.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+  const write = (async () => {
+    await writer.write(compressed as unknown as BufferSource)
+    await writer.close()
+  })()
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) throw new Error('EPUB text content exceeds the supported size limit.')
+      chunks.push(value)
+    }
+    await write
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    await writer.abort().catch(() => {})
+    await write.catch(() => {})
+    throw error
+  }
+
+  const output = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    output.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return output
 }
 
 /** Lightweight pure-TypeScript ZIP extractor for standard EPUB archives. */
@@ -212,6 +243,9 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
   }
 
   const cdEntries = readU16LE(bytes, eocdOffset + 10)
+  if (cdEntries > MAX_EPUB_ENTRIES) {
+    throw new Error('EPUB archive contains too many entries to read safely.')
+  }
   const cdOffset = readU32LE(bytes, eocdOffset + 16)
   const entries: ZipEntry[] = []
 
@@ -231,25 +265,39 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
   }
 
   const files = new Map<string, Uint8Array>()
+  let declaredTextBytes = 0
+  let expandedTextBytes = 0
   for (const entry of entries) {
     if (entry.name.endsWith('/')) continue
+    // Reader only consumes EPUB metadata and chapter text, not artwork or font assets.
+    if (!/\.(xml|opf|xhtml|html?|htm)$/i.test(entry.name)) continue
+    if (entry.uncompressedSize > MAX_EPUB_TEXT_ENTRY_BYTES || declaredTextBytes + entry.uncompressedSize > MAX_EPUB_TEXT_BYTES) {
+      throw new Error('EPUB text content exceeds the supported size limit.')
+    }
+    declaredTextBytes += entry.uncompressedSize
     const lh = entry.localHeaderOffset
     if (lh + 30 > bytes.length || readU32LE(bytes, lh) !== 0x04034b50) continue
     const lhNameLen = readU16LE(bytes, lh + 26)
     const lhExtraLen = readU16LE(bytes, lh + 28)
     const dataStart = lh + 30 + lhNameLen + lhExtraLen
+    if (dataStart + entry.compressedSize > bytes.length) {
+      throw new Error('Invalid EPUB archive: entry extends beyond the ZIP data.')
+    }
     const slice = bytes.subarray(dataStart, dataStart + entry.compressedSize)
 
+    let content: Uint8Array | null = null
     if (entry.compressionMethod === 0) {
-      files.set(entry.name, slice)
+      content = slice
     } else if (entry.compressionMethod === 8) {
-      try {
-        const inflated = await inflateRawBytes(slice)
-        files.set(entry.name, inflated)
-      } catch {
-        // Skip undecodable binary asset
-      }
+      content = await inflateRawBytes(slice, Math.min(MAX_EPUB_TEXT_ENTRY_BYTES, MAX_EPUB_TEXT_BYTES - expandedTextBytes))
     }
+    if (!content) continue
+    if (content.byteLength !== entry.uncompressedSize) throw new Error('Invalid EPUB archive: entry size does not match its ZIP directory.')
+    if (expandedTextBytes + content.byteLength > MAX_EPUB_TEXT_BYTES) {
+      throw new Error('EPUB text content exceeds the supported size limit.')
+    }
+    expandedTextBytes += content.byteLength
+    files.set(entry.name, content)
   }
 
   return files
@@ -357,13 +405,24 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
 export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
   const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name
   const lower = file.name.toLowerCase()
+  const isEpub = lower.endsWith('.epub')
+  const isPdf = lower.endsWith('.pdf')
+  const isHtml = lower.endsWith('.html') || lower.endsWith('.xhtml') || lower.endsWith('.htm')
+  const isText = lower.endsWith('.txt') || lower.endsWith('.md')
 
-  if (lower.endsWith('.epub')) {
+  if (!isEpub && !isPdf && !isHtml && !isText) {
+    throw new Error('Kinora Reader does not support this file format.')
+  }
+  if (file.size > MAX_BOOK_FILE_BYTES) {
+    throw new Error('Selected file exceeds the 25 MiB Reader limit.')
+  }
+
+  if (isEpub) {
     const buf = await file.arrayBuffer()
     return parseEpubBuffer(buf, cleanTitle)
   }
 
-  if (lower.endsWith('.pdf')) {
+  if (isPdf) {
     const buffer = await file.arrayBuffer()
     const pdfBytes = new Uint8Array(buffer)
     const isPdfHeader =
@@ -386,7 +445,7 @@ export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
     }
   }
 
-  if (lower.endsWith('.html') || lower.endsWith('.xhtml') || lower.endsWith('.htm')) {
+  if (isHtml) {
     const text = await file.text()
     const extracted = extractParagraphsFromHtml(text)
     return {

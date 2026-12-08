@@ -9,9 +9,10 @@ import { Icon } from './Icon'
 import { ChannelMark, ProgrammeArt } from './ui'
 import { AgeRatingBadge } from './AgeRatingBadge'
 import { TechnicalBadge } from './TechnicalBadges'
+import { isCatchupSupportedChannel } from '../lib/xtreamCatchup'
 import './BroadcastHub.css'
 
-export type HubStreamStatus = 'playing' | 'connecting' | 'buffering' | 'reconnecting' | 'failed' | 'demo'
+export type HubStreamStatus = 'playing' | 'paused' | 'connecting' | 'buffering' | 'reconnecting' | 'failed' | 'demo'
 
 export interface BroadcastHubProps {
   level: Exclude<BroadcastHubLevel, 'hidden'>
@@ -36,7 +37,7 @@ export interface BroadcastHubProps {
   onToggleRecord?: (ch: Channel, prog?: Programme) => void
   onTogglePin?: () => void
   onTuneChannel: (ch: Channel) => void
-  onOpenFullGuide: () => void
+  onOpenFullGuide: (channel: Channel, programme?: Programme, query?: string) => void
   onOpenSources: () => void
   onOpenDiagnostics?: () => void
   onConfigureGuide?: () => void
@@ -78,6 +79,7 @@ export function BroadcastHub({
 }: BroadcastHubProps) {
   const [previewChannelId, setPreviewChannelId] = useState<string>(activeChannel.id)
   const [selectedProgIndex, setSelectedProgIndex] = useState<number>(0)
+  const [selectedProgramme, setSelectedProgramme] = useState<{ channelId: string; programme: Programme } | null>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<BrowseFilter>('all')
   const [miniGuideMode, setMiniGuideMode] = useState<'grid' | 'list'>('grid')
@@ -111,7 +113,12 @@ export function BroadcastHub({
     () => daySchedule.filter((p) => p.stop > now).slice(0, 6),
     [daySchedule, now],
   )
-  const focusedProg = upcomingList[selectedProgIndex] ?? currentProg
+  const focusedProgrammeIndex = selectedProgramme?.channelId === previewChannel.id
+    ? upcomingList.findIndex((p) => p.id === selectedProgramme.programme.id)
+    : selectedProgIndex
+  const focusedProg = selectedProgramme?.channelId === previewChannel.id
+    ? selectedProgramme.programme
+    : upcomingList[selectedProgIndex] ?? currentProg
 
   const progPct = currentProg && currentProg.stop > currentProg.start
     ? Math.max(0, Math.min(100, Math.round(((now - currentProg.start) / (currentProg.stop - currentProg.start)) * 100)))
@@ -134,7 +141,7 @@ export function BroadcastHub({
       .filter((ch) => {
         if (filter === 'favourites' && !favouriteIds.includes(`channel:${ch.id}`)) return false
         if (filter === 'recent' && !recentChannelIds.includes(ch.id)) return false
-        if (filter === 'catchup' && !(ch.tvArchive || ch.catchupType || ch.catchupSource)) return false
+        if (filter === 'catchup' && !isCatchupSupportedChannel(ch)) return false
         if (!['all', 'favourites', 'recent', 'catchup'].includes(filter) && ch.group !== filter) return false
         if (!q) return true
         const name = cleanChannelTitle(ch.name).toLowerCase()
@@ -216,9 +223,12 @@ export function BroadcastHub({
     if (isDelayed) {
       return (
         <span className="bh-pill bh-pill-warn" data-testid="bh-status-delayed">
-          Delayed {timeshiftOffsetLabel ?? ''}
+          Delayed {timeshiftOffsetLabel ?? ''}{resolvedStatus === 'paused' ? ' · Paused' : ''}
         </span>
       )
+    }
+    if (resolvedStatus === 'paused') {
+      return <span className="bh-pill bh-pill-info" data-testid="bh-status-paused">Paused</span>
     }
     return (
       <>
@@ -543,6 +553,7 @@ export function BroadcastHub({
                           className="bh-mini-action"
                           onClick={() => {
                             setSelectedProgIndex(1)
+                            setSelectedProgramme(null)
                             onSetLevel('synopsis')
                           }}
                         >
@@ -578,8 +589,8 @@ export function BroadcastHub({
                 {focusedProg ? (
                   <>
                     <div className="bh-slot-head">
-                      <span className={focusedProg.id === currentProg?.id ? 'badge-live' : 'bh-pill bh-pill-neutral'}>
-                        {focusedProg.id === currentProg?.id ? 'On Now' : 'Upcoming'}
+                      <span className={focusedProg.stop <= now ? 'bh-pill bh-pill-neutral' : focusedProg.id === currentProg?.id ? 'badge-live' : 'bh-pill bh-pill-neutral'}>
+                        {focusedProg.stop <= now ? 'Past' : focusedProg.id === currentProg?.id ? 'On Now' : 'Upcoming'}
                       </span>
                       <strong className="bh-synopsis-title">{focusedProg.title}</strong>
                       {focusedProg.rating && <AgeRatingBadge rating={focusedProg.rating} />}
@@ -602,8 +613,12 @@ export function BroadcastHub({
                           <button
                             key={p.id}
                             type="button"
-                            className={`bh-up-chip ${idx === selectedProgIndex ? 'is-selected' : ''}`}
-                            onClick={() => setSelectedProgIndex(idx)}
+                            className={`bh-up-chip ${idx === focusedProgrammeIndex ? 'is-selected' : ''}`}
+                            aria-pressed={idx === focusedProgrammeIndex}
+                            onClick={() => {
+                              setSelectedProgIndex(idx)
+                              setSelectedProgramme({ channelId: previewChannel.id, programme: p })
+                            }}
                           >
                             <span className="tnum">{clock(p.start, timeFormat)}</span>
                             <span>{p.title}</span>
@@ -801,14 +816,25 @@ export function BroadcastHub({
                                 const leftPct = ((s - gridStart) / gridSpanMs) * 100
                                 const widthPct = Math.max(5, ((e - s) / gridSpanMs) * 100)
                                 const onAir = p.start <= now && p.stop > now
+                                const isPlaying = onAir && ch.id === activeChannel.id && resolvedStatus === 'playing' && !isDelayed
+                                const currentPlaybackLabel = !onAir || ch.id !== activeChannel.id
+                                  ? ''
+                                  : resolvedStatus === 'playing'
+                                    ? isDelayed ? ', playback delayed' : ', currently playing'
+                                    : resolvedStatus === 'demo' ? ', sample playback' : `, playback ${resolvedStatus}`
+                                const playbackClass = onAir && ch.id === activeChannel.id
+                                  ? resolvedStatus === 'buffering' ? ' is-buffering' : resolvedStatus === 'paused' ? ' is-paused' : ''
+                                  : ''
                                 return (
                                   <button
                                     key={p.id}
                                     type="button"
-                                    className={`bh-grid-slot${onAir ? ' is-on-air' : ''}`}
+                                    className={`bh-grid-slot${onAir ? ' is-on-air' : ''}${isPlaying ? ' is-playing' : ''}${playbackClass}`}
                                     style={{ left: `${leftPct}%`, width: `calc(${widthPct}% - 3px)` }}
+                                    aria-label={`${p.title}, ${ch.cleanName || cleanChannelTitle(ch.name)}${onAir ? ', scheduled now' : ''}${currentPlaybackLabel}`}
                                     onClick={() => {
                                       setPreviewChannelId(ch.id)
+                                      setSelectedProgramme({ channelId: ch.id, programme: p })
                                       onSetLevel('synopsis')
                                     }}
                                   >
@@ -829,6 +855,13 @@ export function BroadcastHub({
                     const chNow = programmeAt(ch, now)
                     const chNext = nextProgramme(ch, now)
                     const isWatching = ch.id === activeChannel.id
+                    const nowPlaybackLabel = !isWatching
+                      ? ''
+                      : resolvedStatus === 'playing'
+                        ? isDelayed ? 'Currently playing, delayed' : 'Currently playing'
+                        : resolvedStatus === 'demo' ? 'Sample playback'
+                          : resolvedStatus === 'failed' ? 'Playback unavailable'
+                            : `Playback ${resolvedStatus}`
                     return (
                       <div key={ch.id} className={`bh-list-row${isWatching ? ' is-watching' : ''}`}>
                         <button
@@ -846,7 +879,7 @@ export function BroadcastHub({
                           </div>
                           <div className="bh-list-row-now">
                             <span className="bh-list-label">Now</span>
-                            <strong>{chNow?.title ?? 'No programme listings'}</strong>
+                            <strong>{chNow?.title ?? 'No programme listings'}{nowPlaybackLabel && <span className="sr-only">, {nowPlaybackLabel}</span>}</strong>
                           </div>
                           <div className="bh-list-row-next">
                             <span className="bh-list-label">Next</span>
@@ -874,7 +907,11 @@ export function BroadcastHub({
                   <dt>Stream Feeds</dt>
                   <dd>{serverCount > 0 ? `${serverCount} configured feed${serverCount === 1 ? '' : 's'}` : 'Sample / single feed'}</dd>
                   <dt>Catch-Up Archive</dt>
-                  <dd>{previewChannel.tvArchive || previewChannel.catchupType || previewChannel.catchupSource ? `${previewChannel.tvArchiveDuration || 7} days available` : 'Not advertised'}</dd>
+                  <dd>{isCatchupSupportedChannel(previewChannel)
+                    ? previewChannel.tvArchiveDuration && previewChannel.tvArchiveDuration > 0
+                      ? `${previewChannel.tvArchiveDuration} days reported`
+                      : 'Catch-up supported; window not reported'
+                    : 'Not advertised'}</dd>
                 </dl>
               </div>
               <div className="bh-context-card">
@@ -896,9 +933,9 @@ export function BroadcastHub({
                       <span>Guide &amp; EPG Settings</span>
                     </button>
                   )}
-                  <button type="button" className="bh-mini-action" onClick={onOpenFullGuide}>
+                  <button type="button" className="bh-mini-action" onClick={() => onOpenFullGuide(previewChannel, focusedProg, query)}>
                     <Icon name="tv" size={13} />
-                    <span>Channel Schedule Drawer</span>
+                    <span>Open Full Guide</span>
                   </button>
                 </div>
               </div>
@@ -933,9 +970,9 @@ export function BroadcastHub({
                 <span>Sources{serverCount > 0 ? ` (${serverCount})` : ''}</span>
               </button>
             </div>
-            <button type="button" className="bh-mini-action" onClick={onOpenFullGuide}>
+            <button type="button" className="bh-mini-action" onClick={() => onOpenFullGuide(previewChannel, focusedProg, query)}>
               <Icon name="guide" size={13} />
-              <span>Full Schedule (G)</span>
+              <span>Full Guide</span>
             </button>
           </div>
         </>

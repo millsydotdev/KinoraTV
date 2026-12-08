@@ -158,6 +158,19 @@
   gap: 6px;
 }
 
+.episode-detail-artwork-source {
+  position: absolute;
+  left: 20px;
+  bottom: 18px;
+  z-index: 5;
+  background: rgb(var(--scrim) / 0.76);
+  border: 1px solid rgb(var(--scrim) / 0.35);
+  border-radius: var(--r-s, 6px);
+  color: var(--text);
+  font-size: 0.75rem;
+  padding: 4px 10px;
+}
+
 /* CENTERED HERO PLAY AFFORDANCE */
 .episode-detail-hero-play {
   position: absolute;

@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
+import { deflateRawSync } from 'node:zlib'
+import { MAX_BOOK_FILE_BYTES } from './bookLimits'
 import {
   extractParagraphsFromHtml,
+  extractZipEntries,
   loadAllBookProgress,
   parseEpubBuffer,
   parseLocalBookFile,
@@ -9,8 +12,8 @@ import {
   saveBookProgress,
 } from './bookParser'
 
-/** Builds a minimal valid uncompressed ZIP (stored method 0) for testing EPUB extraction. */
-function buildStoredZip(files: { name: string; content: string }[]): ArrayBuffer {
+/** Builds a minimal ZIP fixture with stored or DEFLATE entries. */
+function buildZip(files: { name: string; content: string; compression?: 0 | 8; declaredUncompressedSize?: number }[]): ArrayBuffer {
   const enc = new TextEncoder()
   const localParts: Uint8Array[] = []
   const centralParts: Uint8Array[] = []
@@ -18,15 +21,17 @@ function buildStoredZip(files: { name: string; content: string }[]): ArrayBuffer
 
   for (const file of files) {
     const nameBytes = enc.encode(file.name)
-    const dataBytes = enc.encode(file.content)
+    const plainBytes = enc.encode(file.content)
+    const compressionMethod = file.compression ?? 0
+    const dataBytes = compressionMethod === 8 ? new Uint8Array(deflateRawSync(plainBytes)) : plainBytes
 
     const local = new Uint8Array(30 + nameBytes.length + dataBytes.length)
     const lv = new DataView(local.buffer)
     lv.setUint32(0, 0x04034b50, true)
     lv.setUint16(4, 20, true)
-    lv.setUint16(8, 0, true) // stored
+    lv.setUint16(8, compressionMethod, true)
     lv.setUint32(18, dataBytes.length, true)
-    lv.setUint32(22, dataBytes.length, true)
+    lv.setUint32(22, plainBytes.length, true)
     lv.setUint16(26, nameBytes.length, true)
     local.set(nameBytes, 30)
     local.set(dataBytes, 30 + nameBytes.length)
@@ -37,9 +42,9 @@ function buildStoredZip(files: { name: string; content: string }[]): ArrayBuffer
     cv.setUint32(0, 0x02014b50, true)
     cv.setUint16(4, 20, true)
     cv.setUint16(6, 20, true)
-    cv.setUint16(10, 0, true)
+    cv.setUint16(10, compressionMethod, true)
     cv.setUint32(20, dataBytes.length, true)
-    cv.setUint32(24, dataBytes.length, true)
+    cv.setUint32(24, file.declaredUncompressedSize ?? plainBytes.length, true)
     cv.setUint16(28, nameBytes.length, true)
     cv.setUint32(42, offset, true)
     central.set(nameBytes, 46)
@@ -105,7 +110,7 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
   })
 
   it('parses a real EPUB ZIP archive via container.xml and OPF spine', async () => {
-    const zip = buildStoredZip([
+    const zip = buildZip([
       {
         name: 'META-INF/container.xml',
         content: `<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>`,
@@ -131,6 +136,33 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     expect(book.chapters).toHaveLength(2)
     expect(book.chapters[0]?.title).toBe('Departure')
     expect(book.chapters[1]?.content).toContain('Compass steady due north.')
+  })
+
+  it('bounds actual EPUB text expansion even when the ZIP directory understates the size', async () => {
+    const zip = buildZip([{
+      name: 'chapter.xhtml',
+      content: `<html><body><p>${'x'.repeat(9 * 1024 * 1024)}</p></body></html>`,
+      compression: 8,
+      declaredUncompressedSize: 1,
+    }])
+
+    await expect(extractZipEntries(zip)).rejects.toThrow('EPUB text content exceeds the supported size limit.')
+  })
+
+  it('skips unused artwork assets and rejects excessive ZIP entry counts', async () => {
+    const artworkZip = buildZip([{
+      name: 'images/cover.jpg',
+      content: 'unused cover bytes',
+      compression: 8,
+      declaredUncompressedSize: 64 * 1024 * 1024,
+    }])
+    expect(await extractZipEntries(artworkZip)).toEqual(new Map())
+
+    const oversizedDirectory = buildZip(Array.from({ length: 4097 }, (_, index) => ({
+      name: `chapter-${index}.xhtml`,
+      content: '',
+    })))
+    await expect(extractZipEntries(oversizedDirectory)).rejects.toThrow('EPUB archive contains too many entries to read safely.')
   })
 
   it('persists profile-scoped reading progress and bookmarks', () => {
@@ -171,5 +203,21 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     } as unknown as File
 
     await expect(parseLocalBookFile(invalidFile)).rejects.toThrow('missing %PDF- header')
+  })
+
+  it.each(['Large.epub', 'Large.pdf', 'Large.txt', 'Large.md', 'Large.html', 'Large.xhtml'])('rejects oversized supported files before reading bytes (%s)', async (name) => {
+    const oversizedFile = {
+      name,
+      size: MAX_BOOK_FILE_BYTES + 1,
+      arrayBuffer: () => { throw new Error('File bytes should not be read') },
+      text: () => { throw new Error('File text should not be read') },
+    } as unknown as File
+
+    await expect(parseLocalBookFile(oversizedFile)).rejects.toThrow('Selected file exceeds the 25 MiB Reader limit.')
+  })
+
+  it('refuses unrecognized book extensions instead of parsing them as plain text', async () => {
+    const unsupportedFile = new File(['not readable text'], 'Example.mobi', { type: 'application/x-mobipocket-ebook' })
+    await expect(parseLocalBookFile(unsupportedFile)).rejects.toThrow('Kinora Reader does not support this file format.')
   })
 })

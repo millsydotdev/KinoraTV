@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { playNavTickSound } from './soundEffects'
 import {
   calculateSpatialScore,
   getFocusableCandidates,
@@ -9,6 +10,8 @@ import {
   restoreRouteFocus,
   saveRouteFocus,
 } from './remoteNav'
+
+vi.mock('./soundEffects', () => ({ playNavTickSound: vi.fn() }))
 
 describe('Kinora Universal Spatial Navigation', () => {
   let container: HTMLDivElement
@@ -254,6 +257,56 @@ describe('Kinora Universal Spatial Navigation', () => {
     const restored = restoreRouteFocus('/')
     expect(restored).toBe(true)
     expect(document.activeElement).toBe(homeBtn)
+  })
+
+  it('does not play TV navigation feedback when restoring route focus', () => {
+    const previousMode = document.documentElement.dataset.mode
+    document.documentElement.dataset.mode = 'tv'
+    const target = document.createElement('button')
+    target.setAttribute('data-nav-default', 'true')
+    container.appendChild(target)
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    vi.mocked(playNavTickSound).mockClear()
+
+    expect(restoreRouteFocus('/tv-route-startup-focus')).toBe(true)
+    expect(document.activeElement).toBe(target)
+    expect(playNavTickSound).not.toHaveBeenCalled()
+
+    const saved = document.createElement('button')
+    saved.id = 'saved-route-focus'
+    container.appendChild(saved)
+    vi.spyOn(saved, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    saved.focus()
+    saveRouteFocus('/tv-route-return-focus')
+    const other = document.createElement('button')
+    container.appendChild(other)
+    other.focus()
+    expect(document.activeElement).toBe(other)
+    expect(restoreRouteFocus('/tv-route-return-focus')).toBe(true)
+    expect(document.activeElement).toBe(saved)
+    expect(playNavTickSound).not.toHaveBeenCalled()
+
+    if (previousMode === undefined) delete document.documentElement.dataset.mode
+    else document.documentElement.dataset.mode = previousMode
+  })
+
+  it('keeps TV navigation feedback for directional user movement', () => {
+    const previousMode = document.documentElement.dataset.mode
+    document.documentElement.dataset.mode = 'tv'
+    const first = document.createElement('button')
+    const second = document.createElement('button')
+    container.append(first, second)
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 20, top: 0, bottom: 20, width: 20, height: 20 } as DOMRect)
+    vi.spyOn(second, 'getBoundingClientRect').mockReturnValue({ left: 30, right: 50, top: 0, bottom: 20, width: 20, height: 20 } as DOMRect)
+    first.focus()
+    vi.mocked(playNavTickSound).mockClear()
+
+    expect(navigateSpatial('right')).toBe(true)
+    expect(document.activeElement).toBe(second)
+    expect(playNavTickSound).toHaveBeenCalledOnce()
+
+    if (previousMode === undefined) delete document.documentElement.dataset.mode
+    else document.documentElement.dataset.mode = previousMode
   })
 
   it('skips invalid default and stale restored focus targets', () => {

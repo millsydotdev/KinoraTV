@@ -20,12 +20,12 @@ describe('Universal PlaybackContext', () => {
   let root: Root
   let currentContext: UniversalPlaybackContextValue | null = null
 
-  function TestConsumer() {
+  function TestConsumer({ withVideo = false }: { withVideo?: boolean }) {
     const ctx = useUniversalPlayback()
     useEffect(() => {
       currentContext = ctx
     })
-    return null
+    return withVideo ? <video ref={ctx.videoRef} /> : null
   }
 
   beforeEach(() => {
@@ -77,6 +77,33 @@ describe('Universal PlaybackContext', () => {
 
     expect(currentContext?.activeStream).toEqual(sampleItem)
     expect(currentContext?.pipMode).toBe('docked')
+  })
+
+  it('adjusts playback volume relatively and clamps at the media range', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer withVideo />
+          </PlaybackProvider>
+        </StoreProvider>
+      )
+    })
+
+    await act(async () => currentContext?.playStream({
+      ref: 'movie:volume-test',
+      streamUrl: 'https://example.com/volume-test.m3u8',
+      title: 'Volume test',
+    }))
+
+    await act(async () => dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' }))
+    expect(currentContext?.videoRef.current?.volume).toBeCloseTo(0.9)
+    await act(async () => dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: 0.1 }, source: 'voice' }))
+    expect(currentContext?.videoRef.current?.volume).toBeCloseTo(1)
+
+    await act(async () => currentContext?.setVolume(0.05))
+    await act(async () => dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' }))
+    expect(currentContext?.videoRef.current?.volume).toBe(0)
   })
 
   it('allows only one quick recovery restart until playback progresses', async () => {

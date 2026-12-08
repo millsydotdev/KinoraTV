@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistReport, SourceIndexReport } from '../lib/native'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
@@ -84,23 +85,32 @@ const report: PlaylistReport = {
 }
 
 let root: Root
+let profileControls: ReturnType<typeof useProfiles> | null = null
+function ProfileController() {
+  const profiles = useProfiles()
+  useEffect(() => { profileControls = profiles }, [profiles])
+  return null
+}
 const settle = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() }) }
-async function mount(path: string) {
+async function mount(path: string, withProfiles = false) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  const routes = <ToastProvider><Routes>
+    <Route path="/setup" element={<Setup />} />
+    <Route path="/" element={<Home />} />
+    <Route path="/live" element={<LiveTV />} />
+    <Route path="/podcasts" element={<PodcastsScreen />} />
+    <Route path="/books" element={<BooksScreen />} />
+    <Route path="/music" element={<MusicScreen />} />
+    <Route path="/radio" element={<RadioScreen />} />
+  </Routes></ToastProvider>
   await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[path]}>
-        <StoreProvider><ToastProvider><Routes>
-          <Route path="/setup" element={<Setup />} />
-          <Route path="/" element={<Home />} />
-          <Route path="/live" element={<LiveTV />} />
-          <Route path="/podcasts" element={<PodcastsScreen />} />
-          <Route path="/books" element={<BooksScreen />} />
-          <Route path="/music" element={<MusicScreen />} />
-          <Route path="/radio" element={<RadioScreen />} />
-        </Routes></ToastProvider></StoreProvider>
+        {withProfiles
+          ? <ProfileProvider><ProfileController /><StoreProvider>{routes}</StoreProvider></ProfileProvider>
+          : <StoreProvider>{routes}</StoreProvider>}
       </MemoryRouter>,
     )
   })
@@ -125,6 +135,7 @@ const setInput = async (selector: string, value: string) => {
 
 beforeEach(() => {
   localStorage.clear()
+  profileControls = null
   for (const fn of Object.values(native)) fn.mockReset()
   native.inNativeShell.mockReturnValue(true)
   native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
@@ -154,6 +165,13 @@ describe('a new user', () => {
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(text()).not.toContain('Harbour Lights')
+  })
+
+  it('moves keyboard focus to the active setup heading when a step replaces the current screen', async () => {
+    await mount('/setup')
+    await click('Advanced Setup')
+
+    expect(document.activeElement).toBe(document.getElementById('setup-studio-title'))
   })
 
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
@@ -297,6 +315,32 @@ describe('a new user', () => {
     expect(text()).toContain('EPG Guides')
   })
 
+  it('does not let a pending guide import move the next profile through Setup', async () => {
+    let finishGuide = () => {}
+    native.fetchGuide.mockImplementationOnce(() => new Promise((resolve) => {
+      finishGuide = () => resolve({ programmes: 1200, channels: 25, start: 0, stop: 0 })
+    }))
+    await mount('/setup', true)
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    await setInput('input[placeholder*="epg.xml.gz"]', 'https://epg.example.com/guide.xml.gz')
+    await click('Add XMLTV Guide')
+    expect(text()).toContain('Reading guide...')
+
+    let nextProfileId = ''
+    await act(async () => { nextProfileId = profileControls!.addProfile('Kids', true).id })
+    await act(async () => { profileControls!.switchProfile(nextProfileId) })
+    await settle()
+    expect(document.querySelector('h1')?.textContent).toBe('Welcome to Kinora')
+
+    await act(async () => { finishGuide() })
+    await settle()
+    expect(document.querySelector('h1')?.textContent).toBe('Welcome to Kinora')
+    expect(JSON.parse(localStorage.getItem(`kinora.onboarding.v2.${nextProfileId}`) ?? '{}')).toMatchObject({ status: 'not_started', step: 'welcome' })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'artwork', completedSteps: ['guide'], unresolvedRequirements: ['channels'] })
+  })
+
   it('can skip every step and is told how to come back', async () => {
     await mount('/setup')
     await click('TV')
@@ -388,6 +432,59 @@ describe('a new user', () => {
     expect(text()).toContain('Review and finish')
   })
 
+  it('stays in Setup recovery when saving before leave fails', async () => {
+    await mount('/setup')
+    await click('Easy Setup')
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.onboarding.v2') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    try {
+      await click('Save and leave')
+      expect(text()).toContain('Setup needs attention')
+      expect(text()).not.toContain('Nothing to watch yet')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('stays in Setup recovery when deferring Setup fails', async () => {
+    await mount('/setup')
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.onboarding.v2') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    try {
+      await click('Set up later')
+      expect(text()).toContain('Setup needs attention')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('keeps a setup destination open when saving the checkpoint fails', async () => {
+    await mount('/setup')
+    await click('Music & Radio')
+    await click('Easy Setup')
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.onboarding.v2') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    try {
+      await click('Choose a music catalogue or archive')
+      expect(text()).toContain('Setup needs attention')
+      expect(text()).not.toContain('Music Discovery & Archives')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
   it('shows a status-aware checklist that jumps to and highlights a chosen step', async () => {
     await mount('/setup')
     await click('TV')
@@ -422,6 +519,38 @@ describe('a new user', () => {
     expect(document.querySelector('[role="alert"]')).not.toBeNull()
     await click('Add Playlist')
     expect(text()).toContain('Added Sources (1)')
+  })
+
+  it('recovers the Setup screen after progress persistence fails', async () => {
+    await mount('/setup')
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.onboarding.v2') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    try {
+      await click('Easy Setup')
+      expect(text()).toContain('Setup needs attention')
+      expect(text()).toContain('Your changes are still available in this session')
+    } finally {
+      write.mockRestore()
+    }
+
+    await click('Retry saving progress')
+    expect(text()).toContain('Appearance and accessibility')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'in_progress', path: 'easy', step: 'appearance' })
+  })
+
+  it('continues into the app from setup recovery without replacing the unreadable record', async () => {
+    localStorage.setItem('kinora.onboarding.v2', '{damaged')
+    await mount('/setup')
+
+    expect(text()).toContain('Setup needs attention')
+    await click('Continue this session')
+
+    expect(text()).not.toContain('Setup needs attention')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe('{damaged')
   })
 
   it('sample data is a choice, labelled, and goes away with the first real source', async () => {

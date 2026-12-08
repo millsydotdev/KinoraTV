@@ -70,4 +70,49 @@ describe('saved/discovered source playback controls', () => {
       localStorage.clear()
     }
   })
+
+  it('explains an empty Favourites filter and restores saved sources when reset', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <ToastProvider>
+              <StoreProvider>
+                <Fixture Screen={SourcesPersonalTab} />
+              </StoreProvider>
+            </ToastProvider>
+          </MemoryRouter>,
+        )
+      })
+
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('button[title="Filter by favourites"]')!.click()
+      })
+      expect(host.textContent).toContain('No personal resources match your filters')
+      expect(host.textContent).not.toContain('Your personal media library is empty')
+
+      await act(async () => {
+        Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Reset filters'))!.click()
+      })
+      expect(host.querySelector('[aria-label="Open details for Example FM"]')).toBeTruthy()
+
+      await act(async () => {
+        const status = host.querySelector<HTMLSelectElement>('select[aria-label="Filter personal resources by status"]')!
+        status.value = 'disabled'
+        status.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(host.textContent).toContain('No personal resources match your filters')
+
+      await act(async () => {
+        Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Reset filters'))!.click()
+      })
+      expect(host.querySelector('[aria-label="Open details for Example FM"]')).toBeTruthy()
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+      localStorage.clear()
+    }
+  })
 })

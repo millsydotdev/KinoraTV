@@ -370,12 +370,12 @@ class KinoraCapabilityService {
       if (last) {
         const route = `/watch/${encodeURIComponent(last.ref)}`
         if (!dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
-        this.recordAudit(caller, 'playback:resume_last', 'control:playback', 'allowed', `Resumed ${last.title}`)
-        return { ok: true, code: 'OK', message: `Continuing playback: ${last.title}`, data: last }
+        this.recordAudit(caller, 'playback:resume_last', 'control:playback', 'allowed', `Dispatched navigation to ${last.title}; playback is not confirmed`)
+        return { ok: true, code: 'OK', message: `Opening ${last.title}; playback is not confirmed.`, data: last }
       }
       if (!dispatchKinoraCommand({ type: 'resumePlayback', source: caller ? 'api' : 'voice' }, { requireHandler: true })) return unavailable()
-      this.recordAudit(caller, 'playback:resume_last', 'control:playback', 'allowed', 'Resumed active playback')
-      return { ok: true, code: 'OK', message: 'Resumed playback.' }
+      this.recordAudit(caller, 'playback:resume_last', 'control:playback', 'allowed', 'Dispatched resume command; playback is not confirmed')
+      return { ok: true, code: 'OK', message: 'Resume command dispatched; playback is not confirmed.' }
     }
 
     if (action === 'play') {
@@ -406,8 +406,9 @@ class KinoraCapabilityService {
       return { ok: false, code: 'INVALID', message: 'Unsupported playback command.' }
     }
 
-    this.recordAudit(caller, `playback:${action}`, 'control:playback', 'allowed', `Executed playback action: ${action}`)
-    return { ok: true, code: 'OK', message: `Executed playback action: ${action}` }
+    const message = 'Playback command dispatched; playback state is not confirmed.'
+    this.recordAudit(caller, `playback:${action}`, 'control:playback', 'allowed', `Dispatched playback action: ${action}; state is not confirmed`)
+    return { ok: true, code: 'OK', message }
   }
 
   public tuneChannel(

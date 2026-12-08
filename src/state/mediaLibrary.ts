@@ -61,7 +61,7 @@ function loadRecentStations(profileId: string): AudioTrackState[] {
     if (raw) {
       const parsed: unknown = JSON.parse(raw)
       if (Array.isArray(parsed)) {
-        return parsed.filter((track): track is AudioTrackState => Boolean(track && typeof track === 'object' && track.provider !== 'Custom Radio Stream'))
+        return parsed.filter((track): track is AudioTrackState => Boolean(track && typeof track === 'object' && track.provider !== 'Custom Radio Stream' && (track.mediaType === 'radio' || track.mediaType === undefined)))
       }
     }
   } catch {}
@@ -69,55 +69,97 @@ function loadRecentStations(profileId: string): AudioTrackState[] {
 }
 
 export function usePersonalMediaLibrary(profileId = 'default') {
-  const [libraryState, setLibraryState] = useState<PersonalMediaLibraryState>(() => loadPersonalLibrary(profileId))
+  const [libraryRecord, setLibraryRecord] = useState(() => ({ profileId, value: loadPersonalLibrary(profileId) }))
+  const libraryState = libraryRecord.profileId === profileId ? libraryRecord.value : loadPersonalLibrary(profileId)
+  const setLibraryState = useCallback((updater: PersonalMediaLibraryState | ((prev: PersonalMediaLibraryState) => PersonalMediaLibraryState)) => {
+    setLibraryRecord((record) => {
+      const prev = record.profileId === profileId ? record.value : loadPersonalLibrary(profileId)
+      return { profileId, value: typeof updater === 'function' ? updater(prev) : updater }
+    })
+  }, [profileId])
 
   // Reload when profileId changes
   useEffect(() => {
-    setLibraryState(loadPersonalLibrary(profileId))
+    setLibraryRecord({ profileId, value: loadPersonalLibrary(profileId) })
   }, [profileId])
 
   // Synchronize to localStorage
   useEffect(() => {
+    if (libraryRecord.profileId !== profileId) return
     try {
       const key = getPersonalLibraryStorageKey(profileId)
-      localStorage.setItem(key, JSON.stringify(libraryState))
+      localStorage.setItem(key, JSON.stringify(libraryRecord.value))
     } catch {
       // Storage full or private mode
     }
-  }, [libraryState, profileId])
+  }, [libraryRecord, profileId])
 
   // Real-time verification status cache (in-memory per session)
   const [verificationOverrides, setVerificationOverrides] = useState<Record<string, { status: VerificationStatus; lastVerified: string; notes?: string }>>({})
 
   // Audio playback state
+  const [audioStateProfileId, setAudioStateProfileId] = useState(profileId)
   const [currentAudio, setCurrentAudio] = useState<AudioTrackState | null>(null)
-  const [isAudioPlaying, setIsAudioPlaying] = useState(false)
+  const [isAudioPlayingState, setIsAudioPlaying] = useState(false)
+  const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState
   const [audioVolume, setAudioVolume] = useState(0.8)
-  const [audioError, setAudioError] = useState<string | null>(null)
-  const [audioQueue, setAudioQueue] = useState<AudioTrackState[]>(() => loadAudioQueue(profileId))
-  const [audioHistory, setAudioHistory] = useState<AudioTrackState[]>([])
+  const [audioErrorState, setAudioError] = useState<string | null>(null)
+  const audioError = audioStateProfileId === profileId ? audioErrorState : null
+  const activeAudio = audioStateProfileId === profileId ? currentAudio : null
+  const [audioHistoryState, setAudioHistory] = useState<AudioTrackState[]>([])
+  const audioHistory = audioStateProfileId === profileId ? audioHistoryState : []
+  const [audioQueueState, setAudioQueueState] = useState(() => ({ profileId, tracks: loadAudioQueue(profileId) }))
+  const audioQueue = audioQueueState.profileId === profileId ? audioQueueState.tracks : loadAudioQueue(profileId)
+  const updateAudioQueue = useCallback((update: (tracks: AudioTrackState[]) => AudioTrackState[]) => {
+    setAudioQueueState((state) => ({
+      profileId,
+      tracks: update(state.profileId === profileId ? state.tracks : loadAudioQueue(profileId)),
+    }))
+  }, [profileId])
   const [audioShuffle, setAudioShuffle] = useState(false)
   const [audioRepeatMode, setAudioRepeatMode] = useState<'off' | 'all' | 'one'>('off')
-  const [recentlyPlayedStations, setRecentlyPlayedStations] = useState<AudioTrackState[]>(() => loadRecentStations(profileId))
+  const [recentlyPlayedState, setRecentlyPlayedState] = useState(() => ({ profileId, tracks: loadRecentStations(profileId) }))
+  const recentlyPlayedStations = recentlyPlayedState.profileId === profileId ? recentlyPlayedState.tracks : loadRecentStations(profileId)
+  const updateRecentlyPlayedStations = useCallback((update: (tracks: AudioTrackState[]) => AudioTrackState[]) => {
+    setRecentlyPlayedState((state) => ({
+      profileId,
+      tracks: update(state.profileId === profileId ? state.tracks : loadRecentStations(profileId)),
+    }))
+  }, [profileId])
+  const [sleepTimerState, setSleepTimerState] = useState(() => ({ profileId, remaining: null as number | null }))
+  const sleepTimerRemaining = sleepTimerState.profileId === profileId ? sleepTimerState.remaining : null
+  const setSleepTimerRemaining = useCallback((update: number | null | ((previous: number | null) => number | null)) => {
+    setSleepTimerState((state) => ({
+      profileId,
+      remaining: typeof update === 'function' ? update(state.profileId === profileId ? state.remaining : null) : update,
+    }))
+  }, [profileId])
 
   useEffect(() => {
-    setAudioQueue(loadAudioQueue(profileId))
-    setRecentlyPlayedStations(loadRecentStations(profileId))
+    setAudioQueueState({ profileId, tracks: loadAudioQueue(profileId) })
+    setRecentlyPlayedState({ profileId, tracks: loadRecentStations(profileId) })
+    setCurrentAudio(null)
+    setIsAudioPlaying(false)
+    setAudioError(null)
+    setAudioHistory([])
+    setSleepTimerRemaining(null)
+    setAudioStateProfileId(profileId)
   }, [profileId])
 
   useEffect(() => {
     try {
-      localStorage.setItem(getQueueStorageKey(profileId), JSON.stringify(audioQueue.filter((track) => track.mediaType !== 'podcast')))
-      void savePodcastQueue(audioQueue, profileId)
+      if (audioQueueState.profileId !== profileId) return
+      localStorage.setItem(getQueueStorageKey(profileId), JSON.stringify(audioQueueState.tracks.filter((track) => track.mediaType !== 'podcast')))
+      void savePodcastQueue(audioQueueState.tracks, profileId)
     } catch {}
-  }, [audioQueue, profileId])
+  }, [audioQueueState, profileId])
 
   useEffect(() => {
+    if (recentlyPlayedState.profileId !== profileId) return
     try {
-      localStorage.setItem(getRecentStationsStorageKey(profileId), JSON.stringify(recentlyPlayedStations.filter((track) => track.provider !== 'Custom Radio Stream')))
+      localStorage.setItem(getRecentStationsStorageKey(profileId), JSON.stringify(recentlyPlayedState.tracks.filter((track) => track.provider !== 'Custom Radio Stream' && (track.mediaType === 'radio' || track.mediaType === undefined))))
     } catch {}
-  }, [recentlyPlayedStations, profileId])
-  const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(null)
+  }, [recentlyPlayedState, profileId])
 
   const stopAudio = useCallback(() => {
     setIsAudioPlaying(false)
@@ -148,16 +190,16 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [])
 
   const addToQueue = useCallback((track: AudioTrackState) => {
-    setAudioQueue((prev) => [...prev, track])
-  }, [])
+    updateAudioQueue((prev) => [...prev, track])
+  }, [updateAudioQueue])
 
   const removeFromQueue = useCallback((index: number) => {
-    setAudioQueue((prev) => prev.filter((_, i) => i !== index))
-  }, [])
+    updateAudioQueue((prev) => prev.filter((_, i) => i !== index))
+  }, [updateAudioQueue])
 
   const clearQueue = useCallback(() => {
-    setAudioQueue([])
-  }, [])
+    updateAudioQueue(() => [])
+  }, [updateAudioQueue])
 
   const updateAudioLyrics = useCallback((lyrics: string) => {
     setCurrentAudio((prev) => (prev ? { ...prev, lyrics } : null))
@@ -172,24 +214,26 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     })
     setIsAudioPlaying(true)
     setAudioError(null)
-    setRecentlyPlayedStations((prev) => [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 10))
-  }, [])
+    if (track.mediaType === 'radio' || track.mediaType === undefined) {
+      updateRecentlyPlayedStations((prev) => [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 10))
+    }
+  }, [updateRecentlyPlayedStations])
 
   const playNextInQueue = useCallback(() => {
-    setAudioQueue((prev) => {
+    updateAudioQueue((prev) => {
       if (prev.length === 0) return prev
       const pickIdx = audioShuffle && prev.length > 1 ? Math.floor(Math.random() * prev.length) : 0
       const nextTrack = prev[pickIdx]
       const rest = prev.filter((_, i) => i !== pickIdx)
       if (nextTrack) {
-        if (audioRepeatMode === 'all' && currentAudio) {
-          rest.push(currentAudio)
+        if (audioRepeatMode === 'all' && activeAudio) {
+          rest.push(activeAudio)
         }
         playAudio(nextTrack)
       }
       return rest
     })
-  }, [audioShuffle, audioRepeatMode, currentAudio, playAudio])
+  }, [audioShuffle, audioRepeatMode, activeAudio, playAudio, updateAudioQueue])
 
   const playPreviousTrack = useCallback(() => {
     setAudioHistory((hist) => {
@@ -198,7 +242,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       if (prevTrack) {
         setCurrentAudio((cur) => {
           if (cur && cur.id !== prevTrack.id) {
-            setAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
+            updateAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
           }
           return prevTrack
         })
@@ -207,7 +251,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       }
       return rest
     })
-  }, [])
+  }, [updateAudioQueue])
 
   const toggleAudioShuffle = useCallback(() => {
     setAudioShuffle((s) => !s)
@@ -224,7 +268,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   const toggleResourcePlayback = useCallback((resource: MediaResource) => {
     const streamUrl = resource.playbackUrl
     if (!streamUrl) return
-    if (currentAudio?.id === resource.id && currentAudio.streamUrl === streamUrl) {
+    if (activeAudio?.id === resource.id && activeAudio.streamUrl === streamUrl) {
       toggleAudioPlay()
       return
     }
@@ -242,11 +286,11 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       accentHue: resource.accentHue,
       mediaType,
     })
-  }, [currentAudio, playAudio, toggleAudioPlay])
+  }, [activeAudio, playAudio, toggleAudioPlay])
 
   const isResourcePlaying = useCallback((resource: MediaResource) =>
-    isAudioPlaying && currentAudio?.id === resource.id && currentAudio.streamUrl === resource.playbackUrl,
-  [currentAudio, isAudioPlaying])
+    isAudioPlaying && activeAudio?.id === resource.id && activeAudio.streamUrl === resource.playbackUrl,
+  [activeAudio, isAudioPlaying])
 
   // Merged view of all available resources (discovered + custom user additions)
   const allResources = useMemo(() => {
@@ -587,27 +631,50 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [libraryState])
 
   const importPersonalLibrary = useCallback((jsonString: string): { success: boolean; count: number; error?: string } => {
+    let data: unknown
     try {
-      const data = JSON.parse(jsonString)
-      if (!data || typeof data !== 'object') {
-        return { success: false, count: 0, error: 'Invalid JSON file format.' }
-      }
-      const importedItems = (data.items || {}) as Record<string, PersonalResourceItem>
-      const importedCustom = (data.customResources || {}) as Record<string, MediaResource>
-      const count = Object.keys(importedItems).length
-
-      setLibraryState((prev) => ({
-        ...prev,
-        items: { ...prev.items, ...importedItems },
-        customResources: { ...prev.customResources, ...importedCustom },
-        lastUpdated: Date.now(),
-      }))
-
-      return { success: true, count }
-    } catch (e) {
-      return { success: false, count: 0, error: e instanceof Error ? e.message : 'Unknown JSON parse error' }
+      data = JSON.parse(jsonString)
+    } catch {
+      return { success: false, count: 0, error: 'Invalid JSON file format.' }
     }
-  }, [])
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { success: false, count: 0, error: 'Invalid JSON file format.' }
+    }
+    const backup = data as Record<string, unknown>
+    const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+    if (backup.app !== 'Kinora' || backup.version !== 1 || !isRecord(backup.items) || !isRecord(backup.customResources)) {
+      return { success: false, count: 0, error: 'Invalid personal library backup format.' }
+    }
+    const importedItems = backup.items as Record<string, PersonalResourceItem>
+    const importedCustom = backup.customResources as Record<string, MediaResource>
+    if (Object.entries(importedItems).some(([id, item]) =>
+      !isRecord(item) || item.resourceId !== id || typeof item.addedAt !== 'number' || !Number.isFinite(item.addedAt) || typeof item.isFavourite !== 'boolean' ||
+      (item.notes !== undefined && typeof item.notes !== 'string') || (item.tags !== undefined && (!Array.isArray(item.tags) || item.tags.some((tag) => typeof tag !== 'string')))
+    ) || Object.entries(importedCustom).some(([id, resource]) =>
+      !isRecord(resource) || resource.id !== id || typeof resource.name !== 'string' || typeof resource.description !== 'string' ||
+      typeof resource.category !== 'string' || typeof resource.subcategory !== 'string' || typeof resource.url !== 'string' ||
+      typeof resource.provider !== 'string' || typeof resource.discoveryUrl !== 'string' || !Array.isArray(resource.tags) ||
+      resource.tags.some((tag) => typeof tag !== 'string')
+    )) {
+      return { success: false, count: 0, error: 'Invalid personal library backup format.' }
+    }
+    const count = Object.keys(importedItems).length
+
+    const current = libraryState
+    const next = {
+      ...current,
+      items: { ...current.items, ...importedItems },
+      customResources: { ...current.customResources, ...importedCustom },
+      lastUpdated: Date.now(),
+    }
+    try {
+      localStorage.setItem(getPersonalLibraryStorageKey(profileId), JSON.stringify(next))
+    } catch {
+      return { success: false, count: 0, error: 'Could not save the imported personal library.' }
+    }
+    setLibraryState(next)
+    return { success: true, count }
+  }, [libraryState, profileId, setLibraryState])
 
   return {
     allResources,
@@ -627,7 +694,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     exportPersonalLibrary,
     importPersonalLibrary,
     // Audio Player controls
-    currentAudio,
+    currentAudio: activeAudio,
     isAudioPlaying,
     audioVolume,
     audioError,

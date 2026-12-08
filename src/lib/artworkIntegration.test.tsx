@@ -232,10 +232,16 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
         return JSON.stringify([{ type: 'background', resolutions: { original: { url: 'https://static.tvmaze.com/bg.jpg' } } }])
       }
       if (url.includes('/shows/2139/seasons')) {
-        return JSON.stringify([{ number: 1, name: 'Season 1', episodeOrder: 36, image: { original: 'https://static.tvmaze.com/s1.jpg' } }])
+        return JSON.stringify([
+          { number: 1, name: 'Season 1', episodeOrder: 36, image: { original: 'https://static.tvmaze.com/s1.jpg' } },
+          { number: 2, name: 'Season 2', episodeOrder: 1, image: { original: 'https://static.tvmaze.com/s2.jpg' } },
+        ])
       }
       if (url.includes('/shows/2139/episodes')) {
-        return JSON.stringify([{ id: 1001, season: 1, number: 1, name: 'The Clampetts Strike Oil', image: { original: 'https://static.tvmaze.com/ep1.jpg' } }])
+        return JSON.stringify([
+          { id: 1001, season: 1, number: 1, name: 'The Clampetts Strike Oil', image: { original: 'https://static.tvmaze.com/ep1.jpg' } },
+          { id: 2001, season: 2, number: 1, name: 'The Clampetts Return', image: { original: 'https://static.tvmaze.com/s2ep1.jpg' } },
+        ])
       }
       if (url.includes('/shows/2139?embed=cast')) {
         return JSON.stringify({
@@ -269,6 +275,20 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
       seasonNumber: 1,
     })
     expect(seasonArt.src).toBe('https://static.tvmaze.com/s1.jpg')
+    const secondSeasonArt = resolveArtwork({
+      contentId: 'series:beverly-hillbillies',
+      title: 'The Beverly Hillbillies - Season 2',
+      type: 'season-artwork',
+      seasonNumber: 2,
+    })
+    expect(secondSeasonArt.src).toBe('https://static.tvmaze.com/s2.jpg')
+    const missingSeasonArt = resolveArtwork({
+      contentId: 'series:beverly-hillbillies',
+      title: 'The Beverly Hillbillies - Season 3',
+      type: 'season-artwork',
+      seasonNumber: 3,
+    })
+    expect(missingSeasonArt).toMatchObject({ src: null, provider: 'fallback', isGenuine: false })
 
     const epArt = resolveArtwork({
       contentId: 'beverly-hillbillies',
@@ -278,6 +298,22 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
       episodeNumber: 1,
     })
     expect(epArt.src).toBe('https://static.tvmaze.com/ep1.jpg')
+    const secondSeasonEpArt = resolveArtwork({
+      contentId: 'series:beverly-hillbillies',
+      title: 'The Beverly Hillbillies S2E1',
+      type: 'episode-still',
+      seasonNumber: 2,
+      episodeNumber: 1,
+    })
+    expect(secondSeasonEpArt.src).toBe('https://static.tvmaze.com/s2ep1.jpg')
+    const wrongSeriesEpArt = resolveArtwork({
+      contentId: 'series:other-show',
+      title: 'The Beverly Hillbillies S1E1',
+      type: 'episode-still',
+      seasonNumber: 1,
+      episodeNumber: 1,
+    })
+    expect(wrongSeriesEpArt).toMatchObject({ src: null, provider: 'fallback', isGenuine: false })
     spy.mockRestore()
   })
 

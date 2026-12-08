@@ -32,6 +32,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const [activeTab, setActiveTab] = useState<'pairing' | 'devices' | 'audit'>('pairing')
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
+  const [operationError, setOperationError] = useState('')
   const [loading, setLoading] = useState(false)
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
@@ -44,13 +45,8 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
     async function load() {
       const res = await getRemoteServerStatus()
       if (active) {
-        if (res && !res.running) {
-          // Auto-start server if currently inactive
-          const started = await startRemoteServer(res.port, res.pairingPin)
-          setStatus(started ?? res)
-        } else {
-          setStatus(res)
-        }
+        setStatus(res)
+        setOperationError(res ? '' : 'Could not read remote server status.')
       }
 
       const devList = await getTrustedDevices()
@@ -91,13 +87,15 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const handleToggleRunning = async () => {
     if (!status) return
     setLoading(true)
+    setOperationError('')
     try {
       if (status.running) {
-        await stopRemoteServer()
-        setStatus({ ...status, running: false, connectedClients: 0 })
+        if (await stopRemoteServer()) setStatus({ ...status, running: false, connectedClients: 0 })
+        else setOperationError('Could not stop the remote server.')
       } else {
         const next = await startRemoteServer(status.port, status.pairingPin)
-        if (next) setStatus(next)
+        if (next?.running) setStatus(next)
+        else setOperationError('Could not start the remote server.')
       }
     } finally {
       setLoading(false)
@@ -107,11 +105,17 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const handleRegeneratePin = async () => {
     if (!status) return
     setLoading(true)
+    setOperationError('')
     try {
       const newPin = Math.floor(100000 + Math.random() * 900000).toString()
-      await stopRemoteServer()
+      if (!(await stopRemoteServer())) {
+        setOperationError('Could not stop the remote server to change its PIN.')
+        return
+      }
+      setStatus({ ...status, running: false, connectedClients: 0 })
       const next = await startRemoteServer(status.port, newPin)
-      if (next) setStatus(next)
+      if (next?.running) setStatus(next)
+      else setOperationError('Could not restart the remote server with the new PIN.')
     } finally {
       setLoading(false)
     }
@@ -125,7 +129,10 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
         getTrustedDevices(),
         getAuditLog(),
       ])
-      if (res) setStatus(res)
+      if (res) {
+        setStatus(res)
+        setOperationError('')
+      } else setOperationError('Could not read remote server status.')
       setDevices(devList)
       setAuditLog(audits)
     } finally {
@@ -225,6 +232,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
               {clientCount === 1 ? '1 client connected' : `${clientCount} clients connected`}
             </div>
           </div>
+          {operationError && <div role="alert">{operationError}</div>}
 
           {activeTab === 'pairing' ? (
             <>

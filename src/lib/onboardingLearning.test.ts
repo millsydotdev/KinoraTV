@@ -15,6 +15,24 @@ describe('Help and Learning Centre content', () => {
     expect(loadGuidedTourProgress('profile_a', 'getting-started')).toBeNull()
   })
 
+  it('preserves skipped, deferred, and paused tour states independently per profile', () => {
+    const stepIds = getGuidedTour('getting-started')!.steps.map(({ id }) => id!)
+    const progress = [
+      ['profile_skip', 1, 'skipped'],
+      ['profile_defer', 2, 'deferred'],
+      ['profile_pause', 3, 'paused'],
+    ] as const
+
+    for (const [profileId, step, status] of progress) {
+      saveGuidedTourProgress(profileId, 'getting-started', { step, stepId: stepIds[step], status })
+    }
+
+    for (const [profileId, step, status] of progress) {
+      expect(loadGuidedTourProgress(profileId, 'getting-started', undefined, stepIds)).toMatchObject({ step, stepId: stepIds[step], status })
+    }
+    expect(loadGuidedTourProgress('profile_other', 'getting-started', undefined, stepIds)).toBeNull()
+  })
+
   it('builds the first-run tour around only the selected media areas', () => {
     const tour = getGuidedTour('first-run', ['tv', 'podcasts'])
     expect(tour?.steps.map(({ id }) => id)).toEqual([
@@ -84,6 +102,8 @@ describe('Help and Learning Centre content', () => {
   it('matches all search terms across article titles and guidance', () => {
     expect(searchHelpArticles('xmltv guide').map(({ id }) => id)).toContain('live-tv')
     expect(searchHelpArticles('encrypted rollback').map(({ id }) => id)).toEqual(['backup'])
+    expect(searchHelpArticles('remote')[0]?.summary).toContain('Enter or Select')
+    expect(searchHelpArticles('keyboard')[0]?.summary).toContain('Ctrl+B or Cmd+B')
     expect(searchHelpArticles('nothing matches')).toEqual([])
   })
 })

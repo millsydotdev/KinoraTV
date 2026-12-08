@@ -41,6 +41,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
   const [searchQuery, setSearchQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest')
   const [realEpisodes, setRealEpisodes] = useState<DisplayEpisode[]>([])
+  const [feedAuthor, setFeedAuthor] = useState(podcast.provider || 'RSS Feed')
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
   const [progressRev, setProgressRev] = useState(0)
@@ -50,6 +51,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     if (!isOpen) return
     let active = true
     setFeedError(null)
+    setFeedAuthor(podcast.provider || 'RSS Feed')
     setIsSubscribed(isPodcastSubscribed(podcast.id, profileId) || isPodcastSubscribed(podcast.url, profileId))
 
     // Use only this feed's saved episodes while its refresh is in flight.
@@ -69,6 +71,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
       fetchPodcastFeed(podcast.url)
         .then(async (result) => {
           if (!active) return
+          setFeedAuthor(result.podcast.author || podcast.provider || 'RSS Feed')
           if (result.episodes.length > 0) {
             const mapped = result.episodes.map((ep, idx) => ({
               id: ep.id,
@@ -128,7 +131,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         feedUrl: podcast.url,
         title: podcast.name,
         description: podcast.description || '',
-        author: podcast.provider,
+        author: feedAuthor,
         artworkUrl: podcast.artworkUrl,
         categories: ['Podcast'],
         episodesCount: episodes.length,
@@ -162,6 +165,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     setIsRefreshing(true)
     try {
       const res = await fetchPodcastFeed(podcast.url)
+      setFeedAuthor(res.podcast.author || podcast.provider || 'RSS Feed')
       const mapped = res.episodes.map((ep, idx) => ({
         id: ep.id,
         number: ep.episodeNumber || idx + 1,
@@ -201,7 +205,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     store.mediaLibrary.playAudio({
       id: ep.id,
       name: ep.title,
-      provider: podcast.provider,
+      provider: feedAuthor,
       streamUrl: ep.audioUrl,
       artworkUrl: podcast.artworkUrl,
       accentHue: podcast.accentHue ?? 25,
@@ -222,7 +226,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
-      provider: podcast.provider,
+      provider: feedAuthor,
       streamUrl: ep.audioUrl,
       artworkUrl: podcast.artworkUrl,
       accentHue: podcast.accentHue ?? 25,
@@ -272,7 +276,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
 
           <div className="podcast-feed-header-info">
             <h3 className="podcast-feed-title">{podcast.name}</h3>
-            <span className="podcast-feed-host">Hosted by {podcast.provider}</span>
+          <span className="podcast-feed-host">Hosted by {feedAuthor}</span>
             <div className="podcast-feed-meta-row">
               <span className="podcast-feed-rss-badge">
                 <Icon name="link" size={12} />

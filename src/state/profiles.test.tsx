@@ -266,6 +266,53 @@ describe('ProfileProvider and useProfiles', () => {
     expect(currentContext?.isKidsMode).toBe(false)
   })
 
+  it.each(['{damaged', '{"salt":"aabb","hash":"bad","version":1}'])(
+    'fails closed when saved parental PIN data is corrupt (%s)', async (savedPin) => {
+      localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+        { id: 'adult', name: 'Adult', avatarColor: '#3b82f6', avatarIcon: 'user', isKids: false, createdAt: 1 },
+        { id: 'kids', name: 'Kids', avatarColor: '#10b981', avatarIcon: 'heart', isKids: true, createdAt: 2 },
+      ]))
+      localStorage.setItem('kinora.active_profile.v1', 'kids')
+      localStorage.setItem('kinora.parental_pin_secure.v1', savedPin)
+
+      await act(async () => root.render(<ProfileProvider><Harness /></ProfileProvider>))
+
+      expect(currentContext?.parentalPin).toBe('****')
+      expect(currentContext?.verifyParentalPin('1234')).toBe(false)
+      expect(currentContext?.requiresPinToSwitch('adult')).toBe(true)
+
+      let result: { success: boolean; error?: string } = { success: true }
+      await act(async () => {
+        result = currentContext!.switchProfileWithPin('adult', '1234')
+      })
+      expect(result.success).toBe(false)
+      expect(result.error).toMatch(/parental PIN data/i)
+      expect(currentContext?.activeProfile.id).toBe('kids')
+      expect(localStorage.getItem('kinora.parental_pin_secure.v1')).toBe(savedPin)
+    },
+  )
+
+  it('fails closed when parental PIN storage cannot be read', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'adult', name: 'Adult', avatarColor: '#3b82f6', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'kids', name: 'Kids', avatarColor: '#10b981', avatarIcon: 'heart', isKids: true, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'kids')
+    const read = localStorage.getItem.bind(localStorage)
+    const readPin = vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
+      if (key === 'kinora.parental_pin_secure.v1') throw new Error('storage unavailable')
+      return read(key)
+    })
+
+    await act(async () => root.render(<ProfileProvider><Harness /></ProfileProvider>))
+
+    expect(currentContext?.parentalPin).toBe('****')
+    expect(currentContext?.requiresPinToSwitch('adult')).toBe(true)
+    expect(currentContext?.switchProfileWithPin('adult', '1234').success).toBe(false)
+    expect(currentContext?.activeProfile.id).toBe('kids')
+    readPin.mockRestore()
+  })
+
   it('cleans up scoped profile storage when deleting a profile', async () => {
     await act(async () => {
       root.render(

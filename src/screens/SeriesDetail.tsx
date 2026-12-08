@@ -583,7 +583,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
     <article className="detail">
       <header className="detail-hero">
         <XtreamArt
-          artworkKey={activeSeason?.episodes[0]?.artworkKey || show.artworkKey}
+          artworkKey={show.artworkKey}
           alt={show.name}
           fallbackTitle={show.name}
           fallbackYear={show.year}
@@ -806,7 +806,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
                     episodeTitle={episode.title}
                     seasonNumber={seasonNo}
                     episodeNumber={episode.number}
-                    artworkKey={episode.artworkKey || show.artworkKey || null}
+                    artworkKey={episode.artworkKey || null}
                     runtimeMin={runtimeMin}
                     synopsis={episode.plot || undefined}
                     progress={prog}
@@ -859,7 +859,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           title: e.title,
           synopsis: e.plot || undefined,
           runtime: e.runtimeSeconds != null ? Math.round(e.runtimeSeconds / 60) : undefined,
-          artworkKey: e.artworkKey || show.artworkKey || null,
+          artworkKey: e.artworkKey || null,
         }))}
         currentEpisodeId={selectedEpisodeId || ''}
         playable

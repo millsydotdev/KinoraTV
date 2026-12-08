@@ -16,9 +16,20 @@ if [[ ! "$READY_TIMEOUT" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
   echo "KINORA_SMOKE_READY_TIMEOUT_S must be an integer between 0 and 9999." >&2
   exit 2
 fi
-D=${KINORA_SMOKE_DIR:-/tmp/kinora-smoke}; E=$D/env-$ENV; mkdir -p $E/data $E/cache $E/config
+D=${KINORA_SMOKE_DIR:-/tmp/kinora-smoke}; E=$D/env-$ENV
 BIN=$REPO/src-tauri/target/debug/kinora
 [ "$KIND" = release ] && BIN=$D/pkg/usr/bin/kinora
+if [ ! -x "$BIN" ]; then
+  printf 'FAIL: native executable not found at %s; native smoke was not run.\n' "$BIN" >&2
+  exit 1
+fi
+for tool in tauri-driver WebKitWebDriver; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    printf "FAIL: required native smoke tool '%s' not found; native smoke was not run.\n" "$tool" >&2
+    exit 1
+  fi
+done
+mkdir -p "$E/data" "$E/cache" "$E/config"
 echo "running before: $(ps -eo comm | grep -cE '^(kinora|tauri-driver|WebKitWebDrive)$')"
 if [ -n "${DISPLAY:-}" ]; then unset WAYLAND_DISPLAY; else export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}; fi
 export XDG_RUNTIME_DIR=/run/user/$(id -u) DISPLAY=${DISPLAY:-:0} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus

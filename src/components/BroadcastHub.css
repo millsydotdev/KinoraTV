@@ -903,6 +903,14 @@
   color: #ffffff;
 }
 
+.bh-grid-slot.is-playing {
+  border-style: double;
+  border-width: 3px;
+}
+
+.bh-grid-slot.is-buffering { border-style: dotted; }
+.bh-grid-slot.is-paused { border-style: dashed; }
+
 .bh-grid-slot.is-empty {
   color: #94a3b8;
   cursor: default;

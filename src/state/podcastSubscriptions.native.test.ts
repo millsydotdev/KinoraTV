@@ -19,6 +19,7 @@ import {
   getPodcastQueue,
   getPodcastSubscriptions,
   initializePodcastStorage,
+  reloadPodcastProfile,
   savePodcastQueue,
   savePodcastSubscription,
 } from './podcastSubscriptions'
@@ -57,6 +58,20 @@ describe('native podcast storage migration', () => {
     localStorage.setItem('kinora.podcast.subscriptions.v1.failed-profile', JSON.stringify([feed]))
     await initializePodcastStorage()
     expect(localStorage.getItem('kinora.podcast.subscriptions.v1.failed-profile')).not.toBeNull()
+  })
+
+  it('unblocks profile writes after a failed migration is recovered from the vault', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'recovered-profile' }]))
+    localStorage.setItem('kinora.podcast.subscriptions.v1.recovered-profile', JSON.stringify([feed]))
+    vault.failWrites = true
+    await initializePodcastStorage()
+
+    vault.failWrites = false
+    vault.value = JSON.stringify({ subscriptions: [feed], episodes: {}, queue: [] })
+    expect(await reloadPodcastProfile('recovered-profile')).toBe(true)
+    await savePodcastQueue([track], 'recovered-profile')
+
+    expect(JSON.parse(vault.value ?? '{}').queue).toEqual([track])
   })
 
   it('persists queue updates through encrypted profile storage', async () => {

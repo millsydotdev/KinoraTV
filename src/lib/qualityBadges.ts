@@ -185,25 +185,26 @@ export function deriveLiveStreamBadges(input: LiveStreamBadgeInput): TechnicalFo
     resolutionFromDimensions(activeLevel?.width, activeLevel?.height)
 
   const parsedChannel = input.channel ? parseChannelMetadata(input.channel.name) : null
-  const fallbackRes =
-    (parsedChannel?.resolution as ResolutionFormat | undefined) ??
-    (input.channel?.hd ? 'HD' : null) ??
-    parseResolutionFromText(input.title ?? '')
+  const fallbackRes = input.hasRealStream
+    ? null
+    : (parsedChannel?.resolution as ResolutionFormat | undefined) ??
+      (input.channel?.hd ? 'HD' : null) ??
+      parseResolutionFromText(input.title ?? '')
 
-  pushUnique(badges, detectedRes ?? (input.hasRealStream ? null : fallbackRes) ?? fallbackRes)
+  pushUnique(badges, detectedRes ?? fallbackRes)
 
   // 2. HDR: live HLS videoRange/codec -> channel/title metadata
   const detectedHdr = hdrFromMetadata(
     activeLevel?.videoCodec,
     activeLevel?.videoRange,
-    activeLevel ? null : `${input.channel?.name ?? ''} ${input.title ?? ''}`,
+    activeLevel || input.hasRealStream ? null : `${input.channel?.name ?? ''} ${input.title ?? ''}`,
   )
   pushUnique(badges, detectedHdr)
 
   // 3. Framerate: live HLS level -> channel tag
   const detectedFps =
     framerateFromNumber(activeLevel?.frameRate) ??
-    (parsedChannel?.framerate === '60fps' || parsedChannel?.framerate === '50fps'
+    (!input.hasRealStream && (parsedChannel?.framerate === '60fps' || parsedChannel?.framerate === '50fps')
       ? parsedChannel.framerate
       : null)
   pushUnique(badges, detectedFps)
@@ -211,13 +212,13 @@ export function deriveLiveStreamBadges(input: LiveStreamBadgeInput): TechnicalFo
   // 4. Video codec: live HLS level -> channel tag
   const detectedCodec =
     codecFromString(activeLevel?.videoCodec) ??
-    (parsedChannel?.codec ?? null)
+    (!input.hasRealStream ? parsedChannel?.codec ?? null : null)
   pushUnique(badges, detectedCodec)
 
   // 5. Audio codec/format: live HLS level -> channel metadata
   const detectedAudio =
-    audioFromMetadata(activeLevel?.audioCodec, null, activeLevel ? null : `${input.channel?.name ?? ''} ${input.title ?? ''}`) ??
-    (parsedChannel?.audio ?? null)
+    audioFromMetadata(activeLevel?.audioCodec, null, activeLevel || input.hasRealStream ? null : `${input.channel?.name ?? ''} ${input.title ?? ''}`) ??
+    (!input.hasRealStream ? parsedChannel?.audio ?? null : null)
   pushUnique(badges, detectedAudio)
 
   // 6. Live track availability indicators

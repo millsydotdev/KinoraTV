@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { usePersonalMediaLibrary, type PersonalMediaLibrary } from './mediaLibrary'
+import { usePersonalMediaLibrary, type AudioTrackState, type PersonalMediaLibrary } from './mediaLibrary'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource } from '../data/personalLibrary'
 
@@ -12,14 +12,16 @@ describe('usePersonalMediaLibrary', () => {
   let root: Root
   let host: HTMLDivElement
   let currentLib!: PersonalMediaLibrary
+let currentProfileId = 'default'
 
   function TestHookComponent() {
-    currentLib = usePersonalMediaLibrary()
+  currentLib = usePersonalMediaLibrary(currentProfileId)
     return null
   }
 
   beforeEach(async () => {
     localStorage.clear()
+    currentProfileId = 'default'
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -171,6 +173,17 @@ describe('usePersonalMediaLibrary', () => {
     expect(currentLib.isResourceFavourite(target.id)).toBe(true)
   })
 
+  it('rejects malformed personal-library backup sections without changing saved items', async () => {
+    const before = currentLib.mySources.map((item) => item.resourceId)
+    let result!: { success: boolean; count: number; error?: string }
+    await act(async () => {
+      result = currentLib.importPersonalLibrary(JSON.stringify({ app: 'Kinora', version: 1, items: [], customResources: {} }))
+    })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('Invalid personal library backup format')
+    expect(currentLib.mySources.map((item) => item.resourceId)).toEqual(before)
+  })
+
   it('manages audio playback controls and volume', async () => {
     await act(async () => {
       currentLib.playAudio({
@@ -224,6 +237,7 @@ describe('usePersonalMediaLibrary', () => {
     localStorage.setItem('kinora.recently_played_stations.v1', JSON.stringify([
       { id: 'custom-radio-old', name: 'Old custom station', provider: 'Custom Radio Stream', streamUrl: 'https://radio.example/live?token=legacy-secret' },
       { id: 'public-station', name: 'Public station', provider: 'Example Radio', streamUrl: 'https://radio.example/public.mp3' },
+      { id: 'old-music-item', name: 'Old Music Item', provider: 'Music Provider', streamUrl: 'https://audio.example/music.mp3', mediaType: 'music' },
     ]))
 
     root = createRoot(host)
@@ -231,6 +245,20 @@ describe('usePersonalMediaLibrary', () => {
 
     expect(currentLib.recentlyPlayedStations.map((station) => station.id)).toEqual(['public-station'])
     expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('legacy-secret')
+  })
+
+  it('keeps only radio tracks in recently played stations', async () => {
+    await act(async () => currentLib.playAudio({
+      id: 'music-track', name: 'Music Track', provider: 'Music Source',
+      streamUrl: 'https://audio.example/music.mp3', mediaType: 'music',
+    }))
+    expect(currentLib.recentlyPlayedStations).toEqual([])
+
+    await act(async () => currentLib.playAudio({
+      id: 'radio-track', name: 'Radio Track', provider: 'Radio Source',
+      streamUrl: 'https://radio.example/live.mp3', mediaType: 'radio',
+    }))
+    expect(currentLib.recentlyPlayedStations.map((track) => track.id)).toEqual(['radio-track'])
   })
 
   it('isolates personal library data across different profiles', async () => {
@@ -267,5 +295,73 @@ describe('usePersonalMediaLibrary', () => {
     // Scoped storage keys exist independently
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1.profile-alpha')).not.toBeNull()
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1.profile-beta')).not.toBeNull()
+  })
+
+  it('does not copy the previous profile library when switching profiles', async () => {
+    const target = currentLib.allResources[0]!
+    await act(async () => currentLib.addToPersonalLibrary(target.id, 'primary only'))
+    expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toContain(target.id)
+    const writesForChild: string[] = []
+    const nativeSetItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'kinora.personalMediaLibrary.v1.profile-child') writesForChild.push(value)
+      nativeSetItem(key, value)
+    })
+
+    currentProfileId = 'profile-child'
+    await act(async () => root.render(<TestHookComponent />))
+
+    expect(writesForChild.every((value) => !value.includes(target.id))).toBe(true)
+    expect(currentLib.isInPersonalLibrary(target.id)).toBe(false)
+    expect(localStorage.getItem('kinora.personalMediaLibrary.v1.profile-child')).not.toContain(target.id)
+  })
+
+  it('shows the next profile audio queue immediately when switching profiles', async () => {
+    const betaTrack: AudioTrackState = {
+      id: 'beta-track', name: 'Beta Track', provider: 'Beta Library',
+      streamUrl: 'https://audio.example/beta.mp3', mediaType: 'music',
+    }
+    localStorage.setItem('kinora.audio_queue.v1.profile-beta', JSON.stringify([betaTrack]))
+    currentProfileId = 'profile-alpha'
+    let queueSeenDuringSwitch: string[] = []
+    let audioStateSeenDuringSwitch: { current: string | null; playing: boolean; error: string | null; history: string[]; recent: string[]; sleepTimer: number | null } | null = null
+    function ProfileHarness() {
+      currentLib = usePersonalMediaLibrary(currentProfileId)
+      if (currentProfileId === 'profile-beta') {
+        queueSeenDuringSwitch = currentLib.audioQueue.map((track) => track.id)
+        audioStateSeenDuringSwitch = {
+          current: currentLib.currentAudio?.id ?? null,
+          playing: currentLib.isAudioPlaying,
+          error: currentLib.audioError,
+          history: currentLib.audioHistory.map((track) => track.id),
+          recent: currentLib.recentlyPlayedStations.map((track) => track.id),
+          sleepTimer: currentLib.sleepTimerRemaining,
+        }
+      }
+      return null
+    }
+
+    await act(async () => root.render(<ProfileHarness />))
+    const alphaTrack: AudioTrackState = {
+      id: 'alpha-track', name: 'Alpha Track', provider: 'Alpha Library',
+      streamUrl: 'https://audio.example/alpha.mp3', mediaType: 'music',
+    }
+    await act(async () => currentLib.playAudio(alphaTrack))
+    await act(async () => currentLib.playAudio({ ...alphaTrack, id: 'alpha-track-2', name: 'Alpha Track 2' }))
+    await act(async () => currentLib.setAudioError('Alpha error'))
+    await act(async () => currentLib.setSleepTimer(10))
+    expect(currentLib.currentAudio?.id).toBe('alpha-track-2')
+    expect(currentLib.isAudioPlaying).toBe(true)
+    expect(currentLib.sleepTimerRemaining).toBe(600)
+
+    currentProfileId = 'profile-beta'
+    await act(async () => root.render(<ProfileHarness />))
+    expect(queueSeenDuringSwitch).toEqual(['beta-track'])
+    expect(audioStateSeenDuringSwitch).toEqual({ current: null, playing: false, error: null, history: [], recent: [], sleepTimer: null })
+    expect(currentLib.currentAudio).toBeNull()
+    expect(currentLib.isAudioPlaying).toBe(false)
+    expect(currentLib.audioHistory).toEqual([])
+    expect(currentLib.sleepTimerRemaining).toBeNull()
+    expect(currentLib.audioQueue.map((track) => track.id)).toEqual(['beta-track'])
   })
 })

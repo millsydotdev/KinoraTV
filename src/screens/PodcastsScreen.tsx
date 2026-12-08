@@ -21,7 +21,7 @@ import type { MediaResource } from '../data/personalLibrary'
 export function PodcastsScreen() {
   const store = useStore()
   const profileId = store.activeProfile.id
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'podcasts'
   const nativeFeedAvailable = inNativeShell()
   const setupProgressRef = useRef({ profileId, status: store.setupStatus, step: store.setupStep })
@@ -150,18 +150,38 @@ export function PodcastsScreen() {
     store.mediaLibrary.playAudio({
       id: ep.id,
       name: ep.title,
-      provider: sub.title,
+      provider: sub.author || 'RSS Feed',
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
       mediaType: 'podcast',
     })
   }
 
+  const requestedPlayRef = useRef<string | null>(null)
+  useEffect(() => {
+    const episodeId = searchParams.get('play')
+    if (!episodeId) {
+      requestedPlayRef.current = null
+      return
+    }
+    if (requestedPlayRef.current === episodeId) return
+    for (const sub of subscriptions) {
+      const episode = getPodcastEpisodes(sub.id, profileId).find((item) => item.id === episodeId)
+      if (!episode) continue
+      requestedPlayRef.current = episodeId
+      playInboxEpisode(sub, episode)
+      const next = new URLSearchParams(searchParams)
+      next.delete('play')
+      setSearchParams(next, { replace: true })
+      return
+    }
+  }, [profileId, playInboxEpisode, searchParams, setSearchParams, subscriptions])
+
   const queueInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
     store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
-      provider: sub.title,
+      provider: sub.author || 'RSS Feed',
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
       mediaType: 'podcast',

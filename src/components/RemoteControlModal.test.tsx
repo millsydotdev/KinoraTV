@@ -65,12 +65,57 @@ describe('RemoteControlModal', () => {
     expect(host.textContent).toContain('7492')
     expect(host.textContent).toContain('Server Online')
     expect(host.textContent).toContain('1 client connected')
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
 
     const input = host.querySelector<HTMLInputElement>('.remote-url-input')
     expect(input?.value).toBe('https://192.168.1.120:5198')
 
     const svg = host.querySelector('svg')
     expect(svg).not.toBeNull()
+  })
+
+  it('does not start the server when opened while it is stopped', async () => {
+    vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValue({ ...mockStatus, running: false })
+
+    await act(async () => {
+      root.render(<RemoteControlModal open={true} onClose={() => {}} />)
+    })
+
+    expect(host.textContent).toContain('Server Stopped')
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
+  })
+
+  it('starts only after the explicit action and reports a failed start', async () => {
+    vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValue({ ...mockStatus, running: false })
+    vi.mocked(nativeModule.startRemoteServer).mockResolvedValue(null)
+
+    await act(async () => {
+      root.render(<RemoteControlModal open={true} onClose={() => {}} />)
+    })
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
+
+    await act(async () => {
+      Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Start Server'))?.click()
+    })
+
+    expect(nativeModule.startRemoteServer).toHaveBeenCalledWith(5198, '7492')
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not start the remote server.')
+    expect(host.textContent).toContain('Server Stopped')
+  })
+
+  it('does not restart the server with a new PIN when stopping fails', async () => {
+    vi.mocked(nativeModule.stopRemoteServer).mockResolvedValue(false)
+
+    await act(async () => {
+      root.render(<RemoteControlModal open={true} onClose={() => {}} />)
+    })
+    await act(async () => {
+      Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('New PIN'))?.click()
+    })
+
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not stop the remote server to change its PIN.')
+    expect(host.textContent).toContain('Server Online')
   })
 
   it('allows copying the server URL to clipboard', async () => {

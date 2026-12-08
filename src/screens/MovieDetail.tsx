@@ -543,19 +543,27 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const store = useStore()
   const toast = useToast()
   const [details, setDetails] = useState<XtreamMovieDetails | null>(null)
+  const [detailsLoading, setDetailsLoading] = useState(true)
+  const [detailsError, setDetailsError] = useState(false)
+  const [detailsRetry, setDetailsRetry] = useState(0)
   const [collecting, setCollecting] = useState(false)
 
   useEffect(() => {
     let active = true
+    setDetailsLoading(true)
+    setDetailsError(false)
     store.loadXtreamVodDetails(movie.sourceId, String(movie.id))
       .then((res) => {
         if (active) setDetails(res)
       })
       .catch(() => {
-        // Fallback to basic catalogue metadata
+        if (active) setDetailsError(true)
+      })
+      .finally(() => {
+        if (active) setDetailsLoading(false)
       })
     return () => { active = false }
-  }, [movie.sourceId, movie.id, store.loadXtreamVodDetails])
+  }, [movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
 
   const source = store.xtreamSources.find((item) => item.id === movie.sourceId)
   const ref = `movie:xt:${movie.sourceId}:${movie.id}`
@@ -724,6 +732,16 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
       </header>
 
       <div className="detail-body">
+        {detailsLoading && <p className="faint" role="status">Loading additional movie details...</p>}
+        {detailsError && (
+          <StateBlock
+            icon="warning"
+            title="Could not load additional movie details"
+            action={<button type="button" className="btn btn-ghost btn-small" onClick={() => setDetailsRetry((value) => value + 1)}>Try again</button>}
+          >
+            Basic catalogue details remain available. Try again to load the additional provider metadata.
+          </StateBlock>
+        )}
         {plot && (
           <section className="detail-story" aria-labelledby="xt-story-heading">
             <h2 id="xt-story-heading" className="section-title"><Icon name="info" size={18} />Story</h2>

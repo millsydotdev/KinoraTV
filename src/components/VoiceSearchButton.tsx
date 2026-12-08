@@ -46,11 +46,15 @@ export function VoiceSearchButton({
 
         if (newState === 'idle' && newTranscript.trim()) {
           const action = parseVoiceIntent(newTranscript)
-          executeVoiceAction(action, navigate, {
+          const handled = executeVoiceAction(action, navigate, {
             onSearch: onSearchQuery,
             onTuneChannel,
           })
-          setNotice(`Recognised: "${newTranscript}"`)
+          setNotice(handled
+            ? `Recognised: "${newTranscript}"`
+            : action.type === 'playback' && action.command === 'fullscreen'
+              ? 'Voice cannot change fullscreen. Use the player fullscreen control.'
+              : 'That voice command is not available.')
           setTimeout(() => setNotice(null), 3000)
         } else if (newState === 'error') {
           setNotice('Voice recognition failed or microphone was blocked.')

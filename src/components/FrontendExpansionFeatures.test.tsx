@@ -185,9 +185,9 @@ describe('Kinora Frontend Expansion Features Suite', () => {
     expect(container.textContent).toContain('BBC Radio 4 Live')
     expect(container.textContent).toContain('BBC Sounds')
 
-    // Verify spectrum wave visualizer bars exist and are animated when playing
-    const bars = container.querySelectorAll('.anp-bar.is-animated')
-    expect(bars.length).toBe(24)
+    // Without an AnalyserNode, the modal reports analysis unavailable instead of animating simulated bars
+    expect(container.textContent).toContain('Audio analysis unavailable')
+    expect(container.querySelectorAll('.anp-bar.is-animated').length).toBe(0)
 
     // Switch Equalizer Preset
     const bassBtn = Array.from(container.querySelectorAll('.anp-eq-btn')).find(

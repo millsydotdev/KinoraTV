@@ -53,10 +53,11 @@ import { AudioPlayerBar } from './components/AudioPlayerBar'
 import { OfflineBanner } from './components/OfflineBanner'
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 import { GuidedTourHost } from './components/GuidedTourHost'
-import { WhatsNewModal, hasSeenWhatsNew } from './components/WhatsNewModal'
+import { WhatsNewModal, hasSeenWhatsNew, prepareWhatsNewForStartup } from './components/WhatsNewModal'
 import { AmbientScreensaver } from './components/AmbientScreensaver'
 import { RemoteHintBar } from './components/RemoteHintBar'
 import { channelRef, downloadRef } from './data/refs'
+import { claimAutomaticSetupOpen } from './lib/onboarding'
 import { useFeatureFlag } from './lib/featureFlags'
 import { hydrateTraktConfig, performTraktSync } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
@@ -311,12 +312,9 @@ function Shell() {
     try {
       const lastVersion = localStorage.getItem('kinora.version.v1')
       const profileId = store.activeProfile.id
-      const upgradingInstall = Boolean(lastVersion && lastVersion !== APP_VERSION)
-      const newProfileOnInstalledBuild = lastVersion === APP_VERSION && profileId !== 'default'
-      if ((upgradingInstall || newProfileOnInstalledBuild) && !hasSeenWhatsNew(APP_VERSION, profileId)) {
-        setWhatsNewOpen(true)
-      }
-      localStorage.setItem('kinora.version.v1', APP_VERSION)
+      const announcement = prepareWhatsNewForStartup(lastVersion, APP_VERSION, profileId)
+      if (announcement.open) setWhatsNewOpen(true)
+      if (announcement.canRecordInstalledVersion) localStorage.setItem('kinora.version.v1', APP_VERSION)
     } catch {
       // Ignore storage errors
     }
@@ -585,13 +583,12 @@ function Shell() {
     }
   }, [pathname, navigationType])
 
-  // A new profile opens on setup, once per launch; it can be skipped and run again from Settings › Data.
-  const offeredSetup = useRef(false)
+  // Each unfinished profile gets one automatic Setup offer per launch.
+  const offeredSetup = useRef(new Set<string>())
   useEffect(() => {
-    if (offeredSetup.current || setupDone || pathname !== '/') return
-    offeredSetup.current = true
+    if (!claimAutomaticSetupOpen(store.activeProfile.id, setupDone, pathname === '/', offeredSetup.current)) return
     navigate('/setup', { replace: true })
-  }, [setupDone, pathname, navigate])
+  }, [store.activeProfile.id, setupDone, pathname, navigate])
 
   // Session state restoration across desktop launches
   const restoredSession = useRef(false)
@@ -945,6 +942,10 @@ function Shell() {
           <DownloadsModal
             open
             onClose={() => setDownloadsModalOpen(false)}
+            onOpenBookItem={(item) => {
+              setDownloadsModalOpen(false)
+              navigate('/books', { state: { bookDownloadId: item.id } })
+            }}
             onPlayItem={(item) => {
               setDownloadsModalOpen(false)
               navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)

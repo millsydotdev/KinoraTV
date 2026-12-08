@@ -218,6 +218,7 @@ describe('playlist boundary', () => {
     const e = toIngestError({ code: 'blocked', message: '10.0.0.1 is a local, private or reserved network address.' })
     expect(e).toBeInstanceOf(IngestError)
     expect([e.code, e.message]).toEqual(['blocked', '10.0.0.1 is a local, private or reserved network address.'])
+    expect(toIngestError({ code: 'invalid-schedule', message: 'Recording end time must be after its start time.' }).code).toBe('invalid-schedule')
     for (const raw of [{ code: 'teapot', message: 'x' }, { code: 'timeout', message: 'x'.repeat(501) }, 'Command fetch_playlist not allowed by ACL', null]) {
       const unknown = toIngestError(raw)
       expect(unknown.code).toBe('internal')

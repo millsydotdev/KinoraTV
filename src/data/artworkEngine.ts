@@ -453,6 +453,12 @@ export interface EnrichmentCandidate {
   type: 'movie' | 'series' | 'episode' | 'programme'
 }
 
+interface PendingArtworkEnrichment {
+  candidate: EnrichmentCandidate
+  attemptKey: string
+  resolve: (enriched: boolean) => void
+}
+
 /**
  * In-memory artwork registry, rich metadata cache, and disk persistence bridge.
  */
@@ -466,8 +472,8 @@ class ContentArtworkEngine {
   private playbackActive = false
   private currentBatchIndex = 0
   private userResolutions = new Map<string, CandidateMatch>()
-  private onDemandQueue: EnrichmentCandidate[] = []
-  private onDemandPendingIds = new Set<string>()
+  private onDemandQueue: PendingArtworkEnrichment[] = []
+  private onDemandRequests = new Map<string, Promise<boolean>>()
   private onDemandAttempted = new Map<string, number>()
   private onDemandRunning = 0
   private queuedCandidates: EnrichmentCandidate[] = []
@@ -663,29 +669,32 @@ class ContentArtworkEngine {
    * Queues an item for low-priority on-demand metadata enrichment when external providers are enabled.
    * Deduplicates requests, enforces max concurrency of 2, and yields automatically during playback.
    */
-  public requestEnrichment(candidate: EnrichmentCandidate): void {
+  public requestEnrichment(candidate: EnrichmentCandidate): Promise<boolean> {
     const config = loadMetadataConfig()
     const hasProvider =
       (candidate.type === 'movie' && ((config.tmdbEnabled && Boolean(config.tmdbApiKey.trim())) || (config.tvdbEnabled && Boolean(config.tvdbApiKey?.trim())))) ||
       (candidate.type !== 'movie' && ((config.tmdbEnabled && Boolean(config.tmdbApiKey.trim())) || config.tvmazeEnabled || (config.tvdbEnabled && Boolean(config.tvdbApiKey?.trim()))))
 
-    if (!hasProvider) return
-    if (!candidate.id || !candidate.title.trim()) return
+    if (!hasProvider || !candidate.id || !candidate.title.trim()) return Promise.resolve(false)
 
     const attemptKey = `${candidate.type}:${candidate.id}`
+    const pending = this.onDemandRequests.get(attemptKey)
+    if (pending) return pending
     const now = Date.now()
     for (const [id, triedAt] of this.onDemandAttempted) {
       if (now - triedAt >= 10 * 60 * 1000) this.onDemandAttempted.delete(id)
     }
     const lastAttempt = this.onDemandAttempted.get(attemptKey)
     // Backoff: don't re-query the same item within 10 minutes
-    if (lastAttempt && now - lastAttempt < 10 * 60 * 1000) return
-    if (this.onDemandPendingIds.has(attemptKey)) return
-    if (this.onDemandQueue.length >= 100) return
+    if (lastAttempt && now - lastAttempt < 10 * 60 * 1000) return Promise.resolve(false)
+    if (this.onDemandQueue.length >= 100) return Promise.resolve(false)
 
-    this.onDemandPendingIds.add(attemptKey)
-    this.onDemandQueue.push(candidate)
+    let resolve!: (enriched: boolean) => void
+    const request = new Promise<boolean>((done) => { resolve = done })
+    this.onDemandRequests.set(attemptKey, request)
+    this.onDemandQueue.push({ candidate, attemptKey, resolve })
     this.drainOnDemandQueue()
+    return request
   }
 
   private drainOnDemandQueue(): void {
@@ -694,17 +703,17 @@ class ContentArtworkEngine {
     while (this.onDemandRunning < MAX_CONCURRENT && this.onDemandQueue.length > 0) {
       const next = this.onDemandQueue.shift()
       if (!next) break
-      const attemptKey = `${next.type}:${next.id}`
       this.onDemandRunning++
       if (this.onDemandAttempted.size >= 500) {
         const oldestAttempt = this.onDemandAttempted.keys().next().value
         if (oldestAttempt) this.onDemandAttempted.delete(oldestAttempt)
       }
-      this.onDemandAttempted.set(attemptKey, Date.now())
-      void this.enrichSingleCandidate(next)
+      this.onDemandAttempted.set(next.attemptKey, Date.now())
+      void this.enrichSingleCandidate(next.candidate)
+        .then(next.resolve, () => next.resolve(false))
         .finally(() => {
           this.onDemandRunning--
-          this.onDemandPendingIds.delete(attemptKey)
+          this.onDemandRequests.delete(next.attemptKey)
           this.drainOnDemandQueue()
           this.notifyArtworkSubscribers()
         })
@@ -1910,13 +1919,12 @@ class ContentArtworkEngine {
       (config.tvdbEnabled && Boolean(config.tvdbApiKey?.trim()))
 
     if (!hasExternal) {
-      this.enrichmentState.currentStage = 'Verifying local artwork assets in Rust cache...'
-      this.enrichmentState.processed = this.enrichmentState.totalEligible
-      this.enrichmentState.succeeded = this.enrichmentState.totalEligible
+      this.enrichmentState.totalEligible = 0
+      this.enrichmentState.processed = 0
+      this.enrichmentState.succeeded = 0
       this.enrichmentState.isRunning = false
       this.enrichmentState.isPaused = false
-      this.enrichmentState.lastEnrichedTime = Date.now()
-      this.enrichmentState.currentStage = 'Complete. Cached locally in Rust engine.'
+      this.enrichmentState.currentStage = 'No artwork refresh: enable a metadata provider in Settings.'
       if (onProgress) onProgress(this.enrichmentState)
       this.notifyListeners()
       return

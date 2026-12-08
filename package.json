@@ -12,7 +12,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test": "vitest run && node --test scripts/material-role-register.node-test.mjs",
+    "test": "vitest run --maxWorkers=4 && node --test scripts/material-role-register.node-test.mjs",
     "tauri": "tauri",
     "tauri:dev": "node scripts/tauri-command.mjs dev",
     "tauri:build": "node scripts/tauri-command.mjs build",

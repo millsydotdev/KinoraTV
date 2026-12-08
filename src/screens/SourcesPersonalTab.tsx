@@ -86,10 +86,11 @@ export function SourcesPersonalTab({
       if (res.success) {
         setImportMessage(`Successfully imported ${res.count} personal resources.`)
       } else {
-        setImportMessage(`Failed to import library: ${res.error}`)
+        setImportMessage(res.error ?? 'Could not import the personal library.')
       }
       setTimeout(() => setImportMessage(null), 5000)
     }
+    reader.onerror = () => setImportMessage('Could not read the selected personal library file.')
     reader.readAsText(file)
     e.target.value = ''
   }
@@ -219,7 +220,7 @@ export function SourcesPersonalTab({
       ) : filtered.length === 0 ? (
         <StateBlock
           icon="search"
-          title="No personal resources match your query"
+          title="No personal resources match your filters"
           action={
             <button
               type="button"
@@ -230,7 +231,7 @@ export function SourcesPersonalTab({
             </button>
           }
         >
-          Try searching for a different name, provider, or category.
+          Try changing your search or filters.
         </StateBlock>
       ) : (
         <div className="media-resources-grid variant-wide">

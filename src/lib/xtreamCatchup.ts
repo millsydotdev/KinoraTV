@@ -14,6 +14,7 @@ export interface CatchupProgrammeItem {
   stop: number
   durationMins: number
   dayOffset: number // 0 for today, -1 for yesterday, -2 for 2 days ago, etc.
+  availability: 'available' | 'unknown'
 }
 
 export interface CatchupDayBucket {
@@ -34,7 +35,8 @@ export function isCatchupSupportedChannel(channel: Channel | null | undefined): 
 
   // Must have an Xtream stream ID or valid M3U catch-up format
   const hasXtream = Boolean(channel.xtreamStreamId && channel.sourceId)
-  const hasM3u = Boolean(channel.streamUrl && (channel.catchupType || channel.catchupSource))
+  const catchupType = channel.catchupType?.trim().toLowerCase()
+  const hasM3u = Boolean(channel.streamUrl && catchupType !== 'none' && (catchupType || channel.catchupSource))
   return hasXtream || hasM3u
 }
 
@@ -46,20 +48,24 @@ export function isProgrammeCatchupAvailable(
   programme: Programme | null | undefined,
   now: number = Date.now(),
 ): boolean {
-  if (!channel || !programme) return false
-  if (!isCatchupSupportedChannel(channel)) return false
+  return getProgrammeCatchupAvailability(channel, programme, now) === 'available'
+}
+
+export function getProgrammeCatchupAvailability(
+  channel: Channel | null | undefined,
+  programme: Programme | null | undefined,
+  now: number = Date.now(),
+): 'available' | 'unknown' | 'unavailable' {
+  if (!channel || !programme) return 'unavailable'
+  if (!isCatchupSupportedChannel(channel)) return 'unavailable'
 
   // Programme must have already completed or at least started
-  const hasStarted = programme.start < now
-  if (!hasStarted) return false
+  if (programme.start >= now) return 'unavailable'
 
-  // Must be within archive retention duration (default 7 days)
-  const archiveDays = channel.tvArchiveDuration && channel.tvArchiveDuration > 0
-    ? channel.tvArchiveDuration
-    : 7
-  const archiveRetentionMs = archiveDays * 24 * 60 * 60 * 1000
+  const archiveDays = channel.tvArchiveDuration
+  if (!Number.isFinite(archiveDays) || !archiveDays || archiveDays < 0) return 'unknown'
 
-  return (now - programme.start) <= archiveRetentionMs
+  return (now - programme.start) <= archiveDays * 24 * 60 * 60 * 1000 ? 'available' : 'unavailable'
 }
 
 /**
@@ -99,7 +105,7 @@ export function getCatchupDayBuckets(
   for (let offset = 0; offset >= -maxDays; offset--) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset)
     const start = d.getTime()
-    const end = start + 24 * 60 * 60 * 1000 - 1
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() - 1
 
     let label = `${Math.abs(offset)} days ago`
     if (offset === 0) label = 'Today'
@@ -155,7 +161,9 @@ export function collectCatchupProgrammes(
 
     const programmes = schedulesByChannel[channel.id] || []
     for (const prog of programmes) {
-      if (!isProgrammeCatchupAvailable(channel, prog, now)) continue
+      if (prog.stop > now) continue
+      const availability = getProgrammeCatchupAvailability(channel, prog, now)
+      if (availability === 'unavailable') continue
 
       if (targetBucket) {
         if (prog.start < targetBucket.startOfDay || prog.start > targetBucket.endOfDay) {
@@ -197,6 +205,7 @@ export function collectCatchupProgrammes(
         stop: prog.stop,
         durationMins,
         dayOffset: assignedOffset,
+        availability,
       })
     }
   }

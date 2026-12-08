@@ -18,6 +18,7 @@ import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from
 import { useUniversalPlayback } from '../state/playbackContext'
 import { clock, dayLabel, localTimeOnDay, useNow } from '../lib/time'
 import { noListingsText } from '../state/guides'
+import { getProgrammeCatchupAvailability, isCatchupSupportedChannel } from '../lib/xtreamCatchup'
 import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
 import { LIVE_TV_CATEGORIES, classifyChannelCategory, extractChannelLocation, getCategoryIcon } from '../data/channelCategories'
 import { BouquetManagerModal } from '../components/BouquetManagerModal'
@@ -35,7 +36,7 @@ import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { playChannelSwitchSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
-import { getStalkerEpg } from '../lib/native'
+import { getStalkerEpg, inNativeShell } from '../lib/native'
 import { mapStalkerEpgToProgrammes } from '../lib/stalker'
 import './LiveTV.css'
 
@@ -164,20 +165,24 @@ export function LiveTV() {
     } catch {}
   }, [sortMode])
 
-  const favIds = library.favourites.filter((r) => r.startsWith('channel:')).map((r) => r.slice(8))
+  const favIds = useMemo(() => library.favourites.filter((r) => r.startsWith('channel:')).map((r) => r.slice(8)), [library.favourites])
+  const favIdSet = useMemo(() => new Set(favIds), [favIds])
   const recentChannelIds = useMemo(
     () => library.history.filter((r) => r.ref.startsWith('channel:')).map((r) => r.ref.slice(8)),
     [library.history],
   )
 
   const hiddenItems = userPreferences?.preferences.hiddenItems ?? []
+  const hiddenItemSet = useMemo(() => new Set(hiddenItems), [hiddenItems])
   const notHidden = useMemo(
-    () => channels.filter((c) => !hiddenItems.includes(channelRef(c.id))),
-    [channels, hiddenItems],
+    () => channels.filter((c) => !hiddenItemSet.has(channelRef(c.id))),
+    [channels, hiddenItemSet],
   )
+  const notHiddenById = useMemo(() => new Map(notHidden.map((c) => [c.id, c])), [notHidden])
 
   const providerCategories = useMemo(
-    () => (channelMode === 'playlists' ? channelGroups(channels) : CHANNEL_GROUPS.filter((g) => channels.some((c) => inCategory(c, g)))),
+    () => (channelMode === 'playlists' ? channelGroups(channels) : CHANNEL_GROUPS.filter((g) => channels.some((c) => inCategory(c, g))))
+      .filter((category) => category.toLowerCase() !== 'catch-up'),
     [channelMode, channels],
   )
   const canonicalCategories = useMemo(() => {
@@ -204,7 +209,7 @@ export function LiveTV() {
   const tabParam = params.get('tab')
   const requestedGroup = params.get('group') ?? (tabParam === 'catchup' ? 'Catch-up' : tabParam === 'reminders' ? 'Reminders' : null)
   const group = requestedGroup && allSelectableGroups.includes(requestedGroup) ? requestedGroup : 'All'
-  const hasCatchupChannels = useMemo(() => notHidden.some((c) => (c.tvArchive && c.tvArchive > 0) || inCategory(c, 'Catch-up')), [notHidden])
+  const hasCatchupChannels = useMemo(() => notHidden.some(isCatchupSupportedChannel), [notHidden])
   const hasReminders = (library.reminders ?? []).length > 0
   const groups = [
     'All',
@@ -216,22 +221,27 @@ export function LiveTV() {
     ...activeCategories,
   ]
   const view = params.get('view') === 'channels' ? 'channels' : 'guide'
-  const [dayOffset, setDayOffset] = useState(0)
+  const [dayOffset, setDayOffset] = useState(() => {
+    const requested = Number(params.get('guideDay') ?? 0)
+    return Number.isInteger(requested) ? Math.max(-6, Math.min(GUIDE_DAYS - 1, requested)) : 0
+  })
   const [selected, setSelected] = useState<Programme | null>(null)
   const [matchingChannel, setMatchingChannel] = useState<Channel | null>(null)
   const dockPlaying = activeStream !== null && pipMode !== 'hidden'
   // "Watching" follows the media element's real state in the unified dock, never just selection.
   const reallyPlaying = dockPlaying && ['playing', 'buffering', 'paused'].includes(playbackState.status)
-  const [focusId, setFocusId] = useState<string | null>(null)
-  const [focusChannelId, setFocusChannelId] = useState<string | null>(null)
+  const [focusId, setFocusId] = useState<string | null>(() => params.get('programme'))
+  const [focusChannelId, setFocusChannelId] = useState<string | null>(() => params.get('focusChannel'))
   const [guideFocused, setGuideFocused] = useState(false)
 
-  const [filterQuery, setFilterQuery] = useState('')
+  const [filterQuery, setFilterQuery] = useState(() => params.get('q') ?? '')
   const [manageMode, setManageMode] = useState(false)
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
   const [contextChannel, setContextChannel] = useState<{ channel: Channel; x: number; y: number } | null>(null)
   const prevChannelRef = useRef<Channel | null>(null)
   const lastAutoTunedRef = useRef<string | null>(null)
+  const restoredChannelRef = useRef<string | null>(null)
+  const restoredProgrammeRef = useRef<string | null>(null)
 
   const customJumpHour = prefs.guidePrimeTimeHour
   const pendingScrollTargetRef = useRef<number | null>(null)
@@ -270,9 +280,9 @@ export function LiveTV() {
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>()
     counts.set('All', notHidden.length)
-    counts.set('Favourites', favIds.filter((id) => notHidden.some((c) => c.id === id)).length)
-    counts.set('Recently Watched', recentChannelIds.filter((id) => notHidden.some((c) => c.id === id)).length)
-    counts.set('Catch-up', notHidden.filter((c) => (c.tvArchive && c.tvArchive > 0) || inCategory(c, 'Catch-up')).length)
+    counts.set('Favourites', notHidden.filter((c) => favIdSet.has(c.id)).length)
+    counts.set('Recently Watched', recentChannelIds.filter((id) => notHiddenById.has(id)).length)
+    counts.set('Catch-up', notHidden.filter(isCatchupSupportedChannel).length)
     const reminderSet = new Set(library.reminders ?? [])
     counts.set('Reminders', reminderSet.size === 0 ? 0 : notHidden.filter((c) => store.schedule(c, now).some((p) => reminderSet.has(p.id))).length)
 
@@ -288,20 +298,20 @@ export function LiveTV() {
       }
     }
     return counts
-  }, [notHidden, favIds, recentChannelIds, library.reminders, store, now, groupingMode])
+  }, [notHidden, favIdSet, recentChannelIds, notHiddenById, library.reminders, store, now, groupingMode])
 
   const baseVisible = useMemo(() => {
     let list: Channel[]
     if (group === 'All') {
       list = notHidden
     } else if (group === 'Favourites') {
-      list = notHidden.filter((c) => favIds.includes(c.id))
+      list = notHidden.filter((c) => favIdSet.has(c.id))
     } else if (group === 'Recently Watched') {
       list = recentChannelIds
-        .map((id) => notHidden.find((c) => c.id === id))
+        .map((id) => notHiddenById.get(id))
         .filter((c): c is Channel => Boolean(c))
     } else if (group === 'Catch-up') {
-      list = notHidden.filter((c) => (c.tvArchive && c.tvArchive > 0) || inCategory(c, 'Catch-up'))
+      list = notHidden.filter(isCatchupSupportedChannel)
     } else if (group === 'Reminders') {
       const reminderSet = new Set(library.reminders ?? [])
       list = reminderSet.size === 0 ? [] : notHidden.filter((c) => {
@@ -341,12 +351,13 @@ export function LiveTV() {
     }
 
     return list
-  }, [notHidden, group, favIds, recentChannelIds, countryFilter, sourceFilter, library.reminders, store, now])
+  }, [notHidden, notHiddenById, group, favIdSet, recentChannelIds, countryFilter, sourceFilter, library.reminders, store, now])
   const filtered = filterQuery.trim()
     ? baseVisible.filter((c) => {
         const needle = filterQuery.trim().toLowerCase()
         const prog = store.programmeAt(c, now)
         return (
+          c.id === params.get('focusChannel') ||
           c.name.toLowerCase().includes(needle) ||
           String(c.number).includes(needle) ||
           (prog && prog.title.toLowerCase().includes(needle))
@@ -366,8 +377,26 @@ export function LiveTV() {
   const shown = visible.slice(0, shownCount)
   const more = visible.length - shown.length
   // Local midnights, so a day with a clock change is 23 or 25 hours long.
+  const nowDate = new Date(now)
   const dayStart = addDays(startOfDay(now), dayOffset)
   const dayEnd = addDays(dayStart, 1)
+
+  useEffect(() => {
+    if (params.has('guideDay')) return
+    const day = String(dayOffset)
+    const next = new URLSearchParams(params)
+    next.set('guideDay', day)
+    setParams(next, { replace: true })
+  }, [dayOffset, params, setParams])
+
+  useEffect(() => {
+    const query = filterQuery.trim()
+    if ((params.get('q') ?? '') === query) return
+    const next = new URLSearchParams(params)
+    if (query) next.set('q', query)
+    else next.delete('q')
+    setParams(next, { replace: true })
+  }, [filterQuery, params, setParams])
 
   const scheduleSearchResults = useMemo(() => {
     if (!epgSearchQuery.trim() || epgSearchQuery.length < 2) return []
@@ -474,18 +503,29 @@ export function LiveTV() {
     }
   }
 
+  const changeGuideDay = (offset: number, pendingTarget?: number) => {
+    const nextOffset = Math.max(-6, Math.min(GUIDE_DAYS - 1, offset))
+    if (nextOffset === dayOffset) return
+    setDayOffset(nextOffset)
+    setSelected(null)
+    setFocusId(null)
+    pendingScrollTargetRef.current = pendingTarget ?? null
+    const next = new URLSearchParams(params)
+    next.set('guideDay', String(nextOffset))
+    next.delete('programme')
+    setParams(next, { replace: true })
+  }
+
   const jumpToNow = () => {
     if (dayOffset !== 0) {
-      pendingScrollTargetRef.current = now
-      setDayOffset(0)
+      changeGuideDay(0, now)
     } else scrollToTime(now, true)
   }
 
   const jumpToDayTime = (offset: number, hour: number, minute = 0) => {
     const target = localTimeOnDay(addDays(startOfDay(now), offset), hour, minute)
     if (dayOffset !== offset) {
-      pendingScrollTargetRef.current = target
-      setDayOffset(offset)
+      changeGuideDay(offset, target)
     } else scrollToTime(target, true)
   }
 
@@ -518,6 +558,39 @@ export function LiveTV() {
     else if (dayOffset === 0) scrollToTime(prefs.guideStart === 'now' ? now : dayStart + 30 * MIN, false)
     else scrollToTime(localTimeOnDay(dayStart, 18, 30), false)
   })
+
+  const rowH = ROW_H[prefs.density]
+  useEffect(() => {
+    const channelId = params.get('focusChannel')
+    if (!channelId || !channels.some((channel) => channel.id === channelId)) return
+    const channel = findChannel(channelId)
+    if (!channel) return
+    const rowKey = `${dayStart}:${channelId}`
+    if (restoredChannelRef.current !== rowKey) {
+      restoredChannelRef.current = rowKey
+      setFocusChannelId(channel.id)
+      const rowIndex = visible.findIndex((item) => item.id === channel.id)
+      const element = scroller.current
+      if (rowIndex >= 0 && element) {
+        const top = Math.max(0, rowIndex * rowH - Math.max(0, (element.clientHeight - rowH) / 2))
+        element.scrollTop = top
+        setScrollState((prev) => ({ ...prev, top }))
+      }
+    }
+
+    const programmeId = params.get('programme')
+    if (!programmeId) return
+    const key = `${dayStart}:${channelId}:${programmeId}`
+    if (restoredProgrammeRef.current === key) return
+    const programme = channel && store.schedule(channel, dayStart).find((item) => item.id === programmeId)
+    if (!channel || !programme) return
+
+    restoredProgrammeRef.current = key
+    setSelected(programme)
+    setFocusId(programme.id)
+    setFocusChannelId(channel.id)
+    scrollToTime(programme.start, false)
+  }, [channels, dayStart, findChannel, params, rowH, store, visible])
 
   const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false) => {
     const options = c.streamOptions?.length
@@ -685,9 +758,12 @@ export function LiveTV() {
     setSelected(p)
     setFocusId(p.id)
     setFocusChannelId(p.channelId)
+    const next = new URLSearchParams(params)
+    next.set('programme', p.id)
+    next.set('focusChannel', p.channelId)
+    setParams(next, { replace: true })
   }
 
-  const rowH = ROW_H[prefs.density]
   // Two-axis virtualisation is active in guide view when the scroll container has real height and more than 10 rows.
   const isVirtualised = view === 'guide' && scrollState.clientHeight > 0 && visible.length > 10
   const guideChannels = isVirtualised ? visible : shown
@@ -891,12 +967,12 @@ export function LiveTV() {
   const guideDateControls = (
     <div className="guide-overview-date">
       <span className="guide-overview-kicker">DAY</span>
-      <button type="button" className="guide-overview-step" onClick={() => setDayOffset((d) => Math.max(-6, d - 1))} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={14} /></button>
+      <button type="button" className="guide-overview-step" onClick={() => changeGuideDay(dayOffset - 1)} disabled={dayOffset <= -6} aria-label="Previous day"><Icon name="left" size={14} /></button>
       <DropdownSelect
         variant="ghost"
         className="date-select-dropdown"
         value={String(dayOffset)}
-        onChange={(val) => setDayOffset(Number(val))}
+        onChange={(val) => changeGuideDay(Number(val))}
         ariaLabel="Guide day"
         options={Array.from({ length: GUIDE_DAYS + 6 }, (_, idx) => {
           const offset = idx - 6
@@ -905,7 +981,7 @@ export function LiveTV() {
           return { value: String(offset), label: `${formatted}${suffix}` }
         })}
       />
-      <button type="button" className="guide-overview-step" onClick={() => setDayOffset((d) => Math.min(GUIDE_DAYS - 1, d + 1))} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={14} /></button>
+      <button type="button" className="guide-overview-step" onClick={() => changeGuideDay(dayOffset + 1)} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={14} /></button>
     </div>
   )
 
@@ -951,7 +1027,9 @@ export function LiveTV() {
                   type="button"
                   className="live-popover-chip"
                   onClick={() => {
-                    scrollToTime(now + 2 * 60 * MIN, true)
+                    const target = new Date(dayStart)
+                    target.setHours(nowDate.getHours() + 2, nowDate.getMinutes(), 0, 0)
+                    scrollToTime(target.getTime(), true)
                     setOpenMenu(null)
                   }}
                 >
@@ -1166,6 +1244,11 @@ export function LiveTV() {
           </div>
 
           <div className="live-utility-right">
+            {params.get('fromPlayer') === '1' && playing && (
+              <Link className="btn btn-secondary btn-small" to={`/watch/${encodeURIComponent(channelRef(playing.id))}`}>
+                <Icon name="play" size={14} /> Return to Player
+              </Link>
+            )}
             <div className="live-search-box">
               <Icon name="search" size={15} />
               <input
@@ -1439,7 +1522,7 @@ export function LiveTV() {
                   className="btn btn-secondary btn-small"
                   onClick={() => {
                     selectedChannels.forEach((id) => {
-                      if (!favIds.includes(id)) store.toggleFavourite(channelRef(id))
+                      if (!favIdSet.has(id)) store.toggleFavourite(channelRef(id))
                     })
                     toast(`Added ${selectedChannels.length} channels to favourites`)
                     setSelectedChannels([])
@@ -1616,13 +1699,16 @@ export function LiveTV() {
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
                 {renderedRows.map(({ channel: c, programmes }, idx) => {
-                  const fav = favIds.includes(c.id)
+                  const fav = favIdSet.has(c.id)
                   const isActiveInDock = dockPlaying && activeStream?.ref === channelRef(c.id)
                   const isTuned = c.id === playing?.id || isActiveInDock
                   const isPlaying = reallyPlaying && isActiveInDock && playbackState.status === 'playing'
                   const isBuffering = isActiveInDock && playbackState.status === 'buffering'
                   const isPaused = isActiveInDock && playbackState.status === 'paused'
                   const playbackLabel = isPlaying ? 'Playing' : isBuffering ? 'Buffering' : isPaused ? 'Paused' : null
+                  const playbackAnnouncement = isPlaying
+                    ? ', currently playing'
+                    : isBuffering ? ', playback buffering' : isPaused ? ', playback paused' : ''
                   const cleanName = c.cleanName || cleanChannelTitle(c.name)
                   const badges = c.badges ?? parseChannelMetadata(c.name).badges
                   const failure = store.getStreamFailure(c.id)
@@ -1712,7 +1798,16 @@ export function LiveTV() {
                               aria-hidden="true"
                             />
                             <span className="guide-noinfo faint">
-                              <span>{c.sourceId === null ? 'No guide information' : noListingsText(store.guideMatch(c), !store.guideDayLoaded(dayStart))}</span>
+                              <span>{c.sourceId === null ? 'No guide information' : noListingsText(
+                                store.guideMatch(c),
+                                !store.guideDayLoaded(dayStart) && store.guideMatch(c)?.state === 'matched',
+                                store.guideDayFailed(dayStart, c),
+                              )}</span>
+                              {c.sourceId !== null && store.guideDayFailed(dayStart, c) && (
+                                <button type="button" className="text-link guide-match-btn" onClick={() => store.requestGuideDay(dayStart, c.memberIds ?? [c.id], true)} aria-label={`Retry guide for ${c.name}`}>
+                                  Retry
+                                </button>
+                              )}
                               {c.sourceId !== null && store.guides.some((g) => g.summary) && ['unmatched', 'no-id', 'match-lost'].includes(store.guideMatch(c)?.state ?? '') && (
                                 <button type="button" className="text-link guide-match-btn" onClick={() => setMatchingChannel(c)} aria-label={`Match ${c.name} to an XMLTV guide`}>
                                   Match guide
@@ -1751,6 +1846,12 @@ export function LiveTV() {
                               }
                               const onNow = p.start <= now && now < p.stop
                               const past = p.stop <= now
+                              const catchupAvailability = past ? getProgrammeCatchupAvailability(c, p, now) : 'unavailable'
+                              const catchupLabel = catchupAvailability === 'available'
+                                ? ', catch-up available'
+                                : catchupAvailability === 'unknown'
+                                  ? ', catch-up window not reported by source'
+                                  : ''
                               const left = x(effStart)
                               const w = x(effStop) - left
                               const isProgVisible = (left + w >= minProgX) && (left <= maxProgX)
@@ -1763,6 +1864,11 @@ export function LiveTV() {
                                 continue
                               }
                               const progRec = store.getRecordingForProgramme(p.id, c.id, p.start)
+                              const recordingLabel = progRec?.status === 'recording'
+                                ? ', recording in progress'
+                                : progRec?.status === 'scheduled'
+                                  ? ', recording scheduled'
+                                  : progRec?.status === 'completed' ? ', recording completed' : ''
                               const genreClass = getProgrammeGenreClass(p.category)
                               const genreMatches = epgGenre === 'All' ? false : (
                                 (epgGenre === 'Movies' && genreClass === 'prog-genre-movie') ||
@@ -1781,7 +1887,7 @@ export function LiveTV() {
                                   data-pid={p.id}
                                   tabIndex={p.id === effectiveFocus ? 0 : -1}
                                   aria-selected={selected?.id === p.id}
-                                  className={`prog${onNow ? ' is-now' : ''}${onNow && isPlaying ? ' is-playing' : ''}${past ? ' is-past' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
+                                  className={`prog${onNow ? ' is-now' : ''}${onNow && isPlaying ? ' is-playing' : ''}${onNow && isBuffering ? ' is-buffering' : ''}${onNow && isPaused ? ' is-paused' : ''}${past ? ' is-past' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
                                   style={{ left, width: Math.max(0, w) }}
                                   onClick={() => select(p)}
                                   onFocus={() => {
@@ -1789,7 +1895,7 @@ export function LiveTV() {
                                     setFocusChannelId(c.id)
                                   }}
                                   title={`${p.title} (${clock(p.start, prefs.timeFormat)} - ${clock(p.stop, prefs.timeFormat)})`}
-                                  aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', scheduled now' : ''}${isPlaying && onNow ? ', currently playing' : ''}`}
+                                  aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', scheduled now' : ''}${onNow ? playbackAnnouncement : ''}${catchupLabel}${recordingLabel}${library.reminders.includes(p.id) ? ', reminder set' : ''}`}
                                 >
                                   <span className="prog-label" style={{ width: labelWidth, maxWidth: labelWidth, paddingLeft: labelOffset }}>
                                     {prefs.guideArt && p.icon && w >= 180 && (
@@ -1797,9 +1903,11 @@ export function LiveTV() {
                                     )}
                                     <span className="prog-title">
                                       {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" aria-hidden="true" />}
-                                      {past && c.tvArchive === 1 && (
+                                      {onNow && isBuffering && <Icon name="refresh" size={10} className="prog-playback-state is-buffering" aria-hidden="true" />}
+                                      {onNow && isPaused && <Icon name="pause" size={10} className="prog-playback-state is-paused" aria-hidden="true" />}
+                                      {past && catchupAvailability !== 'unavailable' && (
                                         <span
-                                          title="Catch-up available"
+                                          title={catchupAvailability === 'available' ? 'Catch-up available' : 'Catch-up window not reported by source'}
                                           style={{ color: 'var(--accent)', marginRight: 4, display: 'inline-flex', alignItems: 'center' }}
                                         >
                                           <Icon name="history" size={10} />
@@ -2046,21 +2154,43 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
   const store = useStore()
   const toast = useToast()
   const { prefs } = store
+  const [dvrBusy, setDvrBusy] = useState(false)
+  const [dvrActionError, setDvrActionError] = useState<string | null>(null)
   const onNow = p.start <= now && now < p.stop
   const ended = p.stop <= now
   const reminded = store.library.reminders.includes(p.id)
   const isFav = channel ? store.library.favourites.includes(channelRef(channel.id)) : false
   const mins = Math.round((p.stop - p.start) / MIN)
   const existingRec = store.getRecordingForProgramme(p.id, channel?.id, p.start)
+  const previousAttempt = existingRec ? undefined : store.recordings
+    .filter((rec) => rec.channelId === channel?.id && rec.programmeId === p.id && (rec.status === 'failed' || rec.status === 'cancelled'))
+    .sort((a, b) => b.createdAt - a.createdAt)[0]
   const existingRule = store.seriesRules.find((r) => r.title.toLowerCase() === p.title.toLowerCase() && r.isActive)
-  const archiveWindowMs = (channel?.tvArchiveDuration || 7) * 86400 * 1000
-  const canCatchup = Boolean(
-    ended &&
-    channel?.tvArchive === 1 &&
-    channel.sourceId &&
-    (channel.xtreamStreamId || (channel.streamUrl && (channel.catchupType || channel.catchupSource))) &&
-    (now - p.start) <= archiveWindowMs
-  )
+  const catchupAvailability = getProgrammeCatchupAvailability(channel, p, now)
+  const canCatchup = ended && catchupAvailability === 'available'
+  const dvrChannelReady = Boolean(channel?.sourceId && (channel.streamUrl || channel.xtreamStreamId))
+  const canRecord = Boolean(dvrChannelReady && inNativeShell() && store.dvrAvailability === 'available' && store.dvrConfig)
+  const dvrUnavailableMessage = !dvrChannelReady
+    ? 'Recording unavailable for this channel.'
+    : !inNativeShell()
+      ? 'Recording is available in the desktop app.'
+      : store.dvrAvailability === 'checking'
+        ? 'Checking DVR availability…'
+        : store.dvrAvailability === 'unavailable' || !store.dvrConfig
+          ? 'DVR status unavailable.'
+          : null
+  const runDvrAction = async (action: () => Promise<unknown>, success: string) => {
+    setDvrActionError(null)
+    setDvrBusy(true)
+    try {
+      await action()
+      toast(success)
+    } catch (error) {
+      setDvrActionError(error instanceof Error ? error.message : 'DVR action failed.')
+    } finally {
+      setDvrBusy(false)
+    }
+  }
 
   const rating = useMemo(() => {
     if (p.rating) return p.rating
@@ -2107,6 +2237,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
           <TechnicalBadge key={b} format={b} compact title={`Advertised source metadata: ${b}. This is not detected stream or device output.`} />
         ))}
         {panelBadges.includes('Catch-up') && <span className="pill">Catch-up available</span>}
+        {catchupAvailability === 'unknown' && <span className="pill">Catch-up window not reported by source</span>}
       </div>
 
       <div className="meta">
@@ -2178,8 +2309,27 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <Icon name="play" size={16} />Watch Recording
           </Link>
         )}
+        {previousAttempt && (
+          <div role="status">
+            {previousAttempt.status === 'failed'
+              ? `Recording failed${previousAttempt.errorMessage ? `: ${previousAttempt.errorMessage}` : '.'}`
+              : 'Scheduled recording was cancelled.'}
+            {previousAttempt.status === 'failed' && <Link to="/recordings" className="text-link">View recording diagnostics</Link>}
+          </div>
+        )}
+        {channel && !canRecord && (
+          <span className="faint" role="status">
+            {dvrUnavailableMessage}
+            {inNativeShell() && store.dvrAvailability === 'unavailable' && (
+              <button type="button" className="text-link" onClick={() => { void store.refreshDvrState() }} aria-label="Retry DVR status check">
+                Retry
+              </button>
+            )}
+          </span>
+        )}
+        {dvrActionError && <span role="alert">{dvrActionError}</span>}
         {ended && (
-          canCatchup && channel ? (
+          catchupAvailability !== 'unavailable' && channel ? (
             <Link
               to={`/watch/${encodeURIComponent(
                 channel.xtreamStreamId
@@ -2188,33 +2338,31 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
               )}`}
               className="btn btn-primary"
             >
-              <Icon name="play" size={16} />Watch on Catch-up
+              <Icon name="play" size={16} />{catchupAvailability === 'unknown' ? 'Try Catch-up' : 'Watch on Catch-up'}
             </Link>
           ) : (
             <span className="faint">Catch-up unavailable for this broadcast</span>
           )
         )}
-        {onNow && channel && channel.tvArchive === 1 && channel.sourceId && (channel.xtreamStreamId || (channel.streamUrl && (channel.catchupType || channel.catchupSource))) && (
+        {onNow && channel && catchupAvailability !== 'unavailable' && (
           <Link
             to={`/watch/${encodeURIComponent(
               channel.xtreamStreamId
-                ? catchupRef(channel.sourceId, channel.xtreamStreamId, Math.floor(p.start / 1000), Math.max(1, mins))
+                  ? catchupRef(channel.sourceId!, channel.xtreamStreamId, Math.floor(p.start / 1000), Math.max(1, mins))
                 : m3uCatchupRef(channel.id, Math.floor(p.start / 1000), Math.max(1, mins), Math.floor(p.stop / 1000))
             )}`}
             className="btn btn-secondary"
           >
-            <Icon name="rotateCw" size={16} />Start Over
+            <Icon name="rotateCw" size={16} />{catchupAvailability === 'unknown' ? 'Try Start Over' : 'Start Over'}
           </Link>
         )}
-        {onNow && channel && (
+        {onNow && channel && canRecord && (
           existingRec?.status === 'recording' ? (
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={async () => {
-                await store.stopRecording(existingRec.id)
-                toast(`Stopped recording "${p.title}"`)
-              }}
+              disabled={dvrBusy}
+              onClick={() => void runDvrAction(() => store.stopRecording(existingRec.id), `Stopped recording "${p.title}"`)}
             >
               <Icon name="close" size={16} />Stop Recording
             </button>
@@ -2222,29 +2370,25 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={async () => {
-                await store.startRecording(channel.id, channel.name, p.title, {
+              disabled={dvrBusy}
+              onClick={() => void runDvrAction(() => store.startRecording(channel.id, channel.name, p.title, {
                   channelLogo: channel.logoUrl,
                   programmeId: p.id,
                   description: p.desc,
                   durationSecs: Math.max(60, Math.round((p.stop - now) / 1000)),
-                })
-                toast(`Recording "${p.title}" on ${channel.name}`)
-              }}
+                }), `Recording "${p.title}" on ${channel.name}`)}
             >
               <Icon name="record" size={16} />Record Now
             </button>
           )
         )}
-        {!onNow && !ended && channel && (
+        {!onNow && !ended && channel && canRecord && (
           existingRec?.status === 'scheduled' ? (
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={async () => {
-                await store.cancelRecording(existingRec.id)
-                toast(`Cancelled scheduled recording for "${p.title}"`)
-              }}
+              disabled={dvrBusy}
+              onClick={() => void runDvrAction(() => store.cancelRecording(existingRec.id), `Cancelled scheduled recording for "${p.title}"`)}
             >
               <Icon name="close" size={16} />Cancel Recording
             </button>
@@ -2252,8 +2396,8 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={async () => {
-                await store.scheduleRecording(
+              disabled={dvrBusy}
+              onClick={() => void runDvrAction(() => store.scheduleRecording(
                   channel.id,
                   channel.name,
                   p.title,
@@ -2264,23 +2408,21 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
                     programmeId: p.id,
                     description: p.desc,
                   },
-                )
-                toast(`Scheduled recording for "${p.title}"`)
-              }}
+                ), `Scheduled recording for "${p.title}"`)}
             >
               <Icon name="record" size={16} />Schedule Recording
             </button>
           )
         )}
-        {!ended && channel && (
+        {!ended && channel && canRecord && (
           <button
             type="button"
             className="btn btn-ghost"
+            disabled={dvrBusy}
             aria-pressed={Boolean(existingRule)}
-            onClick={async () => {
+            onClick={() => void runDvrAction(async () => {
               if (existingRule) {
                 await store.deleteSeriesRule(existingRule.id)
-                toast(`Removed series rule for "${p.title}"`)
               } else {
                 const nowSecs = Math.floor(Date.now() / 1000)
                 await store.saveSeriesRule({
@@ -2295,9 +2437,8 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
                   isActive: true,
                   createdAt: nowSecs,
                 })
-                toast(`Created series recording rule for "${p.title}"`)
               }
-            }}
+            }, existingRule ? `Removed series rule for "${p.title}"` : `Created series recording rule for "${p.title}"`)}
           >
             <Icon name={existingRule ? 'check' : 'plus'} size={16} />
             {existingRule ? 'Series Rule Active' : 'Record Series'}

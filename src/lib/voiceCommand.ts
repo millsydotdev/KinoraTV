@@ -153,15 +153,14 @@ export function executeVoiceAction(
         return true
       }
       if (action.command === 'fullscreen') {
-        dispatchKinoraCommand({ type: 'togglePiP', payload: { state: 'fullscreen' }, source: 'voice' })
-        return true
+        return false
       }
       if (action.command === 'volume_up') {
-        dispatchKinoraCommand({ type: 'setVolume', payload: { level: 90 }, source: 'voice' })
+        dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: 0.1 }, source: 'voice' })
         return true
       }
       if (action.command === 'volume_down') {
-        dispatchKinoraCommand({ type: 'setVolume', payload: { level: 40 }, source: 'voice' })
+        dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' })
         return true
       }
       return false

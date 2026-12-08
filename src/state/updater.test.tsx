@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdaterProvider, useUpdater } from './updater'
 import { NotificationProvider } from '../components/Notifications'
 import { UpdateNotificationBanner } from '../components/UpdateNotificationBanner'
-import { WhatsNewModal, hasSeenWhatsNew } from '../components/WhatsNewModal'
+import { WhatsNewModal, hasPendingWhatsNew, hasSeenWhatsNew, prepareWhatsNewForStartup } from '../components/WhatsNewModal'
 import {
   UPDATE_AUTO_CHECK_KEY,
   UPDATE_CHANNEL_KEY,
@@ -373,6 +373,8 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
   })
 
   it('renders What\'s New history without acknowledging the release until the user closes it', async () => {
+    expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')).toMatchObject({ open: true, canRecordInstalledVersion: true })
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(true)
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
     await mount(
       <WhatsNewModal
@@ -395,6 +397,55 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
     await clickButton('Got It')
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(false)
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default')).toMatchObject({ open: false, canRecordInstalledVersion: true })
+  })
+
+  it('defers the installed release when the user chooses Remind me later', async () => {
+    expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default').open).toBe(true)
+    const onClose = vi.fn()
+    await mount(<WhatsNewModal open onClose={onClose} />)
+
+    await clickButton('Remind me later')
+
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(hasSeenWhatsNew(APP_VERSION, 'default')).toBe(false)
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(false)
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default').open).toBe(false)
+  })
+
+  it('acknowledges the installed release even when browsing older release notes', async () => {
+    expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default').open).toBe(true)
+    await mount(<WhatsNewModal open onClose={() => {}} />)
+
+    const olderRelease = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((button) => button.textContent?.trim() === 'v0.6.1')
+    expect(olderRelease).toBeDefined()
+    await act(async () => olderRelease!.click())
+    await clickButton('Got It')
+
+    expect(hasSeenWhatsNew(APP_VERSION, 'default')).toBe(true)
+    expect(hasSeenWhatsNew('0.6.1', 'default')).toBe(false)
+  })
+
+  it.each(['close', 'backdrop', 'escape'] as const)('does not acknowledge What\'s New when dismissed by %s', async (dismissal) => {
+    expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default').open).toBe(true)
+    const onClose = vi.fn()
+    await mount(<WhatsNewModal open onClose={onClose} />)
+
+    await act(async () => {
+      if (dismissal === 'close') {
+        document.querySelector<HTMLButtonElement>('[aria-label="Close release notes"]')?.click()
+      } else if (dismissal === 'backdrop') {
+        document.querySelector<HTMLElement>('.whats-new-backdrop')?.click()
+      } else {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      }
+    })
+
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(hasSeenWhatsNew(APP_VERSION, 'default')).toBe(false)
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(true)
   })
 
   it('emits unified toasts for available updates, up-to-date checks, install failures, restart prompts, and post-restart confirmation', async () => {

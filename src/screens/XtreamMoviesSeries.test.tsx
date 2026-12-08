@@ -18,6 +18,7 @@ const mockNative = vi.hoisted(() => ({
   closeStream: vi.fn(),
   loadXtreamVodDetails: vi.fn(),
   loadXtreamSeries: vi.fn(),
+  loadXtreamArtwork: vi.fn(),
   loadSources: vi.fn(),
   saveSources: vi.fn(),
   isXtreamConnected: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../lib/native', async (importOriginal) => ({
   closeStream: mockNative.closeStream,
   loadXtreamVodDetails: mockNative.loadXtreamVodDetails,
   loadXtreamSeries: mockNative.loadXtreamSeries,
+  loadXtreamArtwork: mockNative.loadXtreamArtwork,
   loadSources: mockNative.loadSources,
   saveSources: mockNative.saveSources,
   isXtreamConnected: mockNative.isXtreamConnected,
@@ -182,6 +184,7 @@ describe('Phase 3: Movies and Series Experience', () => {
     vi.clearAllMocks()
     mockNative.loadSources.mockResolvedValue(null)
     mockNative.isXtreamConnected.mockResolvedValue(true)
+    mockNative.loadXtreamArtwork.mockResolvedValue(null)
     mockNative.loadXtreamVodDetails.mockResolvedValue(sampleVodDetails)
     mockNative.loadXtreamSeries.mockResolvedValue(sampleSeriesDetails)
   })
@@ -356,6 +359,42 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(playLink?.getAttribute('href')).toBe(`/watch/${encodeURIComponent('movie:xt:src-1:101')}`)
   })
 
+  it('keeps catalogue details visible and offers retry when provider movie details fail', async () => {
+    let rejectDetails!: (reason: Error) => void
+    mockNative.loadXtreamVodDetails.mockImplementationOnce(() => new Promise<XtreamMovieDetails>((_resolve, reject) => {
+      rejectDetails = reject
+    }))
+
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/movies/xt:src-1:101']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/movies/:id" element={<MovieDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Loading additional movie details')
+    expect(host.textContent).toContain('Astronauts venture past the known galaxy.')
+
+    await act(async () => rejectDetails(new Error('Synthetic provider failure')))
+    expect(host.textContent).toContain('Could not load additional movie details')
+    expect(host.textContent).toContain('Astronauts venture past the known galaxy.')
+    expect(host.textContent).not.toContain('Synthetic provider failure')
+
+    mockNative.loadXtreamVodDetails.mockResolvedValueOnce(sampleVodDetails)
+    await act(async () => {
+      Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Try again'))!.click()
+    })
+    expect(mockNative.loadXtreamVodDetails).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('Stanley Direct')
+    expect(host.textContent).not.toContain('Could not load additional movie details')
+  })
+
   it('renders series browsing with categories, provider filter and search', async () => {
     await act(async () => {
       root.render(
@@ -465,6 +504,70 @@ describe('Phase 3: Movies and Series Experience', () => {
 
     // Season 2 episode rendered
     expect(host.textContent).toContain('Resurfacing')
+  })
+
+  it('does not reuse the series poster as an episode still or series backdrop', async () => {
+    mockNative.loadXtreamArtwork.mockImplementation(async (key) => `data:image/mock,${key}`)
+    mockNative.loadXtreamSeries.mockResolvedValueOnce({
+      ...sampleSeriesDetails,
+      seasons: sampleSeriesDetails.seasons.map((season) => ({
+        ...season,
+        episodes: season.episodes.map((episode) => episode.id === '2' ? { ...episode, artworkKey: '' } : episode),
+      })),
+    })
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201/episode/2']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/series/:id/episode/:epId" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    expect(mockNative.loadXtreamArtwork).toHaveBeenCalledWith('xtream:series:201')
+    expect(mockNative.loadXtreamArtwork.mock.calls.filter(([key]) => key === 'xtream:series:201')).toHaveLength(1)
+    expect(host.querySelector<HTMLImageElement>('.detail-backdrop img')?.getAttribute('src')).toBe('data:image/mock,xtream:series:201')
+    expect(host.querySelector<HTMLImageElement>('.episode-detail-hero img')?.getAttribute('src')).not.toBe('data:image/mock,xtream:series:201')
+  })
+
+  it('shows pending series details as loading, then shows and recovers from a request error', async () => {
+    let rejectDetails!: (reason: Error) => void
+    mockNative.loadXtreamSeries.mockImplementationOnce(() => new Promise<XtreamSeriesDetails>((_resolve, reject) => {
+      rejectDetails = reject
+    }))
+
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/series/:id" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Loading seasons and episodes')
+    expect(host.textContent).not.toContain('Could not load episodes')
+
+    await act(async () => rejectDetails(new Error('Synthetic series request failed')))
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not load episodes')
+    expect(host.querySelector('[role="status"]')?.textContent).not.toContain('Loading seasons and episodes')
+    expect(host.textContent).toContain('Synthetic series request failed')
+
+    mockNative.loadXtreamSeries.mockResolvedValueOnce(sampleSeriesDetails)
+    await act(async () => {
+      Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Try again'))!.click()
+    })
+    expect(mockNative.loadXtreamSeries).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('Departure')
+    expect(host.textContent).not.toContain('Synthetic series request failed')
   })
 
   it('opens a deep-linked episode in its owning provider season', async () => {

@@ -123,7 +123,7 @@ export interface PlaylistReport {
 const INGEST_CODES = [
   'invalid-url', 'blocked', 'too-many-redirects', 'timeout', 'too-large', 'too-many-entries',
   'http-status', 'web-page', 'hls-media', 'hls-master', 'not-playlist', 'network', 'busy', 'unsupported-stream', 'storage',
-  'not-guide', 'not-catalogue',
+  'not-guide', 'not-catalogue', 'invalid-schedule',
 ] as const
 /** Codes from `ErrorCode` in ingest.rs, plus `internal` for a failure that did not come from it. */
 export type IngestErrorCode = (typeof INGEST_CODES)[number] | 'internal'
@@ -1738,7 +1738,7 @@ export async function getArtworkCacheStats(): Promise<ArtworkCacheStats | null> 
   }
 }
 
-export async function clearArtworkCache(): Promise<number> {
+export async function clearArtworkCache(): Promise<number | null> {
   programmeArtCache.clear()
   typedArtworkCache.clear()
   localArtworkCache.clear()
@@ -1748,18 +1748,21 @@ export async function clearArtworkCache(): Promise<number> {
     const freed = await invoke('clear_artwork_cache', {})
     return typeof freed === 'number' ? freed : 0
   } catch {
-    return 0
+    return null
   }
 }
 
-export async function retryFailedArtwork(): Promise<void> {
+export async function retryFailedArtwork(): Promise<boolean> {
   programmeArtCache.clear()
   typedArtworkCache.clear()
   artworkFailures.clear()
-  if (!isTauri()) return
+  if (!isTauri()) return true
   try {
     await invoke('retry_failed_artwork', {})
-  } catch {}
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Reads a file the user picked with `<input type="file">` and parses it in Rust; no path is shared. */

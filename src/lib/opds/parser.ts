@@ -24,10 +24,10 @@ export function classifyEbookFormat(mimeType?: string, href?: string): EbookForm
   if (mime.includes('pdf') || cleanHref.endsWith('.pdf')) {
     return 'pdf'
   }
-  if (mime.includes('html') || cleanHref.endsWith('.html') || cleanHref.endsWith('.htm')) {
+  if (mime.includes('html') || /\.(html?|xhtml)$/.test(cleanHref)) {
     return 'html'
   }
-  if (mime.includes('text/plain') || cleanHref.endsWith('.txt')) {
+  if (mime.includes('text/plain') || mime.includes('text/markdown') || /\.(txt|md)$/.test(cleanHref)) {
     return 'txt'
   }
   return 'other'

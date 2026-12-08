@@ -124,6 +124,10 @@
   background: rgb(239 68 68 / 0.15);
   color: #f87171;
 }
+.ds-task-pill-cancelled {
+  background: rgb(148 163 184 / 0.15);
+  color: var(--text-muted, #94a3b8);
+}
 
 .ds-task-item-stage {
   font-size: 11px;

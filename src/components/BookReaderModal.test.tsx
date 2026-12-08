@@ -122,4 +122,39 @@ describe('Book reader keyboard and modal behavior', () => {
     await act(async () => bookmark.click())
     expect(status.textContent).toContain('Already bookmarked')
   })
+
+  it('restores the saved chapter and bookmarks when a book is reopened', async () => {
+    localStorage.setItem('kinora.reading_progress.v1', JSON.stringify({
+      'book:test book': {
+        bookKey: 'book:test book',
+        title: 'Test book',
+        chapterIndex: 1,
+        totalChapters: 2,
+        percent: 100,
+        bookmarks: [{ id: 'bookmark-2', chapterIndex: 1, label: 'Saved section', createdAt: '2026-12-01T00:00:00Z' }],
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    }))
+    const { reader } = await openReader()
+    expect(reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow')).toBe('2')
+
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')?.click())
+    expect(reader.querySelector('[aria-label="Table of contents and bookmarks"]')?.textContent).toContain('Saved section')
+  })
+
+  it('finds text across chapters and opens the matching section', async () => {
+    const { reader } = await openReader()
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')?.click())
+    const search = reader.querySelector<HTMLInputElement>('input[aria-label="Search this book"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Second chapter text.')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const contents = reader.querySelector('[aria-label="Table of contents and bookmarks"]')!
+    expect(Array.from(contents.querySelectorAll('button'), (button) => button.textContent)).toEqual(['2. Second chapter'])
+    await act(async () => contents.querySelector<HTMLButtonElement>('button')?.click())
+    expect(reader.querySelector('[aria-label="Reading content"] h2')?.textContent).toBe('Second chapter')
+    expect(reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow')).toBe('2')
+  })
 })

@@ -64,6 +64,50 @@ describe('profile store isolation', () => {
     expect(JSON.parse(localStorage.getItem(`kinora.prefs.v2.${profileId}`)!).appearance.accentDistribution).toBe('minimal')
   })
 
+  it('restores onboarding progress from the profile being switched to', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Harness /></StoreProvider></ProfileProvider>)
+    })
+    await act(async () => {
+      store!.beginSetup('easy', 'appearance')
+    })
+    const primaryProgress = JSON.parse(localStorage.getItem('kinora.onboarding.v2')!)
+    let profileId = ''
+
+    await act(async () => { profileId = profiles!.addProfile('Kids', true).id })
+    await act(async () => { profiles!.switchProfile(profileId) })
+    expect(store).toMatchObject({ setupStatus: 'not_started', setupStep: 'welcome' })
+
+    await act(async () => {
+      store!.beginSetup('advanced', 'books')
+    })
+    await act(async () => { profiles!.switchProfile('default') })
+    expect(store).toMatchObject({ setupStatus: 'in_progress', setupPath: 'easy', setupStep: 'appearance' })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')!)).toMatchObject(primaryProgress)
+
+    await act(async () => { profiles!.switchProfile(profileId) })
+    expect(store).toMatchObject({ setupStatus: 'in_progress', setupPath: 'advanced', setupStep: 'books' })
+    expect(JSON.parse(localStorage.getItem(`kinora.onboarding.v2.${profileId}`)!).step).toBe('books')
+  })
+
+  it('keeps a session-only setup recovery continuation scoped to its profile', async () => {
+    localStorage.setItem('kinora.onboarding.v2', '{damaged')
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Harness /></StoreProvider></ProfileProvider>)
+    })
+    await act(async () => { store!.continueSetupRecovery() })
+    expect(store).toMatchObject({ setupDone: true, setupStatus: 'recovery_required' })
+
+    let profileId = ''
+    await act(async () => { profileId = profiles!.addProfile('Kids', true).id })
+    await act(async () => { profiles!.switchProfile(profileId) })
+    expect(store).toMatchObject({ setupDone: false, setupStatus: 'not_started' })
+
+    await act(async () => { profiles!.switchProfile('default') })
+    expect(store).toMatchObject({ setupDone: true, setupStatus: 'recovery_required' })
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe('{damaged')
+  })
+
   it('applies repeated favourite and watchlist add/remove commands idempotently', async () => {
     await act(async () => {
       root.render(<ProfileProvider><StoreProvider><Harness /></StoreProvider></ProfileProvider>)

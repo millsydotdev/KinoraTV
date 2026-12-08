@@ -90,6 +90,19 @@ describe('kinoraCapabilities unified service', () => {
     unregister()
   })
 
+  it('reports playback command dispatch without claiming playback completion', () => {
+    const pause = vi.fn()
+    const unregister = registerCommandHandler('pausePlayback', pause)
+
+    const result = kinoraCapabilities.controlPlayback('pause')
+
+    expect(pause).toHaveBeenCalledOnce()
+    expect(result.ok).toBe(true)
+    expect(result.message).toContain('dispatched')
+    expect(result.message).toContain('not confirmed')
+    unregister()
+  })
+
   it('keeps delegate ownership when registrations overlap and clean up out of order', () => {
     const oldSearch = vi.fn(() => [])
     const currentSearch = vi.fn(() => [])

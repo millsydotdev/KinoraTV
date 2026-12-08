@@ -14,12 +14,13 @@ import { useToast } from './Toast'
 import {
   fetchOpdsCatalogue,
   buildOpdsSearchUrl,
+  classifyEbookFormat,
   type OpdsCatalogConfig,
   type OpdsEntry,
   type OpdsFeedResult,
 } from '../lib/opds'
 import { getOpdsCatalogs, markOpdsCatalogValidated, saveOpdsCatalog } from '../state/opdsCatalogs'
-import { fetchMetadata, inNativeShell, startDownload } from '../lib/native'
+import { fetchMetadata, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
 import { extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
 import './OpdsCatalogModal.css'
 
@@ -28,10 +29,11 @@ export interface OpdsCatalogModalProps {
   onClose: () => void
   onCatalogConnected?: () => void
   initialCatalogUrl?: string
-  onOpenBook?: (book: ParsedBook) => void
+  onOpenBook?: (book: ParsedBook, sourceFile?: File) => void
+  onDownloadStarted?: (entry: OpdsEntry, download: DownloadItem) => void
 }
 
-export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook }: OpdsCatalogModalProps) {
+export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook, onDownloadStarted }: OpdsCatalogModalProps) {
   const toast = useToast()
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [currentUrl, setCurrentUrl] = useState<string>(
@@ -40,11 +42,15 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [history, setHistory] = useState<string[]>([])
   const [feedResult, setFeedResult] = useState<OpdsFeedResult | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  const [feedLoadError, setFeedLoadError] = useState<string | null>(null)
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [customUrlInput, setCustomUrlInput] = useState('')
 
   const loadFeed = async (url: string, pushHistory = true, catalogId?: string): Promise<boolean> => {
     setIsLoading(true)
+    setFeedLoadError(null)
+    setFailedUrl(null)
     try {
       const res = await fetchOpdsCatalogue(url)
       if (pushHistory && currentUrl && currentUrl !== url) {
@@ -60,8 +66,16 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
         }
       }
       return true
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load OPDS catalogue.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      setFeedLoadError(message.includes('Authenticated OPDS catalogues are not supported')
+        ? 'Authenticated OPDS catalogues are not supported in this build. Use a public catalogue.'
+        : message.startsWith('Failed to parse OPDS catalogue:')
+          ? 'Kinora could not read this catalogue response. Check that the address points to an OPDS feed.'
+          : message.startsWith('Could not reach OPDS catalogue:')
+            ? 'Kinora could not reach this catalogue. Check the address or connection.'
+            : 'Could not load this catalogue page. Check the address or connection.')
+      setFailedUrl(url)
       return false
     } finally {
       setIsLoading(false)
@@ -114,10 +128,16 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   }
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
-    const lowerType = (type || '').toLowerCase()
-    const lowerHref = href.split('?')[0]?.toLowerCase() ?? ''
-    const isHtml = lowerType.includes('html') || lowerHref.endsWith('.html') || lowerHref.endsWith('.htm') || lowerHref.endsWith('.xhtml')
-    const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
+    const format = classifyEbookFormat(type, href)
+    const isHtml = format === 'html'
+    const isPlain = format === 'txt'
+    const isMarkdown = href.split('?')[0]?.toLowerCase().endsWith('.md') ?? false
+    const retryDownload = { label: 'Retry', run: () => { void handleAcquisitionClick(entry, href, type) } }
+
+    if (format === 'other') {
+      toast('Kinora Reader does not support this format yet.')
+      return
+    }
 
     if ((isHtml || isPlain) && onOpenBook) {
       try {
@@ -132,14 +152,14 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
               })()
             : parsePlainTextToChapters(raw, entry.title)
           if (chapters.length > 0) {
+            const bookFormat = isHtml ? 'html' : isMarkdown ? 'md' : 'txt'
             onOpenBook({
               id: `opds-${entry.id}`,
               title: entry.title,
               author: entry.authors.join(', ') || 'OPDS Catalogue',
-              format: isHtml ? 'html' : 'txt',
+              format: bookFormat,
               chapters,
-            })
-            toast(`Opened "${entry.title}" in Kinora Reader.`)
+            }, new File([raw], `${entry.title}.${bookFormat}`, { type: isHtml ? 'text/html' : 'text/plain' }))
             onClose()
             return
           }
@@ -149,6 +169,11 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       }
     }
 
+    if (isPlain) {
+      toast(`Could not open the text edition of ${entry.title} in Kinora Reader.`, retryDownload)
+      return
+    }
+
     if (isHtml) {
       window.open(href, '_blank', 'noopener,noreferrer')
       toast(`Opening web edition of ${entry.title}`)
@@ -156,18 +181,21 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     }
 
     if (inNativeShell()) {
-      const ext = lowerType.includes('pdf') || lowerHref.endsWith('.pdf') ? 'pdf' : 'epub'
+      const ext = format === 'pdf' ? 'pdf' : 'epub'
       try {
         const downloaded = await startDownload(href, entry.title, 'book', ext, entry.coverUrl ?? null)
         if (downloaded) {
+          onDownloadStarted?.(entry, downloaded)
           toast(`Download started: ${entry.title}`, {
             label: 'View Downloads',
             run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
           })
           return
         }
+        toast(`Could not start download for ${entry.title}.`, retryDownload)
+        return
       } catch (err) {
-        toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`)
+        toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
         return
       }
     }
@@ -247,6 +275,14 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
             <span>Loading publications...</span>
           </div>
         )}
+        {feedLoadError && failedUrl && (
+          <div className="opds-feed-error" role="alert">
+            <span>{feedLoadError} Retry or keep browsing the last loaded page.</span>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading} onClick={() => void loadFeed(failedUrl, false)}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Subsections & Navigation Links */}
         {feedResult?.navigation && feedResult.navigation.length > 0 && (
@@ -293,22 +329,28 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
 
                   <div className="opds-book-actions">
                     {entry.acquisitionLinks.map((link, lIdx) => (
-                      <button
-                        key={lIdx}
-                        type="button"
-                        className="btn btn-ghost btn-sm opds-acq-btn"
-                        onClick={() => handleAcquisitionClick(entry, link.href, link.type)}
-                      >
-                        <Icon name="download" size={12} />
-                        <span>{link.title || 'Get Book'}</span>
-                      </button>
+                      classifyEbookFormat(link.type, link.href) === 'other' ? (
+                        <span key={lIdx} className="opds-acq-unsupported" role="note">
+                          {link.title ? `${link.title}: ` : ''}Kinora Reader does not support this format yet.
+                        </span>
+                      ) : (
+                        <button
+                          key={lIdx}
+                          type="button"
+                          className="btn btn-ghost btn-sm opds-acq-btn"
+                          onClick={() => handleAcquisitionClick(entry, link.href, link.type)}
+                        >
+                          <Icon name="download" size={12} />
+                          <span>{link.title || 'Get Book'}</span>
+                        </button>
+                      )
                     ))}
                   </div>
                 </div>
               </article>
             ))
           ) : (
-            !isLoading && (
+            !isLoading && !feedLoadError && (
               <p className="faint opds-empty-notice">
                 No publications found in this catalogue subsection.
               </p>

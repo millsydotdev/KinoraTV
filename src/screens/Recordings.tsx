@@ -72,6 +72,8 @@ export function Recordings() {
   const [ruleModalOpen, setRuleModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
   const [diagnosticTarget, setDiagnosticTarget] = useState<Recording | null>(null)
+  const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null)
+  const [cancellingRecordingId, setCancellingRecordingId] = useState<string | null>(null)
 
   // New series rule form state
   const [ruleTitle, setRuleTitle] = useState('')
@@ -101,12 +103,16 @@ export function Recordings() {
   }, [ruleModalOpen, deleteTarget, diagnosticTarget])
 
   const executeDelete = async (rec: Recording) => {
+    if (deletingRecordingId) return
+    setDeletingRecordingId(rec.id)
     try {
       await store.deleteRecording(rec.id, true)
       toast(`Deleted "${rec.title}"`)
       setDeleteTarget(null)
     } catch {
       toast('Could not delete recording')
+    } finally {
+      setDeletingRecordingId(null)
     }
   }
   const storage = store.dvrStorageInfo
@@ -159,11 +165,15 @@ export function Recordings() {
   }
 
   const handleCancel = async (rec: Recording) => {
+    if (cancellingRecordingId) return
+    setCancellingRecordingId(rec.id)
     try {
       await store.cancelRecording(rec.id)
       toast(`Cancelled scheduled recording "${rec.title}"`)
     } catch {
       toast('Could not cancel recording')
+    } finally {
+      setCancellingRecordingId(null)
     }
   }
 
@@ -231,6 +241,7 @@ export function Recordings() {
     : null
   const rawUsed = storage?.usedByRecordingsBytes ?? 0
   const usedBytes = Number.isFinite(rawUsed) && rawUsed > 0 ? rawUsed : 0
+  const quotaReached = Boolean(maxCap && usedBytes >= maxCap)
   const usagePct = maxCap ? Math.min(100, Math.max(0, Math.round((usedBytes / maxCap) * 100))) : 0
 
   return (
@@ -277,7 +288,9 @@ export function Recordings() {
             </div>}
             {storage.isLowDisk && (
               <div className="recordings-low-disk-note">
-                <Icon name="warning" size={14} /> Low disk space detected. Unprotected recordings will be cleaned up automatically according to retention settings.
+                <Icon name="warning" size={14} /> {quotaReached
+                  ? 'DVR storage quota reached. Unprotected completed recordings may be removed to meet storage rules.'
+                  : 'Low disk space detected. Unprotected completed recordings may be removed to meet storage rules.'}
               </div>
             )}
           </div>
@@ -481,9 +494,11 @@ export function Recordings() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
+                    disabled={Boolean(cancellingRecordingId)}
+                    aria-busy={cancellingRecordingId === rec.id}
                     onClick={() => handleCancel(rec)}
                   >
-                    <Icon name="close" size={14} /> Cancel
+                    <Icon name="close" size={14} /> {cancellingRecordingId === rec.id ? 'Cancelling...' : 'Cancel'}
                   </button>
                 )}
 
@@ -586,7 +601,7 @@ export function Recordings() {
 
             {ruleChannelId !== 'all' && rules.some((r) => r.isActive && r.channelId === ruleChannelId) && (
               <div className="series-rule-overlap-notice">
-                <span style={{ fontWeight: 600 }}>Tuner overlap notice:</span> An active series rule already records from this channel. Overlapping broadcasts share available tuner capacity.
+                <span style={{ fontWeight: 600 }}>Existing rule:</span> Another active series rule targets this channel. Kinora coalesces duplicate programme IDs, but IPTV tuner capacity is not reported.
               </div>
             )}
 
@@ -679,9 +694,11 @@ export function Recordings() {
               <button
                 type="button"
                 className="btn btn-danger"
+                disabled={Boolean(deletingRecordingId)}
+                aria-busy={deletingRecordingId === deleteTarget.id}
                 onClick={() => executeDelete(deleteTarget)}
               >
-                Delete Permanently
+                {deletingRecordingId === deleteTarget.id ? 'Deleting...' : 'Delete Permanently'}
               </button>
             </div>
           </div>
@@ -725,7 +742,7 @@ export function Recordings() {
               </span>
             </div>
             <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
-              Recommended Recovery: Test upstream source connectivity in Sources, ensure storage limit is not reached, and verify concurrent tuner limits.
+              Recommended Recovery: Check source connectivity in Sources, review DVR quota and free disk space, and confirm your provider allows concurrent recording streams.
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn btn-secondary" onClick={() => setDiagnosticTarget(null)}>

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getAllReleases, getReleaseByVersion, getReleaseCategories, getReleaseEntries } from './changelog'
 import {
   createInitialUpdaterState,
@@ -10,7 +10,7 @@ import {
 } from './updaterState'
 import { evaluateServerCompatibility } from './clientSync'
 import { APP_VERSION } from './native'
-import { hasSeenFeature, hasSeenWhatsNew, markFeatureSeen, markWhatsNewSeen } from '../components/WhatsNewModal'
+import { deferWhatsNew, hasPendingWhatsNew, hasSeenFeature, hasSeenWhatsNew, markFeatureSeen, markWhatsNewSeen, prepareWhatsNewForStartup } from '../components/WhatsNewModal'
 
 describe('Structured changelog, offline history, and updater state machine', () => {
   beforeEach(() => {
@@ -67,6 +67,74 @@ describe('Structured changelog, offline history, and updater state machine', () 
     markWhatsNewSeen('0.6.2', 'guest_profile')
     expect(hasSeenWhatsNew('0.6.2', 'guest_profile')).toBe(true)
     expect(hasSeenWhatsNew('0.6.2', 'default')).toBe(true)
+  })
+
+  it('offers the installed release to the current profile after earlier versions were skipped', () => {
+    markWhatsNewSeen('0.6.0', 'profile_current')
+
+    expect(hasSeenWhatsNew('0.6.0', 'profile_current')).toBe(true)
+    expect(hasSeenWhatsNew(APP_VERSION, 'profile_current')).toBe(false)
+    expect(hasSeenWhatsNew(APP_VERSION, 'profile_other')).toBe(false)
+
+    markWhatsNewSeen(APP_VERSION, 'profile_current')
+    expect(hasSeenWhatsNew(APP_VERSION, 'profile_current')).toBe(true)
+    expect(hasSeenWhatsNew(APP_VERSION, 'profile_other')).toBe(false)
+  })
+
+  it('reopens an unacknowledged upgrade announcement on the next startup per profile', () => {
+    expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')).toEqual({ open: true, canRecordInstalledVersion: true })
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(true)
+
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default')).toEqual({ open: true, canRecordInstalledVersion: true })
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'profile_new')).toEqual({ open: true, canRecordInstalledVersion: true })
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(true)
+    expect(hasPendingWhatsNew(APP_VERSION, 'profile_new')).toBe(true)
+
+    markWhatsNewSeen(APP_VERSION, 'default')
+    expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(false)
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default')).toEqual({ open: false, canRecordInstalledVersion: true })
+    expect(hasPendingWhatsNew(APP_VERSION, 'profile_new')).toBe(true)
+  })
+
+  it('keeps an announcement deferred for a profile without marking it seen', () => {
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'profile_deferred').open).toBe(true)
+    deferWhatsNew(APP_VERSION, 'profile_deferred')
+    expect(hasPendingWhatsNew(APP_VERSION, 'profile_deferred')).toBe(false)
+    expect(hasSeenWhatsNew(APP_VERSION, 'profile_deferred')).toBe(false)
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'profile_deferred')).toEqual({ open: false, canRecordInstalledVersion: true })
+  })
+
+  it('keeps the announcement pending if saving an explicit deferral fails', () => {
+    prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'profile_deferred')
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.whats_new_seen.v2.profile_deferred') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    try {
+      deferWhatsNew(APP_VERSION, 'profile_deferred')
+    } finally {
+      write.mockRestore()
+    }
+
+    expect(hasPendingWhatsNew(APP_VERSION, 'profile_deferred')).toBe(true)
+    expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'profile_deferred').open).toBe(true)
+  })
+
+  it('does not advance the installed-version marker when pending state cannot be saved', () => {
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.whats_new_seen.v2.default') throw new Error('storage unavailable')
+      return originalSetItem(key, value)
+    })
+
+    try {
+      expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')).toEqual({ open: true, canRecordInstalledVersion: false })
+      expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(false)
+    } finally {
+      write.mockRestore()
+    }
   })
 
   it('scopes feature acknowledgements to a release and migrates uniquely identified legacy entries', () => {

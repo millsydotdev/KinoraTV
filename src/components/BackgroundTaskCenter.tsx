@@ -8,7 +8,7 @@ export interface BackgroundTask {
   name: string
   stage: string
   progress?: number // 0-100 or undefined for indeterminate
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
   startedAt: number
   completedAt?: number
   error?: string
@@ -21,6 +21,7 @@ interface BackgroundTaskContextType {
   updateTask: (id: string, updates: { stage?: string; progress?: number }) => void
   completeTask: (id: string) => void
   failTask: (id: string, error: string) => void
+  cancelTask: (id: string) => void
   clearCompleted: () => void
 }
 
@@ -61,6 +62,10 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
+  const cancelTask = useCallback((id: string) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'cancelled', completedAt: Date.now(), error: 'Cancelled' } : t)))
+  }, [])
+
   const clearCompleted = useCallback(() => {
     setTasks((prev) => prev.filter((t) => t.status === 'running'))
   }, [])
@@ -76,6 +81,7 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
         updateTask,
         completeTask,
         failTask,
+        cancelTask,
         clearCompleted,
       }}
     >
@@ -91,6 +97,7 @@ const defaultBackgroundTaskContext: BackgroundTaskContextType = {
   updateTask: () => {},
   completeTask: () => {},
   failTask: () => {},
+  cancelTask: () => {},
   clearCompleted: () => {},
 }
 
@@ -152,7 +159,7 @@ export function BackgroundTaskTrigger() {
                 <div className="ds-task-item-header">
                   <span className="ds-task-item-name">{t.name}</span>
                   <span className={`ds-task-status-pill ds-task-pill-${t.status}`}>
-                    {t.status === 'running' ? 'Active' : t.status === 'completed' ? 'Done' : 'Failed'}
+                    {t.status === 'running' ? 'Active' : t.status === 'completed' ? 'Done' : t.status === 'failed' ? 'Failed' : 'Cancelled'}
                   </span>
                 </div>
                 <span className="ds-task-item-stage">{t.error ?? t.stage}</span>

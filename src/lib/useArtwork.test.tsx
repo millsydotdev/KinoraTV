@@ -46,7 +46,7 @@ describe('useArtwork local media identity', () => {
   })
 
   it('retries visible enrichment candidates when the artwork registry changes', async () => {
-    const request = vi.spyOn(artworkEngine, 'requestEnrichment').mockImplementation(() => {})
+    const request = vi.spyOn(artworkEngine, 'requestEnrichment').mockResolvedValue(false)
     await act(async () => root.render(
       <ProviderHarness />,
     ))

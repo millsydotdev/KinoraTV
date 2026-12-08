@@ -35,6 +35,7 @@ type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' 
 export function Setup() {
   const store = useStore()
   const navigate = useNavigate()
+  const setupBodyRef = useRef<HTMLDivElement>(null)
   const getWorkflow = (path: 'easy' | 'advanced') => getOnboardingWorkflowSteps({
     path,
     interests: store.setupInterests,
@@ -86,6 +87,12 @@ export function Setup() {
   useEffect(() => {
     setActiveStep(isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
   }, [store.activeProfile.id, store.setupStep, workflow])
+  useEffect(() => {
+    const heading = setupBodyRef.current?.querySelector<HTMLElement>('h1')
+    if (!heading) return
+    heading.tabIndex = -1
+    heading.focus()
+  }, [step, store.activeProfile.id])
 
   if (store.setupStatus === 'recovery_required') {
     const issue = store.setupRecoveryIssue
@@ -101,7 +108,7 @@ export function Setup() {
       <div className="setup-actions">
         {issue === 'persistence_failed' && <button type="button" className="btn btn-primary" onClick={store.retrySetupPersistence}>Retry saving progress</button>}
         {(issue === 'corrupt_record' || issue === 'unsupported_version' || issue === 'persistence_failed') && <button type="button" className="btn btn-secondary" onClick={store.resetSetup}>Reset setup progress</button>}
-        <button type="button" className="btn btn-ghost" onClick={() => navigate('/', { replace: true })}>Continue this session</button>
+        <button type="button" className="btn btn-ghost" onClick={() => { store.continueSetupRecovery(); navigate('/', { replace: true }) }}>Continue this session</button>
       </div>
     </section></main></div>
   }
@@ -111,10 +118,10 @@ export function Setup() {
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
         {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => setActiveStep(id as Step)} />}
-        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.pauseSetup(); navigate('/') }}>Save and leave</button>}
+        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel setup</button>}
       </header>}
-      <div className="setup-body">
+      <div className="setup-body" ref={setupBodyRef}>
         {store.setupPersistence === 'session_only' && <p role="status" className="setup-storage-notice">Setup progress is available for this session only because persistent storage is unavailable.</p>}
         {step === 'welcome' && (
           <>
@@ -140,9 +147,9 @@ export function Setup() {
                 <div className="setup-tv-actions" aria-label="Choose how to get started">
                 <button type="button" className="is-primary" onClick={() => beginSetup('easy')}><Icon name="rocket" size={34} /><strong>Easy Setup</strong><span>Get started quickly with recommended settings.</span><Icon name="right" size={20} /></button>
                 <button type="button" onClick={() => beginSetup('advanced', 'advanced')}><Icon name="adjustments" size={34} /><strong>Advanced Setup</strong><span>Choose your sources, libraries and options.</span><Icon name="right" size={20} /></button>
-                <Link to="/settings/data?restore=encrypted" onClick={() => store.pauseSetup()}><Icon name="history" size={34} /><strong>Restore a backup</strong><span>Inspect and restore an encrypted Kinora backup.</span><Icon name="right" size={20} /></Link>
-                <button type="button" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
-                <button type="button" onClick={() => { store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="clock" size={34} /><strong>Set up later</strong><span>Skip setup for now and explore Kinora.</span><Icon name="right" size={20} /></button>
+                <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={34} /><strong>Restore a backup</strong><span>Inspect and restore an encrypted Kinora backup.</span><Icon name="right" size={20} /></Link>
+                <button type="button" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/', { replace: true }) }}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
+                <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={34} /><strong>Set up later</strong><span>Skip setup for now and explore Kinora.</span><Icon name="right" size={20} /></button>
                 </div>
               </div>
             </div> : <div className="setup-welcome-copy">
@@ -160,13 +167,13 @@ export function Setup() {
                 <button type="button" className="btn btn-secondary" onClick={() => beginSetup('advanced', 'advanced')}><Icon name="adjustments" size={18} />Advanced Setup</button>
               </div>
               <div className="setup-secondary-actions">
-                <Link to="/settings/data?restore=encrypted" onClick={() => store.pauseSetup()}><Icon name="history" size={17} />Restore a backup</Link>
-                <button type="button" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="playOutline" size={17} />Explore sample content</button>
-                <button type="button" className="setup-defer" onClick={() => { store.deferSetup(); navigate('/', { replace: true }) }}>Set up later</button>
+                <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={17} />Restore a backup</Link>
+                <button type="button" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/', { replace: true }) }}><Icon name="playOutline" size={17} />Explore sample content</button>
+                <button type="button" className="setup-defer" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}>Set up later</button>
               </div>
             </div>}
           </section>
-          <button type="button" className="setup-sample-preview" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/movies/low-orbit', { replace: true }) }}><Icon name="play" size={15} />Sample preview</button>
+          <button type="button" className="setup-sample-preview" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/movies/low-orbit', { replace: true }) }}><Icon name="play" size={15} />Sample preview</button>
           </>
         )}
         {step === 'advanced' && <AdvancedStep onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
@@ -175,7 +182,7 @@ export function Setup() {
         )}
         {step === 'guide' && (
           <GuideStep
-            onNext={() => advance('guide', store.guides.length > 0 ? 'completed' : 'deferred')}
+            onNext={(outcome) => advance('guide', outcome)}
             onBack={() => goBack('guide')}
           />
         )}
@@ -210,7 +217,7 @@ export function Setup() {
                 { interests: ['books'], label: 'Books', to: '/books' },
                 { interests: ['audiobooks'], label: 'Audiobooks', to: '/audiobooks' },
               ].filter((area) => area.interests.some((interest) => store.setupInterests.includes(interest as typeof store.setupInterests[number])))
-                .map((area) => <Link key={area.to} className="btn btn-secondary" to={area.to} onClick={() => store.pauseSetup()}>{area.label}<Icon name="right" size={16} /></Link>)}
+                .map((area) => <Link key={area.to} className="btn btn-secondary" to={area.to} onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>{area.label}<Icon name="right" size={16} /></Link>)}
             </nav>}
 
             {store.playlists.length > 0 && (
@@ -279,7 +286,7 @@ function OnboardingHandoffStep({
       <h1 id="setup-title" className="title-l">{step.title}</h1>
       <p className="muted">{step.description}</p>
       {step.destinations?.map((destination) => (
-        <Link key={destination.to} className="btn btn-secondary" to={destination.to} onClick={() => store.pauseSetup()} data-tour={destination === step.destinations?.[0] ? 'setup-current-action' : undefined}>
+        <Link key={destination.to} className="btn btn-secondary" to={destination.to} onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }} data-tour={destination === step.destinations?.[0] ? 'setup-current-action' : undefined}>
           {destination.label}<Icon name="right" size={16} />
         </Link>
       ))}
@@ -303,13 +310,13 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
         <p className="setup-studio-nav-title">SETUP</p>
         <div className="setup-studio-nav-links">
           <button type="button" className="setup-studio-nav-item" aria-current="page" onClick={onBack}><Icon name="home" size={20} />Welcome</button>
-          <Link className="setup-studio-nav-item" to="/settings/appearance" onClick={() => store.pauseSetup()}><Icon name="adjustments" size={20} />Appearance &amp; Accessibility</Link>
-          <Link className="setup-studio-nav-item" to="/sources" onClick={() => store.pauseSetup()}><Icon name="link" size={20} />Sources &amp; Services</Link>
-          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={() => store.pauseSetup()}><Icon name="folder" size={20} />Media libraries</Link>
+          <Link className="setup-studio-nav-item" to="/settings/appearance" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="adjustments" size={20} />Appearance &amp; Accessibility</Link>
+          <Link className="setup-studio-nav-item" to="/sources" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="link" size={20} />Sources &amp; Services</Link>
+          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media libraries</Link>
           <button type="button" className="setup-studio-nav-item" onClick={onFinish}><Icon name="checkCircle" size={20} />Finish</button>
           <div className="setup-studio-nav-footer">
-            <Link to="/settings" className="setup-studio-settings" onClick={() => store.pauseSetup()}><Icon name="settings" size={17} />Settings</Link>
-            <button type="button" className="setup-studio-settings" onClick={() => { store.pauseSetup(); navigate('/', { replace: true }) }}><Icon name="clock" size={17} />Save and leave</button>
+            <Link to="/settings" className="setup-studio-settings" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="settings" size={17} />Settings</Link>
+            <button type="button" className="setup-studio-settings" onClick={() => { if (store.pauseSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={17} />Save and leave</button>
             <button type="button" className="setup-studio-settings" onClick={() => { if (store.cancelSetup()) navigate('/', { replace: true }) }}><Icon name="close" size={17} />Cancel setup</button>
           </div>
         </div>
@@ -328,9 +335,9 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
           <button type="button" aria-pressed={store.setupPath !== 'easy'} onClick={() => store.setSetupPath('advanced')}>
             <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Configure every detail, including appearance, playback, sources and more.</small></span><span className="setup-studio-choice" aria-hidden="true" />
           </button>
-          <Link to="/settings/data?restore=encrypted" onClick={() => store.pauseSetup()}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Inspect and restore a password-protected Kinora backup.</small></span><Icon name="right" size={18} /></Link>
-          <button type="button" onClick={() => { store.setPref('demoMode', true); store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
-          <button type="button" onClick={() => { store.deferSetup(); navigate('/', { replace: true }) }}><Icon name="clock" size={24} /><span><strong>Set up later</strong><small>Skip setup now and go to Kinora. You can configure everything later in Settings.</small></span><Icon name="right" size={18} /></button>
+          <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Inspect and restore a password-protected Kinora backup.</small></span><Icon name="right" size={18} /></Link>
+          <button type="button" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/', { replace: true }) }}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
+          <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={24} /><span><strong>Set up later</strong><small>Skip setup now and go to Kinora. You can configure everything later in Settings.</small></span><Icon name="right" size={18} /></button>
         </fieldset>
         <div className="setup-studio-lower">
           <fieldset className="setup-studio-interests">
@@ -359,7 +366,10 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
             { id: 'glasshouse', title: 'Glasshouse', type: 'Sample Film', art: '/art/glasshouse.jpg', route: '/movies/glasshouse' },
             { id: 'ninth-ward', title: 'The Ninth Ward', type: 'Sample Series', art: '/art/ninth-ward.jpg', route: '/series/ninth-ward' },
             { id: 'low-orbit', title: 'Low Orbit', type: 'Sample Film', art: '/art/low-orbit.jpg', route: '/movies/low-orbit' },
-          ].map((sample) => <Link className="setup-preview-sample" key={sample.id} to={sample.route} aria-label={`Explore sample: ${sample.title}`} onClick={() => { store.setPref('demoMode', true); store.deferSetup() }}>
+          ].map((sample) => <Link className="setup-preview-sample" key={sample.id} to={sample.route} aria-label={`Explore sample: ${sample.title}`} onClick={(event) => {
+            if (!store.deferSetup()) { event.preventDefault(); return }
+            store.setPref('demoMode', true)
+          }}>
             <img src={sample.art} alt="" loading="lazy" />
             <span><strong>{sample.title}</strong><small>{sample.type}</small></span>
             <Icon name="playOutline" size={18} aria-hidden="true" />
@@ -594,7 +604,7 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
           <Icon name="back" size={18} />
           Back
         </button>
-        <Link to="/sources?tab=discovery" className="text-link" onClick={() => store.pauseSetup()}>
+        <Link to="/sources?tab=discovery" className="text-link" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
           Manage source indexes in Discovery
         </Link>
       </div>
@@ -606,7 +616,7 @@ function GuideStep({
   onNext,
   onBack,
 }: {
-  onNext: () => void
+  onNext: (outcome: 'completed' | 'deferred') => void
   onBack: () => void
 }) {
   const store = useStore()
@@ -641,7 +651,7 @@ function GuideStep({
       },
       result.summary,
     )
-    onNext()
+    onNext('completed')
   }
 
   const existingGuides = store.guides
@@ -693,7 +703,7 @@ function GuideStep({
       </div>
 
       <div className="setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onNext}>
+        <button type="button" className="btn btn-primary" onClick={() => onNext(store.guides.length > 0 ? 'completed' : 'deferred')}>
           {store.guides.length > 0 ? 'Continue' : 'Skip guide'}
           <Icon name="right" size={18} />
         </button>

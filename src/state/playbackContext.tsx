@@ -99,6 +99,7 @@ export interface UniversalPlaybackContextValue {
   muted: boolean
   volume: number
   ready: boolean
+  isSeekable: boolean
   playbackSpeed: number
   audioDelayMs: number
   subDelaySecs: number
@@ -199,6 +200,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [isSeekable, setIsSeekable] = useState(false)
   const currentTimeRef = useRef(0)
   const durationRef = useRef(0)
   currentTimeRef.current = currentTime
@@ -377,6 +379,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       lastScrobbleRef.current = null
       currentTimeRef.current = 0
       durationRef.current = 0
+      setIsSeekable(false)
       setCurrentTime(0)
       setDuration(0)
       setTimeshiftOffsetSecs(0)
@@ -422,6 +425,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     lastSavedProgressSecRef.current = -1
     currentTimeRef.current = 0
     durationRef.current = 0
+    setIsSeekable(false)
     setActiveStream(null)
     setPipMode('hidden')
     setFallbackNotice(null)
@@ -662,7 +666,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       currentTimeRef.current = nextTime
       setCurrentTime(nextTime)
 
-      if (abLoopRef.current.a !== null && abLoopRef.current.b !== null) {
+      if (el.seekable.length > 0 && abLoopRef.current.a !== null && abLoopRef.current.b !== null) {
         const loopCheck = evaluateAbLoop(nextTime, abLoopRef.current)
         if (loopCheck.shouldSeek) {
           try {
@@ -672,7 +676,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      if (edlEntriesRef.current.length > 0) {
+      if (el.seekable.length > 0 && edlEntriesRef.current.length > 0) {
         const activeCut = findActiveEdlCut(nextTime, edlEntriesRef.current)
         if (activeCut) {
           try {
@@ -721,6 +725,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       const dur = el.duration || 0
       durationRef.current = dur
       setDuration(dur)
+      setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
       const stream = activeStreamRef.current
       if (stream?.position && stream.position > 0) {
         try {
@@ -735,6 +740,11 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       const dur = el.duration || 0
       durationRef.current = dur
       setDuration(dur)
+      setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+    }
+
+    const onSeekableChange = () => {
+      setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
     }
 
     const onPlaying = () => {
@@ -757,6 +767,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     el.addEventListener('timeupdate', onTimeUpdate)
     el.addEventListener('loadedmetadata', onLoadedMetadata)
     el.addEventListener('durationchange', onDurationChange)
+    el.addEventListener('progress', onSeekableChange)
+    el.addEventListener('seeked', onSeekableChange)
+    el.addEventListener('emptied', onSeekableChange)
+    el.addEventListener('timeupdate', onSeekableChange)
     el.addEventListener('playing', onPlaying)
     el.addEventListener('waiting', onWaitingOrStalled)
     el.addEventListener('stalled', onWaitingOrStalled)
@@ -766,6 +780,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       el.removeEventListener('timeupdate', onTimeUpdate)
       el.removeEventListener('loadedmetadata', onLoadedMetadata)
       el.removeEventListener('durationchange', onDurationChange)
+      el.removeEventListener('progress', onSeekableChange)
+      el.removeEventListener('seeked', onSeekableChange)
+      el.removeEventListener('emptied', onSeekableChange)
+      el.removeEventListener('timeupdate', onSeekableChange)
       el.removeEventListener('playing', onPlaying)
       el.removeEventListener('waiting', onWaitingOrStalled)
       el.removeEventListener('stalled', onWaitingOrStalled)
@@ -788,7 +806,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const seek = useCallback((toSecs: number) => {
     const v = videoRef.current
-    if (!v) return
+    if (!v || (activeStreamRef.current && !activeStreamRef.current.isLive && v.seekable.length === 0)) return
     const target = Math.max(0, toSecs)
     try {
       v.currentTime = target
@@ -892,6 +910,15 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         playbackRef.current.setVolume(cmd.payload.level)
       }
     })
+    const adjustVolume = (delta: number) => {
+      if (Number.isFinite(delta) && delta !== 0) {
+        const cur = playbackRef.current
+        cur.setVolume(Math.max(0, Math.min(1, (videoRef.current?.volume ?? cur.volume) + delta)))
+      }
+    }
+    const unregVolumeDelta = registerCommandHandler('adjustVolume', (cmd) => {
+      if (typeof cmd.payload?.delta === 'number') adjustVolume(cmd.payload.delta)
+    })
 
     const unregMute = registerCommandHandler('toggleMute', () => {
       playbackRef.current.toggleMute()
@@ -922,10 +949,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
     const onRemoteVolDelta = (e: Event) => {
       const delta = Number((e as CustomEvent<{ delta?: number }>).detail?.delta)
-      if (Number.isFinite(delta) && delta !== 0) {
-        const cur = playbackRef.current
-        cur.setVolume(Math.max(0, Math.min(1, cur.volume + delta)))
-      }
+      adjustVolume(delta)
     }
     window.addEventListener('kinora:remote_stop', stopPlayback)
     window.addEventListener('kinora:remote_seek', onRemoteSeek)
@@ -938,6 +962,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       unregPause()
       unregResume()
       unregVol()
+      unregVolumeDelta()
       unregMute()
       unregSetMuted()
       unregPip()
@@ -1015,6 +1040,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     muted: playback.muted,
     volume: playback.volume,
     ready: playback.ready,
+    isSeekable,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -1067,6 +1093,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     playback.muted,
     playback.volume,
     playback.ready,
+    isSeekable,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -1139,6 +1166,7 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   muted: false,
   volume: 1,
   ready: false,
+  isSeekable: false,
   playbackSpeed: 1.0,
   audioDelayMs: 0,
   subDelaySecs: 0,

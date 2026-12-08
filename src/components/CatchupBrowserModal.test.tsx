@@ -149,4 +149,31 @@ describe('CatchupBrowserModal UI Component', () => {
     act(() => root.unmount())
     host.remove()
   })
+
+  it('labels a source without a reported archive duration as unknown and keeps the real replay action available', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const store = {
+      ...mockStore,
+      channels: [{ ...testChannel, tvArchiveDuration: 0 }],
+    } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
+
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <StoreContext.Provider value={store}>
+            <CatchupBrowserModal open onClose={() => undefined} />
+          </StoreContext.Provider>
+        </MemoryRouter>,
+      )
+    })
+
+    expect(host.textContent).toContain('Catch-up window not reported')
+    expect(host.textContent).toContain('Try Replay')
+    expect(host.textContent).not.toContain('7 days available')
+
+    act(() => root.unmount())
+    host.remove()
+  })
 })

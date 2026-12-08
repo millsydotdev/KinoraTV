@@ -122,4 +122,43 @@ describe('Settings Factory Reset', () => {
     // Verify redirected to /setup
     expect(host!.querySelector('[data-testid="setup-screen"]')).toBeTruthy()
   })
+
+  it('preserves local data and reports failure when the saved-source reset fails', async () => {
+    vi.mocked(native.saveSources).mockRejectedValueOnce(new Error('Synthetic save failure'))
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <StoreProvider initialDemo>
+            <ToastProvider>
+              <Routes>
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/settings/:section" element={<Settings />} />
+                <Route path="/setup" element={<div data-testid="setup-screen">Setup Screen</div>} />
+              </Routes>
+            </ToastProvider>
+          </StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+    localStorage.setItem('kinora.reset-sentinel', 'keep-me')
+
+    const eraseBtn = Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.trim() === 'Erase all',
+    )
+    await act(async () => eraseBtn?.click())
+    const confirmBtn = Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.trim() === 'Erase everything',
+    )
+    await act(async () => confirmBtn?.click())
+    await settle()
+
+    expect(localStorage.getItem('kinora.reset-sentinel')).toBe('keep-me')
+    expect(host!.querySelector('[data-testid="setup-screen"]')).toBeNull()
+    expect(host!.textContent).toContain('Action failed')
+    expect(host!.textContent).toContain('Erase everything')
+    expect(host!.textContent).not.toContain('Done')
+    expect(host!.textContent).not.toContain('All Kinora data erased')
+  })
 })

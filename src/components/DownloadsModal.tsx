@@ -1,7 +1,7 @@
 // DownloadsModal.tsx - Modal interface for managing offline VOD and episode downloads.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Dialog } from './Dialog'
 import {
@@ -28,27 +28,43 @@ export interface DownloadsModalProps {
   open: boolean
   onClose: () => void
   onPlayItem?: (item: DownloadItem, streamUrl: string) => void
+  onOpenBookItem?: (item: DownloadItem) => void
 }
 
 type FilterTab = 'all' | 'active' | 'completed'
 
-export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProps) {
+export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: DownloadsModalProps) {
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
+  const [loading, setLoading] = useState(open)
+  const [loadError, setLoadError] = useState(false)
+  const [actionError, setActionError] = useState(false)
   const descriptionId = useId()
+  const refreshSequence = useRef(0)
 
-  const refreshDownloads = async () => {
+  const refreshDownloads = async (showLoading = false) => {
+    const sequence = ++refreshSequence.current
+    if (showLoading) {
+      setLoading(true)
+      setLoadError(false)
+    }
     try {
-      const list = await getDownloads()
+      const list = await getDownloads(true)
+      if (sequence !== refreshSequence.current) return
       setItems(list)
+      setLoadError(false)
     } catch {
-      // Fail safely
+      if (sequence !== refreshSequence.current) return
+      setLoadError(true)
+    } finally {
+      if (sequence === refreshSequence.current && showLoading) setLoading(false)
     }
   }
 
   useEffect(() => {
     if (open) {
-      void refreshDownloads()
+      void refreshDownloads(true)
+      return () => { refreshSequence.current++ }
     }
   }, [open])
 
@@ -111,25 +127,22 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
 
   if (!open) return null
 
-  const handlePause = async (id: string) => {
-    await pauseDownload(id)
-    await refreshDownloads()
+  const runAction = async (action: () => Promise<unknown>, requiresItem = false) => {
+    setActionError(false)
+    try {
+      const result = await action()
+      if (requiresItem && !result) throw new Error('Download state was not confirmed.')
+      await refreshDownloads()
+    } catch {
+      setActionError(true)
+      await refreshDownloads()
+    }
   }
 
-  const handleResume = async (id: string) => {
-    await resumeDownload(id)
-    await refreshDownloads()
-  }
-
-  const handleCancel = async (id: string) => {
-    await cancelDownload(id)
-    await refreshDownloads()
-  }
-
-  const handleDelete = async (id: string) => {
-    await deleteDownload(id)
-    await refreshDownloads()
-  }
+  const handlePause = (id: string) => runAction(() => pauseDownload(id), true)
+  const handleResume = (id: string) => runAction(() => resumeDownload(id), true)
+  const handleCancel = (id: string) => runAction(() => cancelDownload(id))
+  const handleDelete = (id: string) => runAction(() => deleteDownload(id))
 
   const filteredItems = items.filter((item) => {
     if (filter === 'active') {
@@ -161,7 +174,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
     >
       <div className="downloads-modal">
         <p id={descriptionId} className="downloads-modal-subtitle">
-          Manage downloaded VOD movies, episodes, and offline media
+          Manage downloaded movies, episodes, audio, and books on this device
         </p>
 
         <div className="downloads-filter-tabs" role="tablist">
@@ -195,7 +208,27 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
         </div>
 
         <div className="downloads-modal-body">
-          {filteredItems.length === 0 ? (
+          {actionError && (
+            <div className="downloads-load-error" role="alert">
+              <p>Could not update this download. Check its status and try again.</p>
+            </div>
+          )}
+          {loadError && (
+            <div className="downloads-load-error" role="alert">
+              <p>Could not load downloads.</p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                aria-label="Retry loading downloads"
+                onClick={() => { void refreshDownloads(true) }}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          {loading && items.length === 0 ? (
+            <p role="status">Loading downloads...</p>
+          ) : filteredItems.length === 0 ? loadError ? null : (
             <div className="downloads-empty-state">
               <Icon name="download" size={32} />
               <p className="downloads-empty-title">
@@ -206,7 +239,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                   : 'No downloads saved on this device'}
               </p>
               <p className="downloads-empty-hint">
-                Downloaded movies and TV episodes will appear here for offline viewing.
+                Downloaded books open in Reader; movies, episodes, and audio are ready for offline playback.
               </p>
             </div>
           ) : (
@@ -216,6 +249,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                 const tone = statusTone(item.status)
                 const isDownloading = item.status === 'downloading'
                 const isPaused = item.status === 'paused'
+                const isFailed = item.status === 'failed'
                 const isCompleted = item.status === 'completed'
 
                 return (
@@ -268,7 +302,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                       {isCompleted && (
                         <div className="download-completed-info">
                           <span>
-                            {formatBytes(item.totalBytes)} · Ready for offline playback
+                            {formatBytes(item.totalBytes)} · {item.kind === 'book' ? 'Ready to open in Reader' : 'Ready for offline playback'}
                           </span>
                         </div>
                       )}
@@ -282,7 +316,19 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                     </div>
 
                     <div className="download-row-actions">
-                      {isCompleted && onPlayItem && (
+                      {isCompleted && item.kind === 'book' && onOpenBookItem && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-small"
+                          onClick={() => onOpenBookItem(item)}
+                          title="Open book in Kinora Reader"
+                        >
+                          <Icon name="book" size={14} />
+                          Open book
+                        </button>
+                      )}
+
+                      {isCompleted && item.kind !== 'book' && onPlayItem && (
                         <button
                           type="button"
                           className="btn btn-primary btn-small"
@@ -306,13 +352,13 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                         </button>
                       )}
 
-                      {isPaused && (
+                      {(isPaused || isFailed) && (
                         <button
                           type="button"
                           className="btn btn-secondary btn-icon"
                           onClick={() => handleResume(item.id)}
-                          aria-label={`Resume ${item.title}`}
-                          title="Resume download"
+                          aria-label={`${isFailed ? 'Retry' : 'Resume'} download ${item.title}`}
+                          title={`${isFailed ? 'Retry' : 'Resume'} download`}
                         >
                           <Icon name="play" size={14} />
                         </button>

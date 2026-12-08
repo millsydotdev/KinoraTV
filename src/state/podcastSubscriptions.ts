@@ -117,6 +117,7 @@ export async function reloadPodcastProfile(profileId: string): Promise<boolean> 
       return false
     }
     nativeProfiles.set(profileId, data)
+    blockedProfiles.delete(profileId)
     return true
   } catch { return false }
 }

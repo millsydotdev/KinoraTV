@@ -11,6 +11,7 @@ export type CommandType =
   | 'changeChannel'
   | 'searchMedia'
   | 'setVolume'
+  | 'adjustVolume'
   | 'toggleMute'
   | 'setMuted'
   | 'toggleViewMode'
@@ -27,6 +28,7 @@ export interface CommandPayloadMap {
   changeChannel: { direction?: 'up' | 'down'; channelId?: string; channelNumber?: number }
   searchMedia: { query: string; mediaKind?: string }
   setVolume: { level: number }
+  adjustVolume: { delta: number }
   toggleMute: Record<string, never>
   setMuted: { muted: boolean }
   toggleViewMode: { mode?: 'tv' | 'desktop' }

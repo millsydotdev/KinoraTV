@@ -103,6 +103,7 @@ export interface PlayerControlHubProps {
   onToggleStatsHud: () => void
   onOpenDiagnostics: () => void
   onTakeSnapshot: () => void
+  canSeek: boolean
   onFrameStep: (delta: 1 | -1) => void
 }
 
@@ -534,18 +535,20 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
               ))}
             </div>
 
-            <div className="pch-group-label">A-B Repeat Loop</div>
-            <div className="pch-card-box">
-              <div className="pch-grid-3">
-                <button type="button" className={`pch-opt-btn ${props.abLoop.a !== null ? 'is-active' : ''}`} onClick={props.onSetLoopA}>
-                  {props.abLoop.a !== null ? `A: ${timecode(props.abLoop.a)}` : 'Set A'}
-                </button>
-                <button type="button" className={`pch-opt-btn ${props.abLoop.b !== null ? 'is-active' : ''}`} onClick={props.onSetLoopB}>
-                  {props.abLoop.b !== null ? `B: ${timecode(props.abLoop.b)}` : 'Set B'}
-                </button>
-                <button type="button" className="pch-opt-btn" onClick={props.onClearLoop}>Clear</button>
+            {props.canSeek && <>
+              <div className="pch-group-label">A-B Repeat Loop</div>
+              <div className="pch-card-box">
+                <div className="pch-grid-3">
+                  <button type="button" className={`pch-opt-btn ${props.abLoop.a !== null ? 'is-active' : ''}`} onClick={props.onSetLoopA}>
+                    {props.abLoop.a !== null ? `A: ${timecode(props.abLoop.a)}` : 'Set A'}
+                  </button>
+                  <button type="button" className={`pch-opt-btn ${props.abLoop.b !== null ? 'is-active' : ''}`} onClick={props.onSetLoopB}>
+                    {props.abLoop.b !== null ? `B: ${timecode(props.abLoop.b)}` : 'Set B'}
+                  </button>
+                  <button type="button" className="pch-opt-btn" onClick={props.onClearLoop}>Clear</button>
+                </div>
               </div>
-            </div>
+            </>}
 
             <div className="pch-group-label">Sleep Timer</div>
             <div className="pch-grid-3">
@@ -680,8 +683,10 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             <div className="pch-grid-2">
               <button type="button" className="pch-opt-btn" onClick={props.onTakeSnapshot}>Snapshot (Alt+S)</button>
               <button type="button" className="pch-opt-btn" onClick={props.onOpenDiagnostics}>Diagnostics (D)</button>
-              <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(-1)}>Step -1 Frame (,)</button>
-              <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(1)}>Step +1 Frame (.)</button>
+              {props.canSeek && <>
+                <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(-1)}>Step -1 Frame (,)</button>
+                <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(1)}>Step +1 Frame (.)</button>
+              </>}
               <button type="button" className={`pch-opt-btn ${props.statsHudOpen ? 'is-active' : ''}`} onClick={props.onToggleStatsHud}>
                 Telemetry HUD (Shift+D)
               </button>

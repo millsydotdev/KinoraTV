@@ -132,6 +132,19 @@ export function useUserPreferencesStore(profileId = 'default') {
     }
   }, [profileId])
 
+  const restorePreferences = useCallback((value: unknown): boolean => {
+    if (!value || typeof value !== 'object' || (value as Partial<UserPreferencesData>).version !== 1) return false
+    try {
+      localStorage.setItem(`kinora.userPreferences.v1.${profileId}`, JSON.stringify(value))
+    } catch {
+      setSaveState('error')
+      return false
+    }
+    setData(loadUserPreferences(profileId))
+    setSaveState('saved')
+    return true
+  }, [profileId])
+
   const setRating = useCallback(
     (ref: string, val: RatingValue | null) => {
       setData((prev) => {
@@ -290,6 +303,7 @@ export function useUserPreferencesStore(profileId = 'default') {
   return {
     preferences: data,
     saveState,
+    restorePreferences,
     setRating,
     setDislikeFeedback,
     hideItem,

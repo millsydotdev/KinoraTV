@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
+import { PODCAST_EPISODES_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from '../state/podcastSubscriptions'
 import { RadioScreen } from './RadioScreen'
 import { MusicScreen } from './MusicScreen'
 import { PodcastsScreen } from './PodcastsScreen'
@@ -49,6 +50,8 @@ describe('Media Category Screens', () => {
   }
 
   afterEach(async () => {
+    localStorage.removeItem(PODCAST_SUBSCRIPTIONS_STORAGE_KEY)
+    localStorage.removeItem(PODCAST_EPISODES_STORAGE_KEY)
     if (root) {
       await act(async () => {
         root.unmount()
@@ -123,6 +126,26 @@ describe('Media Category Screens', () => {
     expect(text).toContain('Podcasts')
     expect(text).toContain('Browser preview cannot connect to feed addresses')
     expect(document.querySelectorAll('.res-card').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('uses the feed author as the provider when playing an inbox episode', async () => {
+    localStorage.setItem(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, JSON.stringify([{
+      id: 'feed-1', feedUrl: 'https://podcasts.example/feed.xml', title: 'Example Show', author: 'Example Publisher', episodesCount: 1,
+    }]))
+    localStorage.setItem(PODCAST_EPISODES_STORAGE_KEY, JSON.stringify({
+      'feed-1': [{ id: 'episode-1', podcastId: 'feed-1', title: 'Latest Episode', audioUrl: 'https://podcasts.example/episode.mp3', publishedDate: '2026-12-07' }],
+    }))
+
+    function PodcastPlaybackHarness() {
+      const store = useStore()
+      return <><PodcastsScreen /><output data-testid="audio-provider">{store.mediaLibrary.currentAudio?.provider}</output></>
+    }
+
+    await mount(<PodcastPlaybackHarness />)
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="Play Latest Episode"]')?.click()
+    })
+    expect(document.querySelector('[data-testid="audio-provider"]')?.textContent).toBe('Example Publisher')
   })
 
   it('presents audiobook catalogues as compact source rows', async () => {
