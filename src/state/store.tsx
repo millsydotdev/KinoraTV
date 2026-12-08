@@ -140,6 +140,16 @@ export interface Prefs {
   refreshAlerts: boolean
 }
 
+type SetupDraft = {
+  playlistUrl: string
+  playlistName: string
+  sourceIndexUrl: string
+  sourceIndexQuery: string
+  guideUrl: string
+}
+
+const emptySetupDraft = (): SetupDraft => ({ playlistUrl: '', playlistName: '', sourceIndexUrl: '', sourceIndexQuery: '', guideUrl: '' })
+
 export const SCHEDULE_MS: Record<'4h' | '8h' | '12h' | '24h' | 'manual', number | null> = {
   '4h': 4 * 3600 * 1000,
   '8h': 8 * 3600 * 1000,
@@ -400,7 +410,9 @@ function useStoreValue(
   initialXtreamCatalogue: Partial<XtreamCatalogueState> = { movies: [], series: [] },
   initialStreamFailures?: Map<string, StreamFailure> | Record<string, StreamFailure>,
 ) {
-  const { activeProfile, isKidsMode } = useProfiles()
+  const { activeProfile, isKidsMode, profiles } = useProfiles()
+  const liveProfileIds = useRef(new Set(profiles.map(({ id }) => id)))
+  liveProfileIds.current = new Set(profiles.map(({ id }) => id))
   const profileId = activeProfile?.id ?? 'default'
   const clientSync = useClientSync()
 
@@ -509,9 +521,42 @@ function useStoreValue(
     profileId,
     value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const } : loadOnboardingRecord(localStorage, profileId),
   }))
-  const setup = setupState.profileId === profileId ? setupState.value : (typeof localStorage === 'undefined'
+  const setupRecordsRef = useRef(new Map<string, OnboardingRecord>())
+  const setup = setupState.profileId === profileId ? setupState.value : setupRecordsRef.current.get(profileId) ?? (typeof localStorage === 'undefined'
     ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const }
     : loadOnboardingRecord(localStorage, profileId))
+  setupRecordsRef.current.set(profileId, setup)
+  const activeSetupOperations = useRef(new Set<string>())
+  const setupOperationProfiles = useRef(new Map<string, string>())
+  const setupInterruptedOperations = setup.pendingOperations.filter((id) => !activeSetupOperations.current.has(id))
+  const [setupDrafts, setSetupDrafts] = useState<Record<string, SetupDraft>>({})
+  const setupDraft = setupDrafts[profileId] ?? emptySetupDraft()
+  const updateSetupDraft = useCallback((changes: Partial<SetupDraft>) => {
+    setSetupDrafts((current) => ({
+      ...current,
+      [profileId]: { ...(current[profileId] ?? emptySetupDraft()), ...changes },
+    }))
+  }, [profileId])
+  const clearSetupDraft = useCallback(() => setSetupDrafts((current) => {
+    if (!(profileId in current)) return current
+    const next = { ...current }
+    delete next[profileId]
+    return next
+  }), [profileId])
+  useEffect(() => {
+    const profileIds = new Set(profiles.map(({ id }) => id))
+    setSetupDrafts((current) => {
+      const entries = Object.entries(current).filter(([id]) => profileIds.has(id))
+      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries)
+    })
+    for (const id of setupRecordsRef.current.keys()) if (!profileIds.has(id)) setupRecordsRef.current.delete(id)
+    for (const [id, owner] of setupOperationProfiles.current) {
+      if (!profileIds.has(owner)) {
+        setupOperationProfiles.current.delete(id)
+        activeSetupOperations.current.delete(id)
+      }
+    }
+  }, [profiles])
   const [continuedRecoveryProfile, setContinuedRecoveryProfile] = useState<string | null>(null)
   useEffect(() => {
     setSetupState({ profileId, value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' } : loadOnboardingRecord(localStorage, profileId) })
@@ -534,19 +579,24 @@ function useStoreValue(
     }
   }, [profileId])
   const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
-    const current = setupState.profileId === profileId ? setupState.value : setup
+    const current = setupRecordsRef.current.get(profileId) ?? setup
     if (current.status === 'recovery_required') return false
     const next = updateOnboardingRecord(current, changes)
     if (typeof localStorage === 'undefined') {
-      setSetupState({ profileId, value: { ...next, persistence: 'session_only' } })
+      const value = { ...next, persistence: 'session_only' as const }
+      setupRecordsRef.current.set(profileId, value)
+      setSetupState({ profileId, value })
       return true
     }
     try {
       localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
+      setupRecordsRef.current.set(profileId, { ...next, persistence: 'durable' })
       setSetupState({ profileId, value: { ...next, persistence: 'durable' } })
       return true
     } catch {
-      setSetupState({ profileId, value: { ...next, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: next.status, persistence: 'failed' } })
+      const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: next.status, persistence: 'failed' as const }
+      setupRecordsRef.current.set(profileId, value)
+      setSetupState({ profileId, value })
       return false
     }
   }, [profileId, setup, setupState])
@@ -555,27 +605,37 @@ function useStoreValue(
     if (current.recoveryIssue !== 'persistence_failed') return
     const next = { ...current, status: current.recoveryResumeStatus ?? 'in_progress', recoveryIssue: null, recoveryResumeStatus: null, persistence: 'durable' as const }
     if (typeof localStorage === 'undefined') {
-      setSetupState({ profileId, value: { ...next, persistence: 'session_only' } })
+      const value = { ...next, persistence: 'session_only' as const }
+      setupRecordsRef.current.set(profileId, value)
+      setSetupState({ profileId, value })
       return
     }
     try {
       localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
+      setupRecordsRef.current.set(profileId, next)
       setSetupState({ profileId, value: next })
     } catch {
-      setSetupState({ profileId, value: { ...current, persistence: 'failed' } })
+      const value = { ...current, persistence: 'failed' as const }
+      setupRecordsRef.current.set(profileId, value)
+      setSetupState({ profileId, value })
     }
   }, [profileId, setup, setupState])
   const resetSetup = useCallback(() => {
     const next = emptyOnboardingRecord()
     if (typeof localStorage === 'undefined') {
-      setSetupState({ profileId, value: { ...next, persistence: 'session_only' } })
+      const value = { ...next, persistence: 'session_only' as const }
+      setupRecordsRef.current.set(profileId, value)
+      setSetupState({ profileId, value })
       return
     }
     try {
       localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
+      setupRecordsRef.current.set(profileId, next)
       setSetupState({ profileId, value: next })
     } catch {
-      setSetupState({ profileId, value: { ...next, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: 'not_started', persistence: 'failed' } })
+      const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: 'not_started' as const, persistence: 'failed' as const }
+      setupRecordsRef.current.set(profileId, value)
+      setSetupState({ profileId, value })
     }
   }, [profileId])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
@@ -1885,6 +1945,30 @@ function useStoreValue(
     setupStatus: setup.status,
     setupRecoveryIssue: setup.recoveryIssue,
     setupPersistence: setup.persistence,
+    setupDraft,
+    updateSetupDraft,
+    clearSetupDraft,
+    setupInterruptedOperations,
+    beginSetupOperation: (id: string) => {
+      if (!liveProfileIds.current.has(profileId) || !/^(playlist|index|guide)-[a-z0-9-]{1,64}$/.test(id)) return false
+      const group = id.slice(0, id.indexOf('-'))
+      const current = setupRecordsRef.current.get(profileId) ?? setup
+      const pendingOperations = [...current.pendingOperations.filter((item) => !item.startsWith(`${group}-`)), id]
+      const saved = updateSetup({ pendingOperations })
+      if (saved) {
+        activeSetupOperations.current.add(id)
+        setupOperationProfiles.current.set(id, profileId)
+      }
+      return saved
+    },
+    finishSetupOperation: (id: string) => {
+      if (setupOperationProfiles.current.get(id) !== profileId) return false
+      activeSetupOperations.current.delete(id)
+      setupOperationProfiles.current.delete(id)
+      if (!liveProfileIds.current.has(profileId)) return false
+      const current = setupRecordsRef.current.get(profileId) ?? setup
+      return updateSetup({ pendingOperations: current.pendingOperations.filter((item) => item !== id) })
+    },
     setupPath: setup.path,
     setupInterests: setup.interests,
     setupCompletedSteps: setup.completedSteps,
@@ -1906,10 +1990,22 @@ function useStoreValue(
     setSetupPath: (path: OnboardingPath) => updateSetup({ path, status: 'in_progress' }),
     setSetupInterests: (interests: OnboardingInterest[]) => updateSetup({ interests: [...new Set(interests)], status: 'in_progress' }),
     toggleSetupInterest: (interest: OnboardingInterest) => updateSetup({ interests: setup.interests.includes(interest) ? setup.interests.filter((item) => item !== interest) : [...setup.interests, interest] }),
-    finishSetup: () => updateSetup({ status: 'completed' }),
-    deferSetup: () => updateSetup({ status: 'deferred' }),
+    finishSetup: () => {
+      const saved = updateSetup({ status: 'completed' })
+      if (saved) clearSetupDraft()
+      return saved
+    },
+    deferSetup: () => {
+      const saved = updateSetup({ status: 'deferred' })
+      if (saved) clearSetupDraft()
+      return saved
+    },
     pauseSetup: () => updateSetup({ status: 'paused' }),
-    cancelSetup: () => updateSetup({ status: 'cancelled' }),
+    cancelSetup: () => {
+      const saved = updateSetup({ status: 'cancelled' })
+      if (saved) clearSetupDraft()
+      return saved
+    },
     restartSetup: resetSetup,
     retrySetupPersistence,
     continueSetupRecovery: () => { if (setup.status === 'recovery_required') setContinuedRecoveryProfile(profileId) },

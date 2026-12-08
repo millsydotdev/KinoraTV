@@ -81,6 +81,7 @@ fn main() {
             "xtream_vod_details",
             "xtream_epg",
             "fetch_playlist",
+            "cancel_setup_fetch",
             "parse_playlist_text",
             "open_stream",
             "close_stream",

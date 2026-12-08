@@ -25,6 +25,8 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
   })
   const completed = steps.filter((step) => step.completed).length
   const skipped = steps.filter((step) => store.setupUnresolvedRequirements.includes(step.id)).length
+  const interruptedChannels = store.setupInterruptedOperations.some((id) => /^(playlist|index)-/.test(id))
+  const interruptedGuide = store.setupInterruptedOperations.some((id) => id.startsWith('guide-'))
 
   return (
     <section className={`setup-checklist setup-checklist--${variant}`} aria-labelledby={`setup-checklist-title-${variant}`}>
@@ -32,17 +34,19 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
         <h2 id={`setup-checklist-title-${variant}`}>Setup checklist</h2>
         <p>{completed} of {steps.length} complete{skipped > 0 ? ` · ${skipped} optional` : ''}</p>
       </div>
+      {variant === 'home' && (interruptedChannels || interruptedGuide) && <p className="setup-checklist-interrupted" role="status">A source request was interrupted before its result could be confirmed. Review saved sources; re-enter the address if it was not added.</p>}
       <ol className="setup-checklist-items">
         {steps.map((step) => {
           const deferred = store.setupUnresolvedRequirements.includes(step.id)
           const current = store.setupStep === step.id
-          const status = step.completed ? current ? 'Done · current' : 'Done' : deferred ? 'Optional' : current ? 'In progress' : 'Next'
+          const interrupted = step.id === 'channels' ? interruptedChannels : step.id === 'guide' && interruptedGuide
+          const status = interrupted ? 'Review needed' : step.completed ? current ? 'Done · current' : 'Done' : deferred ? 'Optional' : current ? 'In progress' : 'Next'
           return (
             <li key={step.id}>
               <button
                 type="button"
                 className="setup-checklist-item"
-                data-state={step.completed ? 'complete' : deferred ? 'deferred' : current ? 'current' : 'pending'}
+                data-state={interrupted ? 'attention' : step.completed ? 'complete' : deferred ? 'deferred' : current ? 'current' : 'pending'}
                 aria-current={current ? 'step' : undefined}
                 aria-label={`${step.title}: ${status}. Open this step and highlight its next action.`}
                 onClick={() => {

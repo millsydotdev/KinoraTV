@@ -170,8 +170,12 @@ export function shouldOfferOnboarding(record: OnboardingRecord): boolean {
   return !record.legacyConfigured && (record.status === 'not_started' || record.status === 'in_progress' || record.status === 'paused' || record.status === 'recovery_required')
 }
 
-export function claimAutomaticSetupOpen(profileId: string, setupDone: boolean, onHome: boolean, offeredProfiles: Set<string>): boolean {
-  if (setupDone || !onHome || offeredProfiles.has(profileId)) return false
+export function claimAutomaticSetupOpen(profileId: string, setupDone: boolean, pathname: string, offeredProfiles: Set<string>): boolean {
+  if (pathname === '/setup') {
+    offeredProfiles.add(profileId)
+    return false
+  }
+  if (setupDone || pathname !== '/' || offeredProfiles.has(profileId)) return false
   offeredProfiles.add(profileId)
   return true
 }
