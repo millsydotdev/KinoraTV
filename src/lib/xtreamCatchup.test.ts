@@ -134,6 +134,24 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
     }, now)).toBe('unavailable')
   })
 
+  it('rejects malformed programme time ranges before availability or reference generation', () => {
+    const now = 1731636000000
+    const valid: Programme = {
+      id: 'p-invalid-range', channelId: baseChannel.id, title: 'Invalid range', desc: '', category: '', episode: null,
+      start: now - 3600000, stop: now - 1800000,
+    }
+
+    for (const programme of [
+      { ...valid, stop: valid.start },
+      { ...valid, stop: valid.start - 1 },
+      { ...valid, start: Number.NaN },
+      { ...valid, stop: Number.POSITIVE_INFINITY },
+    ]) {
+      expect(getProgrammeCatchupAvailability(baseChannel, programme, now)).toBe('unavailable')
+      expect(getCatchupWatchRef(baseChannel, programme)).toBeNull()
+    }
+  })
+
   it('generates exact catch-up playback references for Xtream and M3U', () => {
     const prog: Programme = {
       id: 'p-match',

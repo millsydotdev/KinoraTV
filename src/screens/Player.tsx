@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Rea
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { nextEpisode } from '../data/catalog'
-import { channelRef, episodeCode, episodeRef, findNextLocalEpisode, findNextMediaServerEpisode, resolve, type NextUpEpisode } from '../data/refs'
+import { channelRef, episodeCode, findNextEpisodeFromRef, resolve } from '../data/refs'
 import { Icon, type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
@@ -1622,32 +1621,7 @@ export function Player() {
 
   const audioTracks: string[] = demoMovie ? demoMovie.audio : ['English stereo', 'English Audio Description']
   const subtitleTracks: string[] = demoMovie ? demoMovie.subtitles : ['English', 'English (SDH)']
-  const nextUp: NextUpEpisode | undefined = (() => {
-    if (item.kind !== 'episode') return undefined
-    // 1. Demo / structured series with seasons array
-    if (item.series && 'seasons' in item.series && 'id' in item.series) {
-      const n = nextEpisode(item.series, item.item as any)
-      if (n) return { ref: episodeRef(item.series.id, n.id), title: n.title, code: episodeCode(n) }
-    }
-    // 2. Local Media episode (`local-episode:<id>`)
-    if (item.ref.startsWith('local-episode:')) {
-      return findNextLocalEpisode(item.ref.slice('local-episode:'.length))
-    }
-    // 3. Media Server episode (`episode:ms:<serverId>:<seriesId>/<epId>`)
-    if (item.ref.startsWith('episode:ms:')) {
-      const rest = item.ref.slice('episode:ms:'.length)
-      const slash = rest.indexOf('/')
-      if (slash > 0) {
-        const prefix = rest.slice(0, slash)
-        const epId = rest.slice(slash + 1)
-        const colon = prefix.indexOf(':')
-        if (colon > 0) {
-          return findNextMediaServerEpisode(prefix.slice(0, colon), prefix.slice(colon + 1), epId)
-        }
-      }
-    }
-    return undefined
-  })()
+  const nextUp = item.kind === 'episode' ? findNextEpisodeFromRef(item.ref) : undefined
   const watched = library.watched.includes(item.ref)
   const heading = item.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title)
     : item.kind === 'recording' && recItem ? recItem.title

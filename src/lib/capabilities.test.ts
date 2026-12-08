@@ -40,6 +40,13 @@ describe('kinoraCapabilities unified service', () => {
     unregisterCommand()
   })
 
+  it('reports navigation unavailable without an application handler', () => {
+    const result = kinoraCapabilities.navigate('livetv')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+  })
+
   it('dispatches capability search results once and includes media kind', () => {
     const navSpy = vi.fn()
     const unregister = kinoraCapabilities.registerDelegates({ navigate: navSpy })
@@ -56,8 +63,8 @@ describe('kinoraCapabilities unified service', () => {
   })
 
   it('preserves explicit add and remove actions for library delegates', () => {
-    const add = vi.fn()
-    const remove = vi.fn()
+    const add = vi.fn(() => true)
+    const remove = vi.fn(() => true)
     const unregister = kinoraCapabilities.registerDelegates({ toggleWatchlist: add })
     expect(kinoraCapabilities.updateLibraryList('watchlist', 'add', 'movie:one').ok).toBe(true)
     expect(add).toHaveBeenCalledWith('movie:one', 'add')
@@ -67,6 +74,70 @@ describe('kinoraCapabilities unified service', () => {
     expect(kinoraCapabilities.updateLibraryList('watchlist', 'remove', 'movie:one').ok).toBe(true)
     expect(remove).toHaveBeenCalledWith('movie:one', 'remove')
     unregisterRemove()
+  })
+
+  it('reports a library delegate failure instead of claiming the item changed', () => {
+    const fail = vi.fn(() => false)
+    const unregister = kinoraCapabilities.registerDelegates({ toggleFavourite: fail })
+
+    const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(result.message).toContain('could not be updated')
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+    unregister()
+  })
+
+  it('reports handoff unavailable when the delegate is missing or fails', async () => {
+    const missing = await kinoraCapabilities.handoffPlayback('device-1')
+    expect(missing).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+
+    const unregister = kinoraCapabilities.registerDelegates({
+      castHandoff: async () => { throw new Error('private failure') },
+    })
+    const failed = await kinoraCapabilities.handoffPlayback('device-1')
+    expect(failed).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(failed.message).not.toContain('private failure')
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+    unregister()
+  })
+
+  it('rejects empty library, channel, and handoff targets before dispatch', async () => {
+    const toggleFavourite = vi.fn(() => true)
+    const castHandoff = vi.fn(() => true)
+    const unregister = kinoraCapabilities.registerDelegates({ toggleFavourite, castHandoff })
+    const tune = vi.fn()
+    window.addEventListener('kinora:tune_channel', tune)
+
+    expect(kinoraCapabilities.updateLibraryList('favourites', 'add', ' ').code).toBe('INVALID')
+    expect(kinoraCapabilities.tuneChannel({}).code).toBe('INVALID')
+    expect((await kinoraCapabilities.handoffPlayback(' ')).code).toBe('INVALID')
+    expect(toggleFavourite).not.toHaveBeenCalled()
+    expect(castHandoff).not.toHaveBeenCalled()
+    expect(tune).not.toHaveBeenCalled()
+
+    window.removeEventListener('kinora:tune_channel', tune)
+    unregister()
+  })
+
+  it('reports channel tuning unavailable without the application navigation handler', () => {
+    const tune = vi.fn()
+    window.addEventListener('kinora:tune_channel', tune)
+
+    const result = kinoraCapabilities.tuneChannel({ channelNumber: 102 })
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(tune).not.toHaveBeenCalled()
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+    window.removeEventListener('kinora:tune_channel', tune)
+  })
+
+  it('reports library updates unavailable when no application delegate is registered', () => {
+    const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(result.message).toContain('could not be updated')
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
   })
 
   it('rejects invalid or unavailable playback commands and reports handler failure', () => {

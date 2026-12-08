@@ -361,6 +361,7 @@ struct ServerInner {
 #[derive(Clone)]
 pub struct RemoteServerManager {
     inner: Arc<Mutex<ServerInner>>,
+    lifecycle: Arc<Mutex<()>>,
     stream_proxy: crate::lan_proxy::LanStreamProxy,
     artwork_store: Arc<crate::artwork::ArtworkStore>,
     updater_cache: Arc<crate::updater::UpdaterCache>,
@@ -451,6 +452,7 @@ impl RemoteServerManager {
                 shutdown_done_rx: None,
                 beacon_shutdown_tx: None,
             })),
+            lifecycle: Arc::new(Mutex::new(())),
             stream_proxy: crate::lan_proxy::LanStreamProxy::new(policy),
             artwork_store: Arc::new(crate::artwork::ArtworkStore::new(artwork_dir)),
             updater_cache: Arc::new(crate::updater::UpdaterCache::default()),
@@ -695,6 +697,7 @@ impl RemoteServerManager {
     where
         F: Fn(RemoteCommandEvent) + Send + Sync + 'static,
     {
+        let _lifecycle = self.lifecycle.lock().await;
         let mut state = self.inner.lock().await;
         if state.running {
             let server_url = format!("https://{}:{}", state.local_ip, state.port);
@@ -713,6 +716,9 @@ impl RemoteServerManager {
         }
 
         let chosen_port = port.unwrap_or(state.port);
+        if chosen_port == 0 {
+            return Err("Server port must be greater than zero.".to_string());
+        }
         let mut cfg_changed = false;
         if let Some(pin) = custom_pin {
             if pin.trim().len() >= 4 {
@@ -848,6 +854,7 @@ impl RemoteServerManager {
     }
 
     pub async fn stop(&self) {
+        let _lifecycle = self.lifecycle.lock().await;
         let (shutdown_tx, shutdown_done_rx, beacon_shutdown_tx) = {
             let mut state = self.inner.lock().await;
             state.running = false;
@@ -5591,6 +5598,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn remote_server_refuses_port_zero() {
+        let manager = RemoteServerManager::new(None);
+        let result = manager
+            .start(Some(0), Some("4829".to_string()), |_| {})
+            .await;
+        manager.stop().await;
+        assert!(result.is_err());
+        assert_eq!(manager.get_status().await.port, DEFAULT_REMOTE_PORT);
+    }
+
+    #[tokio::test]
     async fn remote_server_bounds_idle_connections_and_closes_them_on_stop() {
         let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = probe.local_addr().unwrap().port();
@@ -5634,6 +5652,25 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[tokio::test]
+    async fn remote_server_can_restart_while_stop_is_finishing() {
+        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let manager = RemoteServerManager::new(None);
+        manager
+            .start(Some(port), Some("4829".to_string()), |_| {})
+            .await
+            .unwrap();
+
+        let ((), restarted) =
+            tokio::join!(manager.stop(), manager.start(Some(port), None, |_| {}),);
+        assert!(restarted.is_ok(), "restart failed: {restarted:?}");
+        assert!(manager.get_status().await.running);
+        manager.stop().await;
     }
 
     #[test]

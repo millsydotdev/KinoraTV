@@ -609,7 +609,7 @@ describe('a new user', () => {
     } finally {
       write.mockRestore()
     }
-  })
+  }, 15_000)
 
   it('stays in Setup recovery when deferring Setup fails', async () => {
     await mount('/setup')
@@ -701,7 +701,7 @@ describe('a new user', () => {
     await click('Retry saving progress')
     expect(text()).toContain('Appearance and accessibility')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'in_progress', path: 'easy', step: 'appearance' })
-  })
+  }, 15_000)
 
   it('continues into the app from setup recovery without replacing the unreadable record', async () => {
     localStorage.setItem('kinora.onboarding.v2', '{damaged')

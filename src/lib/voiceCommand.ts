@@ -18,6 +18,8 @@ export type VoiceAction =
       command:
         | 'play'
         | 'pause'
+        | 'mute'
+        | 'unmute'
         | 'toggle_mute'
         | 'volume_up'
         | 'volume_down'
@@ -55,7 +57,13 @@ export function parseVoiceIntent(rawTranscript: string): VoiceAction {
   if (clean === 'play' || clean === 'resume' || clean === 'resume playback' || clean === 'continue watching') {
     return { type: 'playback', command: 'play' }
   }
-  if (clean === 'mute' || clean === 'unmute' || clean === 'toggle mute' || clean === 'silence') {
+  if (clean === 'mute' || clean === 'silence') {
+    return { type: 'playback', command: 'mute' }
+  }
+  if (clean === 'unmute') {
+    return { type: 'playback', command: 'unmute' }
+  }
+  if (clean === 'toggle mute') {
     return { type: 'playback', command: 'toggle_mute' }
   }
   if (clean === 'volume up' || clean === 'turn it up' || clean === 'louder') {
@@ -132,6 +140,7 @@ export function executeVoiceAction(
   callbacks?: {
     onTuneChannel?: (query: string, num?: number) => void
     onSearch?: (query: string) => void
+    onNextEpisode?: () => boolean
   }
 ): boolean {
   switch (action.type) {
@@ -146,6 +155,10 @@ export function executeVoiceAction(
       }
       if (action.command === 'play') {
         dispatchKinoraCommand({ type: 'resumePlayback', payload: {}, source: 'voice' })
+        return true
+      }
+      if (action.command === 'mute' || action.command === 'unmute') {
+        dispatchKinoraCommand({ type: 'setMuted', payload: { muted: action.command === 'mute' }, source: 'voice' })
         return true
       }
       if (action.command === 'toggle_mute') {
@@ -163,6 +176,7 @@ export function executeVoiceAction(
         dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' })
         return true
       }
+      if (action.command === 'next_episode') return callbacks?.onNextEpisode?.() ?? false
       return false
 
     case 'tune_channel':
@@ -239,9 +253,8 @@ export class VoiceRecognitionController {
       }
 
       this.recognition.onend = () => {
-        if (this.state === 'listening') {
-          this.state = 'idle'
-        }
+        if (this.state !== 'listening') return
+        this.state = 'idle'
         this.notify()
       }
     } catch {

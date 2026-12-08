@@ -24,7 +24,9 @@ describe('Voice Command Subsystem', () => {
       expect(parseVoiceIntent('Pause Video.')).toEqual({ type: 'playback', command: 'pause' })
       expect(parseVoiceIntent('resume')).toEqual({ type: 'playback', command: 'play' })
       expect(parseVoiceIntent('play')).toEqual({ type: 'playback', command: 'play' })
-      expect(parseVoiceIntent('mute')).toEqual({ type: 'playback', command: 'toggle_mute' })
+      expect(parseVoiceIntent('mute')).toEqual({ type: 'playback', command: 'mute' })
+      expect(parseVoiceIntent('unmute')).toEqual({ type: 'playback', command: 'unmute' })
+      expect(parseVoiceIntent('toggle mute')).toEqual({ type: 'playback', command: 'toggle_mute' })
       expect(parseVoiceIntent('volume up')).toEqual({ type: 'playback', command: 'volume_up' })
       expect(parseVoiceIntent('volume down')).toEqual({ type: 'playback', command: 'volume_down' })
       expect(parseVoiceIntent('fullscreen')).toEqual({ type: 'playback', command: 'fullscreen' })
@@ -136,6 +138,17 @@ describe('Voice Command Subsystem', () => {
       expect(handled).toBe(true)
     })
 
+    it('uses active episode context for next episode commands', () => {
+      const onNextEpisode = vi.fn(() => true)
+      const handled = executeVoiceAction(
+        { type: 'playback', command: 'next_episode' },
+        vi.fn(),
+        { onNextEpisode },
+      )
+      expect(handled).toBe(true)
+      expect(onNextEpisode).toHaveBeenCalledOnce()
+    })
+
     it('adjusts current volume by one tenth for voice volume commands', () => {
       const dispatch = vi.spyOn(commands, 'dispatchKinoraCommand')
       const navigate = vi.fn()
@@ -151,6 +164,26 @@ describe('Voice Command Subsystem', () => {
       expect(dispatch).toHaveBeenNthCalledWith(2, {
         type: 'adjustVolume',
         payload: { delta: -0.1 },
+        source: 'voice',
+      })
+      dispatch.mockRestore()
+    })
+
+    it('sets voice mute and unmute explicitly instead of toggling', () => {
+      const dispatch = vi.spyOn(commands, 'dispatchKinoraCommand')
+      const navigate = vi.fn()
+
+      executeVoiceAction({ type: 'playback', command: 'mute' }, navigate)
+      executeVoiceAction({ type: 'playback', command: 'unmute' }, navigate)
+
+      expect(dispatch).toHaveBeenNthCalledWith(1, {
+        type: 'setMuted',
+        payload: { muted: true },
+        source: 'voice',
+      })
+      expect(dispatch).toHaveBeenNthCalledWith(2, {
+        type: 'setMuted',
+        payload: { muted: false },
         source: 'voice',
       })
       dispatch.mockRestore()

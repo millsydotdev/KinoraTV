@@ -195,6 +195,7 @@ describe('executeAgentIntent capability enforcement', () => {
   it('dispatches channel tuning custom event', async () => {
     const tuneSpy = vi.fn()
     window.addEventListener('kinora:tune_channel', tuneSpy)
+    const unregisterNav = registerCommandHandler('navigate', () => {})
 
     const res = await executeAgentIntent({ type: 'tune', channelNumber: 102 })
     expect(res.success).toBe(true)
@@ -202,6 +203,7 @@ describe('executeAgentIntent capability enforcement', () => {
       expect.objectContaining({ detail: { channelNumber: 102 } })
     )
 
+    unregisterNav()
     window.removeEventListener('kinora:tune_channel', tuneSpy)
   })
 })
@@ -214,17 +216,19 @@ describe('voiceAndAgentManager lifecycle and provider security', () => {
   })
 
   it('processes natural command and updates state', async () => {
+    const unregister = registerCommandHandler('navigate', () => {})
     const res = await voiceAndAgentManager.processNaturalCommand('open guide')
     expect(res.success).toBe(true)
     expect(res.intentType).toBe('navigate')
     expect(voiceAndAgentManager.getLastTranscript()).toBe('open guide')
     expect(voiceAndAgentManager.getLastResult()?.success).toBe(true)
+    unregister()
   })
 
   it('publishes a terminal failure when an agent capability rejects', async () => {
     const unregister = kinoraCapabilities.registerDelegates({ castHandoff: async () => { throw new Error('private failure') } })
     const result = await voiceAndAgentManager.processNaturalCommand('cast to Living Room TV')
-    expect(result).toMatchObject({ success: false, intentType: 'handoff', message: 'Kinora could not complete that command.' })
+    expect(result).toMatchObject({ success: false, intentType: 'handoff', message: 'Playback handoff is not available right now.' })
     expect(voiceAndAgentManager.getLastResult()).toEqual(result)
     unregister()
   })

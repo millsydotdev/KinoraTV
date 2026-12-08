@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
 import * as native from '../lib/native'
+import { clearCustomArtworksForTesting, getCustomArtwork } from '../state/customArtwork'
 import { ToastContext } from './Toast'
 import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
 
@@ -18,7 +19,9 @@ describe('Artwork diagnostics enrichment feedback', () => {
   const toast = vi.fn()
 
   beforeEach(async () => {
+    vi.restoreAllMocks()
     localStorage.clear()
+    clearCustomArtworksForTesting()
     toast.mockReset()
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
@@ -37,10 +40,10 @@ describe('Artwork diagnostics enrichment feedback', () => {
     vi.restoreAllMocks()
   })
 
-  function renderModal(itemId: string) {
+  function renderModal(itemId: string, onClose = () => {}) {
     root.render(
       <ToastContext.Provider value={toast}>
-        <ArtworkDiagnosticsModal open onClose={() => {}} itemRef={itemId} title="Fixture Film" />
+        <ArtworkDiagnosticsModal open onClose={onClose} itemRef={itemId} title="Fixture Film" />
       </ToastContext.Provider>,
     )
   }
@@ -88,6 +91,60 @@ describe('Artwork diagnostics enrichment feedback', () => {
 
     expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Refreshed metadata enrichment'))
     expect(reEnrichButton().textContent).toContain('Re-enrich')
+  })
+
+  it('reports when custom artwork cannot be persisted and keeps the editor open', async () => {
+    const onClose = vi.fn()
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'kinora.custom_artwork.v1') throw new Error('Storage unavailable')
+      originalSetItem(key, value)
+    })
+
+    await act(async () => { renderModal('movie:custom-artwork-storage-failure', onClose) })
+    const input = host.querySelector<HTMLInputElement>('input[placeholder^="Paste custom image URL"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://images.example/poster.jpg')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      host.querySelector<HTMLFormElement>('.art-diag-input-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+
+    expect(toast).toHaveBeenCalledWith('Could not save custom artwork. Check local storage and try again.')
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps a custom override when clearing it cannot be persisted', async () => {
+    const onClose = vi.fn()
+    const record = {
+      id: 'fixture-custom-artwork',
+      contentId: 'movie:custom-artwork-clear-failure',
+      title: 'Fixture Film',
+      artworkType: 'movie-poster',
+      aspectRatio: '2:3',
+      dataUrl: 'https://images.example/poster.jpg',
+      fileName: 'fixture',
+      fileSize: 0,
+      width: 0,
+      height: 0,
+      mimeType: 'image/jpeg',
+      assignedAt: 1,
+      updatedAt: 1,
+    } as const
+    Storage.prototype.setItem.call(localStorage, 'kinora.custom_artwork.v1', JSON.stringify({ [record.contentId]: record }))
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'kinora.custom_artwork.v1') throw new Error('Storage unavailable')
+      originalSetItem(key, value)
+    })
+
+    await act(async () => { renderModal('movie:custom-artwork-clear-failure', onClose) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.art-diag-custom-active button')!.click() })
+
+    expect(toast).toHaveBeenCalledWith('Could not clear custom artwork. Check local storage and try again.')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(getCustomArtwork(record.contentId, 'movie-poster')).toEqual(record)
   })
 
   it('shares the result for duplicate requests that are already queued', async () => {

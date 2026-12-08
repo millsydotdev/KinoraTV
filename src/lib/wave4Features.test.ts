@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeAutoMatchProposals, normalizeMatchName } from '../components/EpgStatusModal'
-import { findNextMediaServerEpisode, registerMediaServerEpisodes } from '../data/refs'
+import { findNextEpisodeFromRef, findNextMediaServerEpisode, registerMediaServerEpisodes } from '../data/refs'
 import { computeRecommendations } from './recommendations'
 import type { Channel } from '../data/types'
 
@@ -68,6 +68,11 @@ describe('Wave 4 feature helpers', () => {
       code: 'S2E1',
     })
     expect(findNextMediaServerEpisode('srv-1', 'ser-1', 'ep-3')).toBeUndefined()
+    expect(findNextEpisodeFromRef('episode:ms:srv-1:ser-1/ep-2')).toEqual({
+      ref: 'episode:ms:srv-1:ser-1/ep-3',
+      title: 'S2 Premiere',
+      code: 'S2E1',
+    })
   })
 
   it('scores real Media Server and Stalker VOD items in recommendations even when demoTitles is off', () => {

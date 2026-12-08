@@ -19,12 +19,14 @@ import './VoiceSearchButton.css'
 export interface VoiceSearchButtonProps {
   onSearchQuery?: (query: string) => void
   onTuneChannel?: (query: string, channelNumber?: number) => void
+  onNextEpisode?: () => boolean
   className?: string
 }
 
 export function VoiceSearchButton({
   onSearchQuery,
   onTuneChannel,
+  onNextEpisode,
   className = '',
 }: VoiceSearchButtonProps) {
   const navigate = useNavigate()
@@ -49,6 +51,7 @@ export function VoiceSearchButton({
           const handled = executeVoiceAction(action, navigate, {
             onSearch: onSearchQuery,
             onTuneChannel,
+            onNextEpisode,
           })
           setNotice(handled
             ? `Recognised: "${newTranscript}"`
@@ -62,11 +65,11 @@ export function VoiceSearchButton({
         }
       })
       return () => {
-        ctrl.stop()
         unsub()
+        ctrl.stop()
       }
     }
-  }, [navigate, onSearchQuery, onTuneChannel])
+  }, [navigate, onSearchQuery, onTuneChannel, onNextEpisode])
 
   const toggleListening = useCallback(() => {
     if (!supported) {

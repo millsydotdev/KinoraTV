@@ -271,10 +271,15 @@ class KinoraCapabilityService {
     if (denied) return denied as CapabilityResult<{ route: string }>
 
     const route = normalizeRoute(destination)
-    dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' })
+    if (!dispatchKinoraCommand({ type: 'navigate', payload: { to: route }, source: caller ? 'api' : 'voice' }, { requireHandler: true })) {
+      const message = 'Navigation is not available right now.'
+      this.recordAudit(caller, 'navigate', 'control:navigation', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
 
-    this.recordAudit(caller, 'navigate', 'control:navigation', 'allowed', `Navigated to ${route}`)
-    return { ok: true, code: 'OK', message: `Navigated to ${destination}`, data: { route } }
+    const message = 'Navigation command dispatched; route change is not confirmed.'
+    this.recordAudit(caller, 'navigate', 'control:navigation', 'allowed', `Dispatched navigation to ${route}; route change is not confirmed`)
+    return { ok: true, code: 'OK', message, data: { route } }
   }
 
   public search(
@@ -418,25 +423,37 @@ class KinoraCapabilityService {
     const denied = this.checkScope(caller, 'tune', 'control:channels', 'Caller lacks channel tuning capability')
     if (denied) return denied
 
+    const channelId = target.channelId?.trim()
+    const channelName = target.channelName?.trim()
+    const channelNumber = typeof target.channelNumber === 'number' && Number.isFinite(target.channelNumber) && target.channelNumber > 0
+      ? target.channelNumber
+      : undefined
+    if (!channelId && !channelName && channelNumber === undefined) {
+      return { ok: false, code: 'INVALID', message: 'A channel name, ID, or positive number is required.' }
+    }
+    if (typeof window === 'undefined' || !hasCommandHandler('navigate')) {
+      const message = 'Channel tuning is not available right now.'
+      this.recordAudit(caller, 'tune', 'control:channels', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
+
     dispatchKinoraCommand({
       type: 'changeChannel',
-      payload: { channelId: target.channelId, channelNumber: target.channelNumber },
+      payload: { channelId, channelNumber },
       source: caller ? 'api' : 'voice',
     })
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kinora:tune_channel', {
-        detail: {
-          channelId: target.channelId,
-          channelNumber: target.channelNumber,
-          channelName: target.channelName,
-        },
-      }))
-    }
+    window.dispatchEvent(new CustomEvent('kinora:tune_channel', {
+      detail: {
+        channelId,
+        channelNumber,
+        channelName,
+      },
+    }))
 
-    const desc = target.channelNumber ? `Channel ${target.channelNumber}` : (target.channelName || target.channelId || 'channel')
-    this.recordAudit(caller, 'tune', 'control:channels', 'allowed', `Tuning to ${desc}`)
-    return { ok: true, code: 'OK', message: `Tuning to ${desc}` }
+    const desc = channelNumber ? `Channel ${channelNumber}` : (channelName || channelId || 'channel')
+    this.recordAudit(caller, 'tune', 'control:channels', 'allowed', `Dispatched tuning to ${desc}; channel change is not confirmed`)
+    return { ok: true, code: 'OK', message: `Tuning command dispatched for ${desc}; channel change is not confirmed.` }
   }
 
   public updateLibraryList(
@@ -447,19 +464,22 @@ class KinoraCapabilityService {
   ): CapabilityResult {
     const denied = this.checkScope(caller, list, 'control:library', 'Caller lacks library modification capability')
     if (denied) return denied
-
-    if (list === 'favourites' && this.delegates.toggleFavourite) {
-      this.delegates.toggleFavourite(itemRef, action)
-    } else if (list === 'watchlist' && this.delegates.toggleWatchlist) {
-      this.delegates.toggleWatchlist(itemRef, action)
-    } else if (typeof window !== 'undefined') {
-      const eventName = list === 'favourites' ? 'kinora:toggle_favourite' : 'kinora:toggle_watchlist'
-      window.dispatchEvent(new CustomEvent(eventName, { detail: { ref: itemRef, action } }))
-    }
+    const ref = itemRef.trim()
+    if (!ref) return { ok: false, code: 'INVALID', message: 'A library item reference is required.' }
 
     const label = list === 'favourites' ? 'favourite' : 'watchlist'
-    this.recordAudit(caller, `${list}:${action}`, 'control:library', 'allowed', `Updated ${label} status for ${itemRef}`)
-    return { ok: true, code: 'OK', message: `Updated ${label} status for ${itemRef}` }
+    const delegate = list === 'favourites' ? this.delegates.toggleFavourite : this.delegates.toggleWatchlist
+    const dispatched = delegate?.(ref, action) ?? false
+
+    if (!dispatched) {
+      const message = `The ${label} item could not be updated.`
+      this.recordAudit(caller, `${list}:${action}`, 'control:library', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
+
+    const message = `${label} ${action} command dispatched; final status is not confirmed.`
+    this.recordAudit(caller, `${list}:${action}`, 'control:library', 'allowed', message)
+    return { ok: true, code: 'OK', message }
   }
 
   public async handoffPlayback(
@@ -469,21 +489,24 @@ class KinoraCapabilityService {
   ): Promise<CapabilityResult> {
     const denied = this.checkScope(caller, 'handoff', 'control:cast', 'Caller lacks media handoff capability')
     if (denied) return denied
+    const deviceId = targetDeviceId.trim()
+    if (!deviceId) return { ok: false, code: 'INVALID', message: 'A target device is required.' }
 
-    if (this.delegates.castHandoff) {
-      const ok = await this.delegates.castHandoff(targetDeviceId, media)
-      if (!ok) {
-        this.recordAudit(caller, 'handoff', 'control:cast', 'error', `Device ${targetDeviceId} not reachable`)
-        return { ok: false, code: 'UNAVAILABLE', message: `Could not reach target device: ${targetDeviceId}` }
-      }
-    } else if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kinora:cast_handoff', {
-        detail: { targetDeviceId, media },
-      }))
+    const handoff = this.delegates.castHandoff
+    let ok = false
+    try {
+      ok = handoff ? await handoff(deviceId, media) : false
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      const message = 'Playback handoff is not available right now.'
+      this.recordAudit(caller, 'handoff', 'control:cast', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
     }
 
-    this.recordAudit(caller, 'handoff', 'control:cast', 'allowed', `Handoff initiated to ${targetDeviceId}`)
-    return { ok: true, code: 'OK', message: `Initiating playback handoff to ${targetDeviceId}` }
+    this.recordAudit(caller, 'handoff', 'control:cast', 'allowed', `Handoff accepted by ${deviceId}`)
+    return { ok: true, code: 'OK', message: `Playback handoff accepted by ${deviceId}.` }
   }
 
   public async getRecordingsStatus(caller?: CapabilityCaller): Promise<CapabilityResult<{ total: number; active: number; completed: number; failed: number }>> {

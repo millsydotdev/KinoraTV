@@ -110,44 +110,55 @@ export function ArtworkDiagnosticsModal({
     const trimmed = customInputUrl.trim()
     if (!trimmed) return
 
-    await saveCustomArtwork({
-      contentId: customKey,
-      title,
-      artworkType: role as CustomArtworkType,
-      aspectRatio: resolution.aspectRatio,
-      dataUrl: trimmed,
-      fileName: 'custom-url',
-      fileSize: 0,
-      width: 0,
-      height: 0,
-      mimeType: 'image/jpeg',
-    })
-    toast(`Custom artwork assigned for ${title}`)
-    setCustomInputUrl('')
-    onClose()
+    try {
+      await saveCustomArtwork({
+        contentId: customKey,
+        title,
+        artworkType: role as CustomArtworkType,
+        aspectRatio: resolution.aspectRatio,
+        dataUrl: trimmed,
+        fileName: 'custom-url',
+        fileSize: 0,
+        width: 0,
+        height: 0,
+        mimeType: 'image/jpeg',
+      })
+      toast(`Custom artwork assigned for ${title}`)
+      setCustomInputUrl('')
+      onClose()
+    } catch {
+      toast('Could not save custom artwork. Check local storage and try again.')
+    }
   }
 
   const handleClearCustom = async () => {
-    deleteCustomArtwork(customKey)
+    if (!deleteCustomArtwork(customKey)) {
+      toast('Could not clear custom artwork. Check local storage and try again.')
+      return
+    }
     toast(`Custom artwork cleared for ${title}`)
     onClose()
   }
 
   const handleSelectCandidate = async (candidate: ArtworkRecord) => {
-    await saveCustomArtwork({
-      contentId: customKey,
-      title,
-      artworkType: role as CustomArtworkType,
-      aspectRatio: resolution.aspectRatio,
-      dataUrl: candidate.sourceUrl,
-      fileName: `provider-${candidate.sourceProvider}`,
-      fileSize: 0,
-      width: candidate.width || 0,
-      height: candidate.height || 0,
-      mimeType: 'image/jpeg',
-    })
-    toast(`Assigned ${candidate.sourceProvider.toUpperCase()} image for ${title}`)
-    onClose()
+    try {
+      await saveCustomArtwork({
+        contentId: customKey,
+        title,
+        artworkType: role as CustomArtworkType,
+        aspectRatio: resolution.aspectRatio,
+        dataUrl: candidate.sourceUrl,
+        fileName: `provider-${candidate.sourceProvider}`,
+        fileSize: 0,
+        width: candidate.width || 0,
+        height: candidate.height || 0,
+        mimeType: 'image/jpeg',
+      })
+      toast(`Assigned ${candidate.sourceProvider.toUpperCase()} image for ${title}`)
+      onClose()
+    } catch {
+      toast('Could not save custom artwork. Check local storage and try again.')
+    }
   }
 
   const handleRefreshEnrichment = async () => {

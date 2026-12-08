@@ -139,14 +139,18 @@ export function loadCustomArtworks(): Record<string, CustomArtworkRecord> {
   return memoryArtwork
 }
 
-function persistCustomArtworks(records: Record<string, CustomArtworkRecord>): void {
-  memoryArtwork = records
-  if (typeof window === 'undefined') return
+function persistCustomArtworks(records: Record<string, CustomArtworkRecord>): boolean {
+  if (typeof window === 'undefined') {
+    memoryArtwork = records
+    return true
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records))
+    memoryArtwork = records
     window.dispatchEvent(new CustomEvent('kinora:custom-artwork-changed'))
+    return true
   } catch {
-    // Fail safely if storage quota is exceeded
+    return false
   }
 }
 
@@ -197,7 +201,7 @@ export function saveCustomArtwork(
   }
 
   records[entry.contentId] = record
-  persistCustomArtworks(records)
+  if (!persistCustomArtworks(records)) throw new Error('Custom artwork could not be saved.')
   void saveToIDB(record)
   return record
 }
@@ -206,7 +210,7 @@ export function deleteCustomArtwork(contentId: string): boolean {
   const records = { ...loadCustomArtworks() }
   if (records[contentId]) {
     delete records[contentId]
-    persistCustomArtworks(records)
+    if (!persistCustomArtworks(records)) return false
     void deleteFromIDB(contentId)
     return true
   }
@@ -216,7 +220,7 @@ export function deleteCustomArtwork(contentId: string): boolean {
     const recNorm = record.contentId.replace(/^(channel|tvg|movie|series|episode):/, '').toLowerCase()
     if (recNorm === normalized) {
       delete records[key]
-      persistCustomArtworks(records)
+      if (!persistCustomArtworks(records)) return false
       void deleteFromIDB(record.contentId)
       return true
     }

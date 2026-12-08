@@ -25,6 +25,10 @@ export interface CatchupDayBucket {
   endOfDay: number
 }
 
+function hasValidProgrammeRange(programme: Programme): boolean {
+  return Number.isFinite(programme.start) && Number.isFinite(programme.stop) && programme.stop > programme.start
+}
+
 /**
  * Checks whether a given channel supports live catch-up / timeshift replay.
  */
@@ -56,6 +60,7 @@ export function getProgrammeCatchupAvailability(
   now: number = Date.now(),
 ): 'available' | 'unknown' | 'unavailable' {
   if (!channel || !programme) return 'unavailable'
+  if (!hasValidProgrammeRange(programme)) return 'unavailable'
   if (!isCatchupSupportedChannel(channel)) return 'unavailable'
 
   // A broadcast is replayable only after its scheduled end time.
@@ -73,7 +78,7 @@ export function getCatchupWatchRef(
   channel: Channel,
   programme: Programme,
 ): string | null {
-  if (!isCatchupSupportedChannel(channel)) return null
+  if (!hasValidProgrammeRange(programme) || !isCatchupSupportedChannel(channel)) return null
 
   const startSec = Math.floor(programme.start / 1000)
   const stopSec = Math.floor(programme.stop / 1000)
