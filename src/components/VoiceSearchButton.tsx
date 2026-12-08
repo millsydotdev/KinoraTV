@@ -65,8 +65,8 @@ export function VoiceSearchButton({
         }
       })
       return () => {
-        ctrl.stop()
         unsub()
+        ctrl.stop()
       }
     }
   }, [navigate, onSearchQuery, onTuneChannel, onNextEpisode])
