@@ -1871,10 +1871,14 @@ mod tests {
             .volumes
             .iter()
             .all(|volume| media_dir.starts_with(&volume.mount_point)));
-        assert!(summary
-            .volumes
-            .iter()
-            .all(|volume| !volume.label.is_empty()));
+        assert!(summary.volumes.iter().all(|volume| {
+            let fallback = if volume.mount_point == "/" {
+                "System Storage"
+            } else {
+                "Media Storage"
+            };
+            volume.label == native_volume_label(&media_dir).unwrap_or_else(|| fallback.to_string())
+        }));
         assert!(summary
             .volumes
             .iter()
