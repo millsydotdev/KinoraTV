@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useStore } from '../state/store'
@@ -158,6 +158,18 @@ const navGroups: NavGroup[] = [
 
 const STORAGE_KEY = 'kinora.sidebar.sections.v2'
 const COMPACT_PINNED_KEY = 'kinora.sidebar.pinned.v1.'
+const WIDTH_KEY = 'kinora.sidebar.width.v1.'
+const MIN_SIDEBAR_WIDTH = 244
+const MAX_SIDEBAR_WIDTH = 360
+
+function loadSidebarWidth(profileId: string): number | null {
+  try {
+    const value = Number(localStorage.getItem(WIDTH_KEY + profileId))
+    return Number.isFinite(value) && value >= MIN_SIDEBAR_WIDTH && value <= MAX_SIDEBAR_WIDTH ? value : null
+  } catch {
+    return null
+  }
+}
 
 function loadCompactPinned(profileId: string): boolean {
   if (typeof window === 'undefined') return false
@@ -208,6 +220,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const [compactPinnedState, setCompactPinnedState] = useState(() => ({ profileId, value: loadCompactPinned(profileId) }))
   const [compactPointerInside, setCompactPointerInside] = useState(false)
   const [compactFocusInside, setCompactFocusInside] = useState(false)
+  const [sidebarWidthState, setSidebarWidthState] = useState(() => ({ profileId, value: loadSidebarWidth(profileId) }))
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
   const [isCompactViewport, setIsCompactViewport] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -229,6 +243,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const wasMobileOpen = useRef(false)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
   const collapsed = (desktopCollapsed || isCompactViewport) && !open && !compactOverlay
+  const sidebarWidth = sidebarWidthState.profileId === profileId ? sidebarWidthState.value : loadSidebarWidth(profileId)
+  const visibleSidebarWidth = dragWidth ?? sidebarWidth
+  const resizingEnabled = !isCompactViewport && !isMobileViewport && !collapsed && !open
   // The compact desktop breakpoint is a visual icon dock too, even when the
   // user has not explicitly pinned the sidebar closed.
   const iconDock = (collapsed || isCompactViewport) && !isMobileViewport && !open
@@ -249,6 +266,43 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       mobileMql.removeEventListener?.('change', sync)
     }
   }, [])
+
+  useEffect(() => {
+    const root = document.documentElement
+    const previousWidth = root.style.getPropertyValue('--side-w')
+    if (resizingEnabled && visibleSidebarWidth !== null) root.style.setProperty('--side-w', `${visibleSidebarWidth}px`)
+    else root.style.removeProperty('--side-w')
+    return () => {
+      if (previousWidth) root.style.setProperty('--side-w', previousWidth)
+      else root.style.removeProperty('--side-w')
+    }
+  }, [resizingEnabled, visibleSidebarWidth])
+
+  const saveSidebarWidth = (width: number) => {
+    const value = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)))
+    setSidebarWidthState({ profileId, value })
+    try { localStorage.setItem(WIDTH_KEY + profileId, String(value)) } catch {}
+  }
+
+  const currentSidebarWidth = () => sidebarWidth ?? Math.max(MIN_SIDEBAR_WIDTH, (asideRef.current?.getBoundingClientRect().width ?? 226) + 18)
+
+  const resizeFromPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.type === 'pointerdown') {
+      const currentWidth = currentSidebarWidth()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      event.currentTarget.dataset.startX = String(event.clientX)
+      event.currentTarget.dataset.startWidth = String(currentWidth)
+      setDragWidth(currentWidth)
+    } else if (event.type === 'pointermove' && event.currentTarget.hasPointerCapture(event.pointerId)) {
+      const startX = Number(event.currentTarget.dataset.startX)
+      const startWidth = Number(event.currentTarget.dataset.startWidth)
+      setDragWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, startWidth + event.clientX - startX)))
+    } else if ((event.type === 'pointerup' || event.type === 'pointercancel') && dragWidth !== null) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+      saveSidebarWidth(dragWidth)
+      setDragWidth(null)
+    }
+  }
 
   useEffect(() => {
     const el = asideRef.current
@@ -493,6 +547,33 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           }
         }}
       >
+        {resizingEnabled && (
+          <div
+            className="sidebar-resize-handle"
+            role="separator"
+            aria-label="Sidebar width"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_SIDEBAR_WIDTH}
+            aria-valuemax={MAX_SIDEBAR_WIDTH}
+            aria-valuenow={Math.round(visibleSidebarWidth ?? currentSidebarWidth())}
+            tabIndex={0}
+            onPointerDown={resizeFromPointer}
+            onPointerMove={resizeFromPointer}
+            onPointerUp={resizeFromPointer}
+            onPointerCancel={resizeFromPointer}
+            onKeyDown={(event) => {
+              const currentWidth = currentSidebarWidth()
+              const nextWidth = event.key === 'ArrowLeft' ? currentWidth - 16
+                : event.key === 'ArrowRight' ? currentWidth + 16
+                  : event.key === 'Home' ? MIN_SIDEBAR_WIDTH
+                    : event.key === 'End' ? MAX_SIDEBAR_WIDTH : null
+              if (nextWidth !== null) {
+                event.preventDefault()
+                saveSidebarWidth(nextWidth)
+              }
+            }}
+          />
+        )}
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
           <NavLink to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home">

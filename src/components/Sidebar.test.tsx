@@ -167,6 +167,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     const sidebar = container.querySelector<HTMLElement>('.sidebar')!
     const home = container.querySelector<HTMLAnchorElement>('a[title="Home"]')!
     expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+    expect(container.querySelector('.sidebar-resize-handle')).toBeNull()
 
     await act(async () => home.focus())
 
@@ -227,6 +228,19 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     await act(async () => toggle.click())
     expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
     expect(localStorage.getItem('kinora.sidebar.pinned.v1.default')).toBe('false')
+  })
+
+  it('resizes with keyboard and stores the width for the active profile', async () => {
+    await mount('/')
+    const handle = container.querySelector<HTMLElement>('.sidebar-resize-handle')!
+    expect(handle.getAttribute('role')).toBe('separator')
+    expect(Number(handle.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(244)
+
+    await act(async () => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
+
+    expect(handle.getAttribute('aria-valuenow')).toBe('360')
+    expect(localStorage.getItem('kinora.sidebar.width.v1.default')).toBe('360')
+    expect(document.documentElement.style.getPropertyValue('--side-w')).toBe('360px')
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {

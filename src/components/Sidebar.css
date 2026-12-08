@@ -27,6 +27,31 @@
   display: none !important;
 }
 
+.sidebar-resize-handle {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 0 auto;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.sidebar-resize-handle::after {
+  content: '';
+  position: absolute;
+  inset: 42% 5px;
+  border-radius: 2px;
+  background: var(--line-strong, var(--line));
+  opacity: .55;
+}
+
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle:focus-visible::after {
+  background: var(--accent);
+  opacity: 1;
+}
+
 .sidebar.is-collapsed {
   width: 66px;
   max-width: 66px;
