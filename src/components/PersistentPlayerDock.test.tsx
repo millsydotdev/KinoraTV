@@ -122,12 +122,20 @@ describe('PersistentPlayerDock', () => {
     expect(document.querySelector('.pip-center-play-btn')).toBeNull()
     expect(document.querySelector('[aria-label="Mute"]')).not.toBeNull()
     expect(dock.querySelector('[aria-label="Move player corner"]')).not.toBeNull()
+    expect(dock.querySelector('[aria-label="Use compact player size"]')).not.toBeNull()
     expect(dock.dataset.corner).toBe('bottom-right')
+    expect(dock.dataset.size).toBe('standard')
 
     await act(async () => {
       dock.querySelector<HTMLButtonElement>('[aria-label="Move player corner"]')!.click()
     })
     expect(dock.dataset.corner).toBe('bottom-left')
+
+    await act(async () => {
+      dock.querySelector<HTMLButtonElement>('[aria-label="Use compact player size"]')!.click()
+    })
+    expect(dock.dataset.size).toBe('compact')
+    expect(dock.querySelector('[aria-label="Use standard player size"]')).not.toBeNull()
 
     // Tapping dock surface toggles touch controls class
     await act(async () => {

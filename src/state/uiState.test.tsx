@@ -131,14 +131,39 @@ describe('UIStateManager and Floating Widget System', () => {
 
     await act(async () => {
       api.cycleWidgetCorner('pip-player')
+      api.toggleWidgetSize('pip-player')
     })
     expect(api.layout.pipCorner).toBe('bottom-left')
-    expect(JSON.parse(localStorage.getItem('kinora.ui.widgets.v1')!).corners['pip-player']).toBe('bottom-left')
+    expect(api.layout.pipSize).toBe('compact')
+    const savedPrefs = JSON.parse(localStorage.getItem('kinora.ui.widgets.v1')!)
+    expect(savedPrefs.corners['pip-player']).toBe('bottom-left')
+    expect(savedPrefs.sizes['pip-player']).toBe('compact')
 
     await act(async () => {
-      api.setDrawerOpen('programme-sheet', false)
+      api.registerWidget({
+        id: 'audio-bar',
+        kind: 'bar',
+        visible: true,
+        mode: 'docked',
+        reservesLayout: true,
+        width: 1280,
+        height: 76,
+      })
+      api.setActiveModal('command-palette')
     })
+    expect(api.activeModal).toBe('command-palette')
+    expect(document.documentElement.style.getPropertyValue('--ui-bottom-bar-height')).toBe('76px')
+    expect(document.documentElement.style.getPropertyValue('--audio-bar-height')).toBe('76px')
+
+    await act(async () => {
+      api.unregisterWidget('audio-bar')
+      api.setDrawerOpen('programme-sheet', false)
+      api.setActiveModal(null)
+    })
+    expect(api.activeModal).toBeNull()
     expect(document.documentElement.style.getPropertyValue('--ui-right-drawer-width')).toBe('0px')
+    expect(document.documentElement.style.getPropertyValue('--ui-bottom-bar-height')).toBe('0px')
+    expect(document.documentElement.style.getPropertyValue('--audio-bar-height')).toBe('0px')
   })
 
   it('deduplicates identical active toasts and replaces transient channel-switch pills', async () => {

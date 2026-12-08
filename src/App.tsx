@@ -81,7 +81,7 @@ import { resolveTypography } from './lib/typography'
 import { resolveMotion } from './lib/motion'
 import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
-import { UIStateProvider } from './state/uiState'
+import { UIStateProvider, useOptionalUIState } from './state/uiState'
 import { StoreProvider, useStore } from './state/store'
 import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
@@ -789,6 +789,30 @@ function Shell() {
     traktModalOpen ||
     downloadsModalOpen ||
     screensaverActive
+
+  const uiState = useOptionalUIState()
+  const setActiveModal = uiState?.setActiveModal
+  const activeShellModalId = paletteOpen
+    ? 'command-palette'
+    : shortcutsOpen
+      ? 'shortcuts'
+      : whatsNewOpen && !isSetupRoute
+        ? 'whats-new'
+        : remoteModalOpen
+          ? 'mobile-remote'
+          : traktModalOpen
+            ? 'trakt-settings'
+            : downloadsModalOpen
+              ? 'downloads'
+              : screensaverActive
+                ? 'screensaver'
+                : null
+
+  useEffect(() => {
+    if (!setActiveModal) return
+    setActiveModal(activeShellModalId)
+    return () => setActiveModal(null)
+  }, [setActiveModal, activeShellModalId])
 
   // Lock background scroll while any modal surface is open. Matches native open dialogs and
   // aria-modal surfaces only (those are mounted solely while open). Checks are batched per frame.

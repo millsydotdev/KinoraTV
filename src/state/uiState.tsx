@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 export type WidgetCorner = 'bottom-right' | 'bottom-left' | 'top-left' | 'top-right'
+export type WidgetSize = 'compact' | 'standard'
 export type WidgetKind = 'floating' | 'bar' | 'toast'
 export type WidgetMode = 'docked' | 'minimized' | 'expanded' | 'hidden'
 export type WidgetId = 'pip-player' | 'audio-bar' | 'remote-hints' | 'guided-tour' | 'toasts' | string
@@ -37,6 +38,8 @@ export interface ResolvedWidgetLayout {
   leftDrawerWidth: number
   /** Effective corner for the floating PiP player widget. */
   pipCorner: WidgetCorner
+  /** Effective floating PiP size preset ('compact' or 'standard'). */
+  pipSize: WidgetSize
   /** Whether a floating widget is active over the viewport (informational only; never shrinks page boxes). */
   hasFloatingOverlay: boolean
 }
@@ -46,6 +49,10 @@ const CORNER_ORDER: readonly WidgetCorner[] = ['bottom-right', 'bottom-left', 't
 
 export function isWidgetCorner(value: unknown): value is WidgetCorner {
   return typeof value === 'string' && CORNER_ORDER.includes(value as WidgetCorner)
+}
+
+export function isWidgetSize(value: unknown): value is WidgetSize {
+  return value === 'compact' || value === 'standard'
 }
 
 export function nextWidgetCorner(current: WidgetCorner): WidgetCorner {
@@ -67,27 +74,46 @@ export function snapCornerFromPoint(
 interface PersistedWidgetPrefs {
   version: 1
   corners: Partial<Record<string, WidgetCorner>>
+  sizes?: Partial<Record<string, WidgetSize>>
 }
 
-export function loadWidgetCorners(): Partial<Record<string, WidgetCorner>> {
+export function loadWidgetPrefs(): {
+  corners: Partial<Record<string, WidgetCorner>>
+  sizes: Partial<Record<string, WidgetSize>>
+} {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
+    if (!raw) return { corners: {}, sizes: {} }
     const parsed = JSON.parse(raw) as Partial<PersistedWidgetPrefs>
-    if (!parsed || typeof parsed !== 'object' || !parsed.corners || typeof parsed.corners !== 'object') return {}
-    const clean: Partial<Record<string, WidgetCorner>> = {}
-    for (const [id, corner] of Object.entries(parsed.corners)) {
-      if (isWidgetCorner(corner)) clean[id] = corner
+    if (!parsed || typeof parsed !== 'object') return { corners: {}, sizes: {} }
+    const corners: Partial<Record<string, WidgetCorner>> = {}
+    if (parsed.corners && typeof parsed.corners === 'object') {
+      for (const [id, corner] of Object.entries(parsed.corners)) {
+        if (isWidgetCorner(corner)) corners[id] = corner
+      }
     }
-    return clean
+    const sizes: Partial<Record<string, WidgetSize>> = {}
+    if (parsed.sizes && typeof parsed.sizes === 'object') {
+      for (const [id, size] of Object.entries(parsed.sizes)) {
+        if (isWidgetSize(size)) sizes[id] = size
+      }
+    }
+    return { corners, sizes }
   } catch {
-    return {}
+    return { corners: {}, sizes: {} }
   }
 }
 
-export function saveWidgetCorners(corners: Partial<Record<string, WidgetCorner>>): boolean {
+export function loadWidgetCorners(): Partial<Record<string, WidgetCorner>> {
+  return loadWidgetPrefs().corners
+}
+
+export function saveWidgetPrefs(
+  corners: Partial<Record<string, WidgetCorner>>,
+  sizes: Partial<Record<string, WidgetSize>>,
+): boolean {
   try {
-    const payload: PersistedWidgetPrefs = { version: 1, corners }
+    const payload: PersistedWidgetPrefs = { version: 1, corners, sizes }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
     return true
   } catch {
@@ -99,6 +125,7 @@ export function resolveWidgetLayout(
   widgets: Readonly<Record<string, WidgetRecord>>,
   drawers: Readonly<Record<string, DrawerRecord>>,
   preferredCorners: Readonly<Partial<Record<string, WidgetCorner>>>,
+  preferredSizes: Readonly<Partial<Record<string, WidgetSize>>> = {},
 ): ResolvedWidgetLayout {
   let bottomBarHeight = 0
   let hasFloatingOverlay = false
@@ -121,12 +148,14 @@ export function resolveWidgetLayout(
 
   const pipWidget = widgets['pip-player']
   const pipCorner = preferredCorners['pip-player'] ?? pipWidget?.corner ?? 'bottom-right'
+  const pipSize = preferredSizes['pip-player'] ?? 'standard'
 
   return {
     bottomBarHeight,
     rightDrawerWidth,
     leftDrawerWidth,
     pipCorner,
+    pipSize,
     hasFloatingOverlay,
   }
 }
@@ -144,6 +173,8 @@ export interface UIStateContextValue {
   unregisterWidget: (id: WidgetId) => void
   setWidgetCorner: (id: WidgetId, corner: WidgetCorner) => void
   cycleWidgetCorner: (id: WidgetId) => WidgetCorner
+  setWidgetSize: (id: WidgetId, size: WidgetSize) => void
+  toggleWidgetSize: (id: WidgetId) => WidgetSize
 }
 
 const UIStateContext = createContext<UIStateContextValue | null>(null)
@@ -153,7 +184,9 @@ export function UIStateProvider({ children }: { children: ReactNode }) {
   const [activePopover, setActivePopover] = useState<string | null>(null)
   const [drawers, setDrawers] = useState<Record<string, DrawerRecord>>({})
   const [widgets, setWidgets] = useState<Record<string, WidgetRecord>>({})
-  const [preferredCorners, setPreferredCorners] = useState<Partial<Record<string, WidgetCorner>>>(loadWidgetCorners)
+  const [widgetPrefs, setWidgetPrefs] = useState(loadWidgetPrefs)
+  const preferredCorners = widgetPrefs.corners
+  const preferredSizes = widgetPrefs.sizes
 
   const setDrawerOpen = useCallback((id: string, open: boolean, side: 'left' | 'right' = 'right', width = 400) => {
     setDrawers((prev) => {
@@ -203,11 +236,11 @@ export function UIStateProvider({ children }: { children: ReactNode }) {
 
   const setWidgetCorner = useCallback((id: WidgetId, corner: WidgetCorner) => {
     if (!isWidgetCorner(corner)) return
-    setPreferredCorners((prev) => {
-      if (prev[id] === corner) return prev
-      const next = { ...prev, [id]: corner }
-      saveWidgetCorners(next)
-      return next
+    setWidgetPrefs((prev) => {
+      if (prev.corners[id] === corner) return prev
+      const nextCorners = { ...prev.corners, [id]: corner }
+      saveWidgetPrefs(nextCorners, prev.sizes)
+      return { corners: nextCorners, sizes: prev.sizes }
     })
     setWidgets((prev) => {
       const existing = prev[id]
@@ -223,9 +256,26 @@ export function UIStateProvider({ children }: { children: ReactNode }) {
     return next
   }, [preferredCorners, widgets, setWidgetCorner])
 
+  const setWidgetSize = useCallback((id: WidgetId, size: WidgetSize) => {
+    if (!isWidgetSize(size)) return
+    setWidgetPrefs((prev) => {
+      if (prev.sizes[id] === size) return prev
+      const nextSizes = { ...prev.sizes, [id]: size }
+      saveWidgetPrefs(prev.corners, nextSizes)
+      return { corners: prev.corners, sizes: nextSizes }
+    })
+  }, [])
+
+  const toggleWidgetSize = useCallback((id: WidgetId): WidgetSize => {
+    const current = preferredSizes[id] ?? 'standard'
+    const next: WidgetSize = current === 'compact' ? 'standard' : 'compact'
+    setWidgetSize(id, next)
+    return next
+  }, [preferredSizes, setWidgetSize])
+
   const layout = useMemo(
-    () => resolveWidgetLayout(widgets, drawers, preferredCorners),
-    [widgets, drawers, preferredCorners],
+    () => resolveWidgetLayout(widgets, drawers, preferredCorners, preferredSizes),
+    [widgets, drawers, preferredCorners, preferredSizes],
   )
 
   // Publish single authoritative CSS inset variables for floating overlays without shifting page layout boxes.
@@ -234,15 +284,14 @@ export function UIStateProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement
     root.style.setProperty('--ui-right-drawer-width', `${layout.rightDrawerWidth}px`)
     root.style.setProperty('--ui-left-drawer-width', `${layout.leftDrawerWidth}px`)
-    if (layout.bottomBarHeight > 0) {
-      root.style.setProperty('--ui-bottom-bar-height', `${layout.bottomBarHeight}px`)
-    } else {
-      root.style.setProperty('--ui-bottom-bar-height', '0px')
-    }
+    const barPx = `${layout.bottomBarHeight}px`
+    root.style.setProperty('--ui-bottom-bar-height', barPx)
+    root.style.setProperty('--audio-bar-height', barPx)
     return () => {
       root.style.setProperty('--ui-right-drawer-width', '0px')
       root.style.setProperty('--ui-left-drawer-width', '0px')
       root.style.setProperty('--ui-bottom-bar-height', '0px')
+      root.style.setProperty('--audio-bar-height', '0px')
     }
   }, [layout.rightDrawerWidth, layout.leftDrawerWidth, layout.bottomBarHeight])
 
@@ -260,6 +309,8 @@ export function UIStateProvider({ children }: { children: ReactNode }) {
       unregisterWidget,
       setWidgetCorner,
       cycleWidgetCorner,
+      setWidgetSize,
+      toggleWidgetSize,
     }),
     [
       activeModal,
@@ -272,6 +323,8 @@ export function UIStateProvider({ children }: { children: ReactNode }) {
       unregisterWidget,
       setWidgetCorner,
       cycleWidgetCorner,
+      setWidgetSize,
+      toggleWidgetSize,
     ],
   )
 

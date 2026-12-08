@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { isTauri, openStream, closeStream } from '../lib/native'
 import { attachHlsMedia } from '../lib/playback'
 import { useUniversalPlayback } from '../state/playbackContext'
+import { useOptionalUIState } from '../state/uiState'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
@@ -556,17 +557,35 @@ export function AudioPlayerBar({
     }
   }, [volume, sleepTimerRemaining])
 
+  const uiState = useOptionalUIState()
+  const registerWidget = uiState?.registerWidget
+  const unregisterWidget = uiState?.unregisterWidget
+
   useEffect(() => {
     const bar = barRef.current
     if (!track || !bar) {
-      document.documentElement.style.setProperty('--audio-bar-height', '0px')
+      if (unregisterWidget) unregisterWidget('audio-bar')
+      else document.documentElement.style.setProperty('--audio-bar-height', '0px')
       return
     }
 
     const updateHeight = () => {
-      const height = bar.getBoundingClientRect().height
+      const rect = bar.getBoundingClientRect()
       const bottom = Number.parseFloat(window.getComputedStyle(bar).bottom) || 0
-      document.documentElement.style.setProperty('--audio-bar-height', `${Math.ceil(height + bottom)}px`)
+      const reservedHeight = Math.ceil(rect.height + bottom)
+      if (registerWidget) {
+        registerWidget({
+          id: 'audio-bar',
+          kind: 'bar',
+          visible: true,
+          mode: 'docked',
+          reservesLayout: true,
+          width: Math.ceil(rect.width),
+          height: reservedHeight,
+        })
+      } else {
+        document.documentElement.style.setProperty('--audio-bar-height', `${reservedHeight}px`)
+      }
     }
 
     updateHeight()
@@ -575,16 +594,18 @@ export function AudioPlayerBar({
       observer.observe(bar)
       return () => {
         observer.disconnect()
-        document.documentElement.style.setProperty('--audio-bar-height', '0px')
+        if (unregisterWidget) unregisterWidget('audio-bar')
+        else document.documentElement.style.setProperty('--audio-bar-height', '0px')
       }
     }
 
     window.addEventListener('resize', updateHeight)
     return () => {
       window.removeEventListener('resize', updateHeight)
-      document.documentElement.style.setProperty('--audio-bar-height', '0px')
+      if (unregisterWidget) unregisterWidget('audio-bar')
+      else document.documentElement.style.setProperty('--audio-bar-height', '0px')
     }
-  }, [track])
+  }, [track, registerWidget, unregisterWidget])
 
   const handleStop = () => {
     releaseActiveSession()
