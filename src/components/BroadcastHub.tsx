@@ -82,6 +82,7 @@ export function BroadcastHub({
   const [selectedProgramme, setSelectedProgramme] = useState<{ channelId: string; programme: Programme } | null>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<BrowseFilter>('all')
+  const [browseLimit, setBrowseLimit] = useState(16)
   const [miniGuideMode, setMiniGuideMode] = useState<'grid' | 'list'>('grid')
   const [gridOffsetHours, setGridOffsetHours] = useState<number>(0)
 
@@ -132,15 +133,17 @@ export function BroadcastHub({
     for (const ch of channels) {
       if (ch.group) set.add(ch.group)
     }
-    return Array.from(set).slice(0, 6)
+    return Array.from(set)
   }, [channels])
+  const favouriteSet = useMemo(() => new Set(favouriteIds), [favouriteIds])
+  const recentSet = useMemo(() => new Set(recentChannelIds), [recentChannelIds])
 
   const filteredChannels = useMemo(() => {
     const q = query.trim().toLowerCase()
     return channels
       .filter((ch) => {
-        if (filter === 'favourites' && !favouriteIds.includes(`channel:${ch.id}`)) return false
-        if (filter === 'recent' && !recentChannelIds.includes(ch.id)) return false
+        if (filter === 'favourites' && !favouriteSet.has(`channel:${ch.id}`)) return false
+        if (filter === 'recent' && !recentSet.has(ch.id)) return false
         if (filter === 'catchup' && !isCatchupSupportedChannel(ch)) return false
         if (!['all', 'favourites', 'recent', 'catchup'].includes(filter) && ch.group !== filter) return false
         if (!q) return true
@@ -149,8 +152,8 @@ export function BroadcastHub({
         const pTitle = (programmeAt(ch, now)?.title ?? '').toLowerCase()
         return name.includes(q) || num.includes(q) || pTitle.includes(q)
       })
-      .slice(0, 16)
-  }, [channels, filter, favouriteIds, recentChannelIds, query, programmeAt, now])
+  }, [channels, filter, favouriteSet, recentSet, query, programmeAt, now])
+  const browseChannels = filteredChannels.slice(0, browseLimit)
 
   const stepPreview = (delta: number) => {
     if (channels.length <= 1) return
@@ -654,18 +657,21 @@ export function BroadcastHub({
                   <input
                     type="search"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value)
+                      setBrowseLimit(16)
+                    }}
                     placeholder="Search channels, numbers, or programmes..."
                     aria-label="Search channels or programmes"
                   />
                 </div>
-                <div className="bh-filter-pills">
-                  <button type="button" className={`bh-chip ${filter === 'all' ? 'is-active' : ''}`} onClick={() => setFilter('all')}>All ({channels.length})</button>
-                  <button type="button" className={`bh-chip ${filter === 'favourites' ? 'is-active' : ''}`} onClick={() => setFilter('favourites')}>Favourites</button>
-                  <button type="button" className={`bh-chip ${filter === 'recent' ? 'is-active' : ''}`} onClick={() => setFilter('recent')}>Recent</button>
-                  <button type="button" className={`bh-chip ${filter === 'catchup' ? 'is-active' : ''}`} onClick={() => setFilter('catchup')}>Catch-Up</button>
+                <div className="bh-filter-pills" role="group" aria-label="Filter channels">
+                  <button type="button" className={`bh-chip ${filter === 'all' ? 'is-active' : ''}`} aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setBrowseLimit(16) }}>All ({channels.length})</button>
+                  <button type="button" className={`bh-chip ${filter === 'favourites' ? 'is-active' : ''}`} aria-pressed={filter === 'favourites'} onClick={() => { setFilter('favourites'); setBrowseLimit(16) }}>Favourites</button>
+                  <button type="button" className={`bh-chip ${filter === 'recent' ? 'is-active' : ''}`} aria-pressed={filter === 'recent'} onClick={() => { setFilter('recent'); setBrowseLimit(16) }}>Recent</button>
+                  <button type="button" className={`bh-chip ${filter === 'catchup' ? 'is-active' : ''}`} aria-pressed={filter === 'catchup'} onClick={() => { setFilter('catchup'); setBrowseLimit(16) }}>Catch-Up</button>
                   {groups.map((g) => (
-                    <button key={g} type="button" className={`bh-chip ${filter === g ? 'is-active' : ''}`} onClick={() => setFilter(g)}>{g}</button>
+                    <button key={g} type="button" className={`bh-chip ${filter === g ? 'is-active' : ''}`} aria-pressed={filter === g} onClick={() => { setFilter(g); setBrowseLimit(16) }}>{g}</button>
                   ))}
                 </div>
               </div>
@@ -674,7 +680,7 @@ export function BroadcastHub({
                 {filteredChannels.length === 0 ? (
                   <div className="bh-empty-epg-copy">No channels match your current filter.</div>
                 ) : (
-                  filteredChannels.map((ch) => {
+                  browseChannels.map((ch) => {
                     const chProg = programmeAt(ch, now)
                     const isWatching = ch.id === activeChannel.id
                     const isSelected = ch.id === previewChannel.id
@@ -715,6 +721,16 @@ export function BroadcastHub({
                   })
                 )}
               </div>
+              {filteredChannels.length > browseChannels.length && (
+                <button
+                  type="button"
+                  className="bh-mini-action bh-browse-more"
+                  data-testid="bh-browse-more"
+                  onClick={() => setBrowseLimit((count) => count + 16)}
+                >
+                  Show {Math.min(16, filteredChannels.length - browseChannels.length)} more channels ({browseChannels.length} of {filteredChannels.length})
+                </button>
+              )}
             </div>
           )}
 

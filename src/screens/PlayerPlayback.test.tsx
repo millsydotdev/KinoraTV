@@ -194,6 +194,7 @@ describe('starting playback', () => {
     expect(latest().source).toBe(opened(1).url)
     expect(latest().media).toBe(video())
     expect(latest().config).toMatchObject({ enableWorker: false })
+    expect(document.querySelector('[data-testid="player-record-btn"]')).not.toBeNull()
     expect(text()).toContain('Loading stream…')
     for (const s of SECRETS) expect(document.documentElement.outerHTML).not.toContain(s)
   })

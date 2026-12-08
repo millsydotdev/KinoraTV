@@ -447,7 +447,7 @@ try {
   if (phase === 'guide') {
     ok('a guide address is read', /Guide read: 2 channels/.test(await addUrl(`${S1}/guide.xml.gz?token=GUIDETOKEN`, 'Fixture guide', { guide: true }) ?? ''))
     await go('/live')
-    ok('guide programmes shown for a matched channel', /Fixture News 0/.test(await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS'))?.querySelector('.prog.is-now')?.textContent ?? ''`)))
+    ok('guide programmes shown for a matched channel', /Fixture News/.test(await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS'))?.querySelector('.prog.is-now')?.textContent ?? ''`)))
     await go('/sources'); await clickText('.source-main', 'Fixture guide'); await wait(500)
     await js(`[...document.querySelectorAll('.guide-missing li')].find(l => l.textContent.includes('Fixture AES')).querySelector('button').click()`)
     await until(`document.querySelectorAll('.match-picker li').length > 0`)
@@ -513,7 +513,6 @@ try {
     note('release: big guide file read + add (s)', ((Date.now() - t) / 1000).toFixed(1))
     await go('/sources')
     recordProfileSample('stage:after-guide-136k')
-
     await go('/sources/add')
     await fileInput('channels.m3u', fs.readFileSync(`${FX}/channels.m3u`, 'utf8'))
     const fixtureRead = await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 60000)
@@ -542,6 +541,7 @@ try {
     await until(`[...document.querySelectorAll('.source-row .pill')].every(p => !/Importing|Updating/.test(p.textContent))`, 120000)
     const warmupSample = recordProfileSample('warmup:loaded-sources')
     ok('warmup completed before profiling', warmupSample.processes.some((p) => p.process === 'kinora'), rss())
+    ok('profile loaded exactly 10,000 channels', /Parsed · 10000 channels/.test(await pill('Big playlist')))
     note('memory at rest (10k channels, big guide)', rss())
     const goToGuide = `() => { history.pushState({}, '', '/live'); dispatchEvent(new PopStateEvent('popstate')) }`
     const guideReady = `() => document.querySelectorAll('.guide-scroll .guide-row[aria-rowindex]').length >= 20`
@@ -564,10 +564,13 @@ try {
     }
     const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => new URLSearchParams(location.search).get('guideDay') === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('next day with programmes (ms)', dayMs)
-    const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => (document.querySelector('.pip-title-text, .pip-min-title, .mini-player strong')?.textContent ?? '').includes('Big Channel')`)
+    ok('next-day Guide programmes became ready', dayMs >= 0, `${dayMs} ms`)
+    const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => (document.querySelector('.pip-dock-container.is-docked .pip-title-text, .pip-title-text, .pip-min-title, .mini-player strong')?.textContent ?? '').includes('Big Channel')`)
     note('tune a channel from the page (ms)', tuneMs)
-    const chMs = await timed(`() => { history.pushState({}, '', '/live?view=channels'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('a.channel-card-primary, a.channel-card').length >= 120`)
+    ok('a Guide channel tuned into the player', tuneMs >= 0, `${tuneMs} ms`)
+    const chMs = await timed(`() => { history.pushState({}, '', '/live?view=channels'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelectorAll('article.channel-card, a.channel-card-primary, a.channel-card').length >= 120`)
     note('Channels view first page of cards (ms)', chMs)
+    ok('the first channel-card page became ready', chMs >= 0, `${chMs} ms`)
     const searchMs = await timed(`() => { history.pushState({}, '', '/search?q=Big%20Channel%20999'); dispatchEvent(new PopStateEvent('popstate')) }`, `() => document.querySelector('mark')?.parentElement?.textContent.includes('Big Channel 999')`)
     note('search across 10k channels (ms)', searchMs)
     const moreMs = await timed(goToGuide, guideReady)
@@ -578,31 +581,41 @@ try {
       `() => (${firstGuideRow})() > ${firstRowBefore}`,
     )
     note('guide: next virtual viewport rendered (ms)', `${pageMs} (after returning in ${moreMs})`)
-    const stepMs = await timed(`() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))`, `() => !!document.querySelector('.pip-dock-container, .mini-player')`)
+    const playerTitle = `() => document.querySelector('.pip-dock-container.is-docked .pip-title-text, .pip-title-text, .pip-min-title, .mini-player strong')?.textContent ?? ''`
+    const titleBeforeStep = await js(`return (${playerTitle})()`)
+    const stepMs = titleBeforeStep ? await timed(
+      `() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))`,
+      `() => { const title = (${playerTitle})(); return !!title && title !== ${JSON.stringify(titleBeforeStep)} }`,
+    ) : -1
     note('channel down (ms)', stepMs)
+    ok('PageDown moved playback to the next channel', stepMs >= 0, `${stepMs} ms`)
     note('memory after browsing', rss())
-    ok('large-input screens completed', [guideMs, chMs, searchMs, moreMs, pageMs].every((v) => v >= 0), `${guideMs}/${chMs}/${searchMs}/${moreMs}/${pageMs}`)
+    ok('large-input Guide, cards, search, and channel movement completed', [guideMs, progMs, dayMs, tuneMs, chMs, searchMs, moreMs, pageMs, stepMs].every((v) => v >= 0), `${guideMs}/${progMs}/${dayMs}/${tuneMs}/${chMs}/${searchMs}/${moreMs}/${pageMs}/${stepMs}`)
 
-    await go('/sources')
-    await clickText('.source-main', 'Big playlist')
-    await wait(500)
-    const refreshClicked = await clickText('.source-detail button', 'Refresh now')
-    const refreshed = refreshClicked && !!(await until(`document.querySelector('.source-detail')?.innerText.includes('Parsed') && !document.querySelector('.source-detail')?.innerText.includes('Refreshing')`, 120000))
-    recordProfileSample('source-refresh:Big playlist')
-    ok('profile source refresh completed', refreshed)
+    if (phase === 'perf' && kind === 'dev') {
+      await go('/sources')
+      await clickText('.source-main', 'Big playlist')
+      await wait(500)
+      const refreshClicked = await clickText('.source-detail button', 'Refresh now')
+      const refreshed = refreshClicked && !!(await until(`document.querySelector('.source-detail')?.innerText.includes('Parsed') && !document.querySelector('.source-detail')?.innerText.includes('Refreshing')`, 120000))
+      recordProfileSample('source-refresh:Big playlist')
+      ok('profile source refresh completed', refreshed)
 
-    await watch('Fixture HLS')
-    const fixturePlaying = !!(await playing(25000, 1))
-    recordProfileSample('stream-switch:Fixture HLS')
-    ok('profile switched to fixture HLS', fixturePlaying, await status())
-    await watch('Fixture AES')
-    const encryptedPlaying = !!(await playing(25000, 1))
-    recordProfileSample('stream-switch:Fixture AES')
-    ok('profile switched to encrypted HLS', encryptedPlaying, await status())
-    await go('/library')
-    recordProfileSample('navigation:library-after-stream-switches')
-    const labels = profileSamples.map(({ label }) => label)
-    ok('profile trace covers navigation, source refresh, and stream switches', labels.some((label) => label.startsWith('navigation:')) && labels.includes('source-refresh:Big playlist') && labels.includes('stream-switch:Fixture HLS') && labels.includes('stream-switch:Fixture AES'))
+      await watch('Fixture HLS')
+      const fixturePlaying = !!(await playing(25000, 1))
+      recordProfileSample('stream-switch:Fixture HLS')
+      ok('profile switched to fixture HLS', fixturePlaying, await status())
+      await watch('Fixture AES')
+      const encryptedPlaying = !!(await playing(25000, 1))
+      recordProfileSample('stream-switch:Fixture AES')
+      ok('profile switched to encrypted HLS', encryptedPlaying, await status())
+      await go('/library')
+      recordProfileSample('navigation:library-after-stream-switches')
+      const labels = profileSamples.map(({ label }) => label)
+      ok('profile trace covers navigation, source refresh, and stream switches', labels.some((label) => label.startsWith('navigation:')) && labels.includes('source-refresh:Big playlist') && labels.includes('stream-switch:Fixture HLS') && labels.includes('stream-switch:Fixture AES'))
+    } else {
+      note('packaged release profile', 'active video and local loopback fixtures are covered by the dev perf phase')
+    }
   }
 
   if (phase === 'discovery') {

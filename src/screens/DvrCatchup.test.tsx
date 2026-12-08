@@ -110,7 +110,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     }
   })
 
-  it('starts and stops a manual live recording from Player and displays it in Recordings', async () => {
+  it('does not offer manual recording for a sample channel in Player', async () => {
     const { host, unmount } = mount(`/watch/${encodeURIComponent(channelRef('northlight-one'))}`)
 
     await act(async () => {
@@ -118,53 +118,8 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     })
 
     const recordBtn = host.querySelector('[data-testid="player-record-btn"]') as HTMLButtonElement | null
-    expect(recordBtn).not.toBeNull()
-    expect(recordBtn?.getAttribute('aria-label')).toBe('Record live TV')
-
-    // Start recording
-    await act(async () => {
-      recordBtn?.click()
-      await new Promise((r) => setTimeout(r, 50))
-    })
-
-    expect(recordBtn?.getAttribute('aria-label')).toBe('Stop recording')
-
-    // Stop recording
-    await act(async () => {
-      recordBtn?.click()
-      await new Promise((r) => setTimeout(r, 50))
-    })
-
-    expect(recordBtn?.getAttribute('aria-label')).toBe('Record live TV')
+    expect(recordBtn).toBeNull()
     unmount()
-
-    // Verify completed recording appears in Recordings screen
-    const recScreen = mount('/recordings')
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 50))
-    })
-
-    expect(recScreen.host.textContent).toContain('Recordings & DVR')
-    expect(recScreen.host.textContent).toContain('Actual disk capacity is unavailable in this browser preview.')
-    const grid = recScreen.host.querySelector('[data-testid="recordings-grid"]')
-    expect(grid).not.toBeNull()
-    expect(grid?.textContent).toContain('completed')
-    expect(grid?.textContent).toContain('Watch')
-    expect(grid?.textContent).toContain('Protect')
-
-    // Protect the recording
-    const protectBtn = Array.from(recScreen.host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Protect'),
-    )
-    expect(protectBtn).toBeDefined()
-    await act(async () => {
-      protectBtn?.click()
-      await new Promise((r) => setTimeout(r, 50))
-    })
-    expect(recScreen.host.textContent).toContain('Protected')
-    expect(recScreen.host.textContent).toContain('Unprotect')
-
-    recScreen.unmount()
   })
 
   it('supports live TV timeshift rewind, delay indicator, and jump to live edge', async () => {

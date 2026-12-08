@@ -439,10 +439,14 @@ impl DvrEngine {
         Ok(())
     }
 
-    fn save_rules_internal(&self) -> Result<(), IngestError> {
+    fn add_recording(&self, recording: Recording) -> Result<(), IngestError> {
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        recs.insert(0, recording);
         if let Some(dir) = &self.dir {
-            let rules = self.rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            Self::atomic_write_json(dir, RULES_FILE, &rules)?;
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs.remove(0);
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -870,11 +874,10 @@ impl DvrEngine {
             created_at: now,
         };
 
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            recs.insert(0, recording.clone());
+        if let Err(error) = self.add_recording(recording.clone()) {
+            let _ = fs::remove_dir_all(&folder);
+            return Err(error);
         }
-        self.save_recordings_internal()?;
         self.spawn_hls_capture(id, validated_url, end_time);
         Ok(recording)
     }
@@ -893,47 +896,51 @@ impl DvrEngine {
             return 0;
         }
         let mut to_remove_paths: Vec<PathBuf> = Vec::new();
-        let mut deleted = 0usize;
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            let mut matching: Vec<(usize, i64)> = recs
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| {
-                    r.series_rule_id.as_deref() == Some(rule_id)
-                        && r.status == RecordingStatus::Completed
-                        && !r.is_protected
-                })
-                .map(|(i, r)| (i, r.start_time))
-                .collect();
-            if matching.len() <= keep_max as usize {
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let mut matching: Vec<(usize, i64)> = recs
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.series_rule_id.as_deref() == Some(rule_id)
+                    && r.status == RecordingStatus::Completed
+                    && !r.is_protected
+            })
+            .map(|(i, r)| (i, r.start_time))
+            .collect();
+        if matching.len() <= keep_max as usize {
+            return 0;
+        }
+        // Sort newest first; drop oldest beyond keep_max.
+        matching.sort_by_key(|item| std::cmp::Reverse(item.1));
+        let mut drop_indices: Vec<usize> = matching
+            .into_iter()
+            .skip(keep_max as usize)
+            .map(|(i, _)| i)
+            .collect();
+        drop_indices.sort_unstable_by(|a, b| b.cmp(a));
+        let mut removed = Vec::with_capacity(drop_indices.len());
+        for idx in drop_indices {
+            let rec = recs.remove(idx);
+            if let Some(fp) = &rec.file_path {
+                if let Some(parent) = Path::new(fp).parent() {
+                    to_remove_paths.push(parent.to_path_buf());
+                }
+            }
+            removed.push((idx, rec));
+        }
+        if let Some(dir) = &self.dir {
+            if Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs).is_err() {
+                for (idx, rec) in removed.into_iter().rev() {
+                    recs.insert(idx, rec);
+                }
                 return 0;
             }
-            // Sort newest first; drop oldest beyond keep_max.
-            matching.sort_by_key(|item| std::cmp::Reverse(item.1));
-            let mut drop_indices: Vec<usize> = matching
-                .into_iter()
-                .skip(keep_max as usize)
-                .map(|(i, _)| i)
-                .collect();
-            drop_indices.sort_unstable_by(|a, b| b.cmp(a));
-            for idx in drop_indices {
-                let rec = recs.remove(idx);
-                if let Some(fp) = rec.file_path {
-                    if let Some(parent) = Path::new(&fp).parent() {
-                        to_remove_paths.push(parent.to_path_buf());
-                    }
-                }
-                deleted += 1;
-            }
         }
+        drop(recs);
         for dir in to_remove_paths {
             let _ = fs::remove_dir_all(dir);
         }
-        if deleted > 0 {
-            let _ = self.save_recordings_internal();
-        }
-        deleted
+        removed.len()
     }
 
     #[allow(dead_code)]
@@ -1039,7 +1046,13 @@ impl DvrEngine {
         let id = format!("rec_{}_{:08x}", now, rand_u32());
 
         let folder = self.get_recording_folder(&channel_name, &id, &title);
-        let (file_path, file_size_bytes) = self.write_initial_hls(&folder, &title, false)?;
+        let (file_path, file_size_bytes) = match self.write_initial_hls(&folder, &title, false) {
+            Ok(files) => files,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&folder);
+                return Err(error);
+            }
+        };
 
         let recording = Recording {
             id,
@@ -1063,16 +1076,14 @@ impl DvrEngine {
             created_at: now,
         };
 
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            recs.insert(0, recording.clone());
+        if let Err(error) = self.add_recording(recording.clone()) {
+            let _ = fs::remove_dir_all(folder);
+            return Err(error);
         }
-        self.save_recordings_internal()?;
         Ok(recording)
     }
 
     pub fn stop_recording(&self, recording_id: &str) -> Result<Recording, IngestError> {
-        self.signal_stop_capture(recording_id);
         let now = now_secs();
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let index = recs
@@ -1093,8 +1104,9 @@ impl DvrEngine {
         let content = fs::read_to_string(&path).map_err(|_| {
             IngestError::new(ErrorCode::Storage, "Could not read recording playlist.")
         })?;
-        if !content.contains("#EXT-X-ENDLIST") {
-            let mut updated = content;
+        let needs_finalize = !content.contains("#EXT-X-ENDLIST");
+        if needs_finalize {
+            let mut updated = content.clone();
             if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
                 updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
             }
@@ -1113,11 +1125,19 @@ impl DvrEngine {
         if let Some(dir) = &self.dir {
             if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
                 recs[index] = previous;
+                if needs_finalize {
+                    let _ = Self::atomic_write_file(
+                        &path,
+                        content.as_bytes(),
+                        "Could not restore recording playlist.",
+                    );
+                }
                 return Err(error);
             }
         }
         let finished = recs[index].clone();
         drop(recs);
+        self.signal_stop_capture(recording_id);
         if let Some(rule_id) = &finished.series_rule_id {
             if let Some(keep_max) = self
                 .get_rules()
@@ -1160,20 +1180,18 @@ impl DvrEngine {
         let pad_end = padding_end.unwrap_or(cfg.default_padding_end_mins);
         let now = now_secs();
 
-        // Check for duplicates
-        {
-            let recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            for r in recs.iter() {
-                if r.status != RecordingStatus::Cancelled && r.status != RecordingStatus::Failed {
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        for r in recs.iter() {
+            if r.status != RecordingStatus::Cancelled && r.status != RecordingStatus::Failed {
+                if r.channel_id == channel_id {
                     if let (Some(pid_a), Some(pid_b)) = (&r.programme_id, &programme_id) {
                         if pid_a == pid_b && !pid_a.is_empty() {
                             return Ok(r.clone());
                         }
                     }
-                    if r.channel_id == channel_id && r.start_time == start_time && r.title == title
-                    {
-                        return Ok(r.clone());
-                    }
+                }
+                if r.channel_id == channel_id && r.start_time == start_time && r.title == title {
+                    return Ok(r.clone());
                 }
             }
         }
@@ -1203,34 +1221,34 @@ impl DvrEngine {
             created_at: now,
         };
 
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            recs.insert(0, recording.clone());
+        recs.insert(0, recording.clone());
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs.remove(0);
+                return Err(error);
+            }
         }
-        self.save_recordings_internal()?;
         Ok(recording)
     }
 
     pub fn cancel_recording(&self, recording_id: &str) -> Result<Recording, IngestError> {
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let index = recs
+            .iter()
+            .position(|rec| rec.id == recording_id)
+            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
+        let previous = recs[index].clone();
+        recs[index].status = RecordingStatus::Cancelled;
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs[index] = previous;
+                return Err(error);
+            }
+        }
+        let cancelled = recs[index].clone();
+        drop(recs);
         self.signal_stop_capture(recording_id);
-        let mut found = None;
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            for rec in recs.iter_mut() {
-                if rec.id == recording_id {
-                    rec.status = RecordingStatus::Cancelled;
-                    found = Some(rec.clone());
-                    break;
-                }
-            }
-        }
-        match found {
-            Some(rec) => {
-                self.save_recordings_internal()?;
-                Ok(rec)
-            }
-            None => Err(IngestError::new(ErrorCode::Storage, "Recording not found.")),
-        }
+        Ok(cancelled)
     }
 
     pub fn delete_recording(
@@ -1238,34 +1256,45 @@ impl DvrEngine {
         recording_id: &str,
         delete_files: bool,
     ) -> Result<(), IngestError> {
-        self.signal_stop_capture(recording_id);
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let index = recs
             .iter()
             .position(|rec| rec.id == recording_id)
             .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
-        let removed_path = recs[index].file_path.clone();
-        if delete_files {
-            if let Some(fp) = &removed_path {
-                if let Some(parent) = Path::new(fp).parent() {
-                    match fs::remove_dir_all(parent) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(_) => {
-                            return Err(IngestError::new(
-                                ErrorCode::Storage,
-                                "Could not delete recording files.",
-                            ))
-                        }
-                    }
-                }
-            }
-        }
         let removed = recs.remove(index);
         if let Some(dir) = &self.dir {
             if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
                 recs.insert(index, removed);
                 return Err(error);
+            }
+        }
+        self.signal_stop_capture(recording_id);
+        if delete_files {
+            if let Some(fp) = &removed.file_path {
+                if let Some(parent) = Path::new(fp).parent() {
+                    if fs::remove_dir_all(parent).is_err() && parent.exists() {
+                        let mut restored = removed;
+                        if restored.status == RecordingStatus::Recording {
+                            restored.status = RecordingStatus::Failed;
+                            restored.end_time = now_secs();
+                            restored.error_message = Some(
+                                "Recording stopped because its files could not be deleted.".into(),
+                            );
+                        }
+                        recs.insert(index, restored);
+                        if let Some(dir) = &self.dir {
+                            if let Err(error) =
+                                Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs)
+                            {
+                                return Err(error);
+                            }
+                        }
+                        return Err(IngestError::new(
+                            ErrorCode::Storage,
+                            "Could not delete recording files.",
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -1276,52 +1305,58 @@ impl DvrEngine {
         recording_id: &str,
         is_protected: bool,
     ) -> Result<Recording, IngestError> {
-        let mut found = None;
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            for rec in recs.iter_mut() {
-                if rec.id == recording_id {
-                    rec.is_protected = is_protected;
-                    found = Some(rec.clone());
-                    break;
-                }
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let index = recs
+            .iter()
+            .position(|rec| rec.id == recording_id)
+            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
+        let previous = recs[index].clone();
+        recs[index].is_protected = is_protected;
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs[index] = previous;
+                return Err(error);
             }
         }
-        match found {
-            Some(rec) => {
-                self.save_recordings_internal()?;
-                Ok(rec)
-            }
-            None => Err(IngestError::new(ErrorCode::Storage, "Recording not found.")),
-        }
+        Ok(recs[index].clone())
     }
 
     pub fn save_rule(&self, rule: SeriesRule) -> Result<SeriesRule, IngestError> {
-        {
-            let mut rules = self.rules.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(pos) = rules.iter().position(|r| r.id == rule.id) {
-                rules[pos] = rule.clone();
-            } else {
-                rules.insert(0, rule.clone());
+        let mut rules = self.rules.lock().unwrap_or_else(|p| p.into_inner());
+        let index = rules.iter().position(|r| r.id == rule.id);
+        let previous = index.map(|pos| rules[pos].clone());
+        if let Some(pos) = index {
+            rules[pos] = rule.clone();
+        } else {
+            rules.insert(0, rule.clone());
+        }
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RULES_FILE, &*rules) {
+                if let Some(pos) = index {
+                    rules[pos] = previous.expect("replaced rule exists");
+                } else {
+                    rules.remove(0);
+                }
+                return Err(error);
             }
         }
-        self.save_rules_internal()?;
         Ok(rule)
     }
 
     pub fn delete_rule(&self, rule_id: &str) -> Result<(), IngestError> {
-        {
-            let mut rules = self.rules.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(pos) = rules.iter().position(|r| r.id == rule_id) {
-                rules.remove(pos);
-            } else {
-                return Err(IngestError::new(
-                    ErrorCode::Storage,
-                    "Series rule not found.",
-                ));
+        let mut rules = self.rules.lock().unwrap_or_else(|p| p.into_inner());
+        let index = rules
+            .iter()
+            .position(|r| r.id == rule_id)
+            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Series rule not found."))?;
+        let removed = rules.remove(index);
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RULES_FILE, &*rules) {
+                rules.insert(index, removed);
+                return Err(error);
             }
         }
-        self.save_rules_internal()
+        Ok(())
     }
 
     pub fn evaluate_series_rules_for_programmes(
@@ -1467,6 +1502,10 @@ impl DvrEngine {
         let mut completed_rules: Vec<String> = Vec::new();
         {
             let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            let original_recs = recs.clone();
+            let mut folders_to_remove = Vec::new();
+            let mut playlists_to_restore = Vec::new();
+            let mut due_ids = Vec::new();
             for rec in recs.iter_mut() {
                 let effective_start = rec.start_time - (rec.padding_start_mins as i64 * 60);
                 let effective_end = rec.end_time + (rec.padding_end_mins as i64 * 60);
@@ -1477,12 +1516,15 @@ impl DvrEngine {
                         .scheduled_urls
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
-                        .remove(&rec.id);
+                        .get(&rec.id)
+                        .cloned();
+                    due_ids.push(rec.id.clone());
                     if let Some(validated_url) = maybe_url
                         .and_then(|raw| fetch::check_url(&raw, &fetch::Policy::default()).ok())
                     {
                         match self.write_live_hls_manifest(&folder) {
                             Ok((file_path, size)) => {
+                                folders_to_remove.push(folder);
                                 rec.status = RecordingStatus::Recording;
                                 rec.file_path = Some(file_path);
                                 rec.file_size_bytes = size;
@@ -1506,41 +1548,79 @@ impl DvrEngine {
                     changed = true;
                 } else if rec.status == RecordingStatus::Recording && current_time >= effective_end
                 {
-                    // Complete recording
                     to_stop.push(rec.id.clone());
-                    rec.status = RecordingStatus::Completed;
-                    let elapsed = (rec.end_time - rec.start_time).max(60) as u64;
-                    rec.duration_secs = elapsed;
-                    if let Some(rule_id) = &rec.series_rule_id {
-                        completed_rules.push(rule_id.clone());
-                    }
-
-                    if let Some(fp) = &rec.file_path {
+                    let playlist_finalized = rec.file_path.as_ref().is_some_and(|fp| {
                         let path = PathBuf::from(fp);
-                        if let Ok(content) = fs::read_to_string(&path) {
-                            if !content.contains("#EXT-X-ENDLIST") {
-                                let mut updated = content;
-                                if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
-                                    updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
-                                }
-                                updated.push_str("#EXT-X-ENDLIST\n");
-                                let _ = fs::write(&path, updated.as_bytes());
-                            }
+                        let Ok(content) = fs::read_to_string(&path) else {
+                            return false;
+                        };
+                        if content.contains("#EXT-X-ENDLIST") {
+                            return true;
                         }
+                        let mut updated = content.clone();
+                        if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
+                            updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
+                        }
+                        updated.push_str("#EXT-X-ENDLIST\n");
+                        if Self::atomic_write_file(
+                            &path,
+                            updated.as_bytes(),
+                            "Could not finalize recording playlist.",
+                        )
+                        .is_err()
+                        {
+                            return false;
+                        }
+                        playlists_to_restore.push((path, content));
+                        true
+                    });
+                    if playlist_finalized {
+                        rec.status = RecordingStatus::Completed;
+                        rec.duration_secs = (rec.end_time - rec.start_time).max(60) as u64;
+                        if let Some(rule_id) = &rec.series_rule_id {
+                            completed_rules.push(rule_id.clone());
+                        }
+                    } else {
+                        rec.status = RecordingStatus::Failed;
+                        rec.error_message = Some(
+                            "Recording could not be finalized because its playlist was unavailable.".into(),
+                        );
+                        rec.end_time = current_time;
                     }
                     changed = true;
                 }
             }
-        }
-
-        for id in to_stop {
-            self.signal_stop_capture(&id);
-        }
-        for (id, url, end_time) in to_spawn {
-            self.spawn_hls_capture(id, url, end_time);
-        }
-        if changed {
-            self.save_recordings_internal()?;
+            if changed {
+                if let Some(dir) = &self.dir {
+                    if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                        *recs = original_recs;
+                        for folder in folders_to_remove {
+                            let _ = fs::remove_dir_all(folder);
+                        }
+                        for (path, contents) in playlists_to_restore {
+                            let _ = Self::atomic_write_file(
+                                &path,
+                                contents.as_bytes(),
+                                "Could not restore recording playlist.",
+                            );
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            drop(recs);
+            for id in due_ids {
+                self.scheduled_urls
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&id);
+            }
+            for id in to_stop {
+                self.signal_stop_capture(&id);
+            }
+            for (id, url, end_time) in to_spawn {
+                self.spawn_hls_capture(id, url, end_time);
+            }
         }
         for rule_id in completed_rules {
             if let Some(keep_max) = self
@@ -1927,6 +2007,251 @@ mod tests {
     }
 
     #[test]
+    fn schedule_persistence_failure_rolls_back_the_pending_recording() {
+        let temp = TempDir::new("schedule_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        let error = engine
+            .schedule_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap_err();
+
+        assert_eq!(error.code, ErrorCode::Storage);
+        assert!(engine.get_recordings().is_empty());
+        assert!(!temp.path().join("dvr").join(RECORDINGS_FILE).exists());
+    }
+
+    #[test]
+    fn manual_recording_persistence_failure_cleans_up_media_files() {
+        let temp = TempDir::new("manual_recording_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine
+            .start_manual_recording(
+                "channel".into(),
+                "Channel 4".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(60),
+            )
+            .is_err());
+
+        assert!(engine.get_recordings().is_empty());
+        let channel_dir = PathBuf::from(engine.get_config().storage_path).join("Channel_4/2026");
+        assert_eq!(fs::read_dir(channel_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn stop_persistence_failure_restores_recording_and_playlist() {
+        let temp = TempDir::new("stop_recording_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let recording = engine
+            .start_manual_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(60),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(recording.file_path.as_ref().unwrap());
+        let original_playlist = fs::read_to_string(&playlist).unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.stop_recording(&recording.id).is_err());
+
+        let current = engine.get_recordings().remove(0);
+        assert_eq!(current.status, RecordingStatus::Recording);
+        assert_eq!(fs::read_to_string(playlist).unwrap(), original_playlist);
+    }
+
+    #[test]
+    fn concurrent_duplicate_schedule_requests_create_one_recording() {
+        let temp = TempDir::new("concurrent_schedule");
+        let engine = Arc::new(DvrEngine::new(Some(temp.path().to_path_buf())));
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let engine = Arc::clone(&engine);
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    engine
+                        .schedule_recording(
+                            "channel".into(),
+                            "Channel".into(),
+                            None,
+                            Some("programme".into()),
+                            "Programme".into(),
+                            None,
+                            1_900_000_000,
+                            1_900_003_600,
+                            None,
+                            None,
+                            None,
+                        )
+                        .unwrap()
+                })
+            })
+            .collect();
+        let recordings: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+
+        assert!(recordings
+            .iter()
+            .all(|recording| recording.id == recordings[0].id));
+        assert_eq!(engine.get_recordings().len(), 1);
+    }
+
+    #[test]
+    fn matching_programme_ids_on_different_channels_are_distinct_recordings() {
+        let temp = TempDir::new("programme_id_channel_scope");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let first = engine
+            .schedule_recording(
+                "channel-a".into(),
+                "Channel A".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let second = engine
+            .schedule_recording(
+                "channel-b".into(),
+                "Channel B".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert_ne!(first.id, second.id);
+        assert_eq!(engine.get_recordings().len(), 2);
+    }
+
+    #[test]
+    fn cancellation_and_protection_persistence_failures_restore_recording_state() {
+        let temp = TempDir::new("recording_update_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let scheduled = engine
+            .schedule_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.cancel_recording(&scheduled.id).is_err());
+        assert!(engine.protect_recording(&scheduled.id, true).is_err());
+        let current = engine.get_recordings().remove(0);
+        assert_eq!(current.status, RecordingStatus::Scheduled);
+        assert!(!current.is_protected);
+    }
+
+    #[test]
+    fn series_rule_persistence_failures_restore_the_previous_rules() {
+        let save_temp = TempDir::new("save_rule_persist_failure");
+        let save_engine = DvrEngine::new(Some(save_temp.path().to_path_buf()));
+        fs::create_dir(
+            save_temp
+                .path()
+                .join("dvr")
+                .join(format!("{RULES_FILE}.tmp")),
+        )
+        .unwrap();
+        let rule = SeriesRule {
+            id: "rule-1".into(),
+            title: "Programme".into(),
+            channel_id: Some("channel".into()),
+            record_type: "all_episodes".into(),
+            padding_start_mins: 2,
+            padding_end_mins: 5,
+            retention_days: Some(30),
+            keep_max_episodes: None,
+            is_active: true,
+            created_at: now_secs(),
+        };
+        assert!(save_engine.save_rule(rule.clone()).is_err());
+        assert!(save_engine.get_rules().is_empty());
+
+        let delete_temp = TempDir::new("delete_rule_persist_failure");
+        let delete_engine = DvrEngine::new(Some(delete_temp.path().to_path_buf()));
+        delete_engine.save_rule(rule.clone()).unwrap();
+        fs::create_dir(
+            delete_temp
+                .path()
+                .join("dvr")
+                .join(format!("{RULES_FILE}.tmp")),
+        )
+        .unwrap();
+        assert!(delete_engine.delete_rule(&rule.id).is_err());
+        let rules = delete_engine.get_rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].id, rule.id);
+    }
+
+    #[test]
     fn append_segment_keeps_playlist_and_counters_consistent_on_io_failures() {
         let temp = TempDir::new("append-errors");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
@@ -2031,6 +2356,178 @@ mod tests {
 
         assert!(engine.delete_recording(&rec.id, true).is_err());
         assert!(engine.get_recordings().iter().any(|item| item.id == rec.id));
+    }
+
+    #[test]
+    fn delete_persistence_failure_keeps_recording_media() {
+        let temp = TempDir::new("delete_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "ch_1".into(),
+                "BBC One".into(),
+                None,
+                None,
+                "News".into(),
+                None,
+                Some(1800),
+            )
+            .unwrap();
+        let folder = PathBuf::from(rec.file_path.as_ref().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.delete_recording(&rec.id, true).is_err());
+        assert!(engine.get_recordings().iter().any(|item| item.id == rec.id));
+        assert!(folder.join("playlist.m3u8").exists());
+    }
+
+    #[test]
+    fn series_prune_persistence_failure_keeps_recordings_and_media() {
+        let temp = TempDir::new("series_prune_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut paths = Vec::new();
+        {
+            let mut recordings = engine.recordings.lock().unwrap();
+            for index in 0..3 {
+                let folder = temp.path().join(format!("episode-{index}"));
+                fs::create_dir_all(&folder).unwrap();
+                let media = folder.join("playlist.m3u8");
+                fs::write(&media, b"#EXTM3U\n").unwrap();
+                paths.push(media.clone());
+                recordings.push(Recording {
+                    id: format!("episode-{index}"),
+                    channel_id: "channel".into(),
+                    channel_name: "Channel".into(),
+                    channel_logo: None,
+                    programme_id: None,
+                    title: "Episode".into(),
+                    description: None,
+                    start_time: index,
+                    end_time: index + 60,
+                    duration_secs: 60,
+                    padding_start_mins: 0,
+                    padding_end_mins: 0,
+                    status: RecordingStatus::Completed,
+                    error_message: None,
+                    file_path: Some(media.to_string_lossy().into_owned()),
+                    file_size_bytes: 10,
+                    is_protected: false,
+                    series_rule_id: Some("rule".into()),
+                    created_at: index,
+                });
+            }
+        }
+        engine.save_recordings_internal().unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert_eq!(engine.prune_series_rule_episodes("rule", 1), 0);
+        assert_eq!(engine.get_recordings().len(), 3);
+        assert!(paths.iter().all(|path| path.exists()));
+    }
+
+    #[test]
+    fn tick_persistence_failure_rolls_back_due_recording_state() {
+        let temp = TempDir::new("tick_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let scheduled = engine
+            .schedule_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.tick(scheduled.start_time).is_err());
+        assert_eq!(
+            engine.get_recordings()[0].status,
+            RecordingStatus::Scheduled
+        );
+    }
+
+    #[test]
+    fn tick_completion_persistence_failure_restores_recording_playlist() {
+        let temp = TempDir::new("tick_complete_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let recording = engine
+            .start_manual_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(60),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(recording.file_path.as_ref().unwrap());
+        let original_playlist = fs::read_to_string(&playlist).unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.tick(recording.end_time).is_err());
+        assert_eq!(
+            engine.get_recordings()[0].status,
+            RecordingStatus::Recording
+        );
+        assert_eq!(fs::read_to_string(playlist).unwrap(), original_playlist);
+    }
+
+    #[test]
+    fn tick_marks_recording_failed_when_playlist_cannot_be_finalized() {
+        let temp = TempDir::new("tick_playlist_unavailable");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let recording = engine
+            .start_manual_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(60),
+            )
+            .unwrap();
+        fs::remove_file(recording.file_path.as_ref().unwrap()).unwrap();
+
+        engine.tick(recording.end_time).unwrap();
+
+        let finished = engine.get_recordings().remove(0);
+        assert_eq!(finished.status, RecordingStatus::Failed);
+        assert!(finished
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains("playlist was unavailable")));
     }
 
     #[test]

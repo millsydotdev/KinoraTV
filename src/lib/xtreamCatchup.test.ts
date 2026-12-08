@@ -99,6 +99,10 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
     }
 
     expect(isProgrammeCatchupAvailable(baseChannel, pastProg, now)).toBe(true)
+    const inProgressProg = { ...pastProg, id: 'p-in-progress', stop: now + 1800000 }
+    expect(getProgrammeCatchupAvailability(baseChannel, inProgressProg, now)).toBe('unavailable')
+    expect(isProgrammeCatchupAvailable(baseChannel, inProgressProg, now)).toBe(false)
+    expect(getProgrammeCatchupAvailability(baseChannel, { ...pastProg, stop: now }, now)).toBe('available')
     expect(isProgrammeCatchupAvailable(baseChannel, futureProg, now)).toBe(false)
     expect(isProgrammeCatchupAvailable(baseChannel, ancientProg, now)).toBe(false)
     expect(isProgrammeCatchupAvailable(noArchiveChannel, pastProg, now)).toBe(false)

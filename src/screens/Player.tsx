@@ -2528,7 +2528,7 @@ export function Player() {
                       </button>
                     </div>
                   )}
-                  <button
+                  {hasRealStream && <button
                     type="button"
                     className={`dock-pill-btn ${activeChannelRecording ? 'is-rec' : ''}`}
                     onClick={async () => {
@@ -2551,7 +2551,7 @@ export function Player() {
                   >
                     <Icon name="record" size={15} />
                     <span className="dock-pill-text">{activeChannelRecording ? 'REC' : 'Rec'}</span>
-                  </button>
+                  </button>}
                 </>
               )}
 
@@ -3416,7 +3416,7 @@ export function Player() {
               onOpenBroadcastHub={() => dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })}
               onOpenMiniGuide={() => setActiveDrawer('epg')}
               isRecording={Boolean(activeChannelRecording)}
-              onToggleRecord={channelItem ? async () => {
+              onToggleRecord={channelItem && hasRealStream ? async () => {
                 if (activeChannelRecording) {
                   await store.stopRecording(activeChannelRecording.id)
                   toast(`Stopped recording "${activeChannelRecording.title}"`)
@@ -3921,7 +3921,7 @@ export function Player() {
               store.toggleFavourite(chRef)
               toast(wasFav ? `Removed ${ch.cleanName || cleanChannelTitle(ch.name)} from favourites` : `Added ${ch.cleanName || cleanChannelTitle(ch.name)} to favourites`)
             }}
-            onToggleRecord={async (ch, prog) => {
+            onToggleRecord={hasRealStream ? async (ch, prog) => {
               const existing = store.recordings.find((r) => r.channelId === ch.id && r.status === 'recording')
               if (existing) {
                 await store.stopRecording(existing.id)
@@ -3935,7 +3935,7 @@ export function Player() {
                 })
                 toast(`Started recording "${title}"`)
               }
-            }}
+            } : undefined}
             onTogglePin={() => dispatchOverlay({ type: 'TOGGLE_HUB_PIN' })}
             onTuneChannel={(targetChan) => {
               dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })

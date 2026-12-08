@@ -128,6 +128,133 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(host.querySelectorAll('.bh-grid-row').length).toBeGreaterThanOrEqual(2)
   })
 
+  it('keeps groups beyond the initial six available as accessible Browse filters', async () => {
+    const now = Date.now()
+    const source = demoChannels[0]!
+    const channels = Array.from({ length: 8 }, (_, index) => ({
+      ...source,
+      id: `group-channel-${index + 1}`,
+      name: `Group channel ${index + 1}`,
+      number: index + 1,
+      group: `Category ${index + 1}`,
+    }))
+
+    await act(async () => {
+      root.render(
+        <BroadcastHub
+          level="browse"
+          activeChannel={channels[0]!}
+          channels={channels}
+          recentChannelIds={[]}
+          favouriteIds={[]}
+          now={now}
+          timeFormat="24h"
+          programmeAt={() => undefined}
+          nextProgramme={() => undefined}
+          scheduleFor={() => []}
+          onTuneChannel={vi.fn()}
+          onOpenFullGuide={vi.fn()}
+          onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    const lastGroup = host.querySelector<HTMLButtonElement>('.bh-filter-pills button:last-child')!
+    expect(lastGroup.textContent).toBe('Category 8')
+    expect(lastGroup.getAttribute('aria-pressed')).toBe('false')
+
+    await act(async () => lastGroup.click())
+
+    expect(lastGroup.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelectorAll('.bh-ch-card')).toHaveLength(1)
+    expect(host.querySelector('.bh-ch-card')?.textContent).toContain('Group channel 8')
+  })
+
+  it('filters large channel catalogues by favourite and recent membership', async () => {
+    const source = demoChannels[0]!
+    const channels = Array.from({ length: 20 }, (_, index) => ({
+      ...source,
+      id: `membership-channel-${index + 1}`,
+      name: `Membership channel ${index + 1}`,
+      number: index + 1,
+    }))
+
+    await act(async () => {
+      root.render(
+        <BroadcastHub
+          level="browse"
+          activeChannel={channels[0]!}
+          channels={channels}
+          recentChannelIds={[channels[18]!.id]}
+          favouriteIds={[`channel:${channels[12]!.id}`]}
+          now={Date.now()}
+          timeFormat="24h"
+          programmeAt={() => undefined}
+          nextProgramme={() => undefined}
+          scheduleFor={() => []}
+          onTuneChannel={vi.fn()}
+          onOpenFullGuide={vi.fn()}
+          onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    const filter = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.bh-filter-pills button')]
+      .find((button) => button.textContent?.trim() === label)!
+    await act(async () => filter('Favourites').click())
+    expect(host.querySelectorAll('.bh-ch-card')).toHaveLength(1)
+    expect(host.querySelector('.bh-ch-card')?.textContent).toContain('Membership channel 13')
+
+    await act(async () => filter('Recent').click())
+    expect(host.querySelectorAll('.bh-ch-card')).toHaveLength(1)
+    expect(host.querySelector('.bh-ch-card')?.textContent).toContain('Membership channel 19')
+  })
+
+  it('reveals the next bounded page of channels in Browse', async () => {
+    const source = demoChannels[0]!
+    const channels = Array.from({ length: 20 }, (_, index) => ({
+      ...source,
+      id: `browse-channel-${index + 1}`,
+      name: `Browse channel ${index + 1}`,
+      number: index + 1,
+      group: 'Large Group',
+    }))
+
+    await act(async () => {
+      root.render(
+        <BroadcastHub
+          level="browse"
+          activeChannel={channels[0]!}
+          channels={channels}
+          recentChannelIds={[]}
+          favouriteIds={[]}
+          now={Date.now()}
+          timeFormat="24h"
+          programmeAt={() => undefined}
+          nextProgramme={() => undefined}
+          scheduleFor={() => []}
+          onTuneChannel={vi.fn()}
+          onOpenFullGuide={vi.fn()}
+          onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    expect(host.querySelectorAll('.bh-ch-card')).toHaveLength(16)
+    const more = host.querySelector<HTMLButtonElement>('[data-testid="bh-browse-more"]')!
+    expect(more.textContent).toContain('4 more')
+
+    await act(async () => more.click())
+
+    expect(host.querySelectorAll('.bh-ch-card')).toHaveLength(20)
+    expect(host.querySelector('[data-testid="bh-browse-more"]')).toBeNull()
+  })
   it('distinguishes the scheduled on-air programme from confirmed playback', async () => {
     const now = Date.UTC(2026, 0, 1, 12)
     const channel = demoChannels[0]!
