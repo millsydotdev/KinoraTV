@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { playNavTickSound } from './soundEffects'
 import {
   calculateSpatialScore,
+  focusAndReveal,
   getFocusableCandidates,
   initGlobalRemoteNav,
   isTypingActive,
@@ -307,6 +308,21 @@ describe('Kinora Universal Spatial Navigation', () => {
 
     if (previousMode === undefined) delete document.documentElement.dataset.mode
     else document.documentElement.dataset.mode = previousMode
+  })
+
+  it('clears remote focus styling when pointer interaction takes over without changing focus', () => {
+    const target = document.createElement('button')
+    container.appendChild(target)
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    focusAndReveal(target, false)
+    expect(target.getAttribute('data-tv-focused')).toBe('true')
+
+    const cleanup = initGlobalRemoteNav()
+    window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+
+    expect(document.activeElement).toBe(target)
+    expect(target.hasAttribute('data-tv-focused')).toBe(false)
+    cleanup()
   })
 
   it('skips invalid default and stale restored focus targets', () => {

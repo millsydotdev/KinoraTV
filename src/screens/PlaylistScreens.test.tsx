@@ -76,7 +76,9 @@ describe('Live TV catalogue', () => {
 
   it('offers each category once and filters multi-category channels into each of them', () => {
     const all = render('/live?view=channels', <LiveTV />)
-    expect(chips(all)).toEqual(['All', 'Favourites', 'Animation', 'Comedy', 'Uncategorised'])
+    expect(chips(all)).toEqual(['All', 'Favourites'])
+    expect(all).toContain('Open Category Drawer')
+    expect(chips(render('/live?view=channels&group=Comedy', <LiveTV />))).toEqual(['All', 'Favourites', 'Comedy'])
     const comedy = text(render('/live?view=channels&group=Comedy', <LiveTV />))
     expect(comedy).toContain('Toon Time')
     expect(comedy).toContain('Laugh Line')

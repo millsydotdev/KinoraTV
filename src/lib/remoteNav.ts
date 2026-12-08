@@ -617,8 +617,15 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
   }
 
   window.addEventListener('keydown', onKeyDown, { capture: false })
+  const onPointerDown = () => {
+    document.querySelectorAll<HTMLElement>('[data-tv-focused="true"]').forEach((element) => {
+      element.removeAttribute('data-tv-focused')
+    })
+  }
+  window.addEventListener('pointerdown', onPointerDown, { capture: true })
 
   return () => {
     window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('pointerdown', onPointerDown, { capture: true })
   }
 }

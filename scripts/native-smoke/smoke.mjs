@@ -54,6 +54,22 @@ const until = async (cond, ms = 15000) => {
 }
 const clickText = (sel, t) => js(`const el = [...document.querySelectorAll(arguments[0])].find(e => e.textContent.includes(arguments[1])); if (!el) return false; el.click(); return true`, sel, t)
 const clickSel = (sel) => js(`const el = document.querySelector(arguments[0]); if (!el) return false; el.click(); return true`, sel)
+const pointerClickSel = async (sel) => {
+  const found = await wd('POST', `${S}/element`, { using: 'css selector', value: sel })
+  const id = found['element-6066-11e4-a52e-4f735466cecf'] ?? found.ELEMENT
+  return wd('POST', `${S}/element/${id}/click`, {})
+}
+const pointerClickText = async (sel, t) => {
+  const found = await wd('POST', `${S}/element`, { using: 'xpath', value: `//${sel}[contains(normalize-space(.), ${JSON.stringify(t)})]` })
+  const id = found['element-6066-11e4-a52e-4f735466cecf'] ?? found.ELEMENT
+  return wd('POST', `${S}/element/${id}/click`, {})
+}
+const capture = async (name) => {
+  const dir = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/screenshots`
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(`${dir}/${name}`, Buffer.from(await wd('GET', `${S}/screenshot`), 'base64'))
+  return `${dir}/${name}`
+}
 const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
 const text = () => js('return document.body.innerText')
 const pill = (name) => js(`return [...document.querySelectorAll('.source-row')].find(r => r.querySelector('strong')?.textContent.includes(arguments[0]))?.querySelector('.pill')?.textContent ?? ''`, name)
@@ -169,6 +185,59 @@ try {
     await go('/live')
     await js(`[...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS')).querySelector('.fav-btn').click()`); await wait(300)
     ok('favourite set', (await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS')).querySelector('.fav-btn').getAttribute('aria-pressed')`)) === 'true')
+    await capture('guide-time-before.png')
+    await pointerClickSel('[aria-label="Jump to current time"]'); await wait(200)
+    ok('Now works with the Time menu closed and does not open it', !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
+    if (!(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`))) {
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    }
+    const timePanel = await js(`const p = document.querySelector('.guide-time-popover')?.getBoundingClientRect(); const s = document.querySelector('.sidebar')?.getBoundingClientRect(); return p && s ? { left: p.left, right: p.right, top: p.top, bottom: p.bottom, sidebarRight: s.right, viewport: innerWidth } : null`)
+    ok('Time panel opens clear of the sidebar and inside the viewport', !!timePanel && timePanel.left >= timePanel.sidebarRight && timePanel.right <= timePanel.viewport && timePanel.top >= 0 && timePanel.bottom <= await js(`return window.innerHeight`), JSON.stringify(timePanel))
+    await capture('guide-time-open.png')
+    await pointerClickSel('[aria-label="Jump to current time"]'); await wait(200)
+    const afterNow = await js(`return { open: !!document.querySelector('[aria-label="Timeline controls"]'), focused: document.activeElement?.getAttribute('aria-label') }`)
+    ok('Now closes an already-open Time panel without moving pointer focus to Time', !afterNow.open && afterNow.focused !== 'Time jump and timeline zoom', JSON.stringify(afterNow))
+    await capture('guide-time-after-now.png')
+    await pointerClickSel('.sidebar-collapse-btn'); await wait(250)
+    ok('the Guide sidebar collapses', (await js(`return document.querySelector('.sidebar')?.classList.contains('is-collapsed')`)) === true)
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    const collapsedPanel = await js(`const p = document.querySelector('.guide-time-popover')?.getBoundingClientRect(); const s = document.querySelector('.sidebar')?.getBoundingClientRect(); return p && s ? { left: p.left, right: p.right, sidebarRight: s.right, viewport: window.innerWidth } : null`)
+    ok('Time stays anchored and clear of the collapsed sidebar', !!collapsedPanel && collapsedPanel.left >= collapsedPanel.sidebarRight && collapsedPanel.right <= collapsedPanel.viewport, JSON.stringify(collapsedPanel))
+    await capture('guide-time-open-collapsed.png')
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(150)
+    try {
+      await wd('POST', `${S}/window/rect`, { width: 420, height: 800 })
+      await wait(250)
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+      const narrowPanel = await js(`const p = document.querySelector('.guide-time-popover')?.getBoundingClientRect(); return p ? { left: p.left, right: p.right, width: p.width, viewport: window.innerWidth } : null`)
+      ok('the Time panel reflows inside a narrow window', !!narrowPanel && narrowPanel.left >= 0 && narrowPanel.right <= narrowPanel.viewport && narrowPanel.width >= 180, JSON.stringify(narrowPanel))
+      await capture('guide-time-open-narrow.png')
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(150)
+      await wd('POST', `${S}/window/rect`, { width: 1600, height: 900 })
+      await wait(250)
+    } catch (error) {
+      note('narrow native window resize', String(error).slice(0, 160))
+    }
+    if (!(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`))) {
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    }
+    await pointerClickText('button', 'Tomorrow Prime Time'); await wait(300)
+    ok('a quick jump changes the guide day and closes Time', /Tomorrow/.test(await js(`return document.querySelector('.guide-inner')?.getAttribute('aria-label') ?? ''`)) && !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    await pointerClickSel('.guide-time-popover .live-zoom-seg-btn:nth-child(2)')
+    ok('choosing a timeline window applies the selection and keeps the menu available', (await js(`return document.querySelector('.live-zoom-seg-btn:nth-child(2)')?.getAttribute('aria-pressed')`)) === 'true' && !!(await js(`return document.querySelector('[aria-label="Timeline controls"]')`)))
+    await pressEscape(); await wait(150)
+    const escapeState = await js(`return { open: !!document.querySelector('[aria-label="Timeline controls"]'), aria: document.activeElement?.getAttribute('aria-label'), tag: document.activeElement?.tagName }`)
+    ok('Escape closes Time and returns focus to its trigger', !escapeState.open && escapeState.aria === 'Time jump and timeline zoom', JSON.stringify(escapeState))
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    await js(`const s = document.querySelector('#custom-jump-hour'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '18'); s.dispatchEvent(new Event('change', { bubbles: true }))`)
+    await pointerClickSel('.guide-time-popover .live-popover-jump'); await wait(300)
+    ok('the custom hour can be selected and jumped to', (await js(`return window.__kinora_store.prefs.guidePrimeTimeHour`)) === 18 && !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
+    await go('/live?view=channels'); await go('/live')
+    await pointerClickSel('[aria-label="Go back"]'); await wait(250)
+    ok('history back reaches the previous Live TV view', (await js(`return location.search`)).includes('view=channels'))
+    await pointerClickSel('[aria-label="Go forward"]'); await wait(250)
+    ok('history forward restores the Guide view', !(await js(`return location.search`)).includes('view=channels'))
     await noSecrets()
   }
 
