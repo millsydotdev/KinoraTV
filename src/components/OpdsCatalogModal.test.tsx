@@ -123,6 +123,28 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(await sourceFile.text()).toBe('# Chapter One\n\nThe complete fixture text.')
   })
 
+  it('shows one pending acquisition and prevents duplicate download starts', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('pending-download', [entry('pending', [
+      { rel: 'acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },
+    ])]))
+    let resolveDownload!: (value: { id: string; status: string }) => void
+    startDownload.mockReturnValue(new Promise((resolve) => { resolveDownload = resolve }))
+
+    await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/pending" />))
+    await vi.waitFor(() => expect(host.querySelector('.opds-acq-btn')).not.toBeNull())
+    const acquire = host.querySelector<HTMLButtonElement>('.opds-acq-btn')!
+    await act(async () => { acquire.click(); acquire.click() })
+
+    expect(acquire.disabled).toBe(true)
+    expect(acquire.getAttribute('aria-busy')).toBe('true')
+    expect(acquire.textContent).toContain('Starting download...')
+    expect(startDownload).toHaveBeenCalledOnce()
+
+    await act(async () => resolveDownload({ id: 'download-pending', status: 'queued' }))
+    expect(acquire.disabled).toBe(false)
+    expect(acquire.getAttribute('aria-busy')).toBe('false')
+  })
+
   it('explains unsupported acquisition formats without treating them as EPUB downloads', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('unsupported', [entry('kindle', [
       { rel: 'acquisition', href: 'https://books.example.test/book.mobi', type: 'application/x-mobipocket-ebook', title: 'Kindle edition' },

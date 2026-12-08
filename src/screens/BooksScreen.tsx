@@ -57,6 +57,7 @@ export function BooksScreen() {
   const [readerProfileId, setReaderProfileId] = useState(profileId)
   const [bookshelf, setBookshelf] = useState<BookshelfEntry[]>(() => loadBookshelf(profileId))
   const [unavailableBookIds, setUnavailableBookIds] = useState<string[]>([])
+  const [unreadableBookIds, setUnreadableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
   const openedBookQueryRef = useRef<string | null>(null)
 
@@ -81,6 +82,7 @@ export function BooksScreen() {
   useEffect(() => {
     setBookshelf(loadBookshelf(profileId))
     setUnavailableBookIds([])
+    setUnreadableBookIds([])
     recoveryTargetRef.current = null
     setReaderOpen(false)
     setActiveBook(null)
@@ -123,6 +125,7 @@ export function BooksScreen() {
       if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
+      setUnreadableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
       openReader(openedBook)
       if (persisted) {
         completeOnboardingStep(requestProfileId)
@@ -139,6 +142,7 @@ export function BooksScreen() {
 
   const handleReopenBookshelfItem = async (entry: BookshelfEntry) => {
     const requestProfileId = profileId
+    let parseFailed = false
     try {
       const cachedFile = entry.hasCachedFile ? await loadCachedBookFile(entry.id, requestProfileId) : null
       let downloadItem: DownloadItem | null | undefined
@@ -164,19 +168,27 @@ export function BooksScreen() {
       const downloaded = !cachedFile && entry.downloadId ? await loadDownloadedBookFile(entry.downloadId, downloadItem) : null
       const file = cachedFile ?? downloaded?.file ?? null
       if (file) {
-        const parsed = await parseLocalBookFile(file)
+        let parsed: ParsedBook
+        try {
+          parsed = await parseLocalBookFile(file)
+        } catch {
+          parseFailed = true
+          throw new Error('Saved book file could not be read.')
+        }
         const hasCachedFile = Boolean(cachedFile) || await cacheBookFile(entry.id, file, requestProfileId)
         const saved = saveBookshelfEntry({ ...entry, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
         if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
         setBookshelf(saved)
         openReader({ ...parsed, id: entry.id })
         setUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
+        setUnreadableBookIds((ids) => ids.filter((id) => id !== entry.id))
         return
       }
     } catch {
       // Keep the shelf entry and its progress available for recovery.
     }
     if (activeProfileIdRef.current === requestProfileId && mountedRef.current) {
+      if (parseFailed) setUnreadableBookIds((ids) => ids.includes(entry.id) ? ids : [...ids, entry.id])
       recoveryTargetRef.current = { entry, profileId: requestProfileId }
       setUnavailableBookIds((ids) => ids.includes(entry.id) ? ids : [...ids, entry.id])
     }
@@ -222,6 +234,7 @@ export function BooksScreen() {
       if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((entryId) => entryId !== id))
+      setUnreadableBookIds((ids) => ids.filter((entryId) => entryId !== id))
       openReader({ ...parsed, id })
       toast(shelfSaved
         ? `Opened "${parsed.title}" and saved it to this profile's bookshelf.`
@@ -280,6 +293,7 @@ export function BooksScreen() {
     if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
     setBookshelf(loadBookshelf(requestProfileId))
     setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
+    setUnreadableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
     openReader(openedBook)
     toast(persisted
       ? hasCachedFile
@@ -447,7 +461,9 @@ export function BooksScreen() {
                     role="status"
                     style={{ display: 'grid', gap: '8px', maxWidth: '420px', padding: '10px', borderRadius: '8px', border: '1px solid var(--line)', background: 'var(--surface-2)' }}
                   >
-                    <span>The saved book file is not available on this device. Your reading progress is still saved to this profile.</span>
+                    <span>{unreadableBookIds.includes(entry.id)
+                      ? 'The saved book file could not be read. Your reading progress is still saved to this profile.'
+                      : 'The saved book file is not available on this device. Your reading progress is still saved to this profile.'}</span>
                     <span style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                       <button
                         type="button"

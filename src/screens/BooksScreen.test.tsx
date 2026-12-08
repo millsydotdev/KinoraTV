@@ -332,6 +332,25 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(loadCachedBookFile).not.toHaveBeenCalledWith('private-book', 'profile-other')
   })
 
+  it('distinguishes a cached book that cannot be parsed from a missing file', async () => {
+    const entry = { id: 'corrupt-book', title: 'Unreadable Book', author: 'A', format: 'epub', fileName: 'unreadable.epub', hasCachedFile: true }
+    shelf.set('profile-reader', [entry])
+    cachedFiles.set('profile-reader:corrupt-book', new File(['bad epub'], 'unreadable.epub'))
+    parseLocalBookFile.mockRejectedValueOnce(new Error('Fixture parser detail'))
+    await mount()
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Unreadable Book (EPUB)'))?.click()
+    })
+
+    const status = host.querySelector('[role="status"]')
+    expect(status?.textContent).toContain('saved book file could not be read')
+    expect(status?.textContent).toContain('reading progress is still saved')
+    expect(status?.textContent).not.toContain('not available on this device')
+    expect(status?.textContent).not.toContain('Fixture parser detail')
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+  })
+
   it('explains a missing downloaded book, offers available recovery routes, and keeps its profile progress', async () => {
     const entry = {
       id: 'download:book-removed',
