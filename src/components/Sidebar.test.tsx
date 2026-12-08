@@ -254,6 +254,8 @@ describe('Kinora Premium Sidebar Component Suite', () => {
 
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add Help & Learning to favourites"]')!.click())
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add TV Guide to favourites"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Channels"]')!.click())
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Move Media Library up"]')!.click())
     const density = panel.querySelector<HTMLSelectElement>('select')!
     await act(async () => {
@@ -261,12 +263,16 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       density.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    expect(localStorage.getItem('kinora.sidebar.customization.v1.default')).toContain('"favorites":["help"]')
     const saved = JSON.parse(localStorage.getItem('kinora.sidebar.customization.v1.default')!)
+    expect(saved.favorites).toContain('help')
+    expect(saved.favorites).toContain('live:/live')
+    expect(saved.hidden).toContain('live:/live?view=channels')
     expect(saved.order.indexOf('library')).toBeLessThan(saved.order.indexOf('movies-series'))
     expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
     expect(container.querySelector('button[title="Discover"]')).toBeNull()
     expect(container.querySelector('a[title^="Sources"]')).not.toBeNull()
+    expect(container.querySelector('a[href="/live?view=channels"]')).toBeNull()
+    expect(container.querySelector('a[href="/live"] .sidebar-favorite-mark')).not.toBeNull()
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {
