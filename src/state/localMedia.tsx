@@ -161,7 +161,12 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
         autoScan: true,
         scanIntervalHours: 6,
       }
-      const saved = await saveLocalLibrary(newLib)
+      let saved: LocalLibrary
+      try {
+        saved = await saveLocalLibrary(newLib)
+      } catch {
+        return null
+      }
       if (saved) {
         setLibraries((prev) => [...prev.filter((l) => l.id !== newLib.id), saved])
         // Trigger initial scan in background
@@ -179,7 +184,12 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   )
 
   const removeLibrary = useCallback(async (id: string): Promise<boolean> => {
-    const ok = await deleteLocalLibrary(id)
+    let ok = false
+    try {
+      ok = await deleteLocalLibrary(id)
+    } catch {
+      return false
+    }
     if (ok) {
       setLibraries((prev) => prev.filter((l) => l.id !== id))
       await reloadAll()

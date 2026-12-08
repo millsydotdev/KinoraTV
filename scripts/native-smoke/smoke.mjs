@@ -12,6 +12,7 @@ const phases = new Set([
   'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
   'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
   'release-offline', 'release-removal', 'external-link',
+  'settings-storage',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -22,6 +23,20 @@ if (app === '--check-phase') process.exit(0)
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`
+const SETTINGS_MEDIA_PATH = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/disposable media/${'nested-library/'.repeat(8)}Films`
+if (phase === 'settings-storage') {
+  fs.mkdirSync(SETTINGS_MEDIA_PATH, { recursive: true })
+  fs.mkdirSync(STORE, { recursive: true })
+  fs.writeFileSync(`${STORE}/local_libraries.json`, JSON.stringify([{
+    id: 'library_settings_smoke',
+    name: 'Disposable long path',
+    mediaType: 'movies',
+    folders: [SETTINGS_MEDIA_PATH],
+    lastScannedAt: null,
+    autoScan: false,
+    scanIntervalHours: 6,
+  }]))
+}
 const results = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
 const profileStartedAt = new Date().toISOString()
@@ -239,6 +254,17 @@ try {
     await pointerClickSel('[aria-label="Go forward"]'); await wait(250)
     ok('history forward restores the Guide view', !(await js(`return location.search`)).includes('view=channels'))
     await noSecrets()
+  }
+
+  if (phase === 'settings-storage') {
+    await go('/library?tab=local')
+    const pathState = await js(`const p = document.querySelector('.lib-path'); return p ? { title: p.title, clientWidth: p.clientWidth, scrollWidth: p.scrollWidth } : null`)
+    ok('long library paths stay inside their card and remain available on hover', !!pathState && pathState.scrollWidth > pathState.clientWidth && pathState.title === SETTINGS_MEDIA_PATH, JSON.stringify(pathState))
+    await capture('settings-local-media-long-path.png')
+    await go('/settings/storage')
+    const volumeState = await js(`const row = document.querySelector('.settings-media-volumes'); return row ? { text: row.textContent, path: row.querySelector('.settings-media-volume-path')?.textContent, title: row.querySelector('.settings-media-volume-path')?.title, openButtons: row.querySelectorAll('button').length, overflow: document.documentElement.scrollWidth > innerWidth } : null`)
+    ok('storage settings show the library volume, refresh action, and no app-data path', !!volumeState && volumeState.openButtons >= 2 && !volumeState.overflow && !volumeState.text.includes('io.github.millsydotdev.kinora'), JSON.stringify(volumeState))
+    await capture('settings-local-media-storage.png')
   }
 
   if (phase === 'soak') {

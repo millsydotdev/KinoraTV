@@ -3199,6 +3199,16 @@ export async function selectLocalMediaFolder(folderPath?: string): Promise<strin
   }
 }
 
+export async function openLocalMediaFolder(folderPath: string): Promise<boolean> {
+  if (!isTauri()) return false
+  try {
+    await invoke('open_local_media_folder', { folderPath })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function openLocalMediaStream(mediaId: string): Promise<OpenedStream | null> {
   if (!isTauri()) {
     return {

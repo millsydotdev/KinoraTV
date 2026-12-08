@@ -1631,18 +1631,23 @@ mod desktop {
         }
         #[cfg(target_os = "linux")]
         {
-            if let Ok(output) = std::process::Command::new("zenity")
-                .args([
-                    "--file-selection",
-                    "--directory",
-                    "--title=Select Media Folder",
-                ])
-                .output()
-            {
-                if output.status.success() {
-                    let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    if !s.is_empty() && std::path::Path::new(&s).is_dir() {
-                        return Ok(Some(s));
+            for (program, args) in [
+                (
+                    "zenity",
+                    &[
+                        "--file-selection",
+                        "--directory",
+                        "--title=Select Media Folder",
+                    ][..],
+                ),
+                ("kdialog", &["--getexistingdirectory"][..]),
+            ] {
+                if let Ok(output) = std::process::Command::new(program).args(args).output() {
+                    if output.status.success() {
+                        let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                        if !s.is_empty() && std::path::Path::new(&s).is_dir() {
+                            return Ok(Some(s));
+                        }
                     }
                 }
             }
@@ -1662,7 +1667,62 @@ mod desktop {
                 }
             }
         }
+        #[cfg(target_os = "windows")]
+        {
+            let script = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = 'Select Media Folder'; if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $dialog.SelectedPath }";
+            if let Ok(output) = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .output()
+            {
+                if output.status.success() {
+                    let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if !s.is_empty() && std::path::Path::new(&s).is_dir() {
+                        return Ok(Some(s));
+                    }
+                }
+            }
+        }
         Ok(None)
+    }
+
+    /// Opens an existing local folder in the operating system's default file manager.
+    #[tauri::command]
+    fn open_local_media_folder(folder_path: String) -> Result<(), ingest::IngestError> {
+        let path = std::path::PathBuf::from(folder_path)
+            .canonicalize()
+            .map_err(|_| {
+                ingest::IngestError::new(ingest::ErrorCode::Storage, "Folder is unavailable.")
+            })?;
+        if !path.is_dir() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "Folder is unavailable.",
+            ));
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            #[cfg(target_os = "windows")]
+            let mut command = std::process::Command::new("explorer.exe");
+            #[cfg(target_os = "macos")]
+            let mut command = std::process::Command::new("open");
+            #[cfg(target_os = "linux")]
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(path);
+            command.spawn().map(|_| ()).map_err(|_| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "Could not open the system file manager.",
+                )
+            })
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            let _ = path;
+            Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "Opening folders is unavailable on this platform.",
+            ))
+        }
     }
 
     /// Starts a playback stream for an indexed local media file inside an approved library root.
@@ -2155,6 +2215,7 @@ mod desktop {
                 get_local_media_catalogue,
                 get_storage_volumes_info,
                 select_local_media_folder,
+                open_local_media_folder,
                 open_local_media_stream,
                 start_remote_server,
                 stop_remote_server,

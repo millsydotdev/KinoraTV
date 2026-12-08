@@ -7,7 +7,7 @@ import { useToast } from '../components/Toast'
 import { NotificationContext } from '../components/Notifications'
 import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
-import { getAppInfo, checkForUpdates, installUpdate, restartApp, inNativeShell, getArtworkCacheStats, clearArtworkCache, retryFailedArtwork, type ArtworkCacheStats, type AppInfo, APP_VERSION, APP_ENV, isStaging, isProduction, getVersionChannel, formatChannelName, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources } from '../lib/native'
+import { getAppInfo, checkForUpdates, installUpdate, restartApp, inNativeShell, getArtworkCacheStats, clearArtworkCache, retryFailedArtwork, type ArtworkCacheStats, type AppInfo, APP_VERSION, APP_ENV, isStaging, isProduction, getVersionChannel, formatChannelName, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
 import { useClientSync, evaluateServerCompatibility } from '../lib/clientSync'
 import {
   createInitialUpdaterState,
@@ -2254,7 +2254,8 @@ function formatBytesHelper(bytes: number | null | undefined): string {
 }
 
 function StorageSettingsSection() {
-  const { storageSummary, libraries, scanAllLibraries, scanning } = useLocalMedia()
+  const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage } = useLocalMedia()
+  const toast = useToast()
   const isScanningAny = Object.values(scanning).some(Boolean)
   const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
   const totalFree = hasSummary && storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : null
@@ -2263,8 +2264,8 @@ function StorageSettingsSection() {
 
   return (
     <>
-      <Group title="Storage Capacity & Hardware Volumes">
-        <Row title="Total Capacity" hint="Aggregate of all physical filesystems hosting Kinora libraries.">
+      <Group title="Storage Capacity & Media Volumes">
+        <Row title="Total Capacity" hint="Combined capacity of volumes used by configured media libraries.">
           <span className="muted">
             {hasSummary && totalFree && totalDisk && pctUsed
               ? `${totalFree} free of ${totalDisk} (${pctUsed}% used)`
@@ -2275,14 +2276,20 @@ function StorageSettingsSection() {
           <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
         </Row>
         {storageSummary && storageSummary.volumes.length > 0 && (
-          <Row title="Connected Drives" hint="Physical filesystem mount points verified by OS.">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+          <Row title="Media Volumes" hint="Storage locations containing configured local media folders.">
+            <div className="settings-media-volumes">
               {storageSummary.volumes.map((vol) => (
-                <div key={vol.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', background: 'var(--surface-2)', padding: '6px 10px', borderRadius: 6 }}>
-                  <code>{vol.mountPoint}</code>
-                  <span>{formatBytesHelper(vol.availableBytes)} free of {formatBytesHelper(vol.totalBytes)}</span>
+                <div key={vol.id} className="settings-media-volume">
+                  <code className="settings-media-volume-path" title={vol.mountPoint}>{vol.mountPoint}</code>
+                  <span className="muted">{formatBytesHelper(vol.availableBytes)} free of {formatBytesHelper(vol.totalBytes)}</span>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={async () => {
+                    if (!await openLocalMediaFolder(vol.mountPoint)) toast('This storage location is no longer available.')
+                  }}>Open</button>
                 </div>
               ))}
+              <button type="button" className="btn btn-secondary btn-sm settings-media-refresh" onClick={() => void refreshStorage()}>
+                <Icon name="refresh" size={14} /> Refresh volumes
+              </button>
             </div>
           </Row>
         )}

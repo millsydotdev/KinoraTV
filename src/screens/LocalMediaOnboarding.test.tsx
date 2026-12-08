@@ -108,5 +108,16 @@ describe('local media onboarding', () => {
 
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'films' })
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps ?? []).not.toContain('films')
+    expect(text()).toContain('Failed to save library. Ensure folder is accessible.')
+  })
+
+  it('keeps the entered path unchanged when the native folder picker is cancelled', async () => {
+    media.chooseFolder.mockResolvedValue(null)
+    await mount()
+    await click('Connect Folder')
+    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await click('Browse...')
+
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="/mnt/storage/Movies"]')?.value).toBe('/media/films')
   })
 })

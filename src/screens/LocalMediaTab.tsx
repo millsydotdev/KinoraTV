@@ -149,6 +149,8 @@ export function LocalMediaTab() {
     const ok = await removeLibrary(target.id)
     if (ok) {
       toast(`Disconnected "${target.name}".`)
+    } else {
+      toast(`Could not disconnect "${target.name}". Your library is still configured.`)
     }
   }
 
