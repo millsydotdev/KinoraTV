@@ -243,6 +243,32 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.documentElement.style.getPropertyValue('--side-w')).toBe('360px')
   })
 
+  it('customizes navigation per profile while keeping Home, Sources and Help available', async () => {
+    await mount('/')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-customize-trigger')!.click())
+    const panel = container.querySelector<HTMLElement>('#sidebar-customize-panel')!
+    expect(panel).not.toBeNull()
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Home"]')?.disabled).toBe(true)
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Sources"]')?.disabled).toBe(true)
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Help & Learning"]')?.disabled).toBe(true)
+
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add Help & Learning to favourites"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')!.click())
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Move Media Library up"]')!.click())
+    const density = panel.querySelector<HTMLSelectElement>('select')!
+    await act(async () => {
+      density.value = 'compact'
+      density.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(localStorage.getItem('kinora.sidebar.customization.v1.default')).toContain('"favorites":["help"]')
+    const saved = JSON.parse(localStorage.getItem('kinora.sidebar.customization.v1.default')!)
+    expect(saved.order.indexOf('library')).toBeLessThan(saved.order.indexOf('movies-series'))
+    expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
+    expect(container.querySelector('button[title="Discover"]')).toBeNull()
+    expect(container.querySelector('a[title^="Sources"]')).not.toBeNull()
+  })
+
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 1100px'),
