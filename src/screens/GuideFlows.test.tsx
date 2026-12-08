@@ -351,11 +351,22 @@ describe('Live TV with a guide', () => {
     expect(next.className).not.toContain('is-now')
     expect(next.getAttribute('aria-label')).not.toContain('scheduled now')
     expect([...one.querySelectorAll('.prog')].find((p) => p.textContent?.includes('Earlier Show'))?.className).toContain('is-past')
+    expect(document.querySelector('.guide-now-indicator')?.getAttribute('aria-label')).toMatch(/^Current time /)
     expect(row('Gone Channel').textContent).toContain('Not found in its guide; match it in Sources')
     expect(row('No Id Channel').textContent).toContain('No guide id; match it in Sources')
     expect(text()).toContain('Europe/London')
     expect(text()).not.toContain('Now Playing') // nothing is tuned until the user chooses a channel
     for (const s of SECRETS) expect(document.documentElement.outerHTML).not.toContain(s)
+  })
+
+  it('moves the Guide date when jumping to tomorrow prime time', async () => {
+    await mount('/live')
+    await click(document.querySelector('[aria-label="Time jump and timeline zoom"]')!)
+    await click(button('Tomorrow Prime Time'))
+
+    const params = new URLSearchParams(locationKey.split('?')[1])
+    expect(params.get('guideDay')).toBe('1')
+    expect(document.querySelector('[aria-label="Guide day"]')?.textContent).toContain('Tomorrow')
   })
 
   it('clears a programme selection when moving to another Guide day', async () => {

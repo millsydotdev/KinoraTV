@@ -834,4 +834,37 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => dupBtn.click())
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
+
+  it('clears the reset-preview toast after applying the appearance', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const clickButton = async (label: string) => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find((item) => item.textContent?.trim() === label)
+      expect(button).toBeDefined()
+      await act(async () => button!.click())
+      await settle()
+    }
+
+    await clickButton('Reset to defaults')
+    expect(document.querySelector('.toasts')?.textContent).toContain('Previewing Kinora default appearance')
+    await clickButton('Apply changes')
+
+    const activeToasts = [...document.querySelectorAll('.toasts .toast')].map((toast) => toast.textContent?.trim())
+    expect(activeToasts).toEqual(['Appearance applied to this profile'])
+  }, 20_000)
 })

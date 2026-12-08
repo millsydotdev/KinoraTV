@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
+import { NotificationContext } from '../components/Notifications'
 import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
 import { getAppInfo, checkForUpdates, installUpdate, restartApp, inNativeShell, getArtworkCacheStats, clearArtworkCache, retryFailedArtwork, type ArtworkCacheStats, type AppInfo, APP_VERSION, APP_ENV, isStaging, isProduction, getVersionChannel, formatChannelName, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources } from '../lib/native'
@@ -578,6 +579,7 @@ function AppearanceSection({
   toggle?: (key: BoolPref, title: string, hint?: string, pending?: boolean) => ReactNode
 }) {
   const toast = useToast()
+  const notifications = useContext(NotificationContext)
   const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
   const [looksState, setLooksState] = useState(() => ({ profileId, ...loadAppearanceLooks(localStorage, profileId) }))
   const [newLookName, setNewLookName] = useState('')
@@ -653,6 +655,7 @@ function AppearanceSection({
       toast('Could not apply this appearance. Check storage and try again.')
       return
     }
+    notifications?.dismissByKey('appearance-preview')
     toast('Appearance applied to this profile')
   }
   const saveCurrentLook = () => {
@@ -690,11 +693,12 @@ function AppearanceSection({
   }
   const revertAppearanceDraft = () => {
     setDraft(appearanceLookSettings(savedPrefs))
+    notifications?.dismissByKey('appearance-preview')
     toast('Preview reverted to saved profile appearance')
   }
   const resetAppearanceToDefaults = () => {
     setDraft(appearanceLookSettings(defaultPrefs))
-    toast('Previewing Kinora default appearance. Choose Apply changes to save.')
+    toast('Previewing Kinora default appearance. Choose Apply changes to save.', { dedupeKey: 'appearance-preview' })
   }
   const exportLooks = () => {
     try {

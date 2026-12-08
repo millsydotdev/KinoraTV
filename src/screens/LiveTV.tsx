@@ -1730,7 +1730,7 @@ export function LiveTV() {
                         </span>
                       )
                     })}
-                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-label={`Scheduled time ${clock(now, prefs.timeFormat)}`}>{clock(now, prefs.timeFormat)}</span>}
+                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-label={`Current time ${clock(now, prefs.timeFormat)}`}>{clock(now, prefs.timeFormat)}</span>}
                   </div>
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
