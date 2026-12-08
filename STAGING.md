@@ -90,6 +90,7 @@ Automated staging builds and distributions are managed by `.github/workflows/sta
    - Generates SHA-256 checksums per platform.
 3. **Publish Staging Release (`publish-staging`)**:
    - Consolidates all platform packages and checksums into `staging-dist/`.
+   - When signed `.sig` payloads are present, generates `staging-dist/latest.json` targeting tag `staging-latest` via `scripts/generate-updater-manifest.cjs --dist-dir staging-dist --tag staging-latest`; unsigned `--no-sign` runs omit `latest.json` cleanly.
    - Publishes to GitHub Releases targeting tag `staging-latest`.
    - Marks the release as a Pre-release.
    - Never overwrites or interferes with production releases or tags.

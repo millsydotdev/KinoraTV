@@ -10,7 +10,12 @@ if (!authVersion) {
   throw new Error('Authoritative version not found in package.json');
 }
 
-const tag = `v${authVersion}`;
+const tagArgIdx = process.argv.indexOf('--tag');
+const requestedTag = tagArgIdx >= 0 && process.argv[tagArgIdx + 1] ? String(process.argv[tagArgIdx + 1]).trim() : '';
+if (requestedTag && !/^[A-Za-z0-9._-]+$/.test(requestedTag)) {
+  throw new Error(`Invalid --tag value "${requestedTag}".`);
+}
+const tag = requestedTag || `v${authVersion}`;
 const distArgIdx = process.argv.indexOf('--dist-dir');
 const requireArm64 = process.argv.includes('--require-arm64');
 const requireAndroid = process.argv.includes('--require-android');

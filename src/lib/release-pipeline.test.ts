@@ -343,4 +343,16 @@ describe('Release manifest generation and asset verification scripts', () => {
     })
     expect(verifyOut).toContain('[RELEASE VERIFY OK]')
   })
+
+  it('supports --tag staging-latest for staging updater manifest generation', () => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir, '--tag', 'staging-latest'], { cwd: REPO_ROOT })
+    const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
+      release_url?: string
+      platforms: Record<string, { url: string; signature: string }>
+    }
+    expect(manifest.release_url).toBe('https://github.com/millsydotdev/KinoraTV/releases/tag/staging-latest')
+    expect(manifest.platforms['linux-x86_64']?.url).toContain('/releases/download/staging-latest/')
+    expect(manifest.platforms['windows-x86_64']?.url).toContain('/releases/download/staging-latest/')
+  })
 })
