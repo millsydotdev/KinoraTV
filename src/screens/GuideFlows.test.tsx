@@ -370,6 +370,28 @@ describe('Live TV with a guide', () => {
     expect(document.querySelector('[aria-label="Guide day"]')?.textContent).toContain('Tomorrow')
   })
 
+  it('uses Now to return from a selected day and closes the separate Time panel', async () => {
+    await mount('/live?guideDay=1')
+    await click(document.querySelector('[aria-label="Time jump and timeline zoom"]')!)
+    await click(document.querySelector('[aria-label="Jump to current time"]')!)
+
+    expect(document.querySelector('.guide-time-popover')).toBeNull()
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('guideDay')).toBe('0')
+  })
+
+  it('closes the Time panel when keyboard focus moves to the next Guide control', async () => {
+    await mount('/live')
+    await click(document.querySelector('[aria-label="Time jump and timeline zoom"]')!)
+
+    const lastTimeControl = document.querySelector<HTMLButtonElement>('.live-zoom-seg-btn:last-child')!
+    const nextControl = document.querySelector<HTMLButtonElement>('[aria-label="Open channel filters"]')!
+    await act(async () => lastTimeControl.focus())
+    await act(async () => nextControl.focus())
+
+    expect(document.activeElement).toBe(nextControl)
+    expect(document.querySelector('.guide-time-popover')).toBeNull()
+  })
+
   it('clears a programme selection when moving to another Guide day', async () => {
     await mount('/live')
     const current = [...row('Channel One').querySelectorAll('.prog')]

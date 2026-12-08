@@ -1059,7 +1059,14 @@ export function LiveTV() {
         <span>Now</span>
       </button>
 
-      <div className="live-popover-wrap" ref={timeMenuRef}>
+      <div
+        className="live-popover-wrap"
+        ref={timeMenuRef}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget
+          if (!(next instanceof Node) || !event.currentTarget.contains(next)) setOpenMenu(null)
+        }}
+      >
         <button
           type="button"
           ref={timeTriggerRef}
