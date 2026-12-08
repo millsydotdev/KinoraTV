@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodePovHatAxis, GamepadController, type GamepadAction, type GamepadActionMeta } from './gamepadNav'
 import { DEFAULT_INPUT_CONFIG, resetInputConfig, setInputCaptureMode } from './inputManager'
 
@@ -47,6 +47,37 @@ describe('gamepadNav', () => {
 
     controller.evaluateGamepadState(mockGamepad)
     expect(actions).toEqual(['right'])
+  })
+
+  it('does not emit navigation for multiple connected idle controllers', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({ onAction: (action) => actions.push(action) })
+    for (let index = 0; index < 3; index++) {
+      controller.evaluateGamepadState({ index, id: `Idle ${index}`, connected: true, buttons: makeButtons(), axes: [0, 0, 0, 0] })
+    }
+    expect(actions).toEqual([])
+  })
+
+  it('clears held buttons when a controller disconnects and reconnects', () => {
+    const actions: GamepadAction[] = []
+    const controller = new GamepadController({ onAction: (action) => actions.push(action), repeatIntervalMs: 0 })
+    const pad = { index: 0, id: 'Xbox Controller', connected: true, mapping: 'standard', buttons: makeButtons([0]), axes: [0, 0] } as unknown as Gamepad
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'getGamepads')
+    const getGamepads = vi.fn<() => Gamepad[]>().mockReturnValue([pad])
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getGamepads })
+    try {
+      controller.syncConnectedSnapshot()
+      controller.evaluateGamepadState(pad)
+      getGamepads.mockReturnValue([])
+      controller.syncConnectedSnapshot()
+      getGamepads.mockReturnValue([pad])
+      controller.syncConnectedSnapshot()
+      controller.evaluateGamepadState(pad)
+      expect(actions).toEqual(['select', 'select'])
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'getGamepads', previous)
+      else delete (navigator as unknown as Record<string, unknown>).getGamepads
+    }
   })
 
   it('maps face buttons, bumpers, triggers, and media buttons to actions', () => {
