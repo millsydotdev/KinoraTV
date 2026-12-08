@@ -1079,6 +1079,27 @@ mod tests {
     }
 
     #[test]
+    fn explicit_logo_url_uses_its_channel_cache_before_tvg_fallback() {
+        let tmp = TempDir::new("logo-url-channel-cache");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        let url = "https://images.example/source-b.png";
+        let source_b = b"GIF89aB";
+        store.write_cached(&format!("channel:source-b~channel:url:{url}"), source_b);
+        store.write_cached("tvg:shared.channel", TEST_PNG);
+
+        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+            Some(url),
+            Some("source-b~channel"),
+            Some("shared.channel"),
+        ))
+        .expect("URL-scoped channel cache should resolve");
+        let art = result.expect("URL-scoped channel art should be returned");
+
+        assert_eq!(art.mime_type, "image/gif");
+        assert_eq!(art.bytes, source_b);
+    }
+
+    #[test]
     fn changed_logo_url_does_not_reuse_unscoped_channel_cache() {
         let tmp = TempDir::new("logo-url-change");
         let store = ArtworkStore::new(Some(tmp.0.clone()));
