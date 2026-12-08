@@ -226,7 +226,7 @@ describe('voiceAndAgentManager lifecycle and provider security', () => {
   it('publishes a terminal failure when an agent capability rejects', async () => {
     const unregister = kinoraCapabilities.registerDelegates({ castHandoff: async () => { throw new Error('private failure') } })
     const result = await voiceAndAgentManager.processNaturalCommand('cast to Living Room TV')
-    expect(result).toMatchObject({ success: false, intentType: 'handoff', message: 'Kinora could not complete that command.' })
+    expect(result).toMatchObject({ success: false, intentType: 'handoff', message: 'Playback handoff is not available right now.' })
     expect(voiceAndAgentManager.getLastResult()).toEqual(result)
     unregister()
   })

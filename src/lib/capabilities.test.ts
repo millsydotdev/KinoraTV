@@ -88,6 +88,20 @@ describe('kinoraCapabilities unified service', () => {
     unregister()
   })
 
+  it('reports handoff unavailable when the delegate is missing or fails', async () => {
+    const missing = await kinoraCapabilities.handoffPlayback('device-1')
+    expect(missing).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+
+    const unregister = kinoraCapabilities.registerDelegates({
+      castHandoff: async () => { throw new Error('private failure') },
+    })
+    const failed = await kinoraCapabilities.handoffPlayback('device-1')
+    expect(failed).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(failed.message).not.toContain('private failure')
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+    unregister()
+  })
+
   it('reports library updates unavailable when no application delegate is registered', () => {
     const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
 

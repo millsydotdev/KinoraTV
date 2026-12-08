@@ -476,20 +476,21 @@ class KinoraCapabilityService {
     const denied = this.checkScope(caller, 'handoff', 'control:cast', 'Caller lacks media handoff capability')
     if (denied) return denied
 
-    if (this.delegates.castHandoff) {
-      const ok = await this.delegates.castHandoff(targetDeviceId, media)
-      if (!ok) {
-        this.recordAudit(caller, 'handoff', 'control:cast', 'error', `Device ${targetDeviceId} not reachable`)
-        return { ok: false, code: 'UNAVAILABLE', message: `Could not reach target device: ${targetDeviceId}` }
-      }
-    } else if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kinora:cast_handoff', {
-        detail: { targetDeviceId, media },
-      }))
+    const handoff = this.delegates.castHandoff
+    let ok = false
+    try {
+      ok = handoff ? await handoff(targetDeviceId, media) : false
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      const message = 'Playback handoff is not available right now.'
+      this.recordAudit(caller, 'handoff', 'control:cast', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
     }
 
-    this.recordAudit(caller, 'handoff', 'control:cast', 'allowed', `Handoff initiated to ${targetDeviceId}`)
-    return { ok: true, code: 'OK', message: `Initiating playback handoff to ${targetDeviceId}` }
+    this.recordAudit(caller, 'handoff', 'control:cast', 'allowed', `Handoff accepted by ${targetDeviceId}`)
+    return { ok: true, code: 'OK', message: `Playback handoff accepted by ${targetDeviceId}.` }
   }
 
   public async getRecordingsStatus(caller?: CapabilityCaller): Promise<CapabilityResult<{ total: number; active: number; completed: number; failed: number }>> {
