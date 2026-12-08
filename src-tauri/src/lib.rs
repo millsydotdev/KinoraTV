@@ -1677,7 +1677,7 @@ mod desktop {
                 if output.status.success() {
                     return selected_media_folder(&output.stdout);
                 }
-                if output.status.code() == Some(1) && output.stderr.is_empty() {
+                if linux_folder_picker_cancelled(output.status.code()) {
                     return Ok(None);
                 }
             }
@@ -1764,6 +1764,11 @@ end run"#;
                 "Folder browsing is unavailable on this platform. Enter a folder path manually.",
             ))
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn linux_folder_picker_cancelled(exit_code: Option<i32>) -> bool {
+        exit_code == Some(1)
     }
 
     /// Opens an existing local folder in the operating system's default file manager.
@@ -2359,6 +2364,8 @@ pub use desktop::run;
 
 #[cfg(all(test, feature = "desktop"))]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::desktop::linux_folder_picker_cancelled;
     use super::desktop::*;
 
     #[test]
@@ -2383,6 +2390,14 @@ mod tests {
         );
 
         std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_folder_picker_exit_code_one_means_cancel() {
+        assert!(linux_folder_picker_cancelled(Some(1)));
+        assert!(!linux_folder_picker_cancelled(Some(2)));
+        assert!(!linux_folder_picker_cancelled(None));
     }
 
     #[test]
