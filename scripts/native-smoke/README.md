@@ -88,6 +88,9 @@ unpack with `rpm2cpio … | cpio -idm` into `$KINORA_SMOKE_DIR/faketime`, then f
 Release builds cannot reach 127.0.0.1 (checked by the `release` phase), so they import files and use
 the public test stream instead.
 
+`release-perf` profiles the packaged UI with those imported files. The source refresh and local HLS/AES
+playback trace belongs to the dev `perf` phase, which runs with the loopback fixture server.
+
 Each line printed is `PASS`, `FAIL` or `NOTE` (a measurement). Timings depend on the machine and on
 whether React runs in development (Vite) or production (release) mode.
 The `soak` phase also writes a JSON RSS trace under `$KINORA_SMOKE_DIR` with elapsed-time process

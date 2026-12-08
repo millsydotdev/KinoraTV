@@ -55,6 +55,7 @@ export function isProgrammeCatchupAvailable(
   return getProgrammeCatchupAvailability(channel, programme, now) === 'available'
 }
 
+
 export function getProgrammeCatchupAvailability(
   channel: Channel | null | undefined,
   programme: Programme | null | undefined,
@@ -64,8 +65,8 @@ export function getProgrammeCatchupAvailability(
   if (!hasValidProgrammeRange(programme)) return 'unavailable'
   if (!isCatchupSupportedChannel(channel)) return 'unavailable'
 
-  // Programme must have already completed or at least started
-  if (programme.start >= now) return 'unavailable'
+  // A broadcast is replayable only after its scheduled end time.
+  if (programme.stop > now) return 'unavailable'
 
   const archiveDays = channel.tvArchiveDuration
   if (!Number.isFinite(archiveDays) || !archiveDays || archiveDays < 0) return 'unknown'

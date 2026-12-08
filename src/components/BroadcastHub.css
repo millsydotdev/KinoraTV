@@ -1082,6 +1082,10 @@
   color: #fecaca;
 }
 
+@media (pointer: coarse) {
+  .bh-browse-more { min-height: 44px; }
+}
+
 /* Accessible Focus & Reduced Motion */
 .bh-seg-btn:focus-visible,
 .bh-expand-pill:focus-visible,
