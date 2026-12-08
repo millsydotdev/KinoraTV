@@ -81,6 +81,14 @@ describe('kinoraCapabilities unified service', () => {
     unregister()
   })
 
+  it('reports library updates unavailable when no application delegate is registered', () => {
+    const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(result.message).toContain('could not be updated')
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+  })
+
   it('rejects invalid or unavailable playback commands and reports handler failure', () => {
     expect(kinoraCapabilities.controlPlayback('seek', Number.NaN).code).toBe('INVALID')
     expect(kinoraCapabilities.controlPlayback('volume', 0).code).toBe('INVALID')

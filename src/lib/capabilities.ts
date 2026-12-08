@@ -450,13 +450,7 @@ class KinoraCapabilityService {
 
     const label = list === 'favourites' ? 'favourite' : 'watchlist'
     const delegate = list === 'favourites' ? this.delegates.toggleFavourite : this.delegates.toggleWatchlist
-    let dispatched = false
-    if (delegate) {
-      dispatched = delegate(itemRef, action)
-    } else if (typeof window !== 'undefined') {
-      const eventName = list === 'favourites' ? 'kinora:toggle_favourite' : 'kinora:toggle_watchlist'
-      dispatched = window.dispatchEvent(new CustomEvent(eventName, { detail: { ref: itemRef, action } }))
-    }
+    const dispatched = delegate?.(itemRef, action) ?? false
 
     if (!dispatched) {
       const message = `The ${label} item could not be updated.`
