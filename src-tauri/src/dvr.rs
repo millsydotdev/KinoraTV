@@ -1283,11 +1283,7 @@ impl DvrEngine {
                         }
                         recs.insert(index, restored);
                         if let Some(dir) = &self.dir {
-                            if let Err(error) =
-                                Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs)
-                            {
-                                return Err(error);
-                            }
+                            Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs)?;
                         }
                         return Err(IngestError::new(
                             ErrorCode::Storage,
