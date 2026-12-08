@@ -115,12 +115,12 @@ export function BookReaderModal({
     document.addEventListener('fullscreenchange', sync)
     return () => {
       document.removeEventListener('fullscreenchange', sync)
-      if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen()
+      if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {})
     }
   }, [])
 
   useEffect(() => {
-    if (!isOpen && document.fullscreenElement === dialogRef.current) void document.exitFullscreen()
+    if (!isOpen && document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {})
   }, [isOpen])
 
   // Clean up PDF object URLs when unmounting or swapping books
@@ -364,7 +364,7 @@ export function BookReaderModal({
   }
 
   const closeReader = () => {
-    if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen().finally(onClose)
+    if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {}).finally(onClose)
     else onClose()
   }
 

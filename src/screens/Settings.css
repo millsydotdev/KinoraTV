@@ -965,11 +965,15 @@
 
 .appearance-product-preset .appearance-preview {
   grid-row: auto;
-  min-height: 118px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: clamp(80px, 24vw, 118px);
   aspect-ratio: 2.6;
   background: var(--canvas-image, none), var(--bg);
   padding: 8px;
   gap: 7px;
+  box-sizing: border-box;
 }
 .appearance-product-preset .appearance-preview-nav {
   align-items: center;

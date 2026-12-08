@@ -128,7 +128,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       icon: 'fullscreen',
       category: 'Actions',
       run: () => {
-        if (document.fullscreenElement) void document.exitFullscreen()
+        if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
         else void document.documentElement.requestFullscreen?.()
       },
     },

@@ -147,7 +147,7 @@ export function TrailerPlayerModal({
           void containerRef.current.requestFullscreen?.()
           setIsFullscreen(true)
         } else {
-          void document.exitFullscreen?.()
+          void document.exitFullscreen?.().catch(() => {})
           setIsFullscreen(false)
         }
       } else if (e.key === 'ArrowLeft' && isDirect && videoRef.current) {

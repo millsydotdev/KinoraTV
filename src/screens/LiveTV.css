@@ -604,6 +604,12 @@
   .guide-overview-readout { grid-column: 2; grid-row: 1; }
   .guide-overview-zone { display: none; }
 }
+@media (max-width: 420px) {
+  .guide-overview { grid-template-columns: minmax(0, 1fr); gap: 6px; min-height: 88px; }
+  .guide-overview-date { grid-column: 1; grid-row: 1; flex-wrap: wrap; }
+  .guide-overview-readout { grid-column: 1; grid-row: 2; justify-content: flex-start; }
+  .guide-overview-navigator { grid-column: 1; grid-row: 3; }
+}
 
 .guide-inner {
   position: relative;
