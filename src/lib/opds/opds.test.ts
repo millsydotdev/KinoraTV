@@ -149,6 +149,7 @@ describe('OPDS 1.2 and 2.0 Catalogue Parser', () => {
     expect(buildOpdsSearchUrl(template2, 'Dune')).toBe('https://example.com/opds/query?q=Dune')
 
     expect(buildOpdsSearchUrl('https://example.com/opds#books', 'Dune')).toBe('https://example.com/opds?q=Dune#books')
+    expect(buildOpdsSearchUrl('https://example.com/opds?limit=10#books', 'Dune')).toBe('https://example.com/opds?limit=10&q=Dune#books')
   })
 })
 
