@@ -9,6 +9,7 @@ import { createSource } from '../state/playlists'
 import { ProfileProvider } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
+import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -35,6 +36,9 @@ vi.mock('../lib/native', async (original) => {
     clearArtworkCache: vi.fn().mockResolvedValue(0),
     retryFailedArtwork: vi.fn().mockResolvedValue(true),
     getLocalLibraries: vi.fn().mockResolvedValue([]),
+    inNativeShell: vi.fn().mockReturnValue(false),
+    selectLocalMediaFolder: vi.fn().mockResolvedValue({ status: 'cancelled' }),
+    openLocalMediaFolder: vi.fn().mockResolvedValue(true),
     getLocalMediaCatalogue: vi.fn().mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 }),
     getStorageVolumesInfo: vi.fn().mockResolvedValue(null),
   }
@@ -63,6 +67,11 @@ beforeEach(() => {
     activeConnections: 0,
   }))
   vi.mocked(native.getLocalLibraries).mockResolvedValue([])
+  vi.mocked(native.inNativeShell).mockReturnValue(false)
+  vi.mocked(native.selectLocalMediaFolder).mockReset()
+  vi.mocked(native.selectLocalMediaFolder).mockResolvedValue({ status: 'cancelled' })
+  vi.mocked(native.openLocalMediaFolder).mockReset()
+  vi.mocked(native.openLocalMediaFolder).mockResolvedValue(true)
   vi.mocked(native.getLocalMediaCatalogue).mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
   vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
     volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
@@ -102,6 +111,29 @@ const settle = async () => {
       await Promise.resolve()
     })
   }
+}
+
+async function renderSettingsLocalMediaFlow(initialPath: string) {
+  await act(async () => {
+    root!.render(
+      <MemoryRouter initialEntries={[initialPath]}>
+        <ProfileProvider>
+          <ToastProvider>
+            <StoreProvider>
+              <LocalMediaProvider>
+                <SettingsLocationProbe />
+                <Routes>
+                  <Route path="/settings/:section" element={<Settings />} />
+                  <Route path="/library" element={<LocalMediaTab />} />
+                </Routes>
+              </LocalMediaProvider>
+            </StoreProvider>
+          </ToastProvider>
+        </ProfileProvider>
+      </MemoryRouter>
+    )
+  })
+  await settle()
 }
 
 const currentUserRatings = () => (window as typeof window & {
@@ -179,6 +211,87 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('.settings-media-volumes')).toBeNull()
     expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
     expect(document.body.textContent).not.toMatch(/\/mnt\/storage\/(Movies|TV)|\/home\/millsy/)
+  })
+
+  it('completes Settings search, folder selection, cancel, volume open, and saved-folder reopen from a clean profile', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    vi.mocked(native.getLocalLibraries).mockImplementation(async () => {
+      try {
+        const saved = localStorage.getItem('kinora.local_libraries.v1')
+        return saved ? JSON.parse(saved) : []
+      } catch {
+        return []
+      }
+    })
+    vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+      volumes: [{
+        id: 'volume-films', mountPoint: '/mnt/Films', label: 'Films Drive',
+        totalBytes: 2_000_000, availableBytes: 1_000_000, usedBytes: 1_000_000, percentUsed: 50,
+      }],
+      totalDiskBytes: 2_000_000, availableDiskBytes: 1_000_000, usedDiskBytes: 1_000_000,
+      percentUsed: 50, mediaIndexedBytes: 0, mediaItemCount: 0,
+    })
+    vi.mocked(native.selectLocalMediaFolder)
+      .mockResolvedValueOnce({ status: 'cancelled' })
+      .mockResolvedValueOnce({ status: 'selected', path: '/disposable/media/films' })
+
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent))
+      .toContain('Content & Libraries')
+    const search = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'local media folders')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const result = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+      .find((button) => button.textContent?.includes('Local media folders'))
+    expect(result).toBeTruthy()
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await settle()
+
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent)
+      .toBe('/settings/storage?highlight=set-local-folders')
+    expect(document.getElementById('set-local-folders')).not.toBeNull()
+    const openVolume = document.querySelector<HTMLButtonElement>('button[aria-label="Open /mnt/Films in file manager"]')
+    expect(openVolume).not.toBeNull()
+    await act(async () => openVolume!.click())
+    expect(native.openLocalMediaFolder).toHaveBeenCalledWith('/mnt/Films')
+
+    const addFolder = document.querySelector<HTMLAnchorElement>('a[href="/library?tab=local&addFolder=1"]')
+    expect(addFolder).not.toBeNull()
+    await act(async () => addFolder!.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/library?tab=local')
+    expect(document.body.textContent).toContain('Connect Local Media Folder')
+
+    const folderInput = document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(folderInput, '/disposable/media/films')
+      folderInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const browse = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Browse'))!
+    await act(async () => browse.click())
+    expect(folderInput.value).toBe('/disposable/media/films')
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(1, '/disposable/media/films')
+    await act(async () => browse.click())
+    expect(folderInput.value).toBe('/disposable/media/films')
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(2, '/disposable/media/films')
+
+    const submit = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Connect & Scan'))!
+    await act(async () => submit.click())
+    await settle()
+    const saved = JSON.parse(localStorage.getItem('kinora.local_libraries.v1') ?? '[]')
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ name: 'films', mediaType: 'movies', folders: ['/disposable/media/films'] })
+
+    await act(async () => root!.unmount())
+    root = createRoot(host!)
+    await renderSettingsLocalMediaFlow('/settings/storage')
+    expect(document.querySelector('.settings-local-folder-list')?.textContent).toContain('films')
+    expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/media/films')
   })
 
   it('restores user preferences into the active profile only', async () => {
