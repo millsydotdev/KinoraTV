@@ -57,7 +57,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_channels: 20_000,
-            max_programmes: 250_000,
+            max_programmes: 150_000,
             max_depth: 16,
         }
     }
@@ -1586,6 +1586,11 @@ mod tests {
             .map(|i| format!(r#"<programme start="2026030112{i:02}00" stop="2026030112{:02}00" channel="c"><title>Old</title></programme>"#, i + 1))
             .collect();
         assert!(parse(&format!("<tv>{old}</tv>"), NOW, limits).is_ok());
+    }
+
+    #[test]
+    fn default_programme_limit_matches_the_native_bridge() {
+        assert_eq!(Limits::default().max_programmes, 150_000);
     }
 
     #[test]
