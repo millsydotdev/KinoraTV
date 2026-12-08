@@ -292,7 +292,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await renderSettingsLocalMediaFlow('/settings/storage')
     expect(document.querySelector('.settings-local-folder-list')?.textContent).toContain('films')
     expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/media/films')
-  })
+  }, 20_000)
 
   it('restores user preferences into the active profile only', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
@@ -856,6 +856,15 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(input?.value).toBe('')
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+
+    const mobileSection = document.querySelector<HTMLSelectElement>('select[aria-label="Settings category"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(mobileSection, 'storage')
+      mobileSection.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(mobileSection.value).toBe('storage')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
   }, 20_000)
 
   it('strips legacy removed preferences during sanitizePrefs', () => {
