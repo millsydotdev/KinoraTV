@@ -48,6 +48,11 @@ import { appearanceLookSettings, type AppearanceLookSettings } from '../lib/appe
 import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
+type SetupOperationKind = 'playlist' | 'index' | 'guide'
+
+function createSetupOperationId(kind: SetupOperationKind) {
+  return `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 export function Setup() {
   const store = useStore()
@@ -139,7 +144,7 @@ export function Setup() {
   }
 
   return (
-    <div className={`setup ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
+    <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
         {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => { operationEpoch.current += 1; setActiveStep(id as Step) }} />}
@@ -148,6 +153,7 @@ export function Setup() {
       </header>}
       <div className="setup-body" ref={setupBodyRef}>
         {store.setupPersistence === 'session_only' && <p role="status" className="setup-storage-notice">Setup progress is available for this session only because persistent storage is unavailable.</p>}
+        {store.setupInterruptedOperations.length > 0 && <p role="status" className="setup-storage-notice">A previous setup request was interrupted before its result was confirmed. Review saved sources before retrying.</p>}
         {step === 'welcome' && (
           <>
           <section className="setup-welcome" aria-labelledby="setup-title">
@@ -449,6 +455,10 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
   const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const beginOperation = (kind: Exclude<SetupOperationKind, 'guide'>) => {
+    const id = createSetupOperationId(kind)
+    return store.beginSetupOperation(id) ? id : null
+  }
 
   const playlistEntries = useMemo(() => {
     if (!indexReport) return []
@@ -464,23 +474,31 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
     const trimmed = playlistUrl.trim()
     if (!trimmed) return
     const operation = operationEpoch.current
+    const operationId = beginOperation('playlist')
+    if (!operationId) return
     setBusy('direct')
     setError(null)
-    const result = await readForPreview(() => fetchPlaylist(trimmed))
-    if (operationEpoch.current !== operation) return
-    setBusy(null)
-    if ('error' in result) return setError(result.error)
-    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    const desired = playlistName.trim() || addressLabel(trimmed)
-    const finalName = uniqueImportName(desired, 'Playlist', taken)
-    store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
-    store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
+    try {
+      const result = await readForPreview(() => fetchPlaylist(trimmed))
+      if (operationEpoch.current !== operation) return
+      if ('error' in result) return setError(result.error)
+      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      const desired = playlistName.trim() || addressLabel(trimmed)
+      const finalName = uniqueImportName(desired, 'Playlist', taken)
+      store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
+      store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
+    } finally {
+      store.finishSetupOperation(operationId)
+      if (operationEpoch.current === operation) setBusy(null)
+    }
   }
 
   const loadIndex = async () => {
     const trimmed = sourceIndexUrl.trim()
     if (!trimmed) return
     const operation = operationEpoch.current
+    const operationId = beginOperation('index')
+    if (!operationId) return
     setBusy('index')
     setError(null)
     try {
@@ -495,23 +513,30 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
       if (operationEpoch.current !== operation) return
       setError(e instanceof Error ? e.message : 'Kinora could not read this source index.')
     } finally {
+      store.finishSetupOperation(operationId)
       if (operationEpoch.current === operation) setBusy(null)
     }
   }
 
   const addFromIndex = async (entry: SourceIndexEntry) => {
     const operation = operationEpoch.current
+    const operationId = beginOperation('playlist')
+    if (!operationId) return
     setBusy(entry.id)
     setError(null)
-    const result = await readForPreview(() => fetchPlaylist(entry.url))
-    if (operationEpoch.current !== operation) return
-    setBusy(null)
-    if ('error' in result) return setError(result.error)
-    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    store.addPlaylist(
-      { name: uniqueImportName(entry.name, indexReport?.title ?? 'Index', taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
-      result.report,
-    )
+    try {
+      const result = await readForPreview(() => fetchPlaylist(entry.url))
+      if (operationEpoch.current !== operation) return
+      if ('error' in result) return setError(result.error)
+      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      store.addPlaylist(
+        { name: uniqueImportName(entry.name, indexReport?.title ?? 'Index', taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
+        result.report,
+      )
+    } finally {
+      store.finishSetupOperation(operationId)
+      if (operationEpoch.current === operation) setBusy(null)
+    }
   }
 
   return (
@@ -690,38 +715,48 @@ function GuideStep({
   const { guideUrl } = store.setupDraft
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const beginOperation = () => {
+    const id = createSetupOperationId('guide')
+    return store.beginSetupOperation(id) ? id : null
+  }
 
   const add = async (url: string, name: string) => {
     if (!url.trim()) return
     const operation = operationEpoch.current
+    const operationId = beginOperation()
+    if (!operationId) return
     setBusy(true)
     setError(null)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const result = await readGuideForPreview(
-      () => fetchGuide(guideId, url.trim()),
-      async () => ({ matched: 0, wanted: 0 }),
-    )
-    if (operationEpoch.current !== operation) return
-    setBusy(false)
-    if ('error' in result) {
-      setError(result.error)
-      return
+    try {
+      const result = await readGuideForPreview(
+        () => fetchGuide(guideId, url.trim()),
+        async () => ({ matched: 0, wanted: 0 }),
+      )
+      if (operationEpoch.current !== operation) return
+      if ('error' in result) {
+        setError(result.error)
+        return
+      }
+      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      const finalName = taken.includes(name) ? `${name} (${store.guides.length + 1})` : name
+      store.addGuide(
+        guideId,
+        {
+          name: finalName,
+          origin: 'url',
+          url: url.trim(),
+          label: addressLabel(url.trim()),
+          playlists: store.playlists.map((p) => p.id),
+        },
+        result.summary,
+      )
+      store.updateSetupDraft({ guideUrl: '' })
+      onNext('completed')
+    } finally {
+      store.finishSetupOperation(operationId)
+      if (operationEpoch.current === operation) setBusy(false)
     }
-    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    const finalName = taken.includes(name) ? `${name} (${store.guides.length + 1})` : name
-    store.addGuide(
-      guideId,
-      {
-        name: finalName,
-        origin: 'url',
-        url: url.trim(),
-        label: addressLabel(url.trim()),
-        playlists: store.playlists.map((p) => p.id),
-      },
-      result.summary,
-    )
-    store.updateSetupDraft({ guideUrl: '' })
-    onNext('completed')
   }
 
   const existingGuides = store.guides

@@ -110,6 +110,25 @@ describe('sample activity privacy', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'in_progress', step: 'channels' })
   })
 
+  it('keeps overlapping setup operation markers independent and stores no source address', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+
+    await act(async () => {
+      expect(currentStore?.beginSetupOperation('playlist-request-1')).toBe(true)
+      expect(currentStore?.beginSetupOperation('guide-request-2')).toBe(true)
+    })
+    expect(currentStore?.setupInterruptedOperations).toEqual([])
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('https://')
+
+    await act(async () => { currentStore?.finishSetupOperation('playlist-request-1') })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations)
+      .toEqual(['guide-request-2'])
+    await act(async () => { currentStore?.finishSetupOperation('guide-request-2') })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
+  })
+
   it('removes a deferred requirement when that step is later completed', async () => {
     await act(async () => {
       root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)

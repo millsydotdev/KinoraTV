@@ -178,6 +178,15 @@ describe('a new user', () => {
     expect(document.activeElement).toBe(document.getElementById('setup-studio-title'))
   })
 
+  it('keeps Welcome on dark artwork text tokens without changing the selected Light theme', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ theme: 'light', themeMode: 'light' }))
+
+    await mount('/setup')
+
+    expect(document.querySelector('.setup--welcome')?.classList.contains('force-dark')).toBe(true)
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').theme).toBe('light')
+  })
+
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
     await mount('/setup')
     await click('TV')
@@ -208,6 +217,8 @@ describe('a new user', () => {
     await click('Easy Setup')
     await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/my-tv.m3u')
     await click('Add Playlist')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations)
+      .toEqual([expect.stringMatching(/^playlist-/)])
     await click('Cancel setup')
 
     await act(async () => { finishPlaylist(report); await Promise.resolve() })
@@ -217,6 +228,7 @@ describe('a new user', () => {
       sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/my-tv.m3u' })]),
     }))
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('cancelled')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
     await click('Resume setup')
     expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value).toBe('')
   })
@@ -352,6 +364,23 @@ describe('a new user', () => {
     await click('Finish setup')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('EPG Guides')
+  })
+
+  it('shows interrupted source work after reload without retrying it automatically', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'easy', step: 'channels', interests: ['tv'],
+      completedSteps: [], pendingOperations: ['playlist-previous-session'], unresolvedRequirements: [],
+      startedAt: 1, updatedAt: 2, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    expect(text()).toContain('A previous setup request was interrupted before its result was confirmed.')
+    expect(text()).toContain('Review saved sources before retrying.')
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+    expect(native.fetchGuide).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations)
+      .toEqual(['playlist-previous-session'])
   })
 
   it('does not let a pending guide import move the next profile through Setup', async () => {
