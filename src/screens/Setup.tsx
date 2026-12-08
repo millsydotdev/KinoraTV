@@ -444,24 +444,21 @@ function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflo
 
 function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; onBack: () => void; operationEpoch: { current: number } }) {
   const store = useStore()
-  const [playlistUrl, setPlaylistUrl] = useState('')
-  const [playlistName, setPlaylistName] = useState('')
+  const { playlistUrl, playlistName, sourceIndexUrl, sourceIndexQuery } = store.setupDraft
   const [vkOpen, setVkOpen] = useState(false)
-  const [indexUrl, setIndexUrl] = useState('')
   const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
-  const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const playlistEntries = useMemo(() => {
     if (!indexReport) return []
     const playlists = indexReport.entries.filter((e) => e.kind === 'playlist')
-    const q = query.trim().toLowerCase()
+    const q = sourceIndexQuery.trim().toLowerCase()
     if (!q) return playlists.slice(0, 12)
     return playlists
       .filter((e) => e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
       .slice(0, 12)
-  }, [indexReport, query])
+  }, [indexReport, sourceIndexQuery])
 
   const addDirectPlaylist = async () => {
     const trimmed = playlistUrl.trim()
@@ -477,12 +474,11 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
     const desired = playlistName.trim() || addressLabel(trimmed)
     const finalName = uniqueImportName(desired, 'Playlist', taken)
     store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
-    setPlaylistUrl('')
-    setPlaylistName('')
+    store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
   }
 
   const loadIndex = async () => {
-    const trimmed = indexUrl.trim()
+    const trimmed = sourceIndexUrl.trim()
     if (!trimmed) return
     const operation = operationEpoch.current
     setBusy('index')
@@ -525,6 +521,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
         Kinora ships with no built-in TV providers or playlists. Paste any M3U/M3U8 playlist address, or load a
         GitHub repository, Markdown index, or JSON manifest of your choice. Only add sources you are allowed to use.
       </p>
+      <p className="muted">Unsubmitted addresses stay in memory while Kinora is open. Add a source to save it securely.</p>
 
       {!inNativeShell() ? (
         <StateBlock icon="warning" title="This needs the desktop app">
@@ -553,7 +550,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
                 type="url"
                 placeholder="https://example.com/channels.m3u"
                 value={playlistUrl}
-                onChange={(e) => setPlaylistUrl(e.target.value)}
+                onChange={(e) => store.updateSetupDraft({ playlistUrl: e.target.value })}
                 data-tour="setup-current-action"
               />
             </label>
@@ -564,7 +561,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
                 type="text"
                 placeholder="My Live TV"
                 value={playlistName}
-                onChange={(e) => setPlaylistName(e.target.value)}
+                onChange={(e) => store.updateSetupDraft({ playlistName: e.target.value })}
               />
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -589,7 +586,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
             <VirtualKeyboard
               open={vkOpen}
               value={playlistUrl}
-              onChange={setPlaylistUrl}
+              onChange={(value) => store.updateSetupDraft({ playlistUrl: value })}
               onSubmit={() => { setVkOpen(false); void addDirectPlaylist() }}
               onClose={() => setVkOpen(false)}
               title="Enter Playlist URL"
@@ -605,15 +602,15 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
                 className="input"
                 type="url"
                 placeholder="https://github.com/owner/repo or https://example.com/index.json"
-                value={indexUrl}
-                onChange={(e) => setIndexUrl(e.target.value)}
+                value={sourceIndexUrl}
+                onChange={(e) => store.updateSetupDraft({ sourceIndexUrl: e.target.value })}
               />
             </label>
             <div>
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={busy !== null || !indexUrl.trim()}
+                disabled={busy !== null || !sourceIndexUrl.trim()}
                 onClick={() => void loadIndex()}
               >
                 {busy === 'index' ? 'Reading index...' : 'Load Source Index'}
@@ -629,8 +626,8 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
                     className="input"
                     type="search"
                     placeholder={`Filter ${indexReport.title}`}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    value={sourceIndexQuery}
+                    onChange={(e) => store.updateSetupDraft({ sourceIndexQuery: e.target.value })}
                   />
                 </label>
                 <ul className="setup-list">
@@ -690,7 +687,7 @@ function GuideStep({
   operationEpoch: { current: number }
 }) {
   const store = useStore()
-  const [guideUrl, setGuideUrl] = useState('')
+  const { guideUrl } = store.setupDraft
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -723,6 +720,7 @@ function GuideStep({
       },
       result.summary,
     )
+    store.updateSetupDraft({ guideUrl: '' })
     onNext('completed')
   }
 
@@ -735,6 +733,7 @@ function GuideStep({
         An XMLTV guide supplies broadcast schedules, programme titles, and start/stop times for your Live TV channels.
         Paste any `.xml` or `.xml.gz` guide address you have; Kinora retrieves it directly without intermediate tracking.
       </p>
+      <p className="muted">Unsubmitted addresses stay in memory while Kinora is open. Add a guide to save it securely.</p>
 
       {existingGuides.length > 0 && (
         <div className="setup-card-box">
@@ -757,7 +756,7 @@ function GuideStep({
             type="url"
             placeholder="https://example.com/epg.xml.gz"
             value={guideUrl}
-            onChange={(e) => setGuideUrl(e.target.value)}
+            onChange={(e) => store.updateSetupDraft({ guideUrl: e.target.value })}
             data-tour="setup-current-action"
           />
         </label>

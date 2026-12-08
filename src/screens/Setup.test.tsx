@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistReport, SourceIndexReport } from '../lib/native'
@@ -91,20 +91,24 @@ function ProfileController() {
   useEffect(() => { profileControls = profiles }, [profiles])
   return null
 }
+function SetupTestNavigation() {
+  const navigate = useNavigate()
+  return <button type="button" onClick={() => navigate('/setup')}>Resume setup</button>
+}
 const settle = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() }) }
 async function mount(path: string, withProfiles = false) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  const routes = <ToastProvider><Routes>
-    <Route path="/setup" element={<Setup />} />
-    <Route path="/" element={<Home />} />
-    <Route path="/live" element={<LiveTV />} />
-    <Route path="/podcasts" element={<PodcastsScreen />} />
-    <Route path="/books" element={<BooksScreen />} />
-    <Route path="/music" element={<MusicScreen />} />
-    <Route path="/radio" element={<RadioScreen />} />
-  </Routes></ToastProvider>
+  const routes = <ToastProvider><SetupTestNavigation /><Routes>
+      <Route path="/setup" element={<Setup />} />
+      <Route path="/" element={<Home />} />
+      <Route path="/live" element={<LiveTV />} />
+      <Route path="/podcasts" element={<PodcastsScreen />} />
+      <Route path="/books" element={<BooksScreen />} />
+      <Route path="/music" element={<MusicScreen />} />
+      <Route path="/radio" element={<RadioScreen />} />
+    </Routes></ToastProvider>
   await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[path]}>
@@ -213,6 +217,8 @@ describe('a new user', () => {
       sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/my-tv.m3u' })]),
     }))
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('cancelled')
+    await click('Resume setup')
+    expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value).toBe('')
   })
 
   it('keeps the saved Easy Setup checkpoint when backing out of its first step', async () => {
@@ -503,6 +509,54 @@ describe('a new user', () => {
     expect(text()).toContain('Nothing to watch yet')
     expect(text()).toContain('Setup checklist')
     expect(text()).toContain('Review and finish')
+  })
+
+  it('keeps source form drafts across Save and leave without persisting credential URLs', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/channels.m3u?token=private-draft')
+    await setInput('input[placeholder="My Live TV"]', 'Household TV')
+    await click('Skip this step')
+    await setInput('input[placeholder="https://example.com/epg.xml.gz"]', 'https://guides.example.com/epg.xml?token=guide-draft')
+
+    await click('Save and leave')
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('private-draft')
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('guide-draft')
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('lists.example.com')
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('guides.example.com')
+    await click('Resume setup')
+
+    expect(text()).toContain('Electronic Programme Guide (EPG)')
+    expect((document.querySelector('input[placeholder="https://example.com/epg.xml.gz"]') as HTMLInputElement).value)
+      .toBe('https://guides.example.com/epg.xml?token=guide-draft')
+
+    await click('Back')
+    expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
+      .toBe('https://lists.example.com/channels.m3u?token=private-draft')
+    expect((document.querySelector('input[placeholder="My Live TV"]') as HTMLInputElement).value)
+      .toBe('Household TV')
+  })
+
+  it('keeps in-session drafts with their profile when switching away and back', async () => {
+    await mount('/setup', true)
+    const primaryId = profileControls!.activeProfile.id
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/channels.m3u?token=primary-only')
+
+    let otherProfileId = ''
+    await act(async () => { otherProfileId = profileControls!.addProfile('Household 2').id })
+    await act(async () => { profileControls!.switchProfile(otherProfileId) })
+    await settle()
+    expect(document.querySelector('h1')?.textContent).toBe('Welcome to Kinora')
+    expect(document.querySelector('input[placeholder*="channels.m3u"]')).toBeNull()
+
+    await act(async () => { profileControls!.switchProfile(primaryId) })
+    await settle()
+    expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
+      .toBe('https://lists.example.com/channels.m3u?token=primary-only')
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('primary-only')
   })
 
   it('stays in Setup recovery when saving before leave fails', async () => {

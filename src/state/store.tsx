@@ -140,6 +140,16 @@ export interface Prefs {
   refreshAlerts: boolean
 }
 
+type SetupDraft = {
+  playlistUrl: string
+  playlistName: string
+  sourceIndexUrl: string
+  sourceIndexQuery: string
+  guideUrl: string
+}
+
+const emptySetupDraft = (): SetupDraft => ({ playlistUrl: '', playlistName: '', sourceIndexUrl: '', sourceIndexQuery: '', guideUrl: '' })
+
 export const SCHEDULE_MS: Record<'4h' | '8h' | '12h' | '24h' | 'manual', number | null> = {
   '4h': 4 * 3600 * 1000,
   '8h': 8 * 3600 * 1000,
@@ -400,7 +410,7 @@ function useStoreValue(
   initialXtreamCatalogue: Partial<XtreamCatalogueState> = { movies: [], series: [] },
   initialStreamFailures?: Map<string, StreamFailure> | Record<string, StreamFailure>,
 ) {
-  const { activeProfile, isKidsMode } = useProfiles()
+  const { activeProfile, isKidsMode, profiles } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const clientSync = useClientSync()
 
@@ -512,6 +522,27 @@ function useStoreValue(
   const setup = setupState.profileId === profileId ? setupState.value : (typeof localStorage === 'undefined'
     ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const }
     : loadOnboardingRecord(localStorage, profileId))
+  const [setupDrafts, setSetupDrafts] = useState<Record<string, SetupDraft>>({})
+  const setupDraft = setupDrafts[profileId] ?? emptySetupDraft()
+  const updateSetupDraft = useCallback((changes: Partial<SetupDraft>) => {
+    setSetupDrafts((current) => ({
+      ...current,
+      [profileId]: { ...(current[profileId] ?? emptySetupDraft()), ...changes },
+    }))
+  }, [profileId])
+  const clearSetupDraft = useCallback(() => setSetupDrafts((current) => {
+    if (!(profileId in current)) return current
+    const next = { ...current }
+    delete next[profileId]
+    return next
+  }), [profileId])
+  useEffect(() => {
+    const profileIds = new Set(profiles.map(({ id }) => id))
+    setSetupDrafts((current) => {
+      const entries = Object.entries(current).filter(([id]) => profileIds.has(id))
+      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries)
+    })
+  }, [profiles])
   const [continuedRecoveryProfile, setContinuedRecoveryProfile] = useState<string | null>(null)
   useEffect(() => {
     setSetupState({ profileId, value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' } : loadOnboardingRecord(localStorage, profileId) })
@@ -1885,6 +1916,9 @@ function useStoreValue(
     setupStatus: setup.status,
     setupRecoveryIssue: setup.recoveryIssue,
     setupPersistence: setup.persistence,
+    setupDraft,
+    updateSetupDraft,
+    clearSetupDraft,
     setupPath: setup.path,
     setupInterests: setup.interests,
     setupCompletedSteps: setup.completedSteps,
@@ -1906,10 +1940,22 @@ function useStoreValue(
     setSetupPath: (path: OnboardingPath) => updateSetup({ path, status: 'in_progress' }),
     setSetupInterests: (interests: OnboardingInterest[]) => updateSetup({ interests: [...new Set(interests)], status: 'in_progress' }),
     toggleSetupInterest: (interest: OnboardingInterest) => updateSetup({ interests: setup.interests.includes(interest) ? setup.interests.filter((item) => item !== interest) : [...setup.interests, interest] }),
-    finishSetup: () => updateSetup({ status: 'completed' }),
-    deferSetup: () => updateSetup({ status: 'deferred' }),
+    finishSetup: () => {
+      const saved = updateSetup({ status: 'completed' })
+      if (saved) clearSetupDraft()
+      return saved
+    },
+    deferSetup: () => {
+      const saved = updateSetup({ status: 'deferred' })
+      if (saved) clearSetupDraft()
+      return saved
+    },
     pauseSetup: () => updateSetup({ status: 'paused' }),
-    cancelSetup: () => updateSetup({ status: 'cancelled' }),
+    cancelSetup: () => {
+      const saved = updateSetup({ status: 'cancelled' })
+      if (saved) clearSetupDraft()
+      return saved
+    },
     restartSetup: resetSetup,
     retrySetupPersistence,
     continueSetupRecovery: () => { if (setup.status === 'recovery_required') setContinuedRecoveryProfile(profileId) },
