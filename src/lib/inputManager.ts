@@ -15,7 +15,7 @@ export type InputProfileId =
 
 export type ResolvedInputProfile = Exclude<InputProfileId, 'auto'>
 
-export type InputSourceKind = 'keyboard' | 'remote' | 'gamepad' | 'touch'
+export type InputSourceKind = 'keyboard' | 'remote' | 'gamepad' | 'touch' | 'pointer'
 
 export type InputAction =
   | 'up'
@@ -556,16 +556,16 @@ export function resolveKeyboardAction(
   switch (key) {
     case 'ArrowUp':
     case 'Up':
-      return { action: 'up', source: 'keyboard' }
+      return { action: 'up', source: context.tvMode ? 'remote' : 'keyboard', inferredProfile: context.tvMode ? 'firestick' : undefined }
     case 'ArrowDown':
     case 'Down':
-      return { action: 'down', source: 'keyboard' }
+      return { action: 'down', source: context.tvMode ? 'remote' : 'keyboard', inferredProfile: context.tvMode ? 'firestick' : undefined }
     case 'ArrowLeft':
     case 'Left':
-      return { action: 'left', source: 'keyboard' }
+      return { action: 'left', source: context.tvMode ? 'remote' : 'keyboard', inferredProfile: context.tvMode ? 'firestick' : undefined }
     case 'ArrowRight':
     case 'Right':
-      return { action: 'right', source: 'keyboard' }
+      return { action: 'right', source: context.tvMode ? 'remote' : 'keyboard', inferredProfile: context.tvMode ? 'firestick' : undefined }
     case 'Select':
     case 'Accept':
     case 'Execute':
@@ -728,6 +728,21 @@ export function setConnectedGamepadsSnapshot(list: ConnectedGamepadInfo[]): void
   if (prevKey !== nextKey && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('kinora:gamepads-changed', { detail: list }))
   }
+  if (lastInputSourceState === 'gamepad' && !list.some((gamepad) => gamepad.id === lastActivityState?.deviceLabel)) {
+    resetInputModality()
+  }
+}
+
+export function resetInputModality(): void {
+  const changed = activeProfileState !== 'keyboard' || lastInputSourceState !== 'keyboard'
+  activeProfileState = 'keyboard'
+  lastInputSourceState = 'keyboard'
+  lastActivityState = null
+  if (changed && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('kinora:input-device-changed', {
+      detail: { profile: activeProfileState, source: lastInputSourceState },
+    }))
+  }
 }
 
 export function reportInputActivity(event: Omit<InputActivityEvent, 'timestamp'>): void {
@@ -756,18 +771,21 @@ export function reportInputActivity(event: Omit<InputActivityEvent, 'timestamp'>
 /** Dispatches a unified canonical input action event for screens (Player, LiveTV, App shell). */
 export function dispatchUnifiedInputAction(
   action: InputAction,
-  meta: { source: InputSourceKind; profile: ResolvedInputProfile; deviceLabel: string; rawInput: string },
+  meta: { source: InputSourceKind; profile: ResolvedInputProfile; deviceLabel: string; rawInput: string; recordActivity?: boolean },
 ): boolean {
-  reportInputActivity({
-    action,
-    source: meta.source,
-    profile: meta.profile,
-    deviceLabel: meta.deviceLabel,
-    rawInput: meta.rawInput,
-  })
+  const { recordActivity, ...actionMeta } = meta
+  if (recordActivity !== false) {
+    reportInputActivity({
+      action,
+      source: actionMeta.source,
+      profile: actionMeta.profile,
+      deviceLabel: actionMeta.deviceLabel,
+      rawInput: actionMeta.rawInput,
+    })
+  }
   if (typeof window === 'undefined') return false
   const ev = new CustomEvent('kinora:input-action', {
-    detail: { action, ...meta },
+    detail: { action, ...actionMeta },
     cancelable: true,
   })
   return !window.dispatchEvent(ev)

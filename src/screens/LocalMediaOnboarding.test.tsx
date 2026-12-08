@@ -30,12 +30,12 @@ function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}{useLocation().search}</output>
 }
 
-async function mount() {
+async function mount(initialEntry = '/library?tab=local&onboarding=films') {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
-    root.render(<MemoryRouter initialEntries={['/library?tab=local&onboarding=films']}>
+    root.render(<MemoryRouter initialEntries={[initialEntry]}>
       <StoreProvider><ToastProvider><LocationProbe /><Routes>
         <Route path="/library" element={<LocalMediaTab />} />
         <Route path="/setup" element={<Setup />} />
@@ -83,9 +83,9 @@ describe('local media onboarding', () => {
     await mount()
 
     expect(text()).toContain('Return to setup')
-    expect(text()).toContain('Connecting a local folder requires the Kinora desktop app.')
+    expect(text()).toContain('A browser cannot grant access to arbitrary folders.')
     await click('Connect Folder')
-    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
 
     expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films')
@@ -103,10 +103,47 @@ describe('local media onboarding', () => {
     }))
     await mount()
     await click('Connect Folder')
-    await setInput('input[placeholder="/mnt/storage/Movies"]', '/media/films')
+    await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
 
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'films' })
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps ?? []).not.toContain('films')
+    expect(text()).toContain('Failed to save library. Ensure folder is accessible.')
+  })
+
+  it('keeps the entered path unchanged when the native folder picker is cancelled', async () => {
+    media.chooseFolder.mockResolvedValue({ status: 'cancelled' })
+    await mount()
+    await click('Connect Folder')
+    await setInput('input[placeholder="Enter a folder path"]', '/media/films')
+    await click('Browse')
+
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')?.value).toBe('/media/films')
+    expect(media.chooseFolder).toHaveBeenCalledWith('/media/films')
+  })
+
+  it('explains when browsing is unavailable in browser mode', async () => {
+    media.chooseFolder.mockResolvedValue({ status: 'unsupported' })
+    await mount()
+    await click('Connect Folder')
+    await click('Browse')
+
+    expect(text()).toContain('Browsers cannot grant Kinora access to arbitrary folders.')
+  })
+
+  it('shows folder picker failures separately from cancellation', async () => {
+    media.chooseFolder.mockRejectedValue(new Error('picker unavailable'))
+    await mount()
+    await click('Connect Folder')
+    await click('Browse')
+
+    expect(text()).toContain('Could not open the folder picker. Enter a folder path manually')
+  })
+
+  it('opens the existing folder form from the Settings add-folder link', async () => {
+    await mount('/library?tab=local&addFolder=1')
+
+    expect(text()).toContain('Connect Local Media Folder')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local')
   })
 })

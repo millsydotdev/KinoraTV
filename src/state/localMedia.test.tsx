@@ -68,6 +68,25 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     host.remove()
   })
 
+  it('reports library persistence failures without leaking a rejected promise', async () => {
+    mocks.saveLocalLibrary.mockRejectedValueOnce(new Error('disk unavailable'))
+    mocks.deleteLocalLibrary.mockRejectedValueOnce(new Error('disk unavailable'))
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return null }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>) })
+    let saved: unknown = null
+    let removed = true
+    await act(async () => { saved = await captured!.addLibrary('Films', 'movies', '/media/films') })
+    await act(async () => { removed = await captured!.removeLibrary('library-id') })
+    expect(saved).toBeNull()
+    expect(removed).toBe(false)
+    await act(async () => { root.unmount() })
+    host.remove()
+  })
+
   it('unlistens when asynchronous listener registration finishes after unmount', async () => {
     let finishListen: ((fn: () => void) => void) | null = null
     const unlisten = vi.fn()

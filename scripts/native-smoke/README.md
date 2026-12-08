@@ -40,6 +40,12 @@ bash $S B dev dst host America/New_York
 for p in guide-edge guide-errors realguide; do bash $S F dev $p host Europe/London; done
 ```
 
+Input ownership and PageHeader focus can be captured with `bash $S I dev input-ownership host`.
+The phase uses native WebDriver pointer and keyboard actions in a disposable profile. Its remote
+step simulates a trusted directional key while TV presentation is enabled; it does not claim
+physical remote or gamepad coverage. The first screenshot captures the cold disposable profile
+after opening a PageHeader route without user input. Screenshots are written to `$KINORA_SMOKE_DIR/screenshots/`.
+
 The application-wide gate (`npm run test:gate`) runs the local fixture-backed `fresh` phase in
 a new temporary profile when the executable, drivers, fixture server and Vite are ready. The
 temporary profile and driver log path are printed. If prerequisites are unavailable, the report

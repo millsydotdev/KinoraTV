@@ -338,13 +338,36 @@ impl LocalMediaEngine {
             .clone()
     }
 
-    pub fn save_library(&self, library: LocalLibrary) -> Result<LocalLibrary, IngestError> {
+    pub fn save_library(&self, mut library: LocalLibrary) -> Result<LocalLibrary, IngestError> {
         if library.name.trim().is_empty() {
             return Err(IngestError::new(
                 ErrorCode::Storage,
                 "Library name cannot be empty.",
             ));
         }
+
+        if library.folders.is_empty() {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Choose at least one existing media folder.",
+            ));
+        }
+        library.folders = library
+            .folders
+            .iter()
+            .map(|folder| {
+                let path = PathBuf::from(folder).canonicalize().map_err(|_| {
+                    IngestError::new(ErrorCode::Storage, "Media folder is unavailable.")
+                })?;
+                if !path.is_dir() {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Media folder must be a directory.",
+                    ));
+                }
+                Ok(path.to_string_lossy().to_string())
+            })
+            .collect::<Result<_, _>>()?;
 
         {
             let mut libs = self.libraries.lock().unwrap_or_else(|p| p.into_inner());
@@ -748,14 +771,9 @@ impl LocalMediaEngine {
         })
     }
 
-    /// Queries real operating-system storage capacity for all distinct volumes associated
-    /// with configured local libraries and application data roots.
+    /// Queries real operating-system storage capacity for volumes used by configured libraries.
     pub fn get_storage_volumes_info(&self) -> StorageVolumesSummary {
         let mut paths_to_check: Vec<PathBuf> = Vec::new();
-
-        if let Some(ref d) = self.dir {
-            paths_to_check.push(d.clone());
-        }
 
         let libs = self.get_libraries();
         for lib in &libs {
@@ -763,10 +781,6 @@ impl LocalMediaEngine {
                 let p = PathBuf::from(folder);
                 paths_to_check.push(p);
             }
-        }
-
-        if paths_to_check.is_empty() {
-            paths_to_check.push(PathBuf::from("/"));
         }
 
         let mut seen_keys = HashSet::new();
@@ -796,11 +810,12 @@ impl LocalMediaEngine {
             };
 
             let mount_point = get_mount_point_label(&path);
-            let label = if mount_point == "/" {
+            let fallback_label = if mount_point == "/" {
                 "System Storage".to_string()
             } else {
-                format!("Media Storage ({mount_point})")
+                "Media Storage".to_string()
             };
+            let label = native_volume_label(&path).unwrap_or(fallback_label);
 
             total_disk_bytes = total_disk_bytes.saturating_add(total);
             available_disk_bytes = available_disk_bytes.saturating_add(avail);
@@ -1644,10 +1659,103 @@ fn query_disk_metrics(_path: &Path) -> (u64, u64) {
 }
 
 fn get_mount_point_label(path: &Path) -> String {
-    if let Ok(c) = path.canonicalize() {
-        return c.to_string_lossy().to_string();
+    let Ok(mut mount) = path.canonicalize() else {
+        return path.to_string_lossy().to_string();
+    };
+    let fs_key = get_filesystem_id(&mount);
+    while let Some(parent) = mount.parent() {
+        if get_filesystem_id(parent) != fs_key {
+            break;
+        }
+        mount = parent.to_path_buf();
     }
-    path.to_string_lossy().to_string()
+    mount.to_string_lossy().to_string()
+}
+
+#[cfg(target_os = "linux")]
+fn native_volume_label(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("findmnt")
+        .args(["--noheadings", "--target"])
+        .arg(path)
+        .args(["--output", "LABEL"])
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    valid_volume_label(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+#[cfg(target_os = "macos")]
+fn native_volume_label(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("diskutil")
+        .args(["info"])
+        .arg(path)
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    let output = std::str::from_utf8(&output.stdout).ok()?;
+    let label = output.lines().find_map(|line| {
+        line.trim_start()
+            .strip_prefix("Volume Name:")
+            .map(str::trim)
+    })?;
+    valid_volume_label(label)
+}
+
+#[cfg(windows)]
+fn native_volume_label(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut path_wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    path_wide.push(0);
+    let mut root = [0u16; 261];
+    let mut label = [0u16; 261];
+    extern "system" {
+        fn GetVolumePathNameW(
+            file_name: *const u16,
+            volume_path_name: *mut u16,
+            length: u32,
+        ) -> i32;
+        fn GetVolumeInformationW(
+            root_path_name: *const u16,
+            volume_name_buffer: *mut u16,
+            volume_name_size: u32,
+            volume_serial_number: *mut u32,
+            maximum_component_length: *mut u32,
+            file_system_flags: *mut u32,
+            file_system_name_buffer: *mut u16,
+            file_system_name_size: u32,
+        ) -> i32;
+    }
+    unsafe {
+        if GetVolumePathNameW(path_wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0
+            || GetVolumeInformationW(
+                root.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+        {
+            return None;
+        }
+    }
+    valid_volume_label(&String::from_utf16_lossy(&label))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn native_volume_label(_path: &Path) -> Option<String> {
+    None
+}
+
+fn valid_volume_label(label: &str) -> Option<String> {
+    let label = label.lines().next()?.split('\0').next()?.trim();
+    if label.is_empty() || label == "-" || label == "--" || label.chars().any(char::is_control) {
+        return None;
+    }
+    Some(label.chars().take(128).collect())
 }
 
 #[cfg(test)]
@@ -1732,13 +1840,114 @@ mod tests {
     }
 
     #[test]
-    fn storage_volumes_query_measures_real_disk() {
-        let engine = LocalMediaEngine::new(None);
+    fn storage_volumes_cover_library_filesystems_but_not_application_data() {
+        let temp_dir = std::env::temp_dir().join(format!("kinora_storage_test_{}", now_secs()));
+        let media_dir = temp_dir.join("media");
+        let app_data_dir = temp_dir.join("app-data");
+        fs::create_dir_all(&media_dir).unwrap();
+        fs::create_dir_all(&app_data_dir).unwrap();
+        let engine = LocalMediaEngine::new(Some(app_data_dir.clone()));
+        engine
+            .save_library(LocalLibrary {
+                id: "library_test".into(),
+                name: "Test library".into(),
+                media_type: LocalMediaType::Movies,
+                folders: vec![media_dir.to_string_lossy().to_string()],
+                last_scanned_at: None,
+                auto_scan: false,
+                scan_interval_hours: 24,
+            })
+            .unwrap();
         let summary = engine.get_storage_volumes_info();
         assert!(!summary.volumes.is_empty());
         assert!(summary.total_disk_bytes > 0);
         assert!(summary.available_disk_bytes > 0);
         assert!(summary.percent_used >= 0.0 && summary.percent_used <= 100.0);
+        assert!(summary
+            .volumes
+            .iter()
+            .all(|volume| volume.mount_point != app_data_dir.to_string_lossy()));
+        assert!(summary
+            .volumes
+            .iter()
+            .all(|volume| media_dir.starts_with(&volume.mount_point)));
+        assert!(summary.volumes.iter().all(|volume| {
+            let fallback = if volume.mount_point == "/" {
+                "System Storage"
+            } else {
+                "Media Storage"
+            };
+            volume.label == native_volume_label(&media_dir).unwrap_or_else(|| fallback.to_string())
+        }));
+        assert!(summary
+            .volumes
+            .iter()
+            .all(|volume| !volume.label.contains(&volume.mount_point)));
+        let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn volume_labels_are_trimmed_and_reject_missing_or_controlled_values() {
+        assert_eq!(
+            valid_volume_label("  My Media Disk  \n"),
+            Some("My Media Disk".into())
+        );
+        assert_eq!(
+            valid_volume_label("My Media Disk\0\0"),
+            Some("My Media Disk".into())
+        );
+        assert_eq!(valid_volume_label("--\n"), None);
+        assert_eq!(valid_volume_label("\n"), None);
+        assert_eq!(valid_volume_label("bad\u{7}label"), None);
+    }
+
+    #[test]
+    fn storage_volumes_are_empty_without_configured_media_libraries() {
+        let engine = LocalMediaEngine::new(Some(std::env::temp_dir().join("kinora-app-data-only")));
+        assert!(engine.get_storage_volumes_info().volumes.is_empty());
+    }
+
+    #[test]
+    fn library_save_rejects_missing_folder_without_persisting_it() {
+        let temp_dir = std::env::temp_dir().join(format!("kinora_invalid_media_{}", now_secs()));
+        let engine = LocalMediaEngine::new(Some(temp_dir.clone()));
+        let result = engine.save_library(LocalLibrary {
+            id: "library_invalid".into(),
+            name: "Unavailable".into(),
+            media_type: LocalMediaType::Movies,
+            folders: vec![temp_dir.join("missing").to_string_lossy().to_string()],
+            last_scanned_at: None,
+            auto_scan: false,
+            scan_interval_hours: 24,
+        });
+        assert!(result.is_err());
+        assert!(engine.get_libraries().is_empty());
+        let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn storage_volume_returns_after_an_offline_library_folder_is_remounted() {
+        let temp_dir = std::env::temp_dir().join(format!("kinora_remount_test_{}", now_secs()));
+        let media_dir = temp_dir.join("removable-media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let engine = LocalMediaEngine::new(Some(temp_dir.join("app-data")));
+        engine
+            .save_library(LocalLibrary {
+                id: "library_remount".into(),
+                name: "Removable media".into(),
+                media_type: LocalMediaType::Movies,
+                folders: vec![media_dir.to_string_lossy().to_string()],
+                last_scanned_at: None,
+                auto_scan: false,
+                scan_interval_hours: 24,
+            })
+            .unwrap();
+        assert!(!engine.get_storage_volumes_info().volumes.is_empty());
+        fs::remove_dir_all(&media_dir).unwrap();
+        assert!(engine.get_storage_volumes_info().volumes.is_empty());
+        fs::create_dir_all(&media_dir).unwrap();
+        assert!(!engine.get_storage_volumes_info().volumes.is_empty());
+        let _ = fs::remove_dir_all(temp_dir);
     }
 
     #[test]

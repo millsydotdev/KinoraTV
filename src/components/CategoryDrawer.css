@@ -1,7 +1,7 @@
 .category-drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgb(var(--scrim) / 0.45);
   backdrop-filter: blur(var(--glass-blur-scrim-soft));
   z-index: var(--z-modal, 200);
   display: flex;
@@ -66,6 +66,9 @@
 
 .category-search-field {
   width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  flex: 1;
   padding: 0.45rem 2rem 0.45rem 2.2rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -75,7 +78,7 @@
 }
 
 .category-search-field:focus-visible {
-  outline: 2px solid var(--focus, #ff6b73);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
   border-color: var(--accent);
 }
@@ -115,6 +118,7 @@
   align-items: center;
   gap: 0.65rem;
   padding: 0.5rem 0.65rem;
+  min-height: 44px;
   border-radius: var(--radius-sm, 6px);
   background: transparent;
   border: 1px solid transparent;
@@ -122,7 +126,7 @@
   font-size: 0.875rem;
   text-align: left;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   width: 100%;
 }
 
@@ -149,9 +153,9 @@
 
 .cat-name {
   flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .cat-count {
@@ -178,4 +182,15 @@
 .category-manage-btn {
   width: 100%;
   justify-content: center;
+}
+
+.category-search-empty {
+  margin: 0;
+  padding: 0.75rem 0.5rem;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 760px) {
+  .category-drawer-search .icon-btn-micro { min-width: 44px; min-height: 44px; }
 }

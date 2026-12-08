@@ -120,6 +120,7 @@ fn main() {
             "get_local_media_catalogue",
             "get_storage_volumes_info",
             "select_local_media_folder",
+            "open_local_media_folder",
             "open_local_media_stream",
             "start_remote_server",
             "stop_remote_server",

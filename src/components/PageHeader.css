@@ -97,6 +97,21 @@
   background: var(--state-hover, rgba(255, 255, 255, 0.08));
 }
 
+.page-header .header-history-nav .header-history-btn:focus-visible,
+:root[data-mode='tv'] .page-header .header-history-nav .header-history-btn[data-tv-focused='true'] {
+  outline: 2px solid var(--focus-color, var(--focus));
+  outline-offset: -2px;
+  border-radius: var(--geometry-radius-icon-button, 8px);
+  z-index: 1;
+}
+
+@media (forced-colors: active) {
+  .page-header .header-history-nav .header-history-btn:focus-visible,
+  :root[data-mode='tv'] .page-header .header-history-nav .header-history-btn[data-tv-focused='true'] {
+    outline-color: Highlight;
+  }
+}
+
 .page-header-left {
   display: flex;
   align-items: center;

@@ -3188,14 +3188,30 @@ export async function getStorageVolumesInfo(): Promise<StorageVolumesSummary> {
   }
 }
 
-export async function selectLocalMediaFolder(folderPath?: string): Promise<string | null> {
+export type LocalMediaFolderPickerResult =
+  | { status: 'selected'; path: string }
+  | { status: 'cancelled' }
+  | { status: 'unsupported' }
+
+export async function selectLocalMediaFolder(folderPath?: string): Promise<LocalMediaFolderPickerResult> {
   if (!isTauri()) {
-    return folderPath ?? null
+    return { status: 'unsupported' }
   }
   try {
-    return (await invoke<string | null>('select_local_media_folder', { folderPath })) ?? null
+    const selected = await invoke<string | null>('select_local_media_folder', { folderPath })
+    return selected ? { status: 'selected', path: selected } : { status: 'cancelled' }
   } catch {
-    return null
+    throw new Error('Could not open the folder picker.')
+  }
+}
+
+export async function openLocalMediaFolder(folderPath: string): Promise<boolean> {
+  if (!isTauri()) return false
+  try {
+    await invoke('open_local_media_folder', { folderPath })
+    return true
+  } catch {
+    return false
   }
 }
 

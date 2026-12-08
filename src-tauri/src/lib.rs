@@ -1611,58 +1611,204 @@ mod desktop {
         engine.get_storage_volumes_info()
     }
 
-    /// Validates or selects a local media folder path safely.
+    pub(super) fn selected_media_folder(
+        output: &[u8],
+    ) -> Result<Option<String>, ingest::IngestError> {
+        let selected = String::from_utf8_lossy(output);
+        let selected = selected.trim_end_matches(['\r', '\n']);
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let path = std::path::PathBuf::from(selected)
+            .canonicalize()
+            .map_err(|_| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "The selected media folder is unavailable.",
+                )
+            })?;
+        if !path.is_dir() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "The selected media folder is unavailable.",
+            ));
+        }
+        Ok(Some(path.to_string_lossy().to_string()))
+    }
+
+    /// Opens a native directory chooser, using a valid supplied folder as its starting location.
     #[tauri::command]
     fn select_local_media_folder(
         folder_path: Option<String>,
     ) -> Result<Option<String>, ingest::IngestError> {
-        if let Some(path_str) = folder_path {
-            let p = std::path::PathBuf::from(&path_str);
-            if p.is_dir() {
-                return Ok(Some(
-                    p.canonicalize().unwrap_or(p).to_string_lossy().to_string(),
-                ));
-            } else {
-                return Err(ingest::IngestError::new(
-                    ingest::ErrorCode::Storage,
-                    "Specified path is not an existing directory.",
-                ));
-            }
-        }
+        let start_folder = folder_path
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_dir())
+            .and_then(|path| path.canonicalize().ok());
         #[cfg(target_os = "linux")]
         {
-            if let Ok(output) = std::process::Command::new("zenity")
-                .args([
-                    "--file-selection",
-                    "--directory",
-                    "--title=Select Media Folder",
-                ])
-                .output()
-            {
-                if output.status.success() {
-                    let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    if !s.is_empty() && std::path::Path::new(&s).is_dir() {
-                        return Ok(Some(s));
+            let mut attempted = false;
+            for (program, args) in [
+                (
+                    "zenity",
+                    &[
+                        "--file-selection",
+                        "--directory",
+                        "--title=Select Media Folder",
+                    ][..],
+                ),
+                ("kdialog", &["--getexistingdirectory"][..]),
+            ] {
+                let mut command = std::process::Command::new(program);
+                command.args(args);
+                if let Some(start) = &start_folder {
+                    if program == "zenity" {
+                        let mut start = start.as_os_str().to_os_string();
+                        start.push(std::path::MAIN_SEPARATOR.to_string());
+                        command.arg(format!("--filename={}", start.to_string_lossy()));
+                    } else {
+                        command.arg(start);
                     }
                 }
+                let Ok(output) = command.output() else {
+                    continue;
+                };
+                attempted = true;
+                if output.status.success() {
+                    return selected_media_folder(&output.stdout);
+                }
+                if linux_folder_picker_cancelled(output.status.code()) {
+                    return Ok(None);
+                }
             }
+            Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                if attempted {
+                    "Could not open the folder picker in this desktop session."
+                } else {
+                    "A folder picker is required. Install zenity or kdialog, then try again."
+                },
+            ))
         }
         #[cfg(target_os = "macos")]
         {
-            let script = "POSIX path of (choose folder with prompt \"Select Media Folder\")";
-            if let Ok(output) = std::process::Command::new("osascript")
-                .args(["-e", script])
-                .output()
+            let script = r#"on run argv
+try
+  if (count of argv) > 0 then
+    return POSIX path of (choose folder with prompt "Select Media Folder" default location (POSIX file (item 1 of argv) as alias))
+  end if
+  return POSIX path of (choose folder with prompt "Select Media Folder")
+on error errorMessage number errorNumber
+  if errorNumber is -128 then return "KINORA_FOLDER_PICKER_CANCELLED"
+  error errorMessage number errorNumber
+end try
+end run"#;
+            let mut command = std::process::Command::new("osascript");
+            command.args(["-e", script]);
+            if let Some(start) = &start_folder {
+                command.arg(start);
+            }
+            let output = command.output().map_err(|_| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "The macOS folder picker could not be started.",
+                )
+            })?;
+            if !output.status.success() {
+                return Err(ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "The macOS folder picker could not be opened.",
+                ));
+            }
+            if String::from_utf8_lossy(&output.stdout).trim_end_matches(['\r', '\n'])
+                == "KINORA_FOLDER_PICKER_CANCELLED"
             {
-                if output.status.success() {
-                    let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    if !s.is_empty() && std::path::Path::new(&s).is_dir() {
-                        return Ok(Some(s));
-                    }
-                }
+                Ok(None)
+            } else {
+                selected_media_folder(&output.stdout)
             }
         }
-        Ok(None)
+        #[cfg(target_os = "windows")]
+        {
+            let script = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = 'Select Media Folder'; $start = $env:KINORA_MEDIA_FOLDER_START; if ($start -and (Test-Path -LiteralPath $start -PathType Container)) { $dialog.SelectedPath = $start }; if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $dialog.SelectedPath }";
+            let mut command = std::process::Command::new("powershell.exe");
+            command
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .envs(
+                    start_folder
+                        .iter()
+                        .map(|path| ("KINORA_MEDIA_FOLDER_START", path.as_os_str())),
+                );
+            if start_folder.is_none() {
+                command.env_remove("KINORA_MEDIA_FOLDER_START");
+            }
+            let output = command.output().map_err(|_| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "The Windows folder picker could not be started.",
+                )
+            })?;
+            if !output.status.success() {
+                return Err(ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "The Windows folder picker could not be opened.",
+                ));
+            }
+            selected_media_folder(&output.stdout)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = start_folder;
+            Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "Folder browsing is unavailable on this platform. Enter a folder path manually.",
+            ))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn linux_folder_picker_cancelled(exit_code: Option<i32>) -> bool {
+        exit_code == Some(1)
+    }
+
+    /// Opens an existing local folder in the operating system's default file manager.
+    #[tauri::command]
+    fn open_local_media_folder(folder_path: String) -> Result<(), ingest::IngestError> {
+        let path = std::path::PathBuf::from(folder_path)
+            .canonicalize()
+            .map_err(|_| {
+                ingest::IngestError::new(ingest::ErrorCode::Storage, "Folder is unavailable.")
+            })?;
+        if !path.is_dir() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "Folder is unavailable.",
+            ));
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            #[cfg(target_os = "windows")]
+            let mut command = std::process::Command::new("explorer.exe");
+            #[cfg(target_os = "macos")]
+            let mut command = std::process::Command::new("open");
+            #[cfg(target_os = "linux")]
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(path);
+            command.spawn().map(|_| ()).map_err(|_| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "Could not open the system file manager.",
+                )
+            })
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            let _ = path;
+            Err(ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "Opening folders is unavailable on this platform.",
+            ))
+        }
     }
 
     /// Starts a playback stream for an indexed local media file inside an approved library root.
@@ -2155,6 +2301,7 @@ mod desktop {
                 get_local_media_catalogue,
                 get_storage_volumes_info,
                 select_local_media_folder,
+                open_local_media_folder,
                 open_local_media_stream,
                 start_remote_server,
                 stop_remote_server,
@@ -2217,7 +2364,41 @@ pub use desktop::run;
 
 #[cfg(all(test, feature = "desktop"))]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::desktop::linux_folder_picker_cancelled;
     use super::desktop::*;
+
+    #[test]
+    fn selected_folder_result_preserves_path_spaces_and_distinguishes_cancel_from_failure() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let parent = std::env::temp_dir().join(format!("kinora-picker-{unique}"));
+        let folder = parent.join("Films and TV ");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let mut output = folder.to_string_lossy().into_owned().into_bytes();
+        output.push(b'\n');
+        assert_eq!(
+            selected_media_folder(&output).unwrap(),
+            Some(folder.canonicalize().unwrap().to_string_lossy().to_string())
+        );
+        assert_eq!(selected_media_folder(b"\r\n").unwrap(), None);
+        assert!(
+            selected_media_folder(parent.join("missing").to_string_lossy().as_bytes()).is_err()
+        );
+
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_folder_picker_exit_code_one_means_cancel() {
+        assert!(linux_folder_picker_cancelled(Some(1)));
+        assert!(!linux_folder_picker_cancelled(Some(2)));
+        assert!(!linux_folder_picker_cancelled(None));
+    }
 
     #[test]
     fn imgur_region_banner_is_not_a_logo() {

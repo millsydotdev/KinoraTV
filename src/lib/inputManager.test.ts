@@ -2,9 +2,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_INPUT_CONFIG,
+  dispatchUnifiedInputAction,
   detectGamepadProfile,
   formatGamepadButtonName,
   getEffectiveInputProfile,
+  getLastInputActivity,
+  getLastInputSource,
   getProfileHintGlyphs,
   loadInputConfig,
   reportInputActivity,
@@ -13,12 +16,14 @@ import {
   saveInputConfig,
   setCustomGamepadBinding,
   setCustomKeyBinding,
+  setConnectedGamepadsSnapshot,
 } from './inputManager'
 
 describe('inputManager universal input profiles and bindings', () => {
   beforeEach(() => {
     localStorage.clear()
     resetInputConfig()
+    reportInputActivity({ action: null, source: 'keyboard', profile: 'keyboard', deviceLabel: 'Keyboard', rawInput: 'test-reset' })
   })
 
   it('detects PlayStation (PS4/PS5), Xbox, Nintendo, Fire TV, and generic controllers', () => {
@@ -142,5 +147,35 @@ describe('inputManager universal input profiles and bindings', () => {
 
     const forced = saveInputConfig({ ...loaded, profile: 'xbox' })
     expect(getEffectiveInputProfile(forced)).toBe('xbox')
+  })
+
+  it('keeps desktop arrows on keyboard modality and classifies explicit TV arrows as remote', () => {
+    const arrow = { key: 'ArrowLeft', code: 'ArrowLeft', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }
+    expect(resolveKeyboardAction(arrow)?.source).toBe('keyboard')
+    expect(resolveKeyboardAction(arrow, DEFAULT_INPUT_CONFIG, { tvMode: true })).toMatchObject({ source: 'remote', inferredProfile: 'firestick' })
+  })
+
+  it('does not activate idle connected gamepads and resets modality when the active pad disconnects', () => {
+    const pads = [{ index: 0, id: 'Pad A', profile: 'generic-gamepad' as const, profileLabel: 'Gamepad', mapping: 'standard', buttons: 17, axes: 4, connected: true }]
+    setConnectedGamepadsSnapshot(pads)
+    expect(getLastInputSource()).toBe('keyboard')
+
+    reportInputActivity({ action: 'right', source: 'gamepad', profile: 'generic-gamepad', deviceLabel: 'Pad A', rawInput: 'Left Stick Right' })
+    setConnectedGamepadsSnapshot([])
+    expect(getLastInputSource()).toBe('keyboard')
+    expect(getLastInputActivity()).toBeNull()
+  })
+
+  it('dispatches synthetic actions without replacing the active modality', () => {
+    reportInputActivity({ action: 'right', source: 'remote', profile: 'pc-remote', deviceLabel: 'Remote', rawInput: 'Right' })
+    dispatchUnifiedInputAction('left', {
+      source: 'keyboard',
+      profile: 'keyboard',
+      deviceLabel: 'Keyboard',
+      rawInput: 'ArrowLeft',
+      recordActivity: false,
+    })
+    expect(getLastInputSource()).toBe('remote')
+    expect(getLastInputActivity()?.rawInput).toBe('Right')
   })
 })

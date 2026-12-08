@@ -9,6 +9,7 @@ import {
   dispatchKinoraCommand,
 } from './commands'
 import { handleRemoteBack, navigateSpatial } from './remoteNav'
+import { reportInputActivity } from './inputManager'
 import {
   updateRemotePlaybackState,
   type RemoteCommandEvent,
@@ -95,22 +96,26 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
 
   const cmd = event.command
   const payload = event.payload ?? {}
+  const reportRemoteDirection = (action: 'up' | 'down' | 'left' | 'right') => {
+    reportInputActivity({ action, source: 'remote', profile: 'pc-remote', deviceLabel: 'Mobile Remote', rawInput: action })
+    navigateSpatial(action, 'remote')
+  }
 
   switch (cmd) {
     case 'dpad_up':
-      navigateSpatial('up')
+      reportRemoteDirection('up')
       break
 
     case 'dpad_down':
-      navigateSpatial('down')
+      reportRemoteDirection('down')
       break
 
     case 'dpad_left':
-      navigateSpatial('left')
+      reportRemoteDirection('left')
       break
 
     case 'dpad_right':
-      navigateSpatial('right')
+      reportRemoteDirection('right')
       break
 
     case 'dpad_select': {

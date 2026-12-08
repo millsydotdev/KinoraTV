@@ -12,6 +12,8 @@ const phases = new Set([
   'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
   'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
   'release-offline', 'release-removal', 'external-link',
+  'settings-storage',
+  'input-ownership',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -22,6 +24,20 @@ if (app === '--check-phase') process.exit(0)
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`
+const SETTINGS_MEDIA_PATH = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/disposable media/${'nested-library/'.repeat(8)}Films`
+if (phase === 'settings-storage') {
+  fs.mkdirSync(SETTINGS_MEDIA_PATH, { recursive: true })
+  fs.mkdirSync(STORE, { recursive: true })
+  fs.writeFileSync(`${STORE}/local_libraries.json`, JSON.stringify([{
+    id: 'library_settings_smoke',
+    name: 'Disposable long path',
+    mediaType: 'movies',
+    folders: [SETTINGS_MEDIA_PATH],
+    lastScannedAt: null,
+    autoScan: false,
+    scanIntervalHours: 6,
+  }]))
+}
 const results = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
 const profileStartedAt = new Date().toISOString()
@@ -54,6 +70,22 @@ const until = async (cond, ms = 15000) => {
 }
 const clickText = (sel, t) => js(`const el = [...document.querySelectorAll(arguments[0])].find(e => e.textContent.includes(arguments[1])); if (!el) return false; el.click(); return true`, sel, t)
 const clickSel = (sel) => js(`const el = document.querySelector(arguments[0]); if (!el) return false; el.click(); return true`, sel)
+const pointerClickSel = async (sel) => {
+  const found = await wd('POST', `${S}/element`, { using: 'css selector', value: sel })
+  const id = found['element-6066-11e4-a52e-4f735466cecf'] ?? found.ELEMENT
+  return wd('POST', `${S}/element/${id}/click`, {})
+}
+const pointerClickText = async (sel, t) => {
+  const found = await wd('POST', `${S}/element`, { using: 'xpath', value: `//${sel}[contains(normalize-space(.), ${JSON.stringify(t)})]` })
+  const id = found['element-6066-11e4-a52e-4f735466cecf'] ?? found.ELEMENT
+  return wd('POST', `${S}/element/${id}/click`, {})
+}
+const capture = async (name) => {
+  const dir = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/screenshots`
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(`${dir}/${name}`, Buffer.from(await wd('GET', `${S}/screenshot`), 'base64'))
+  return `${dir}/${name}`
+}
 const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
 const text = () => js('return document.body.innerText')
 const pill = (name) => js(`return [...document.querySelectorAll('.source-row')].find(r => r.querySelector('strong')?.textContent.includes(arguments[0]))?.querySelector('.pill')?.textContent ?? ''`, name)
@@ -121,6 +153,7 @@ const watch = async (name) => {
   return id
 }
 const pressEscape = () => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] })
+const pressKey = (value) => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] })
 const escapePlayer = async () => {
   for (let i = 0; i < 4; i++) {
     if (await js(`return !location.pathname.startsWith('/watch')`)) return true
@@ -169,7 +202,118 @@ try {
     await go('/live')
     await js(`[...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS')).querySelector('.fav-btn').click()`); await wait(300)
     ok('favourite set', (await js(`return [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture HLS')).querySelector('.fav-btn').getAttribute('aria-pressed')`)) === 'true')
+    await capture('guide-time-before.png')
+    await pointerClickSel('[aria-label="Jump to current time"]'); await wait(200)
+    ok('Now works with the Time menu closed and does not open it', !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
+    if (!(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`))) {
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    }
+    const timePanel = await js(`const p = document.querySelector('.guide-time-popover')?.getBoundingClientRect(); const s = document.querySelector('.sidebar')?.getBoundingClientRect(); return p && s ? { left: p.left, right: p.right, top: p.top, bottom: p.bottom, sidebarRight: s.right, viewport: innerWidth } : null`)
+    ok('Time panel opens clear of the sidebar and inside the viewport', !!timePanel && timePanel.left >= timePanel.sidebarRight && timePanel.right <= timePanel.viewport && timePanel.top >= 0 && timePanel.bottom <= await js(`return window.innerHeight`), JSON.stringify(timePanel))
+    await capture('guide-time-open.png')
+    await pointerClickSel('[aria-label="Jump to current time"]'); await wait(200)
+    const afterNow = await js(`return { open: !!document.querySelector('[aria-label="Timeline controls"]'), focused: document.activeElement?.getAttribute('aria-label') }`)
+    ok('Now closes an already-open Time panel without moving pointer focus to Time', !afterNow.open && afterNow.focused !== 'Time jump and timeline zoom', JSON.stringify(afterNow))
+    await capture('guide-time-after-now.png')
+    await pointerClickSel('.sidebar-collapse-btn'); await wait(250)
+    ok('the Guide sidebar collapses', (await js(`return document.querySelector('.sidebar')?.classList.contains('is-collapsed')`)) === true)
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    const collapsedPanel = await js(`const p = document.querySelector('.guide-time-popover')?.getBoundingClientRect(); const s = document.querySelector('.sidebar')?.getBoundingClientRect(); return p && s ? { left: p.left, right: p.right, sidebarRight: s.right, viewport: window.innerWidth } : null`)
+    ok('Time stays anchored and clear of the collapsed sidebar', !!collapsedPanel && collapsedPanel.left >= collapsedPanel.sidebarRight && collapsedPanel.right <= collapsedPanel.viewport, JSON.stringify(collapsedPanel))
+    await capture('guide-time-open-collapsed.png')
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(150)
+    try {
+      await wd('POST', `${S}/window/rect`, { width: 420, height: 800 })
+      await wait(250)
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+      const narrowPanel = await js(`const p = document.querySelector('.guide-time-popover')?.getBoundingClientRect(); return p ? { left: p.left, right: p.right, width: p.width, viewport: window.innerWidth } : null`)
+      ok('the Time panel reflows inside a narrow window', !!narrowPanel && narrowPanel.left >= 0 && narrowPanel.right <= narrowPanel.viewport && narrowPanel.width >= 180, JSON.stringify(narrowPanel))
+      await capture('guide-time-open-narrow.png')
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(150)
+      await wd('POST', `${S}/window/rect`, { width: 1600, height: 900 })
+      await wait(250)
+    } catch (error) {
+      note('narrow native window resize', String(error).slice(0, 160))
+    }
+    if (!(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`))) {
+      await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    }
+    await pointerClickText('button', 'Tomorrow Prime Time'); await wait(300)
+    ok('a quick jump changes the guide day and closes Time', /Tomorrow/.test(await js(`return document.querySelector('.guide-inner')?.getAttribute('aria-label') ?? ''`)) && !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    await pointerClickSel('.guide-time-popover .live-zoom-seg-btn:nth-child(2)')
+    ok('choosing a timeline window applies the selection and keeps the menu available', (await js(`return document.querySelector('.live-zoom-seg-btn:nth-child(2)')?.getAttribute('aria-pressed')`)) === 'true' && !!(await js(`return document.querySelector('[aria-label="Timeline controls"]')`)))
+    await pressEscape(); await wait(150)
+    const escapeState = await js(`return { open: !!document.querySelector('[aria-label="Timeline controls"]'), aria: document.activeElement?.getAttribute('aria-label'), tag: document.activeElement?.tagName }`)
+    ok('Escape closes Time and returns focus to its trigger', !escapeState.open && escapeState.aria === 'Time jump and timeline zoom', JSON.stringify(escapeState))
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
+    await js(`const s = document.querySelector('#custom-jump-hour'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '18'); s.dispatchEvent(new Event('change', { bubbles: true }))`)
+    await pointerClickSel('.guide-time-popover .live-popover-jump'); await wait(300)
+    ok('the custom hour can be selected and jumped to', (await js(`return window.__kinora_store.prefs.guidePrimeTimeHour`)) === 18 && !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
+    await go('/live?view=channels'); await go('/live')
+    await pointerClickSel('[aria-label="Go back"]'); await wait(250)
+    ok('history back reaches the previous Live TV view', (await js(`return location.search`)).includes('view=channels'))
+    await pointerClickSel('[aria-label="Go forward"]'); await wait(250)
+    ok('history forward restores the Guide view', !(await js(`return location.search`)).includes('view=channels'))
     await noSecrets()
+  }
+
+  if (phase === 'settings-storage') {
+    await go('/library?tab=local')
+    const pathState = await js(`const p = document.querySelector('.lib-path'); return p ? { title: p.title, clientWidth: p.clientWidth, scrollWidth: p.scrollWidth } : null`)
+    ok('long library paths stay inside their card and remain available on hover', !!pathState && pathState.scrollWidth > pathState.clientWidth && pathState.title === SETTINGS_MEDIA_PATH, JSON.stringify(pathState))
+    await capture('settings-local-media-long-path.png')
+    await go('/settings/storage')
+    const volumeState = await js(`const row = document.querySelector('.settings-media-volumes'); return row ? { text: row.textContent, path: row.querySelector('.settings-media-volume-path')?.textContent, title: row.querySelector('.settings-media-volume-path')?.title, openButtons: row.querySelectorAll('button').length, overflow: document.documentElement.scrollWidth > innerWidth } : null`)
+    ok('storage settings show the library volume, refresh action, and no app-data path', !!volumeState && volumeState.openButtons >= 2 && !volumeState.overflow && !volumeState.text.includes('io.github.millsydotdev.kinora'), JSON.stringify(volumeState))
+    await capture('settings-local-media-storage.png')
+  }
+
+  if (phase === 'input-ownership') {
+    await go('/settings/appearance')
+    await until(`document.querySelector('.header-history-btn')`)
+    await js(`window.__inputSource = 'keyboard'; window.addEventListener('kinora:input-device-changed', e => { window.__inputSource = e.detail.source })`)
+    const headerState = () => js(`return (() => { const b = document.querySelector('[aria-label="Go back"]'); if (!b) return null; const s = getComputedStyle(b); const a = document.activeElement; return { source: window.__inputSource, mode: document.documentElement.dataset.mode, focused: b === a, active: a === document.body ? 'body' : a?.tagName + '.' + a?.className, focusVisible: b.matches(':focus-visible'), remoteFocus: b.dataset.tvFocused === 'true', outlineWidth: s.outlineWidth, outlineColor: s.outlineColor } })()`)
+    const cold = await headerState()
+    ok('PageHeader arrow is present in the cold disposable profile', !!cold, JSON.stringify(cold))
+    ok('cold launch does not leave focus on the PageHeader arrow', !!cold && !cold.focused && !cold.focusVisible && !cold.remoteFocus, JSON.stringify(cold))
+    await capture('input-no-input-baseline.png')
+
+    await go('/movies')
+    await go('/settings/appearance')
+    await until(`document.querySelector('.header-history-btn')`)
+    const routeFallback = await headerState()
+    ok('route focus fallback avoids the PageHeader arrow', !!routeFallback && !routeFallback.focused && !routeFallback.focusVisible && !routeFallback.remoteFocus, JSON.stringify(routeFallback))
+
+    await pointerClickSel('.page-title')
+    await pressKey('\uE004')
+    await wait(200)
+    const desktop = await headerState()
+    ok('real pointer and keyboard input leave no remote focus marker or hints', !!desktop && desktop.source === 'keyboard' && !desktop.remoteFocus && !(await js(`return !!document.querySelector('.remote-hint-bar')`)), JSON.stringify(desktop))
+    await capture('input-after-mouse-keyboard.png')
+
+    await js(`document.documentElement.dataset.mode = 'tv'; document.querySelector('[aria-label="Go back"]')?.focus()`)
+    await pressKey('\uE014')
+    await wait(200)
+    const remote = await js(`return { source: window.__inputSource, mode: document.documentElement.dataset.mode, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('trusted arrow input in explicit TV mode activates remote focus', remote.source === 'remote' && remote.marked, JSON.stringify(remote))
+    await capture('input-after-simulated-remote.png')
+
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`)
+    const synthetic = await js(`return { source: window.__inputSource, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('synthetic input leaves modality and focus provenance unchanged', synthetic.source === 'remote' && synthetic.marked, JSON.stringify(synthetic))
+
+    await pointerClickSel('.page-title')
+    await wait(150)
+    const pointerTakeover = await js(`return { source: window.__inputSource, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('real pointer takeover clears remote focus and modality', pointerTakeover.source === 'pointer' && !pointerTakeover.marked, JSON.stringify(pointerTakeover))
+    await pressKey('\uE004')
+    await wait(150)
+    const keyboardTakeover = await js(`return { source: window.__inputSource, marked: !!document.querySelector('[data-tv-focused="true"]') }`)
+    ok('real keyboard takeover clears remote focus and modality', keyboardTakeover.source === 'keyboard' && !keyboardTakeover.marked, JSON.stringify(keyboardTakeover))
+    const tabFocus = await js(`return document.activeElement?.matches(':focus-visible') ?? false`)
+    ok('Tab keeps its accessible focus indicator', tabFocus)
+    await capture('input-after-remote-pointer-keyboard.png')
   }
 
   if (phase === 'soak') {

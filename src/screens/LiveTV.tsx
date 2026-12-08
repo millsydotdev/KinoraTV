@@ -102,6 +102,24 @@ export function LiveTV() {
   const [epgStatusOpen, setEpgStatusOpen] = useState(false)
   const [openMenu, setOpenMenu] = useState<'time' | 'filters' | 'tools' | null>(null)
   const utilityBarRef = useRef<HTMLDivElement>(null)
+  const timeMenuRef = useRef<HTMLDivElement>(null)
+  const timeTriggerRef = useRef<HTMLButtonElement>(null)
+  const [timePopoverPlacement, setTimePopoverPlacement] = useState<{ left: number; width: number } | null>(null)
+
+  useLayoutEffect(() => {
+    if (openMenu !== 'time') return
+    const place = () => {
+      const anchor = timeMenuRef.current?.getBoundingClientRect()
+      if (!anchor) return
+      const sidebarRight = document.querySelector<HTMLElement>('.sidebar')?.getBoundingClientRect().right ?? 0
+      const left = Math.max(12, anchor.left, sidebarRight + 8)
+      const width = Math.max(180, Math.min(320, window.innerWidth - left - 12))
+      setTimePopoverPlacement({ left: left - anchor.left, width })
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [openMenu])
 
   useEffect(() => {
     setBouquetConfig(loadBouquetConfig(profileId))
@@ -118,6 +136,7 @@ export function LiveTV() {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
+        if (openMenu === 'time') timeTriggerRef.current?.focus({ preventScroll: true })
         setOpenMenu(null)
       }
     }
@@ -968,6 +987,12 @@ export function LiveTV() {
   const overviewWindowWidth = Math.min(100, (visibleDayMinutes / dayMinutes) * 100)
   const overviewWindowLeft = Math.min(100 - overviewWindowWidth, (visibleTrackLeft / ppm / dayMinutes) * 100)
   const nowDayPosition = Math.max(0, Math.min(100, ((now - dayStart) / (dayEnd - dayStart)) * 100))
+  const overviewTicks = [0, 6, 12, 18, 24].map((hour) => ({
+    hour,
+    label: clock(localTimeOnDay(dayStart, hour), prefs.timeFormat),
+    position: ((localTimeOnDay(dayStart, hour) - dayStart) / (dayEnd - dayStart)) * 100,
+  }))
+  const railGroups = [...new Set(['All', 'Favourites', ...(group !== 'All' && group !== 'Favourites' ? [group] : [])])]
 
   // Horizontal time-window for 2D programme virtualisation: +/- 2.5 hours (150 min) of visible scroll range
   const horizontalOverscanPx = Math.round(2.5 * 60 * ppm)
@@ -1020,41 +1045,46 @@ export function LiveTV() {
       <button type="button" className="guide-overview-step" onClick={() => changeGuideDay(dayOffset + 1)} disabled={dayOffset === GUIDE_DAYS - 1} aria-label="Next day"><Icon name="right" size={14} /></button>
     </div>
   )
+  const closeTimeMenu = (event?: { detail: number }) => {
+    setOpenMenu(null)
+    if (event?.detail === 0) timeTriggerRef.current?.focus({ preventScroll: true })
+  }
 
   // Time jumps and zoom live beside search; date selection moves here when the overview is hidden.
   const guideActions = view === 'guide' && (
-    <div className="guide-actions material-surface" data-material-surface="guideToolbar">
+    <div className="guide-actions">
       {!prefs.guideShowOverview && <div className="guide-date-inline">{guideDateControls}</div>}
-      <button type="button" className="now-btn" onClick={jumpToNow} aria-label="Jump to current time">
+      <button type="button" className="now-btn" onClick={() => { setOpenMenu(null); jumpToNow() }} aria-label="Jump to current time">
         <Icon name="clock" size={14} />
         <span>Now</span>
       </button>
 
-      <div className="live-popover-wrap">
+      <div className="live-popover-wrap" ref={timeMenuRef}>
         <button
           type="button"
+          ref={timeTriggerRef}
           className={`now-btn${openMenu === 'time' ? ' is-open' : ''}`}
           aria-expanded={openMenu === 'time'}
           aria-haspopup="true"
           aria-label="Time jump and timeline zoom"
           onClick={() => setOpenMenu((m) => (m === 'time' ? null : 'time'))}
         >
-          <Icon name="clock" size={14} />
+          <Icon name="guide" size={14} />
           <span>Time</span>
           <Icon name="down" size={12} />
         </button>
 
         {openMenu === 'time' && (
-          <div className="live-popover live-popover-left material-surface" data-material-surface="popover" role="region" aria-label="Timeline controls">
+          <div className="live-popover live-popover-left guide-time-popover material-surface" style={timePopoverPlacement ? { left: `${timePopoverPlacement.left}px`, width: `${timePopoverPlacement.width}px` } : undefined} data-material-surface="popover" role="region" aria-label="Timeline controls">
             <div className="live-popover-section">
               <span className="live-popover-heading">Jump to time</span>
               <div className="live-popover-grid">
                 <button
                   type="button"
                   className="live-popover-chip"
-                  onClick={() => {
+                  onClick={(event) => {
                     jumpToNow()
-                    setOpenMenu(null)
+                    closeTimeMenu(event)
                   }}
                 >
                   Now
@@ -1062,11 +1092,11 @@ export function LiveTV() {
                 <button
                   type="button"
                   className="live-popover-chip"
-                  onClick={() => {
+                  onClick={(event) => {
                     const target = new Date(dayStart)
                     target.setHours(nowDate.getHours() + 2, nowDate.getMinutes(), 0, 0)
                     scrollToTime(target.getTime(), true)
-                    setOpenMenu(null)
+                    closeTimeMenu(event)
                   }}
                 >
                   +2 Hours
@@ -1074,9 +1104,9 @@ export function LiveTV() {
                 <button
                   type="button"
                   className="live-popover-chip"
-                  onClick={() => {
+                  onClick={(event) => {
                     jumpToDayTime(dayOffset, customJumpHour)
-                    setOpenMenu(null)
+                    closeTimeMenu(event)
                   }}
                 >
                   Prime Time ({String(customJumpHour).padStart(2, '0')}:00)
@@ -1084,9 +1114,9 @@ export function LiveTV() {
                 <button
                   type="button"
                   className="live-popover-chip"
-                  onClick={() => {
+                  onClick={(event) => {
                     jumpToDayTime(dayOffset, 23)
-                    setOpenMenu(null)
+                    closeTimeMenu(event)
                   }}
                 >
                   Late Night (11 PM)
@@ -1094,9 +1124,9 @@ export function LiveTV() {
                 <button
                   type="button"
                   className="live-popover-chip live-popover-chip-wide"
-                  onClick={() => {
+                  onClick={(event) => {
                     jumpToDayTime(1, customJumpHour)
-                    setOpenMenu(null)
+                    closeTimeMenu(event)
                   }}
                 >
                   Tomorrow Prime Time ({String(customJumpHour).padStart(2, '0')}:00)
@@ -1119,10 +1149,10 @@ export function LiveTV() {
                 </select>
                 <button
                   type="button"
-                  className="btn btn-primary btn-small"
-                  onClick={() => {
+                  className="btn btn-secondary btn-small live-popover-jump"
+                  onClick={(event) => {
                     jumpToDayTime(dayOffset, customJumpHour)
-                    setOpenMenu(null)
+                    closeTimeMenu(event)
                     toast(`Jumped to ${String(customJumpHour).padStart(2, '0')}:00`)
                   }}
                 >
@@ -1587,7 +1617,6 @@ export function LiveTV() {
         )}
 
         <div className="live-category-rail">
-          <div className="live-chips-viewport">
             <div className="chips live-chips" role="group" aria-label="Channel category">
             <button
               type="button"
@@ -1599,7 +1628,7 @@ export function LiveTV() {
               <Icon name="layoutSidebar" size={14} />
               <span>Categories</span>
             </button>
-            {groups.map((g) => {
+            {railGroups.map((g) => {
               const isBouquet = g.startsWith('bouquet:')
               const bId = isBouquet ? g.replace('bouquet:', '') : ''
               const bq = isBouquet ? bouquetConfig.bouquets.find((b) => b.id === bId) : null
@@ -1613,7 +1642,6 @@ export function LiveTV() {
                   className={isBouquet ? 'chip chip-bouquet' : 'chip'}
                   aria-pressed={group === g}
                   onClick={() => setGroup(g)}
-                  onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })}
                 >
                   <Icon name={iconName} size={14} />
                   <span>{label}</span>
@@ -1621,18 +1649,17 @@ export function LiveTV() {
               )
             })}
             </div>
-          </div>
         </div>
 
         {view === 'guide' && prefs.guideShowOverview && (
-          <div className="guide-overview" aria-label="Full-day guide navigation">
+          <div className="guide-overview" role="group" aria-label="Full-day guide navigation">
             {guideDateControls}
             <div className="guide-overview-navigator">
               <div className="guide-overview-scale" aria-hidden="true">
-                <span>00</span><span>06</span><span>12</span><span>18</span><span>24</span>
+                {overviewTicks.map((tick) => <span key={tick.hour} className={`guide-overview-tick${tick.hour === 0 ? ' is-first' : tick.hour === 24 ? ' is-last' : ''}`} style={{ left: `${tick.position}%` }}>{tick.label}</span>)}
               </div>
               <div className="guide-overview-track">
-                <span className="guide-overview-current" style={{ left: `${nowDayPosition}%` }} aria-hidden="true" />
+                {showNow && <span className="guide-overview-current" data-edge={nowDayPosition <= 0 ? 'start' : nowDayPosition >= 100 ? 'end' : undefined} style={{ left: `${nowDayPosition}%` }} aria-hidden="true"><span>Now</span></span>}
                 <span className="guide-overview-window" style={{ left: `${overviewWindowLeft}%`, width: `${overviewWindowWidth}%` }} aria-hidden="true" />
               <input
                 type="range"
@@ -1730,7 +1757,7 @@ export function LiveTV() {
                         </span>
                       )
                     })}
-                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-label={`Scheduled time ${clock(now, prefs.timeFormat)}`}>{clock(now, prefs.timeFormat)}</span>}
+                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-label={`Current time ${clock(now, prefs.timeFormat)}`}>{clock(now, prefs.timeFormat)}</span>}
                   </div>
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}

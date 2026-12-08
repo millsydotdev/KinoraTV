@@ -107,6 +107,7 @@ export class GamepadController {
   private holdStartTime = new Map<string, number>()
   private buttonPressed = new Map<string, boolean>()
   private rawButtonPressed = new Map<string, boolean>()
+  private connectedGamepads = new Map<number, string>()
 
   constructor(options: GamepadControllerOptions) {
     this.onAction = options.onAction
@@ -138,6 +139,7 @@ export class GamepadController {
     this.holdStartTime.clear()
     this.buttonPressed.clear()
     this.rawButtonPressed.clear()
+    this.connectedGamepads.clear()
   }
 
   public isActive(): boolean {
@@ -167,6 +169,15 @@ export class GamepadController {
         connected: true,
       })
     }
+    const connected = new Map(snapshot.map(({ index, id }) => [index, id]))
+    for (const [index, id] of this.connectedGamepads) {
+      if (connected.get(index) === id) continue
+      const prefix = `${index}:`
+      for (const state of [this.lastActionTime, this.holdStartTime, this.buttonPressed, this.rawButtonPressed]) {
+        for (const key of state.keys()) if (key.startsWith(prefix)) state.delete(key)
+      }
+    }
+    this.connectedGamepads = connected
     setConnectedGamepadsSnapshot(snapshot)
     return snapshot
   }

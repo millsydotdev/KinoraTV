@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
 import { ProfileProvider } from '../state/profiles'
+import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
+import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -33,6 +35,12 @@ vi.mock('../lib/native', async (original) => {
     getArtworkCacheStats: vi.fn().mockResolvedValue({ totalCount: 12, totalSizeBytes: 1048576, failedCount: 0 }),
     clearArtworkCache: vi.fn().mockResolvedValue(0),
     retryFailedArtwork: vi.fn().mockResolvedValue(true),
+    getLocalLibraries: vi.fn().mockResolvedValue([]),
+    inNativeShell: vi.fn().mockReturnValue(false),
+    selectLocalMediaFolder: vi.fn().mockResolvedValue({ status: 'cancelled' }),
+    openLocalMediaFolder: vi.fn().mockResolvedValue(true),
+    getLocalMediaCatalogue: vi.fn().mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 }),
+    getStorageVolumesInfo: vi.fn().mockResolvedValue(null),
   }
 })
 
@@ -58,6 +66,17 @@ beforeEach(() => {
     trustedDevicesCount: 0,
     activeConnections: 0,
   }))
+  vi.mocked(native.getLocalLibraries).mockResolvedValue([])
+  vi.mocked(native.inNativeShell).mockReturnValue(false)
+  vi.mocked(native.selectLocalMediaFolder).mockReset()
+  vi.mocked(native.selectLocalMediaFolder).mockResolvedValue({ status: 'cancelled' })
+  vi.mocked(native.openLocalMediaFolder).mockReset()
+  vi.mocked(native.openLocalMediaFolder).mockResolvedValue(true)
+  vi.mocked(native.getLocalMediaCatalogue).mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
+  vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+    volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
+    percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
+  })
   vi.mocked(native.startRemoteServer).mockResolvedValue({
     running: true,
     port: 5198,
@@ -94,11 +113,187 @@ const settle = async () => {
   }
 }
 
+async function renderSettingsLocalMediaFlow(initialPath: string) {
+  await act(async () => {
+    root!.render(
+      <MemoryRouter initialEntries={[initialPath]}>
+        <ProfileProvider>
+          <ToastProvider>
+            <StoreProvider>
+              <LocalMediaProvider>
+                <SettingsLocationProbe />
+                <Routes>
+                  <Route path="/settings/:section" element={<Settings />} />
+                  <Route path="/library" element={<LocalMediaTab />} />
+                </Routes>
+              </LocalMediaProvider>
+            </StoreProvider>
+          </ToastProvider>
+        </ProfileProvider>
+      </MemoryRouter>
+    )
+  })
+  await settle()
+}
+
 const currentUserRatings = () => (window as typeof window & {
   __kinora_store?: { userPreferences: { preferences: { ratings: Record<string, string> } } }
 }).__kinora_store?.userPreferences.preferences.ratings
 
+function SettingsLocationProbe() {
+  const location = useLocation()
+  return <output data-testid="settings-location">{location.pathname}{location.search}</output>
+}
+
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it('shows a storage volume label separately from its mount point', async () => {
+    vi.mocked(native.getLocalLibraries).mockResolvedValue([{
+      id: 'library-films', name: 'Films', mediaType: 'movies', folders: ['/media/films'],
+      lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+    }])
+    vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+      volumes: [{
+        id: 'volume-films', mountPoint: '/mnt/Films', label: 'Media Storage',
+        totalBytes: 2_000_000, availableBytes: 1_000_000, usedBytes: 1_000_000, percentUsed: 50,
+      }],
+      totalDiskBytes: 2_000_000, availableDiskBytes: 1_000_000, usedDiskBytes: 1_000_000,
+      percentUsed: 50, mediaIndexedBytes: 0, mediaItemCount: 0,
+    })
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/storage']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <LocalMediaProvider>
+                  <Routes>
+                    <Route path="/settings/:section" element={<Settings />} />
+                  </Routes>
+                </LocalMediaProvider>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    expect(document.body.textContent).toContain('Media Storage')
+    expect(document.querySelector('.settings-media-volume-path')?.textContent).toBe('/mnt/Films')
+    expect(document.querySelector('.settings-media-volume-label')?.textContent).toBe('Media Storage')
+    expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/media/films')
+    expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
+  })
+
+  it('keeps Storage honest for a clean profile with no local media folders', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/storage']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <LocalMediaProvider>
+                  <Routes>
+                    <Route path="/settings/:section" element={<Settings />} />
+                  </Routes>
+                </LocalMediaProvider>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    expect(document.body.textContent).toContain('Available in the desktop app')
+    expect(document.body.textContent).toContain('No media folders configured yet.')
+    expect(document.querySelector('.settings-media-volumes')).toBeNull()
+    expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
+    expect(document.body.textContent).not.toMatch(/\/mnt\/storage\/(Movies|TV)|\/home\/millsy/)
+  })
+
+  it('completes Settings search, folder selection, cancel, volume open, and saved-folder reopen from a clean profile', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    vi.mocked(native.getLocalLibraries).mockImplementation(async () => {
+      try {
+        const saved = localStorage.getItem('kinora.local_libraries.v1')
+        return saved ? JSON.parse(saved) : []
+      } catch {
+        return []
+      }
+    })
+    vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+      volumes: [{
+        id: 'volume-films', mountPoint: '/mnt/Films', label: 'Films Drive',
+        totalBytes: 2_000_000, availableBytes: 1_000_000, usedBytes: 1_000_000, percentUsed: 50,
+      }],
+      totalDiskBytes: 2_000_000, availableDiskBytes: 1_000_000, usedDiskBytes: 1_000_000,
+      percentUsed: 50, mediaIndexedBytes: 0, mediaItemCount: 0,
+    })
+    vi.mocked(native.selectLocalMediaFolder)
+      .mockResolvedValueOnce({ status: 'cancelled' })
+      .mockResolvedValueOnce({ status: 'selected', path: '/disposable/media/films' })
+
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent))
+      .toContain('Content & Libraries')
+    const search = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'local media folders')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const result = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+      .find((button) => button.textContent?.includes('Local media folders'))
+    expect(result).toBeTruthy()
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await settle()
+
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent)
+      .toBe('/settings/storage?highlight=set-local-folders')
+    expect(document.getElementById('set-local-folders')).not.toBeNull()
+    const openVolume = document.querySelector<HTMLButtonElement>('button[aria-label="Open /mnt/Films in file manager"]')
+    expect(openVolume).not.toBeNull()
+    await act(async () => openVolume!.click())
+    expect(native.openLocalMediaFolder).toHaveBeenCalledWith('/mnt/Films')
+
+    const addFolder = document.querySelector<HTMLAnchorElement>('a[href="/library?tab=local&addFolder=1"]')
+    expect(addFolder).not.toBeNull()
+    await act(async () => addFolder!.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/library?tab=local')
+    expect(document.body.textContent).toContain('Connect Local Media Folder')
+
+    const folderInput = document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(folderInput, '/disposable/media/films')
+      folderInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const browse = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Browse'))!
+    await act(async () => browse.click())
+    expect(folderInput.value).toBe('/disposable/media/films')
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(1, '/disposable/media/films')
+    await act(async () => browse.click())
+    expect(folderInput.value).toBe('/disposable/media/films')
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(2, '/disposable/media/films')
+
+    const submit = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Connect & Scan'))!
+    await act(async () => submit.click())
+    await settle()
+    const saved = JSON.parse(localStorage.getItem('kinora.local_libraries.v1') ?? '[]')
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ name: 'films', mediaType: 'movies', folders: ['/disposable/media/films'] })
+
+    await act(async () => root!.unmount())
+    root = createRoot(host!)
+    await renderSettingsLocalMediaFlow('/settings/storage')
+    expect(document.querySelector('.settings-local-folder-list')?.textContent).toContain('films')
+    expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/media/films')
+  }, 20_000)
+
   it('restores user preferences into the active profile only', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
@@ -613,12 +808,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
   }, 20_000)
 
-  it('finds the profile section from a direct setting keyword', async () => {
+  it('groups sections and opens the exact matching setting by keyboard without losing route state when cleared', async () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/appearance']}>
           <ToastProvider>
             <StoreProvider>
+              <SettingsLocationProbe />
               <Routes>
                 <Route path="/settings/:section" element={<Settings />} />
               </Routes>
@@ -629,21 +825,38 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
 
-    const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Filter settings sections"]')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Experience & Controls')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Content & Libraries')
+    const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')
     expect(input).not.toBeNull()
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
       input!.dispatchEvent(new Event('input', { bubbles: true }))
     })
 
-    const profileSection = [...document.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')]
-      .find((button) => button.textContent?.includes('User Profile'))
-    expect(profileSection).toBeDefined()
-    await act(async () => profileSection!.click())
+    const result = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+      .find((button) => button.textContent?.includes('Household profiles and parental PIN'))
+    expect(result?.textContent).toContain('User Profile')
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     await settle()
 
     expect(document.getElementById('set-add-household-profile')).not.toBeNull()
-  })
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'no such control')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelector('.settings-search-results [role="status"]')?.textContent).toBe('No matching settings.')
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(input?.value).toBe('')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+  }, 20_000)
 
   it('strips legacy removed preferences during sanitizePrefs', () => {
     const legacy = {
@@ -743,7 +956,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       const text = document.body.textContent || ''
       expect(text).not.toContain('\u2014')
     }
-  })
+  }, 20_000)
 
   it('displays the MIT License and contributor link in About Kinora', async () => {
     await act(async () => {
@@ -833,5 +1046,38 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const dupBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Duplicate')!
     await act(async () => dupBtn.click())
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
+  }, 20_000)
+
+  it('clears the reset-preview toast after applying the appearance', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const clickButton = async (label: string) => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find((item) => item.textContent?.trim() === label)
+      expect(button).toBeDefined()
+      await act(async () => button!.click())
+      await settle()
+    }
+
+    await clickButton('Reset to defaults')
+    expect(document.querySelector('.toasts')?.textContent).toContain('Previewing Kinora default appearance')
+    await clickButton('Apply changes')
+
+    const activeToasts = [...document.querySelectorAll('.toasts .toast')].map((toast) => toast.textContent?.trim())
+    expect(activeToasts).toEqual(['Appearance applied to this profile'])
   }, 20_000)
 })

@@ -210,10 +210,15 @@ describe('Live TV multi-server organisation and category filtering', () => {
     expect(modeBtn).toBeTruthy()
     await act(async () => { modeBtn.click() })
 
-    const chipLabels = [...document.querySelectorAll('.live-chips .chip')].map((c) => c.textContent?.trim())
-    expect(chipLabels).toContain('Entertainment')
-    expect(chipLabels).toContain('News')
-    expect(chipLabels).toContain('Regional')
+    expect([...document.querySelectorAll('.live-chips .chip')].map((c) => c.textContent?.trim())).toEqual(['All', 'Favourites'])
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Open Category Drawer"]')!.click() })
+    const categories = [...document.querySelectorAll<HTMLButtonElement>('.category-item-btn')]
+    for (const category of ['Entertainment', 'News', 'Regional']) {
+      expect(categories.some((item) => item.textContent?.includes(category))).toBe(true)
+    }
+    await act(async () => { categories.find((item) => item.textContent?.includes('Entertainment'))!.click() })
+    expect([...document.querySelectorAll('.live-chips .chip')].map((c) => c.textContent?.trim())).toEqual(['All', 'Favourites', 'Entertainment'])
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.live-chips .chip')].find((chip) => chip.textContent?.trim() === 'All')!.click() })
 
     // Filter by country (France)
     const countrySelect = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by country"]')!

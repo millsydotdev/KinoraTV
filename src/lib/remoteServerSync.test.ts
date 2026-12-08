@@ -53,16 +53,16 @@ describe('remoteServerSync', () => {
     const { navigateSpatial } = await import('./remoteNav')
 
     handleIncomingRemoteCommand({ command: 'dpad_up', timestamp: Date.now() })
-    expect(navigateSpatial).toHaveBeenCalledWith('up')
+    expect(navigateSpatial).toHaveBeenCalledWith('up', 'remote')
 
     handleIncomingRemoteCommand({ command: 'dpad_down', timestamp: Date.now() })
-    expect(navigateSpatial).toHaveBeenCalledWith('down')
+    expect(navigateSpatial).toHaveBeenCalledWith('down', 'remote')
 
     handleIncomingRemoteCommand({ command: 'dpad_left', timestamp: Date.now() })
-    expect(navigateSpatial).toHaveBeenCalledWith('left')
+    expect(navigateSpatial).toHaveBeenCalledWith('left', 'remote')
 
     handleIncomingRemoteCommand({ command: 'dpad_right', timestamp: Date.now() })
-    expect(navigateSpatial).toHaveBeenCalledWith('right')
+    expect(navigateSpatial).toHaveBeenCalledWith('right', 'remote')
   })
 
   it('handles playback toggling and state commands', async () => {

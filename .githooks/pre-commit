@@ -39,7 +39,7 @@ if echo "$STAGED" | grep -qE '^src/.*\.(ts|tsx)$'; then
 
   if [ ${#STAGED_TS_FILES[@]} -gt 0 ]; then
     echo "==> [pre-commit] Running related Vitest tests..."
-    npx vitest related --run "${STAGED_TS_FILES[@]}" --passWithNoTests --reporter=dot
+    npx vitest related --run "${STAGED_TS_FILES[@]}" --maxWorkers=4 --passWithNoTests --reporter=dot
   fi
 fi
 

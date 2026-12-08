@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { useState, useMemo, useEffect, useRef, type KeyboardEvent } from 'react'
 import { Icon, type IconName } from './Icon'
 import type { Bouquet } from '../lib/bouquetManager'
 import './CategoryDrawer.css'
@@ -45,19 +45,28 @@ export function CategoryDrawer({
   const [filter, setFilter] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const drawerRef = useRef<HTMLDivElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+  const focusTimeoutRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (open) {
-      setTimeout(() => inputRef.current?.focus(), 50)
+      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      focusTimeoutRef.current = window.setTimeout(() => inputRef.current?.focus(), 50)
+      return () => {
+        if (focusTimeoutRef.current !== null) window.clearTimeout(focusTimeoutRef.current)
+      }
     } else {
       setFilter('')
+      if (focusTimeoutRef.current !== null) window.clearTimeout(focusTimeoutRef.current)
+      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus()
+      previousFocusRef.current = null
     }
   }, [open])
 
   // Handle escape key
   useEffect(() => {
     if (!open) return
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose()
@@ -68,10 +77,32 @@ export function CategoryDrawer({
   }, [open, onClose])
 
   const filteredGroups = useMemo(() => {
-    if (!filter.trim()) return groups
-    const q = filter.toLowerCase()
-    return groups.filter((g) => g.toLowerCase().includes(q))
+    const categories = groups.filter((group) => !group.startsWith('bouquet:'))
+    if (!filter.trim()) return categories
+    const q = filter.trim().toLowerCase()
+    return categories.filter((g) => g.toLowerCase().includes(q))
   }, [groups, filter])
+  const filteredBouquets = useMemo(() => {
+    if (!filter.trim()) return bouquets
+    const q = filter.trim().toLowerCase()
+    return bouquets.filter((bouquet) => bouquet.name.toLowerCase().includes(q))
+  }, [bouquets, filter])
+
+  const keepTabInDrawer = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const panel = drawerRef.current
+    const items = panel?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]')
+    const first = items?.[0]
+    const last = items?.[items.length - 1]
+    if (!first || !last) return
+    if (event.shiftKey && (document.activeElement === first || !panel?.contains(document.activeElement))) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
 
   if (!open) return null
 
@@ -81,6 +112,7 @@ export function CategoryDrawer({
         className="category-drawer-panel"
         ref={drawerRef}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={keepTabInDrawer}
         role="dialog"
         aria-modal="true"
         aria-label="Channel Categories and Bouquets"
@@ -106,6 +138,7 @@ export function CategoryDrawer({
             ref={inputRef}
             type="text"
             className="category-search-field"
+            aria-label="Search categories and bouquets"
             placeholder="Search categories..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -123,24 +156,25 @@ export function CategoryDrawer({
         </div>
 
         <div className="category-drawer-content">
-          {bouquets.length > 0 && !filter && (
+          {filteredBouquets.length > 0 && (
             <div className="category-section">
-              <span className="category-section-title">Custom Bouquets</span>
+              <span className="category-section-title">{filter ? 'Matching Bouquets' : 'Custom Bouquets'}</span>
               <div className="category-items">
-                {bouquets.map((b) => {
+                {filteredBouquets.map((b) => {
                   const isSelected = activeGroup === `bouquet:${b.id}`
                   return (
                     <button
                       key={b.id}
                       type="button"
                       className={`category-item-btn ${isSelected ? 'is-selected' : ''}`}
+                      aria-pressed={isSelected}
                       onClick={() => {
                         onSelectGroup(`bouquet:${b.id}`)
                         onClose()
                       }}
                     >
                       <Icon name={(b.icon as IconName) || 'sparkles'} size={15} className="cat-icon" />
-                      <span className="cat-name">{b.name}</span>
+                      <span className="cat-name" title={b.name}>{b.name}</span>
                       <span className="cat-count">{b.channelIds.length}</span>
                     </button>
                   )
@@ -149,34 +183,40 @@ export function CategoryDrawer({
             </div>
           )}
 
-          <div className="category-section">
-            {bouquets.length > 0 && !filter && (
-              <span className="category-section-title">All Categories</span>
-            )}
-            <div className="category-items">
-              {filteredGroups.map((g) => {
-                const isSelected = activeGroup === g
-                const count = categoryCounts.get(g)
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    className={`category-item-btn ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => {
-                      onSelectGroup(g)
-                      onClose()
-                    }}
-                  >
-                    <Icon name={getCategoryIcon(g)} size={15} className="cat-icon" />
-                    <span className="cat-name">{g}</span>
-                    {count !== undefined && count > 0 && (
-                      <span className="cat-count">{count}</span>
-                    )}
-                  </button>
-                )
-              })}
+          {filteredGroups.length > 0 && (
+            <div className="category-section">
+              {filteredBouquets.length > 0 && (
+                <span className="category-section-title">All Categories</span>
+              )}
+              <div className="category-items">
+                {filteredGroups.map((g) => {
+                  const isSelected = activeGroup === g
+                  const count = categoryCounts.get(g)
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      className={`category-item-btn ${isSelected ? 'is-selected' : ''}`}
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        onSelectGroup(g)
+                        onClose()
+                      }}
+                    >
+                      <Icon name={getCategoryIcon(g)} size={15} className="cat-icon" />
+                      <span className="cat-name" title={g}>{g}</span>
+                      {count !== undefined && count > 0 && (
+                        <span className="cat-count">{count}</span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
+          {filteredGroups.length === 0 && filteredBouquets.length === 0 && (
+            <p className="category-search-empty" role="status">No categories or bouquets match “{filter.trim()}”.</p>
+          )}
         </div>
 
         <div className="category-drawer-footer">

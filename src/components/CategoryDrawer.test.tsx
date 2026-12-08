@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CategoryDrawer } from './CategoryDrawer'
@@ -21,6 +21,7 @@ const mockBouquets: Bouquet[] = [
 describe('CategoryDrawer', () => {
   let root: Root
   let host: HTMLDivElement
+  let trigger: HTMLButtonElement | null = null
 
   beforeEach(() => {
     host = document.createElement('div')
@@ -33,6 +34,9 @@ describe('CategoryDrawer', () => {
       root.unmount()
     })
     host.remove()
+    trigger?.remove()
+    trigger = null
+    vi.useRealTimers()
   })
 
   it('renders nothing when open is false', async () => {
@@ -79,6 +83,28 @@ describe('CategoryDrawer', () => {
     expect(host.textContent).toContain('News')
   })
 
+  it('shows a custom bouquet only in the Custom Bouquets section', async () => {
+    await act(async () => {
+      root.render(
+        <CategoryDrawer
+          open
+          onClose={() => {}}
+          groups={['All', 'bouquet:bq-1', 'Sports']}
+          activeGroup="All"
+          onSelectGroup={() => {}}
+          categoryCounts={new Map()}
+          onOpenManager={() => {}}
+          bouquets={mockBouquets}
+        />,
+      )
+    })
+
+    const bouquetButtons = [...host.querySelectorAll('.category-item-btn')]
+      .filter((button) => button.textContent?.includes('Weekend Sports'))
+    expect(bouquetButtons).toHaveLength(1)
+    expect(host.textContent).not.toContain('bouquet:bq-1')
+  })
+
   it('calls onSelectGroup when a category is clicked', async () => {
     const handleSelect = vi.fn()
     const handleClose = vi.fn()
@@ -109,6 +135,88 @@ describe('CategoryDrawer', () => {
 
     expect(handleSelect).toHaveBeenCalledWith('Sports')
     expect(handleClose).toHaveBeenCalled()
+  })
+
+  it('searches custom bouquets and reports when no group matches', async () => {
+    await act(async () => {
+      root.render(
+        <CategoryDrawer
+          open
+          onClose={() => {}}
+          groups={['All', 'Sports', 'News']}
+          activeGroup="bouquet:bq-1"
+          onSelectGroup={() => {}}
+          categoryCounts={new Map()}
+          onOpenManager={() => {}}
+          bouquets={mockBouquets}
+        />,
+      )
+    })
+
+    const search = host.querySelector('[aria-label="Search categories and bouquets"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '  Weekend  ')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const bouquet = host.querySelector('.category-item-btn') as HTMLButtonElement
+    expect(bouquet.textContent).toContain('Weekend Sports')
+    expect(bouquet.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelectorAll('.category-item-btn')).toHaveLength(1)
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'No matching group')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('No categories or bouquets match')
+  })
+
+  it('returns focus to the opener when the category drawer closes', async () => {
+    vi.useFakeTimers()
+    trigger = document.createElement('button')
+    trigger.textContent = 'Open categories'
+    document.body.append(trigger)
+    trigger.focus()
+
+    function DrawerHarness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <CategoryDrawer
+          open={open}
+          onClose={() => setOpen(false)}
+          groups={['All', 'Sports']}
+          activeGroup="All"
+          onSelectGroup={() => {}}
+          categoryCounts={new Map()}
+          onOpenManager={() => {}}
+        />
+      )
+    }
+
+    await act(async () => {
+      root.render(<DrawerHarness />)
+    })
+    await act(async () => {
+      vi.advanceTimersByTime(50)
+    })
+    const search = host.querySelector('[aria-label="Search categories and bouquets"]')
+    expect(document.activeElement).toBe(search)
+
+    const close = host.querySelector('[aria-label="Close categories drawer"]') as HTMLButtonElement
+    close.focus()
+    await act(async () => {
+      close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(host.querySelector('.category-manage-btn'))
+    await act(async () => {
+      host.querySelector('.category-manage-btn')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(close)
+
+    await act(async () => {
+      ;(host.querySelector('[aria-label="Close categories drawer"]') as HTMLButtonElement).click()
+    })
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('calls onOpenManager when manage button is clicked', async () => {

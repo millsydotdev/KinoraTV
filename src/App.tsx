@@ -244,7 +244,7 @@ function Shell() {
   const [screensaverActive, setScreensaverActive] = useState(false)
   const [inputConfig, setInputConfig] = useState<InputBindingConfig>(() => loadInputConfig())
   const [activeInputProfile, setActiveInputProfile] = useState<ResolvedInputProfile>(() => getEffectiveInputProfile())
-  const [lastInputSource, setLastInputSource] = useState<InputSourceKind | 'pointer'>(() => getLastInputSource())
+  const [lastInputSource, setLastInputSource] = useState<InputSourceKind>(() => getLastInputSource())
   const screensaverTimerRef = useRef<number | null>(null)
   const isScreensaverEnabled = useFeatureFlag('ambientScreensaver')
 
@@ -504,9 +504,8 @@ function Shell() {
       setActiveInputProfile(getEffectiveInputProfile(cfg))
     }
     const syncInputSource = () => setLastInputSource(getLastInputSource())
-    const usePointerInput = () => setLastInputSource('pointer')
     window.addEventListener('kinora:input-action', syncInputSource)
-    window.addEventListener('pointerdown', usePointerInput, { passive: true })
+    window.addEventListener('kinora:input-device-changed', syncInputSource)
     window.addEventListener('kinora:input-device-changed', syncInputProfile)
     window.addEventListener('kinora:input-config-changed', syncInputProfile)
     window.addEventListener('kinora:gamepads-changed', syncInputProfile)
@@ -527,7 +526,7 @@ function Shell() {
       unregRemote()
       gamepad.stop()
       window.removeEventListener('kinora:input-action', syncInputSource)
-      window.removeEventListener('pointerdown', usePointerInput)
+      window.removeEventListener('kinora:input-device-changed', syncInputSource)
       window.removeEventListener('kinora:input-device-changed', syncInputProfile)
       window.removeEventListener('kinora:input-config-changed', syncInputProfile)
       window.removeEventListener('kinora:gamepads-changed', syncInputProfile)
