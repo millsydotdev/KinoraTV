@@ -18,7 +18,7 @@ import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from
 import { useUniversalPlayback } from '../state/playbackContext'
 import { clock, dayLabel, localTimeOnDay, useNow } from '../lib/time'
 import { noListingsText } from '../state/guides'
-import { getProgrammeCatchupAvailability, isCatchupSupportedChannel } from '../lib/xtreamCatchup'
+import { getProgrammeCatchupAvailability, getProgrammeStartOverAvailability, isCatchupSupportedChannel } from '../lib/xtreamCatchup'
 import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
 import { LIVE_TV_CATEGORIES, classifyChannelCategory, extractChannelLocation, getCategoryIcon } from '../data/channelCategories'
 import { BouquetManagerModal } from '../components/BouquetManagerModal'
@@ -1799,7 +1799,7 @@ export function LiveTV() {
                                       {b.label}
                                     </span>
                                   ))}
-                                  {c.tvArchive === 1 && <span className="guide-channel-tag" title="Catch-up TV available">Catch-up</span>}
+                                  {isCatchupSupportedChannel(c) && <span className="guide-channel-tag" title="Catch-up TV available">Catch-up</span>}
                                   {(c.streamOptions?.length ?? 0) > 1 && (
                                     <span className="guide-channel-tag" title="Available stream servers">
                                       {c.streamOptions?.length} servers
@@ -2195,7 +2195,9 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
     .sort((a, b) => b.createdAt - a.createdAt)[0]
   const existingRule = store.seriesRules.find((r) => r.title.toLowerCase() === p.title.toLowerCase() && r.isActive && (!r.channelId || r.channelId === channel?.id))
   const catchupAvailability = getProgrammeCatchupAvailability(channel, p, now)
+  const startOverAvailability = getProgrammeStartOverAvailability(channel, p, now)
   const canCatchup = ended && catchupAvailability === 'available'
+  const replayAvailability = onNow ? startOverAvailability : catchupAvailability
   const dvrChannelReady = Boolean(channel?.sourceId && (channel.streamUrl || channel.xtreamStreamId))
   const canRecord = Boolean(dvrChannelReady && inNativeShell() && store.dvrAvailability === 'available' && store.dvrConfig)
   const dvrUnavailableMessage = !dvrChannelReady
@@ -2274,8 +2276,8 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
         {panelFormats.map((b) => (
           <TechnicalBadge key={b} format={b} compact title={`Advertised source metadata: ${b}. This is not detected stream or device output.`} />
         ))}
-        {panelBadges.includes('Catch-up') && <span className="pill">Catch-up available</span>}
-        {catchupAvailability === 'unknown' && <span className="pill">Catch-up window not reported by source</span>}
+        {replayAvailability === 'available' && <span className="pill">{onNow ? 'Start Over available' : 'Catch-up available'}</span>}
+        {replayAvailability === 'unknown' && <span className="pill">{onNow ? 'Start-over archive window not reported by source' : 'Catch-up window not reported by source'}</span>}
       </div>
 
       <div className="meta">
@@ -2387,7 +2389,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <span className="faint">Catch-up unavailable for this broadcast</span>
           )
         )}
-        {onNow && channel && catchupAvailability !== 'unavailable' && (
+        {onNow && channel && startOverAvailability !== 'unavailable' && (
           <Link
             to={`/watch/${encodeURIComponent(
               channel.xtreamStreamId
@@ -2396,7 +2398,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             )}`}
             className="btn btn-secondary"
           >
-            <Icon name="rotateCw" size={16} />{catchupAvailability === 'unknown' ? 'Try Start Over' : 'Start Over'}
+            <Icon name="rotateCw" size={16} />{startOverAvailability === 'unknown' ? 'Try Start Over' : 'Start Over'}
           </Link>
         )}
         {onNow && channel && canRecord && (

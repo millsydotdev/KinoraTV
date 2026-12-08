@@ -617,6 +617,21 @@ describe('Live TV with a guide', () => {
     expect(text()).not.toContain('7 days available')
   })
 
+  it('offers Start Over for an in-progress programme with an active archive route', async () => {
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((channel) => channel.key === 'tvg:one'
+        ? { ...channel, catchup: 'default', catchupSource: '?start=${start}&duration=${duration}', catchupDays: 1 }
+        : channel),
+    })
+    await mount('/live')
+    await click([...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((programme) => programme.textContent?.includes('Current Show'))!)
+
+    expect(text()).toContain('Start Over available')
+    expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((link) => link.textContent?.includes('Start Over'))).toBe(true)
+  })
+
   it('keeps a failed recording visible in programme detail with a route to its diagnostics', async () => {
     await mount('/live')
     const channel = activeStore.findChannel(channelId('tvg:one'))!

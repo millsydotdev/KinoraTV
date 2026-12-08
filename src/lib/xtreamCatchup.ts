@@ -57,10 +57,25 @@ export function getProgrammeCatchupAvailability(
   now: number = Date.now(),
 ): 'available' | 'unknown' | 'unavailable' {
   if (!channel || !programme) return 'unavailable'
-  if (!isCatchupSupportedChannel(channel)) return 'unavailable'
-
-  // A broadcast is replayable only after its scheduled end time.
   if (programme.stop > now) return 'unavailable'
+  return getProgrammeArchiveWindowAvailability(channel, programme, now)
+}
+
+export function getProgrammeStartOverAvailability(
+  channel: Channel | null | undefined,
+  programme: Programme | null | undefined,
+  now: number = Date.now(),
+): 'available' | 'unknown' | 'unavailable' {
+  if (!programme || programme.start > now || programme.stop <= now) return 'unavailable'
+  return getProgrammeArchiveWindowAvailability(channel, programme, now)
+}
+
+function getProgrammeArchiveWindowAvailability(
+  channel: Channel | null | undefined,
+  programme: Programme,
+  now: number,
+): 'available' | 'unknown' | 'unavailable' {
+  if (!channel || !isCatchupSupportedChannel(channel)) return 'unavailable'
 
   const archiveDays = channel.tvArchiveDuration
   if (!Number.isFinite(archiveDays) || !archiveDays || archiveDays < 0) return 'unknown'
