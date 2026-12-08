@@ -819,3 +819,20 @@
 .sidebar.is-collapsed .sidebar-top { border-color: transparent; background: transparent; box-shadow: none; }
 .sidebar.is-collapsed .sidebar-collapse-btn { background: transparent; border-color: transparent; }
 .sidebar.is-collapsed .sidebar-collapse-btn:hover { background: var(--state-hover); color: var(--text); }
+
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .sidebar .sidebar-root-btn,
+  .sidebar .sidebar-child-link,
+  .sidebar .sidebar-collapse-btn,
+  .sidebar .sidebar-mobile-close,
+  .sidebar .sidebar-customize-row button,
+  .sidebar .sidebar-density-control select {
+    min-height: 44px;
+  }
+
+  .sidebar .sidebar-collapse-btn,
+  .sidebar .sidebar-mobile-close { min-width: 44px; }
+
+  .sidebar .sidebar-resize-handle { width: 44px; }
+  .sidebar .sidebar-resize-handle::after { inset-inline: 20px; }
+}
