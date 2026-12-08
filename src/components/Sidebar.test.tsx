@@ -183,6 +183,30 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.activeElement).toBe(home)
   })
 
+  it('announces expanded nested routes while the compact overlay shows them inline', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    localStorage.setItem('kinora.sidebar.sections.v2', JSON.stringify({ audio: true }))
+    await mount('/music')
+
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const audioButton = container.querySelector<HTMLButtonElement>('button[title="Audio"]')!
+    await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(audioButton.getAttribute('aria-expanded')).toBe('true')
+    expect(audioButton.getAttribute('aria-controls')).toBe('sidebar-children-audio')
+    expect(container.querySelector('#sidebar-children-audio a[href="/music"]')).not.toBeNull()
+  })
+
   it('auto-hides the compact overlay after the pointer leaves', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),

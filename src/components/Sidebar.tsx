@@ -729,6 +729,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   const hasChildren = Boolean(section.children && section.children.length > 0)
                   const isExpanded = Boolean(expandedSections[section.id])
                   const active = isSectionActive(section)
+                  const flyoutOpen = iconDock && flyout?.sectionId === section.id
+                  const inlineChildrenOpen = !collapsed && isExpanded
 
                   if (!hasChildren) {
                     return (
@@ -776,8 +778,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             }
                           }}
                           title={section.label}
-                          aria-expanded={iconDock ? flyout?.sectionId === section.id : isExpanded}
-                          aria-controls={iconDock && flyout?.sectionId === section.id ? `sidebar-flyout-${section.id}` : undefined}
+                          aria-expanded={flyoutOpen || inlineChildrenOpen}
+                          aria-controls={flyoutOpen ? `sidebar-flyout-${section.id}` : inlineChildrenOpen ? `sidebar-children-${section.id}` : undefined}
                           onKeyDown={(event) => {
                             if (event.key === 'Escape' && flyout?.sectionId === section.id) {
                               event.preventDefault()
@@ -806,7 +808,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                       </div>
 
                       {!collapsed && isExpanded && visibleChildren(section).length > 0 && (
-                        <div className={`sidebar-children-list ${section.id === 'discover' ? 'sidebar-nav-explore' : ''}`}>
+                        <div id={`sidebar-children-${section.id}`} className={`sidebar-children-list ${section.id === 'discover' ? 'sidebar-nav-explore' : ''}`}>
                           {visibleChildren(section).map((child) => {
                             const childActive = isLeafActive(child)
                             const favorite = customization.favorites.includes(childId(section, child))
