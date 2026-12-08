@@ -112,12 +112,25 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
 
   const handleAddCustomCatalog = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!customUrlInput.trim()) return
+    const trimmed = customUrlInput.trim()
+    if (!trimmed) return
+
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(trimmed)
+    } catch {
+      toast('Enter a valid OPDS catalogue address starting with http:// or https://.')
+      return
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      toast('OPDS catalogue address must start with http:// or https://.')
+      return
+    }
 
     const newCat: OpdsCatalogConfig = {
       id: `opds-${Date.now()}`,
-      name: `Custom Catalogue (${new URL(customUrlInput).hostname})`,
-      url: customUrlInput.trim(),
+      name: `Custom Catalogue (${parsedUrl.hostname})`,
+      url: parsedUrl.href,
     }
     if (!saveOpdsCatalog(newCat)) {
       toast('Kinora could not save this catalogue. Check available storage and try again.')

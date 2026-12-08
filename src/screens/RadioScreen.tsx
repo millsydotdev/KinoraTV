@@ -21,11 +21,18 @@ export function RadioScreen() {
   const handlePlayCustomStation = (e: React.FormEvent) => {
     e.preventDefault()
     const url = customUrl.trim()
-    if (!/^https?:\/\//i.test(url)) {
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(url)
+    } catch {
       toast('Enter a valid http:// or https:// radio stream address.')
       return
     }
-    const name = customName.trim() || new URL(url).hostname
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      toast('Enter a valid http:// or https:// radio stream address.')
+      return
+    }
+    const name = customName.trim() || parsedUrl.hostname
     playAudio({
       id: `custom-radio-${Date.now()}`,
       name,

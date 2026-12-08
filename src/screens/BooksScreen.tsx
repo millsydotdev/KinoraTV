@@ -43,7 +43,11 @@ export function BooksScreen() {
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>(() => catalogs[0]?.id ?? '')
   const [opdsBooks, setOpdsBooks] = useState<OpdsEntry[]>([])
+  const [opdsVisibleCount, setOpdsVisibleCount] = useState(24)
   const [opdsFeedTitle, setOpdsFeedTitle] = useState<string>('')
+  const [opdsCurrentUrl, setOpdsCurrentUrl] = useState<string | null>(null)
+  const [opdsNextPageUrl, setOpdsNextPageUrl] = useState<string | null>(null)
+  const [opdsPrevPageUrl, setOpdsPrevPageUrl] = useState<string | null>(null)
   const [opdsLoading, setOpdsLoading] = useState(false)
   const [opdsError, setOpdsError] = useState<string | null>(null)
   const [opdsOpen, setOpdsOpen] = useState(false)
@@ -304,21 +308,47 @@ export function BooksScreen() {
       : `Opened "${openedBook.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
   }
 
-  const handleBrowseOpds = async (catalog?: OpdsCatalogConfig): Promise<boolean> => {
+  const recordOpdsDownload = (entry: OpdsEntry, item: DownloadItem) => {
+    const requestProfileId = profileId
+    const id = `download:${item.id}`
+    const existing = loadBookshelf(requestProfileId).find((book) => book.id === id)
+    const now = new Date().toISOString()
+    const next = saveBookshelfEntry({
+      id,
+      title: entry.title,
+      author: entry.authors.join(', ') || 'Unknown Author',
+      format: item.extension.replace(/^\./, '').toLowerCase() === 'pdf' ? 'pdf' : 'epub',
+      addedAt: existing?.addedAt ?? now,
+      lastOpenedAt: existing?.lastOpenedAt ?? now,
+      hasCachedFile: existing?.hasCachedFile ?? false,
+      downloadId: item.id,
+    }, requestProfileId)
+    if (activeProfileIdRef.current === requestProfileId) setBookshelf(next)
+    if (!loadBookshelf(requestProfileId).some((book) => book.id === id && book.downloadId === item.id)) {
+      toast(`Download started, but Kinora could not save "${entry.title}" to this profile's Bookshelf.`)
+    }
+  }
+
+  const handleBrowseOpds = async (catalog?: OpdsCatalogConfig, pageUrl?: string): Promise<boolean> => {
     const target = catalog ?? catalogs.find((c) => c.id === selectedCatalogId) ?? catalogs[0]
-    if (!target) return false
-    setSelectedCatalogId(target.id)
+    const requestUrl = pageUrl ?? target?.url
+    if (!requestUrl) return false
+    if (target) setSelectedCatalogId(target.id)
+    setOpdsCurrentUrl(requestUrl)
     setOpdsOpen(true)
     setOpdsLoading(true)
     setOpdsError(null)
     try {
-      const feed = await fetchOpdsCatalogue(target.url)
-      setOpdsFeedTitle(feed.title || target.name)
+      const feed = await fetchOpdsCatalogue(requestUrl)
+      setOpdsFeedTitle(feed.title || target?.name || 'OPDS Catalogue')
       setOpdsBooks(feed.entries)
+      setOpdsVisibleCount(24)
+      setOpdsNextPageUrl(feed.nextPageUrl ?? null)
+      setOpdsPrevPageUrl(feed.prevPageUrl ?? null)
       if (feed.entries.length === 0) {
         setOpdsError('Catalogue loaded, but no book entries were found at this feed level.')
       }
-      if (!target.isDefault) {
+      if (target && !target.isDefault) {
         if (!markOpdsCatalogValidated(target.id)) {
           setOpdsError('Catalogue loaded, but Kinora could not save its verified status. Check available storage and try again.')
           return false
@@ -328,6 +358,8 @@ export function BooksScreen() {
       return true
     } catch (err) {
       setOpdsBooks([])
+      setOpdsNextPageUrl(null)
+      setOpdsPrevPageUrl(null)
       setOpdsError(err instanceof Error ? err.message : 'Could not fetch OPDS catalogue.')
       return false
     } finally {
@@ -553,17 +585,94 @@ export function BooksScreen() {
             </form>
 
             {opdsLoading && <p className="muted" style={{ margin: '8px 0' }}>Loading OPDS catalogue...</p>}
-            {opdsError && <p style={{ margin: '8px 0', color: 'var(--bad)', fontSize: '0.875rem' }}>{opdsError}</p>}
+            {opdsError && (
+              <div role="alert" style={{ margin: '8px 0', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <p style={{ margin: 0, color: 'var(--bad)', fontSize: '0.875rem' }}>{opdsError}</p>
+                {opdsCurrentUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    disabled={opdsLoading}
+                    onClick={() => void handleBrowseOpds(undefined, opdsCurrentUrl)}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
 
             {!opdsLoading && opdsBooks.length > 0 && (
               <div>
                 <div style={{ fontSize: '0.8125rem', color: 'var(--text-2)', marginBottom: '8px' }}>
-                  {opdsFeedTitle}: {opdsBooks.length} entries
+                  {opdsFeedTitle}: showing {Math.min(opdsVisibleCount, opdsBooks.length)} of {opdsBooks.length} entries
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px', maxHeight: '280px', overflowY: 'auto' }}>
-                  {opdsBooks.slice(0, 24).map((book) => {
+                  {opdsBooks.slice(0, opdsVisibleCount).map((book) => {
                     const epubOrPdf = book.acquisitionLinks.find((l) => (l.type ?? '').includes('epub') || (l.type ?? '').includes('pdf')) ?? book.acquisitionLinks[0]
                     const formatLabel = book.supportedFormats[0]?.toUpperCase() || epubOrPdf?.title || 'Download'
+                    const acquireBook = async () => {
+                      if (!epubOrPdf) return
+                      const retry = { label: 'Retry', run: () => { void acquireBook() } }
+                      const lowerType = (epubOrPdf.type || '').toLowerCase()
+                      const lowerHref = epubOrPdf.href.split('?')[0]?.toLowerCase() ?? ''
+                      const isHtml = lowerType.includes('html') || lowerHref.endsWith('.html') || lowerHref.endsWith('.htm')
+                      const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
+                      if (isHtml || isPlain) {
+                        try {
+                          const raw = await fetchMetadata(epubOrPdf.href)
+                          if (raw && raw.trim()) {
+                            const chapters = isHtml
+                              ? (() => {
+                                  const p = extractParagraphsFromHtml(raw)
+                                  return p.paragraphs.length > 0
+                                    ? [{ title: p.title || book.title, content: p.paragraphs }]
+                                    : parsePlainTextToChapters(raw, book.title)
+                                })()
+                              : parsePlainTextToChapters(raw, book.title)
+                            if (chapters.length > 0) {
+                              const format = isHtml ? 'html' : (lowerHref.endsWith('.md') ? 'md' : 'txt')
+                              await handleOpenOpdsBook(
+                                {
+                                  id: `opds-${book.id}`,
+                                  title: book.title,
+                                  author: book.authors.join(', ') || 'OPDS Catalogue',
+                                  format,
+                                  chapters,
+                                },
+                                new File([raw], `${book.title}.${format}`, { type: isHtml ? 'text/html' : 'text/plain' }),
+                              )
+                              return
+                            }
+                          }
+                        } catch {
+                          // Fall through to retry/fallback feedback below
+                        }
+                        if (isPlain) {
+                          toast(`Could not open the text edition of ${book.title} in Kinora Reader.`, retry)
+                          return
+                        }
+                      }
+                      if (inNativeShell()) {
+                        const ext = lowerType.includes('pdf') || lowerHref.endsWith('.pdf') ? 'pdf' : 'epub'
+                        try {
+                          const item = await startDownload(epubOrPdf.href, book.title, 'book', ext, book.coverUrl ?? null)
+                          if (item) {
+                            recordOpdsDownload(book, item)
+                            toast(`Download started: ${book.title}`, {
+                              label: 'View Downloads',
+                              run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+                            })
+                            return
+                          }
+                          toast(`Could not start download for ${book.title}.`, retry)
+                          return
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : `Could not download ${book.title}.`, retry)
+                          return
+                        }
+                      }
+                      window.open(epubOrPdf.href, '_blank', 'noopener,noreferrer')
+                    }
                     return (
                       <div key={book.id} style={{ padding: '10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <strong style={{ fontSize: '0.875rem' }}>{book.title}</strong>
@@ -573,56 +682,7 @@ export function BooksScreen() {
                             type="button"
                             className="text-link"
                             style={{ fontSize: '0.75rem', marginTop: '4px', textAlign: 'left', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-                            onClick={async () => {
-                              const lowerType = (epubOrPdf.type || '').toLowerCase()
-                              const lowerHref = epubOrPdf.href.split('?')[0]?.toLowerCase() ?? ''
-                              const isHtml = lowerType.includes('html') || lowerHref.endsWith('.html') || lowerHref.endsWith('.htm')
-                              const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
-                              if (isHtml || isPlain) {
-                                try {
-                                  const raw = await fetchMetadata(epubOrPdf.href)
-                                  if (raw && raw.trim()) {
-                                    const chapters = isHtml
-                                      ? (() => {
-                                          const p = extractParagraphsFromHtml(raw)
-                                          return p.paragraphs.length > 0
-                                            ? [{ title: p.title || book.title, content: p.paragraphs }]
-                                            : parsePlainTextToChapters(raw, book.title)
-                                        })()
-                                      : parsePlainTextToChapters(raw, book.title)
-                                    if (chapters.length > 0) {
-                                      openReader({
-                                        id: `opds-${book.id}`,
-                                        title: book.title,
-                                        author: book.authors.join(', ') || 'OPDS Catalogue',
-                                        format: isHtml ? 'html' : 'txt',
-                                        chapters,
-                                      })
-                                      return
-                                    }
-                                  }
-                                } catch {
-                                  // Fallback below
-                                }
-                              }
-                              if (inNativeShell()) {
-                                const ext = lowerType.includes('pdf') || lowerHref.endsWith('.pdf') ? 'pdf' : 'epub'
-                                try {
-                                  const item = await startDownload(epubOrPdf.href, book.title, 'book', ext, book.coverUrl ?? null)
-                                  if (item) {
-                                    toast(`Download started: ${book.title}`, {
-                                      label: 'View Downloads',
-                                      run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
-                                    })
-                                    return
-                                  }
-                                } catch (err) {
-                                  toast(err instanceof Error ? err.message : `Could not download ${book.title}.`)
-                                  return
-                                }
-                              }
-                              window.open(epubOrPdf.href, '_blank', 'noopener,noreferrer')
-                            }}
+                            onClick={() => { void acquireBook() }}
                           >
                             Acquire ({formatLabel})
                           </button>
@@ -631,6 +691,37 @@ export function BooksScreen() {
                     )
                   })}
                 </div>
+                {(opdsBooks.length > opdsVisibleCount || opdsPrevPageUrl || opdsNextPageUrl) && (
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+                    {opdsBooks.length > opdsVisibleCount && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() => setOpdsVisibleCount((count) => count + 24)}
+                      >
+                        Show more ({opdsBooks.length - opdsVisibleCount} remaining)
+                      </button>
+                    )}
+                    {opdsPrevPageUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() => void handleBrowseOpds(undefined, opdsPrevPageUrl)}
+                      >
+                        Previous Page
+                      </button>
+                    )}
+                    {opdsNextPageUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() => void handleBrowseOpds(undefined, opdsNextPageUrl)}
+                      >
+                        Next Page
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -656,26 +747,7 @@ export function BooksScreen() {
       <OpdsCatalogModal
         open={opdsModalOpen}
         onCatalogConnected={() => completeOnboardingStep(profileId)}
-        onDownloadStarted={(entry, item) => {
-          const requestProfileId = profileId
-          const id = `download:${item.id}`
-          const existing = loadBookshelf(requestProfileId).find((book) => book.id === id)
-          const now = new Date().toISOString()
-          const next = saveBookshelfEntry({
-            id,
-            title: entry.title,
-            author: entry.authors.join(', ') || 'Unknown Author',
-            format: item.extension.replace(/^\./, '').toLowerCase() === 'pdf' ? 'pdf' : 'epub',
-            addedAt: existing?.addedAt ?? now,
-            lastOpenedAt: existing?.lastOpenedAt ?? now,
-            hasCachedFile: existing?.hasCachedFile ?? false,
-            downloadId: item.id,
-          }, requestProfileId)
-          if (activeProfileIdRef.current === requestProfileId) setBookshelf(next)
-          if (!loadBookshelf(requestProfileId).some((book) => book.id === id && book.downloadId === item.id)) {
-            toast(`Download started, but Kinora could not save "${entry.title}" to this profile's Bookshelf.`)
-          }
-        }}
+        onDownloadStarted={(entry, item) => recordOpdsDownload(entry, item)}
         onClose={() => {
           recoveryTargetRef.current = null
           setOpdsModalOpen(false)
