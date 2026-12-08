@@ -115,12 +115,44 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(activeItems).toEqual(['Browse Genres'])
   })
 
-  it('exposes only the active query child as the current navigation page', async () => {
-    await mount('/live?view=channels')
+  it.each([
+    ['/', '/'],
+    ['/live', '/live'],
+    ['/live?view=channels', '/live?view=channels'],
+    ['/live?tab=catchup', '/live?tab=catchup'],
+    ['/recordings', '/recordings'],
+    ['/movies', '/movies'],
+    ['/movies/example', '/movies'],
+    ['/series', '/series'],
+    ['/tv-shows', '/series'],
+    ['/series/example', '/series'],
+    ['/library', '/library'],
+    ['/sources', '/sources'],
+    ['/sources/discovery', '/sources'],
+    ['/help', '/help'],
+    ['/radio', '/radio'],
+    ['/music', '/music'],
+    ['/podcasts', '/podcasts'],
+    ['/audiobooks', '/audiobooks'],
+    ['/books', '/books'],
+    ['/discover', '/discover'],
+    ['/documentaries', '/documentaries'],
+    ['/news', '/news'],
+    ['/sports', '/sports'],
+    ['/education', '/education'],
+    ['/culture', '/culture'],
+    ['/nature-science', '/nature-science'],
+    ['/gaming', '/gaming'],
+    ['/language', '/language'],
+    ['/archives', '/archives'],
+    ['/settings', '/settings'],
+    ['/settings/parents', '/settings'],
+  ])('marks only the active destination as current at %s', async (path, expectedHref) => {
+    await mount(path)
 
-    const active = Array.from(container.querySelectorAll<HTMLAnchorElement>('.sidebar-child-link[aria-current="page"]'))
+    const current = Array.from(container.querySelectorAll<HTMLAnchorElement>('.sidebar [aria-current="page"]'))
 
-    expect(active.map((link) => link.getAttribute('href'))).toEqual(['/live?view=channels'])
+    expect(current.map((link) => link.getAttribute('href'))).toEqual([expectedHref])
   })
 
   it('toggles collapse mode via the collapse button', async () => {
