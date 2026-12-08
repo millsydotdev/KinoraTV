@@ -896,47 +896,51 @@ impl DvrEngine {
             return 0;
         }
         let mut to_remove_paths: Vec<PathBuf> = Vec::new();
-        let mut deleted = 0usize;
-        {
-            let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            let mut matching: Vec<(usize, i64)> = recs
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| {
-                    r.series_rule_id.as_deref() == Some(rule_id)
-                        && r.status == RecordingStatus::Completed
-                        && !r.is_protected
-                })
-                .map(|(i, r)| (i, r.start_time))
-                .collect();
-            if matching.len() <= keep_max as usize {
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let mut matching: Vec<(usize, i64)> = recs
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.series_rule_id.as_deref() == Some(rule_id)
+                    && r.status == RecordingStatus::Completed
+                    && !r.is_protected
+            })
+            .map(|(i, r)| (i, r.start_time))
+            .collect();
+        if matching.len() <= keep_max as usize {
+            return 0;
+        }
+        // Sort newest first; drop oldest beyond keep_max.
+        matching.sort_by_key(|item| std::cmp::Reverse(item.1));
+        let mut drop_indices: Vec<usize> = matching
+            .into_iter()
+            .skip(keep_max as usize)
+            .map(|(i, _)| i)
+            .collect();
+        drop_indices.sort_unstable_by(|a, b| b.cmp(a));
+        let mut removed = Vec::with_capacity(drop_indices.len());
+        for idx in drop_indices {
+            let rec = recs.remove(idx);
+            if let Some(fp) = &rec.file_path {
+                if let Some(parent) = Path::new(fp).parent() {
+                    to_remove_paths.push(parent.to_path_buf());
+                }
+            }
+            removed.push((idx, rec));
+        }
+        if let Some(dir) = &self.dir {
+            if Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs).is_err() {
+                for (idx, rec) in removed.into_iter().rev() {
+                    recs.insert(idx, rec);
+                }
                 return 0;
             }
-            // Sort newest first; drop oldest beyond keep_max.
-            matching.sort_by_key(|item| std::cmp::Reverse(item.1));
-            let mut drop_indices: Vec<usize> = matching
-                .into_iter()
-                .skip(keep_max as usize)
-                .map(|(i, _)| i)
-                .collect();
-            drop_indices.sort_unstable_by(|a, b| b.cmp(a));
-            for idx in drop_indices {
-                let rec = recs.remove(idx);
-                if let Some(fp) = rec.file_path {
-                    if let Some(parent) = Path::new(&fp).parent() {
-                        to_remove_paths.push(parent.to_path_buf());
-                    }
-                }
-                deleted += 1;
-            }
         }
+        drop(recs);
         for dir in to_remove_paths {
             let _ = fs::remove_dir_all(dir);
         }
-        if deleted > 0 {
-            let _ = self.save_recordings_internal();
-        }
-        deleted
+        removed.len()
     }
 
     #[allow(dead_code)]
@@ -1250,34 +1254,45 @@ impl DvrEngine {
         recording_id: &str,
         delete_files: bool,
     ) -> Result<(), IngestError> {
-        self.signal_stop_capture(recording_id);
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let index = recs
             .iter()
             .position(|rec| rec.id == recording_id)
             .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
-        let removed_path = recs[index].file_path.clone();
-        if delete_files {
-            if let Some(fp) = &removed_path {
-                if let Some(parent) = Path::new(fp).parent() {
-                    match fs::remove_dir_all(parent) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(_) => {
-                            return Err(IngestError::new(
-                                ErrorCode::Storage,
-                                "Could not delete recording files.",
-                            ))
-                        }
-                    }
-                }
-            }
-        }
         let removed = recs.remove(index);
         if let Some(dir) = &self.dir {
             if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
                 recs.insert(index, removed);
                 return Err(error);
+            }
+        }
+        self.signal_stop_capture(recording_id);
+        if delete_files {
+            if let Some(fp) = &removed.file_path {
+                if let Some(parent) = Path::new(fp).parent() {
+                    if fs::remove_dir_all(parent).is_err() && parent.exists() {
+                        let mut restored = removed;
+                        if restored.status == RecordingStatus::Recording {
+                            restored.status = RecordingStatus::Failed;
+                            restored.end_time = now_secs();
+                            restored.error_message = Some(
+                                "Recording stopped because its files could not be deleted.".into(),
+                            );
+                        }
+                        recs.insert(index, restored);
+                        if let Some(dir) = &self.dir {
+                            if let Err(error) =
+                                Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs)
+                            {
+                                return Err(error);
+                            }
+                        }
+                        return Err(IngestError::new(
+                            ErrorCode::Storage,
+                            "Could not delete recording files.",
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -2255,6 +2270,86 @@ mod tests {
 
         assert!(engine.delete_recording(&rec.id, true).is_err());
         assert!(engine.get_recordings().iter().any(|item| item.id == rec.id));
+    }
+
+    #[test]
+    fn delete_persistence_failure_keeps_recording_media() {
+        let temp = TempDir::new("delete_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "ch_1".into(),
+                "BBC One".into(),
+                None,
+                None,
+                "News".into(),
+                None,
+                Some(1800),
+            )
+            .unwrap();
+        let folder = PathBuf::from(rec.file_path.as_ref().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.delete_recording(&rec.id, true).is_err());
+        assert!(engine.get_recordings().iter().any(|item| item.id == rec.id));
+        assert!(folder.join("playlist.m3u8").exists());
+    }
+
+    #[test]
+    fn series_prune_persistence_failure_keeps_recordings_and_media() {
+        let temp = TempDir::new("series_prune_persist_failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut paths = Vec::new();
+        {
+            let mut recordings = engine.recordings.lock().unwrap();
+            for index in 0..3 {
+                let folder = temp.path().join(format!("episode-{index}"));
+                fs::create_dir_all(&folder).unwrap();
+                let media = folder.join("playlist.m3u8");
+                fs::write(&media, b"#EXTM3U\n").unwrap();
+                paths.push(media.clone());
+                recordings.push(Recording {
+                    id: format!("episode-{index}"),
+                    channel_id: "channel".into(),
+                    channel_name: "Channel".into(),
+                    channel_logo: None,
+                    programme_id: None,
+                    title: "Episode".into(),
+                    description: None,
+                    start_time: index,
+                    end_time: index + 60,
+                    duration_secs: 60,
+                    padding_start_mins: 0,
+                    padding_end_mins: 0,
+                    status: RecordingStatus::Completed,
+                    error_message: None,
+                    file_path: Some(media.to_string_lossy().into_owned()),
+                    file_size_bytes: 10,
+                    is_protected: false,
+                    series_rule_id: Some("rule".into()),
+                    created_at: index,
+                });
+            }
+        }
+        engine.save_recordings_internal().unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert_eq!(engine.prune_series_rule_episodes("rule", 1), 0);
+        assert_eq!(engine.get_recordings().len(), 3);
+        assert!(paths.iter().all(|path| path.exists()));
     }
 
     #[test]
