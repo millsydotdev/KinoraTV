@@ -13,7 +13,7 @@ describe('VoiceSearchButton component', () => {
   let host: HTMLDivElement
 
   beforeEach(() => {
-    voiceAndAgentManager.updateConfig({ microphoneEnabled: false })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: false, voiceLanguage: 'en-GB' })
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -24,7 +24,7 @@ describe('VoiceSearchButton component', () => {
       root.unmount()
     })
     host.remove()
-    voiceAndAgentManager.updateConfig({ microphoneEnabled: false })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: false, voiceLanguage: 'en-GB' })
   })
 
   it('renders gracefully in default state', async () => {
@@ -126,14 +126,15 @@ describe('VoiceSearchButton component', () => {
   })
 
   it('runs the next episode action using the supplied active-player callback', async () => {
-    let recognition: {
-      onstart: (() => void) | null
-      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
-      onend: (() => void) | null
-      start: () => void
-      stop: () => void
-    } | null = null
+    const recognition: {
+      current: {
+        lang: string
+        onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+        onend: (() => void) | null
+      } | null
+    } = { current: null }
     class FakeSpeechRecognition {
+      lang = ''
       onstart: (() => void) | null = null
       onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
       onend: (() => void) | null = null
@@ -141,25 +142,26 @@ describe('VoiceSearchButton component', () => {
       stop = () => {}
 
       constructor() {
-        recognition = this
+        recognition.current = this
       }
     }
     Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
     const onNextEpisode = vi.fn(() => true)
-    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true, voiceLanguage: 'fr-FR' })
 
     await act(async () => {
       root.render(<MemoryRouter><VoiceSearchButton onNextEpisode={onNextEpisode} /></MemoryRouter>)
     })
+    expect(recognition.current?.lang).toBe('fr-FR')
     await act(async () => {
       host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click()
     })
     await act(async () => {
-      recognition?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'next episode' } }] })
+      recognition.current?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'next episode' } }] })
       host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click()
     })
     await act(async () => {
-      recognition?.onend?.()
+      recognition.current?.onend?.()
     })
 
     expect(onNextEpisode).toHaveBeenCalledOnce()

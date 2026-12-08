@@ -41,7 +41,7 @@ export function VoiceSearchButton({
     const isSupp = isVoiceSupported()
     setSupported(isSupp)
     if (isSupp) {
-      const ctrl = new VoiceRecognitionController()
+      const ctrl = new VoiceRecognitionController(voiceAndAgentManager.getConfig().voiceLanguage)
       controllerRef.current = ctrl
       const unsub = ctrl.subscribe((newState, newTranscript) => {
         setState(newState)
