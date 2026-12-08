@@ -128,6 +128,9 @@ describe('VoiceSearchButton component', () => {
     })
     await act(async () => {
       recognition?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'next episode' } }] })
+      host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click()
+    })
+    await act(async () => {
       recognition?.onend?.()
     })
 

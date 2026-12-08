@@ -253,9 +253,8 @@ export class VoiceRecognitionController {
       }
 
       this.recognition.onend = () => {
-        if (this.state === 'listening') {
-          this.state = 'idle'
-        }
+        if (this.state !== 'listening') return
+        this.state = 'idle'
         this.notify()
       }
     } catch {
