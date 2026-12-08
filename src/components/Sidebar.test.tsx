@@ -158,6 +158,19 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.activeElement).toBe(liveButton)
   })
 
+  it('returns focus to the dock trigger when its active flyout route is selected', async () => {
+    await mount('/live')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+    await act(async () => liveButton.click())
+    const activeLink = document.querySelector<HTMLAnchorElement>('#sidebar-flyout-live a[aria-current="page"]')!
+
+    await act(async () => activeLink.click())
+
+    expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
+    expect(document.activeElement).toBe(liveButton)
+  })
+
   it('reveals the compact rail as an overlay on keyboard focus without moving focus', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
@@ -455,6 +468,35 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       )
     })
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes the mobile drawer when the active query route is selected', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    const onClose = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/live?view=channels']}>
+            <Sidebar open onClose={onClose} />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+    onClose.mockClear()
+
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/live?view=channels"]')!.click())
+
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('moves focus to main after a mobile navigation route change', async () => {

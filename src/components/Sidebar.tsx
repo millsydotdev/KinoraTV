@@ -823,7 +823,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
                                 data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
-                                onClick={isMobileViewport && pathname === child.to ? onClose : undefined}
+                                onClick={isMobileViewport && childActive ? onClose : undefined}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
                                 <span className="sidebar-child-label">{child.label}</span>
@@ -925,7 +925,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 to={child.to}
                 className={`sidebar-flyout-link${isLeafActive(child) ? ' is-active' : ''}`}
                 aria-current={isLeafActive(child) ? 'page' : undefined}
-                onClick={() => closeFlyout(false)}
+                onClick={() => closeFlyout(isLeafActive(child))}
               >
                 <Icon name={child.icon} size={17} className="sidebar-child-icon" />
                 <span className="sidebar-child-label">{child.label}</span>
