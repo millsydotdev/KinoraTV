@@ -1548,35 +1548,44 @@ impl DvrEngine {
                     changed = true;
                 } else if rec.status == RecordingStatus::Recording && current_time >= effective_end
                 {
-                    // Complete recording
                     to_stop.push(rec.id.clone());
-                    rec.status = RecordingStatus::Completed;
-                    let elapsed = (rec.end_time - rec.start_time).max(60) as u64;
-                    rec.duration_secs = elapsed;
-                    if let Some(rule_id) = &rec.series_rule_id {
-                        completed_rules.push(rule_id.clone());
-                    }
-
-                    if let Some(fp) = &rec.file_path {
+                    let playlist_finalized = rec.file_path.as_ref().is_some_and(|fp| {
                         let path = PathBuf::from(fp);
-                        if let Ok(content) = fs::read_to_string(&path) {
-                            if !content.contains("#EXT-X-ENDLIST") {
-                                let mut updated = content.clone();
-                                if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
-                                    updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
-                                }
-                                updated.push_str("#EXT-X-ENDLIST\n");
-                                if Self::atomic_write_file(
-                                    &path,
-                                    updated.as_bytes(),
-                                    "Could not finalize recording playlist.",
-                                )
-                                .is_ok()
-                                {
-                                    playlists_to_restore.push((path, content));
-                                }
-                            }
+                        let Ok(content) = fs::read_to_string(&path) else {
+                            return false;
+                        };
+                        if content.contains("#EXT-X-ENDLIST") {
+                            return true;
                         }
+                        let mut updated = content.clone();
+                        if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
+                            updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
+                        }
+                        updated.push_str("#EXT-X-ENDLIST\n");
+                        if Self::atomic_write_file(
+                            &path,
+                            updated.as_bytes(),
+                            "Could not finalize recording playlist.",
+                        )
+                        .is_err()
+                        {
+                            return false;
+                        }
+                        playlists_to_restore.push((path, content));
+                        true
+                    });
+                    if playlist_finalized {
+                        rec.status = RecordingStatus::Completed;
+                        rec.duration_secs = (rec.end_time - rec.start_time).max(60) as u64;
+                        if let Some(rule_id) = &rec.series_rule_id {
+                            completed_rules.push(rule_id.clone());
+                        }
+                    } else {
+                        rec.status = RecordingStatus::Failed;
+                        rec.error_message = Some(
+                            "Recording could not be finalized because its playlist was unavailable.".into(),
+                        );
+                        rec.end_time = current_time;
                     }
                     changed = true;
                 }
@@ -2492,6 +2501,33 @@ mod tests {
             RecordingStatus::Recording
         );
         assert_eq!(fs::read_to_string(playlist).unwrap(), original_playlist);
+    }
+
+    #[test]
+    fn tick_marks_recording_failed_when_playlist_cannot_be_finalized() {
+        let temp = TempDir::new("tick_playlist_unavailable");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let recording = engine
+            .start_manual_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(60),
+            )
+            .unwrap();
+        fs::remove_file(recording.file_path.as_ref().unwrap()).unwrap();
+
+        engine.tick(recording.end_time).unwrap();
+
+        let finished = engine.get_recordings().remove(0);
+        assert_eq!(finished.status, RecordingStatus::Failed);
+        assert!(finished
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains("playlist was unavailable")));
     }
 
     #[test]
