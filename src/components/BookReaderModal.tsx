@@ -143,11 +143,12 @@ export function BookReaderModal({
   const totalPages = Math.max(1, effectiveChapters.length)
   const activeChapter = effectiveChapters[currentPage] ?? effectiveChapters[0] ?? null
   const searchTerm = bookSearch.trim().toLocaleLowerCase()
-  const visibleChapters = effectiveChapters.flatMap((chapter, index) =>
-    !searchTerm || chapter.title.toLocaleLowerCase().includes(searchTerm) || chapter.content.some((paragraph) => paragraph.toLocaleLowerCase().includes(searchTerm))
-      ? [{ chapter, index }]
-      : [],
-  )
+  const visibleChapters = effectiveChapters.flatMap((chapter, index) => {
+    const paragraphIndex = chapter.content.findIndex((paragraph) => paragraph.toLocaleLowerCase().includes(searchTerm))
+    return !searchTerm || chapter.title.toLocaleLowerCase().includes(searchTerm) || paragraphIndex >= 0
+      ? [{ chapter, index, paragraphIndex: Math.max(0, paragraphIndex) }]
+      : []
+  })
   const isPdfMode = loadedBook?.format === 'pdf' && Boolean(loadedBook.pdfBytes || loadedBook.pdfBlobUrl)
   const progressPageCount = isPdfMode ? pdfPageCount : effectiveChapters.length
   const totalParagraphs = Math.max(1, effectiveChapters.reduce((sum, chapter) => sum + Math.max(1, chapter.content.length), 0))
@@ -288,6 +289,19 @@ export function BookReaderModal({
     setParagraphIndex(0)
     if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[index]?.scrollIntoView?.({ block: 'start' })
     else if (!isPdfMode && contentRef.current) contentRef.current.scrollTop = 0
+  }
+
+  const goToSearchResult = (chapterIndex: number, paragraphIndex: number) => {
+    setShowToc(false)
+    if (chapterIndex === currentPage) {
+      setParagraphIndex(paragraphIndex)
+      if (readingMode !== 'continuous' && contentRef.current) contentRef.current.scrollTop = 0
+      chapterRefs.current[chapterIndex]?.querySelector<HTMLElement>(`[data-reader-paragraph-index="${paragraphIndex}"]`)?.scrollIntoView?.({ block: 'start' })
+      return
+    }
+    restorePositionRef.current = { chapterIndex, paragraphIndex }
+    setCurrentPage(chapterIndex)
+    setParagraphIndex(paragraphIndex)
   }
 
   const handleReaderScroll = () => {
@@ -572,14 +586,13 @@ export function BookReaderModal({
           </label>}
           {!isPdfMode && searchTerm && visibleChapters.length === 0 && <p role="status">No matching sections in this book.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {!isPdfMode && visibleChapters.map(({ chapter, index }) => (
+            {!isPdfMode && visibleChapters.map(({ chapter, index, paragraphIndex }) => (
               <button
                 key={index}
                 type="button"
                 className={`book-reader-tool-btn ${index === currentPage ? 'is-active' : ''}`}
                 onClick={() => {
-                  goToSection(index)
-                  setShowToc(false)
+                  goToSearchResult(index, paragraphIndex)
                 }}
               >
                 {index + 1}. {chapter.title}

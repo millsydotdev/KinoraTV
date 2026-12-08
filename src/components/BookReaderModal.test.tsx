@@ -271,4 +271,41 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(reader.querySelector('[aria-label="Reading content"] h2')?.textContent).toBe('Second chapter')
     expect(reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow')).toBe('100')
   })
+
+  it('opens the paragraph that matched a text search', async () => {
+    let scrolledParagraph = ''
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(function (this: HTMLElement) { scrolledParagraph = this.dataset.readerParagraphIndex ?? '' }),
+    })
+    try {
+      await act(async () => root.render(
+        <BookReaderModal
+          isOpen
+          onClose={() => {}}
+          title="Searchable book"
+          initialBook={{
+            id: 'epub:searchable', title: 'Searchable book', author: 'Reader', format: 'epub',
+            chapters: [{ title: 'Chapter', content: ['Opening', 'Middle', 'The hidden phrase is here.'] }],
+          }}
+        />,
+      ))
+      const reader = container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Searchable book"]')!
+      const scrollIntoView = HTMLElement.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>
+      scrollIntoView.mockClear()
+      await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')?.click())
+      const search = reader.querySelector<HTMLInputElement>('input[aria-label="Search this book"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'hidden phrase')
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => Array.from(reader.querySelectorAll('button')).find((button) => button.textContent === '1. Chapter')?.click())
+
+      expect(scrolledParagraph).toBe('2')
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
 })
