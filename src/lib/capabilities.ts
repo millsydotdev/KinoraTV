@@ -298,7 +298,11 @@ class KinoraCapabilityService {
     const hits = this.delegates.searchMedia ? this.delegates.searchMedia(trimmed, options?.mediaKind) : []
 
     if (options?.openResults !== false) {
-      dispatchKinoraCommand({ type: 'searchMedia', payload: { query: trimmed, mediaKind: options?.mediaKind }, source: caller ? 'api' : 'voice' })
+      if (!dispatchKinoraCommand({ type: 'searchMedia', payload: { query: trimmed, mediaKind: options?.mediaKind }, source: caller ? 'api' : 'voice' }, { requireHandler: true })) {
+        const message = 'Search is not available right now.'
+        this.recordAudit(caller, 'search', 'read:media', 'error', message)
+        return { ok: false, code: 'UNAVAILABLE', message }
+      }
     }
 
     const summary = hits.length > 0
