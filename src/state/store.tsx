@@ -2001,6 +2001,7 @@ function useStoreValue(
       return saved
     },
     pauseSetup: () => updateSetup({ status: 'paused' }),
+    resumeSetup: () => updateSetup({ status: 'in_progress' }),
     cancelSetup: () => {
       const saved = updateSetup({ status: 'cancelled' })
       if (saved) clearSetupDraft()

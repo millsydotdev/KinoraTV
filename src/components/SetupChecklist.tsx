@@ -40,7 +40,7 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
           const deferred = store.setupUnresolvedRequirements.includes(step.id)
           const current = store.setupStep === step.id
           const interrupted = step.id === 'channels' ? interruptedChannels : step.id === 'guide' && interruptedGuide
-          const status = interrupted ? 'Review needed' : step.completed ? current ? 'Done · current' : 'Done' : deferred ? 'Optional' : current ? 'In progress' : 'Next'
+          const status = interrupted ? 'Review needed' : step.completed ? current ? 'Done · current' : 'Done' : deferred ? 'Optional' : current ? variant === 'home' && store.setupStatus === 'paused' ? 'Paused' : 'In progress' : 'Next'
           return (
             <li key={step.id}>
               <button

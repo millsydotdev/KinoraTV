@@ -62,6 +62,7 @@ export function Setup() {
   const operationEpoch = useRef(0)
   const setupFetchIds = useRef(new Set<string>())
   const setupProfileId = useRef(store.activeProfile.id)
+  const setupEntryProfiles = useRef(new Set<string>())
   const invalidateSetupOperations = () => {
     operationEpoch.current += 1
     for (const id of setupFetchIds.current) void cancelSetupFetch(id)
@@ -129,6 +130,12 @@ export function Setup() {
   useEffect(() => {
     void getAppInfo().then(setAppInfo)
   }, [])
+  useEffect(() => {
+    const profileId = store.activeProfile.id
+    if (setupEntryProfiles.current.has(profileId)) return
+    setupEntryProfiles.current.add(profileId)
+    if (store.setupStatus === 'paused' || store.setupStatus === 'deferred') store.resumeSetup()
+  }, [store.activeProfile.id])
   useEffect(() => {
     setActiveStep(isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
   }, [store.activeProfile.id, store.setupStep, workflow])
