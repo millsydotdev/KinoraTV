@@ -74,6 +74,21 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it('renders EPUB illustrations with their accessible alternative text', async () => {
+    await act(async () => root.render(
+      <BookReaderModal
+        isOpen
+        onClose={() => {}}
+        title="Illustrated book"
+        chapters={[{ title: 'Chapter', content: ['Text.'], illustrations: [{ src: 'data:image/png;base64,AA==', alt: 'A route across the bay', afterParagraph: 1 }] }]}
+      />,
+    ))
+    const illustration = container.querySelector<HTMLImageElement>('.book-reader-illustration img')
+    expect(illustration?.getAttribute('src')).toBe('data:image/png;base64,AA==')
+    expect(illustration?.alt).toBe('A route across the bay')
+    expect(illustration?.closest('figure')?.previousElementSibling?.textContent).toBe('Text.')
+  })
+
   it('changes chapters only from the reading surface and leaves standard scroll and toolbar keys alone', async () => {
     const { content, reader } = await openReader()
     const progress = reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')!

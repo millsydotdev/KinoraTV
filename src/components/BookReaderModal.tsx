@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { Icon } from './Icon'
 import { useProfiles } from '../state/profiles'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
@@ -285,7 +285,21 @@ export function BookReaderModal({
         {chapter.subtitle && <div className="book-reader-chapter-sub">{chapter.subtitle}</div>}
       </header>
       <div className="book-reader-text">
-        {chapter.content.map((paragraph, paragraphIndex) => <p key={paragraphIndex}>{paragraph}</p>)}
+        {chapter.illustrations?.filter((illustration) => illustration.afterParagraph === 0).map((illustration, imageIndex) => (
+          <figure className="book-reader-illustration" key={`before-${imageIndex}`}>
+            <img src={illustration.src} alt={illustration.alt} loading="lazy" />
+          </figure>
+        ))}
+        {chapter.content.map((paragraph, paragraphIndex) => (
+          <Fragment key={paragraphIndex}>
+            <p>{paragraph}</p>
+            {chapter.illustrations?.filter((illustration) => illustration.afterParagraph === paragraphIndex + 1).map((illustration, imageIndex) => (
+              <figure className="book-reader-illustration" key={`after-${paragraphIndex}-${imageIndex}`}>
+                <img src={illustration.src} alt={illustration.alt} loading="lazy" />
+              </figure>
+            ))}
+          </Fragment>
+        ))}
       </div>
     </article>
   )
