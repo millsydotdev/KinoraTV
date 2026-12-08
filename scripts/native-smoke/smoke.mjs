@@ -374,8 +374,12 @@ try {
   if (phase === 'perf' || phase === 'release-perf') {
     const hasBigPlaylist = await js(`return [...document.querySelectorAll('.source-row strong')].some(e => e.textContent === 'Big playlist')`)
     if (!hasBigPlaylist) {
-      const imported = await addUrl(`${S1}/big.m3u?token=PROFILETOKEN`, 'Big playlist', { wait: 120000 })
-      ok('profile fixture imports 10,000 channels', /Playlist read: 10000 channels/.test(imported ?? ''), imported)
+      if (kind === 'release') {
+        ok('release: 10,000-channel profile fixture was imported from a local file', false, 'Big playlist is missing')
+      } else {
+        const imported = await addUrl(`${S1}/big.m3u?token=PROFILETOKEN`, 'Big playlist', { wait: 120000 })
+        ok('profile fixture imports 10,000 channels', /Playlist read: 10000 channels/.test(imported ?? ''), imported)
+      }
     }
     await go('/sources')
     await until(`[...document.querySelectorAll('.source-row .pill')].every(p => !/Importing|Updating/.test(p.textContent))`, 120000)
