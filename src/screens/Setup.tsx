@@ -798,7 +798,7 @@ function GuideStep({
 
       {existingGuides.length > 0 && (
         <div className="setup-card-box">
-          <strong>Connected Guides ({existingGuides.length})</strong>
+          <strong>Saved TV guides ({existingGuides.length})</strong>
           <ul style={{ margin: 0, paddingLeft: '20px' }}>
             {existingGuides.map((g) => (
               <li key={g.id}>

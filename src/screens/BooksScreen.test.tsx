@@ -316,14 +316,39 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
 
   it('does not expose another profile\'s saved book after switching profiles', async () => {
     shelf.set('profile-reader', [{ id: 'private-book', title: 'Private Reader Book', author: 'A', format: 'epub', fileName: 'private.epub', hasCachedFile: true }])
+    cachedFiles.set('profile-reader:private-book', new File(['private book'], 'private.epub'))
     await mount()
     expect(host.textContent).toContain('Private Reader Book')
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Private Reader Book (EPUB)'))?.click()
+    })
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('private-book'))
 
     store.activeProfile = { id: 'profile-other' }
     await act(async () => root.render(<MemoryRouter><BooksScreen /></MemoryRouter>))
 
     expect(host.textContent).not.toContain('Private Reader Book')
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
     expect(loadCachedBookFile).not.toHaveBeenCalledWith('private-book', 'profile-other')
+  })
+
+  it('distinguishes a cached book that cannot be parsed from a missing file', async () => {
+    const entry = { id: 'corrupt-book', title: 'Unreadable Book', author: 'A', format: 'epub', fileName: 'unreadable.epub', hasCachedFile: true }
+    shelf.set('profile-reader', [entry])
+    cachedFiles.set('profile-reader:corrupt-book', new File(['bad epub'], 'unreadable.epub'))
+    parseLocalBookFile.mockRejectedValueOnce(new Error('Fixture parser detail'))
+    await mount()
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Unreadable Book (EPUB)'))?.click()
+    })
+
+    const status = host.querySelector('[role="status"]')
+    expect(status?.textContent).toContain('saved book file could not be read')
+    expect(status?.textContent).toContain('reading progress is still saved')
+    expect(status?.textContent).not.toContain('not available on this device')
+    expect(status?.textContent).not.toContain('Fixture parser detail')
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
   })
 
   it('explains a missing downloaded book, offers available recovery routes, and keeps its profile progress', async () => {

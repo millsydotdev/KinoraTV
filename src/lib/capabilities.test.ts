@@ -47,6 +47,13 @@ describe('kinoraCapabilities unified service', () => {
     expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
   })
 
+  it('reports search unavailable without an application handler', () => {
+    const result = kinoraCapabilities.search('movie')
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+  })
+
   it('dispatches capability search results once and includes media kind', () => {
     const navSpy = vi.fn()
     const unregister = kinoraCapabilities.registerDelegates({ navigate: navSpy })
@@ -181,11 +188,11 @@ describe('kinoraCapabilities unified service', () => {
     const unregisterCurrent = kinoraCapabilities.registerDelegates({ searchMedia: currentSearch })
 
     unregisterOld()
-    expect(kinoraCapabilities.search('test').data?.hits).toEqual([])
+    expect(kinoraCapabilities.search('test', { openResults: false }).data?.hits).toEqual([])
     expect(currentSearch).toHaveBeenCalledOnce()
 
     unregisterCurrent()
-    expect(kinoraCapabilities.search('test').data?.hits).toEqual([])
+    expect(kinoraCapabilities.search('test', { openResults: false }).data?.hits).toEqual([])
     expect(oldSearch).not.toHaveBeenCalled()
   })
 

@@ -7,7 +7,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
@@ -47,6 +47,8 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [customUrlInput, setCustomUrlInput] = useState('')
+  const [acquiringHref, setAcquiringHref] = useState<string | null>(null)
+  const acquisitionInFlightRef = useRef(false)
 
   const loadFeed = async (url: string, pushHistory = true, catalogId?: string): Promise<boolean> => {
     setIsLoading(true)
@@ -129,88 +131,96 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   }
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
-    const format = classifyEbookFormat(type, href)
-    const isHtml = format === 'html'
-    const isPlain = format === 'txt'
-    const isMarkdown = href.split('?')[0]?.toLowerCase().endsWith('.md') ?? false
-    const retryDownload = { label: 'Retry', run: () => { void handleAcquisitionClick(entry, href, type) } }
+    if (acquisitionInFlightRef.current) return
+    acquisitionInFlightRef.current = true
+    setAcquiringHref(href)
+    try {
+      const format = classifyEbookFormat(type, href)
+      const isHtml = format === 'html'
+      const isPlain = format === 'txt'
+      const isMarkdown = href.split('?')[0]?.toLowerCase().endsWith('.md') ?? false
+      const retryDownload = { label: 'Retry', run: () => { void handleAcquisitionClick(entry, href, type) } }
 
-    if (format === 'other') {
-      toast('Kinora Reader does not support this format yet.')
-      return
-    }
+      if (format === 'other') {
+        toast('Kinora Reader does not support this format yet.')
+        return
+      }
 
-    if ((isHtml || isPlain) && onOpenBook) {
-      try {
-        const raw = await fetchMetadata(href)
-        if (raw && raw.trim().length > 0) {
-          const chapters = isHtml
-            ? (() => {
-                const parsed = extractParagraphsFromHtml(raw)
-                return parsed.paragraphs.length > 0
-                  ? [{ title: parsed.title || entry.title, content: parsed.paragraphs }]
-                  : parsePlainTextToChapters(raw, entry.title)
-              })()
-            : parsePlainTextToChapters(raw, entry.title)
-          if (chapters.length > 0) {
-            const bookFormat = isHtml ? 'html' : isMarkdown ? 'md' : 'txt'
-            onOpenBook({
-              id: `opds-${entry.id}`,
-              title: entry.title,
-              author: entry.authors.join(', ') || 'OPDS Catalogue',
-              format: bookFormat,
-              chapters,
-            }, new File([raw], `${entry.title}.${bookFormat}`, { type: isHtml ? 'text/html' : 'text/plain' }))
-            onClose()
+      if ((isHtml || isPlain) && onOpenBook) {
+        try {
+          const raw = await fetchMetadata(href)
+          if (raw && raw.trim().length > 0) {
+            const chapters = isHtml
+              ? (() => {
+                  const parsed = extractParagraphsFromHtml(raw)
+                  return parsed.paragraphs.length > 0
+                    ? [{ title: parsed.title || entry.title, content: parsed.paragraphs }]
+                    : parsePlainTextToChapters(raw, entry.title)
+                })()
+              : parsePlainTextToChapters(raw, entry.title)
+            if (chapters.length > 0) {
+              const bookFormat = isHtml ? 'html' : isMarkdown ? 'md' : 'txt'
+              onOpenBook({
+                id: `opds-${entry.id}`,
+                title: entry.title,
+                author: entry.authors.join(', ') || 'OPDS Catalogue',
+                format: bookFormat,
+                chapters,
+              }, new File([raw], `${entry.title}.${bookFormat}`, { type: isHtml ? 'text/html' : 'text/plain' }))
+              onClose()
+              return
+            }
+          }
+        } catch {
+          // Fall back to external reader link
+        }
+      }
+
+      if (isPlain) {
+        toast(`Could not open the text edition of ${entry.title} in Kinora Reader.`, retryDownload)
+        return
+      }
+
+      if (isHtml) {
+        window.open(href, '_blank', 'noopener,noreferrer')
+        toast(`Opening web edition of ${entry.title}`)
+        return
+      }
+
+      if (inNativeShell()) {
+        const ext = format === 'pdf' ? 'pdf' : 'epub'
+        try {
+          const downloaded = await startDownload(href, entry.title, 'book', ext, entry.coverUrl ?? null)
+          if (downloaded) {
+            onDownloadStarted?.(entry, downloaded)
+            toast(`Download started: ${entry.title}`, {
+              label: 'View Downloads',
+              run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+            })
             return
           }
-        }
-      } catch {
-        // Fall back to external reader link
-      }
-    }
-
-    if (isPlain) {
-      toast(`Could not open the text edition of ${entry.title} in Kinora Reader.`, retryDownload)
-      return
-    }
-
-    if (isHtml) {
-      window.open(href, '_blank', 'noopener,noreferrer')
-      toast(`Opening web edition of ${entry.title}`)
-      return
-    }
-
-    if (inNativeShell()) {
-      const ext = format === 'pdf' ? 'pdf' : 'epub'
-      try {
-        const downloaded = await startDownload(href, entry.title, 'book', ext, entry.coverUrl ?? null)
-        if (downloaded) {
-          onDownloadStarted?.(entry, downloaded)
-          toast(`Download started: ${entry.title}`, {
-            label: 'View Downloads',
-            run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
-          })
+          toast(`Could not start download for ${entry.title}.`, retryDownload)
+          return
+        } catch (err) {
+          toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
           return
         }
-        toast(`Could not start download for ${entry.title}.`, retryDownload)
-        return
-      } catch (err) {
-        toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
-        return
       }
-    }
 
-    // Browser dev fallback for direct EPUB/PDF links
-    const a = document.createElement('a')
-    a.href = href
-    a.target = '_blank'
-    a.rel = 'noopener noreferrer'
-    a.download = ''
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    toast(`Starting download for ${entry.title}`)
+      // Browser dev fallback for direct EPUB/PDF links
+      const a = document.createElement('a')
+      a.href = href
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      a.download = ''
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      toast(`Starting download for ${entry.title}`)
+    } finally {
+      acquisitionInFlightRef.current = false
+      setAcquiringHref(null)
+    }
   }
 
   return (
@@ -331,23 +341,30 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
                   )}
 
                   <div className="opds-book-actions">
-                    {entry.acquisitionLinks.map((link, lIdx) => (
-                      classifyEbookFormat(link.type, link.href) === 'other' ? (
-                        <span key={lIdx} className="opds-acq-unsupported" role="note">
-                          {link.title ? `${link.title}: ` : ''}Kinora Reader does not support this format yet.
-                        </span>
-                      ) : (
+                    {entry.acquisitionLinks.map((link, lIdx) => {
+                      const format = classifyEbookFormat(link.type, link.href)
+                      if (format === 'other') {
+                        return (
+                          <span key={lIdx} className="opds-acq-unsupported" role="note">
+                            {link.title ? `${link.title}: ` : ''}Kinora Reader does not support this format yet.
+                          </span>
+                        )
+                      }
+                      const isAcquiring = acquiringHref === link.href
+                      return (
                         <button
                           key={lIdx}
                           type="button"
                           className="btn btn-ghost btn-sm opds-acq-btn"
                           onClick={() => handleAcquisitionClick(entry, link.href, link.type)}
+                          disabled={acquiringHref !== null}
+                          aria-busy={isAcquiring}
                         >
                           <Icon name="download" size={12} />
-                          <span>{link.title || 'Get Book'}</span>
+                          <span>{isAcquiring ? (format === 'epub' || format === 'pdf' ? 'Starting download...' : 'Opening in Reader...') : link.title || 'Get Book'}</span>
                         </button>
                       )
-                    ))}
+                    })}
                   </div>
                 </div>
               </article>

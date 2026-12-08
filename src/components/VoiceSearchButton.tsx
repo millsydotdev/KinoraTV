@@ -7,6 +7,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
+import { voiceAndAgentManager } from '../lib/voiceAndAgent'
 import {
   isVoiceSupported,
   VoiceRecognitionController,
@@ -40,7 +41,7 @@ export function VoiceSearchButton({
     const isSupp = isVoiceSupported()
     setSupported(isSupp)
     if (isSupp) {
-      const ctrl = new VoiceRecognitionController()
+      const ctrl = new VoiceRecognitionController(voiceAndAgentManager.getConfig().voiceLanguage)
       controllerRef.current = ctrl
       const unsub = ctrl.subscribe((newState, newTranscript) => {
         setState(newState)
@@ -75,6 +76,10 @@ export function VoiceSearchButton({
     if (!supported) {
       setNotice('Voice search is not supported by your browser or platform.')
       setTimeout(() => setNotice(null), 3000)
+      return
+    }
+    if (!voiceAndAgentManager.getConfig().microphoneEnabled) {
+      setNotice('Enable microphone access in Settings before using voice search.')
       return
     }
 
