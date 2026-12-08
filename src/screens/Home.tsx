@@ -149,15 +149,14 @@ function HomeHero({
         </span>
         {heroTitleLogo ? (
           <div className="home-hero-title-graphic-wrapper">
-            <img
+            <Art
               src={heroTitleLogo}
               alt={currentSlide?.title ?? ''}
+              contentId={`hero-title:${currentSlide?.id ?? 'featured'}`}
+              fitMode="contain"
+              eager
               className="home-hero-title-logo"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none'
-                const fallbackH1 = document.getElementById('hero-title')
-                if (fallbackH1) fallbackH1.classList.remove('sr-only')
-              }}
+              fallbackIcon="film"
             />
             <h1 id="hero-title" className="home-hero-main-title sr-only">
               {currentSlide?.title ?? (previewChannel?.name ? `${previewChannel.name} Live` : 'Kinora')}
