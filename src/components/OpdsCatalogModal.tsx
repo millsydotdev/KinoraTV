@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
+import { Art } from './ui'
 import { useToast } from './Toast'
 import {
   fetchOpdsCatalogue,
@@ -308,7 +309,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
               <article key={entry.id} className="opds-book-card">
                 <div className="opds-book-cover-wrap">
                   {entry.coverUrl ? (
-                    <img src={entry.coverUrl} alt={entry.title} className="opds-book-cover" />
+                    <Art src={entry.coverUrl} alt={entry.title} contentId={`book:${entry.id}`} artworkType="audiobook-cover" fitMode="poster" className="opds-book-cover" fallbackIcon="book" />
                   ) : (
                     <div className="opds-book-cover-placeholder">
                       <Icon name="book" size={32} />

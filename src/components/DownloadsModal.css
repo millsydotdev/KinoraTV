@@ -154,6 +154,9 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 .download-artwork {
   width: 100%;
   height: 100%;
+}
+
+.download-artwork img:not(.art-ambient-blur) {
   object-fit: cover;
 }
 

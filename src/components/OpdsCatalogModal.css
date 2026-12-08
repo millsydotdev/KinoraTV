@@ -140,6 +140,9 @@
 .opds-book-cover {
   width: 100%;
   height: 100%;
+}
+
+.opds-book-cover img:not(.art-ambient-blur) {
   object-fit: cover;
 }
 

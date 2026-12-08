@@ -92,7 +92,7 @@ describe('Kinora Frontend Expansion Features Suite', () => {
     expect(container.textContent).toContain('Neon District 4K')
     expect(container.textContent).toContain('3840 x 2160')
 
-    const img = container.querySelector('.lightbox-img') as HTMLImageElement
+    const img = container.querySelector('.lightbox-art img') as HTMLImageElement
     expect(img).not.toBeNull()
     expect(img.getAttribute('src')).toBe('/art/neon-district.jpg')
 

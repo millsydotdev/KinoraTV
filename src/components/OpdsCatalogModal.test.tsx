@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
 import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
 
-const { fetchOpdsCatalogue, fetchMetadata, startDownload, toast } = vi.hoisted(() => ({
+const { fetchOpdsCatalogue, fetchMetadata, startDownload, loadCachedArtwork, toast } = vi.hoisted(() => ({
   fetchOpdsCatalogue: vi.fn(),
   fetchMetadata: vi.fn(),
   startDownload: vi.fn(),
+  loadCachedArtwork: vi.fn(),
   toast: vi.fn(),
 }))
 
@@ -33,6 +34,7 @@ vi.mock('../state/opdsCatalogs', () => ({
 vi.mock('../lib/native', () => ({
   fetchMetadata,
   inNativeShell: () => true,
+  loadCachedArtwork,
   startDownload,
 }))
 vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
@@ -69,6 +71,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockReset()
     fetchMetadata.mockReset()
     startDownload.mockReset()
+    loadCachedArtwork.mockReset().mockResolvedValue('data:image/jpeg;base64,fixture')
     toast.mockReset()
   })
 
@@ -118,6 +121,19 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(openedBook).toMatchObject({ title: 'Book text', format: 'txt' })
     expect(sourceFile.name).toBe('Book text.txt')
     expect(await sourceFile.text()).toBe('# Chapter One\n\nThe complete fixture text.')
+  })
+
+  it('loads remote book covers through the guarded artwork cache', async () => {
+    const coverUrl = 'https://books.example.test/cover.jpg'
+    fetchOpdsCatalogue.mockResolvedValue(feed('with-cover', [{ ...entry('cover'), coverUrl }]))
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/page-1" />)
+    })
+
+    await vi.waitFor(() => expect(loadCachedArtwork).toHaveBeenCalledWith('art:book:cover:' + coverUrl, coverUrl))
+    expect(host.querySelector(`img[src="${coverUrl}"]`)).toBeNull()
+    await vi.waitFor(() => expect(host.querySelector('img[src="data:image/jpeg;base64,fixture"]')).not.toBeNull())
   })
 
   it('explains unsupported acquisition formats without treating them as EPUB downloads', async () => {
