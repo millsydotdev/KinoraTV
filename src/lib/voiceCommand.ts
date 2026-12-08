@@ -132,6 +132,7 @@ export function executeVoiceAction(
   callbacks?: {
     onTuneChannel?: (query: string, num?: number) => void
     onSearch?: (query: string) => void
+    onNextEpisode?: () => boolean
   }
 ): boolean {
   switch (action.type) {
@@ -163,6 +164,7 @@ export function executeVoiceAction(
         dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' })
         return true
       }
+      if (action.command === 'next_episode') return callbacks?.onNextEpisode?.() ?? false
       return false
 
     case 'tune_channel':

@@ -1,4 +1,4 @@
-import { findEpisode, movieById, seriesById } from './catalog'
+import { findEpisode, movieById, nextEpisode as nextDemoEpisode, seriesById } from './catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from './openCatalogue'
 import { channelById, programmeAt } from './channels'
 import type { Channel, Episode, Movie, Programme, Series } from './types'
@@ -144,6 +144,32 @@ export const runtimeLabel = (mins: number) => (mins >= 60 ? `${Math.floor(mins /
 export const episodeCode = (e: Episode | { number: number; seasonNumber?: number }) => {
   const season = 'season' in e ? e.season : (e.seasonNumber ?? 1)
   return `S${season} E${e.number}`
+}
+
+export function findNextEpisodeFromRef(ref: string): NextUpEpisode | undefined {
+  if (ref.startsWith('local-episode:')) return findNextLocalEpisode(ref.slice('local-episode:'.length))
+
+  if (ref.startsWith('episode:ms:')) {
+    const value = ref.slice('episode:ms:'.length)
+    const slash = value.indexOf('/')
+    if (slash <= 0) return undefined
+    const identity = value.slice(0, slash)
+    const separator = identity.indexOf(':')
+    if (separator <= 0 || separator === identity.length - 1) return undefined
+    return findNextMediaServerEpisode(identity.slice(0, separator), identity.slice(separator + 1), value.slice(slash + 1))
+  }
+
+  if (!ref.startsWith('episode:')) return undefined
+  const value = ref.slice('episode:'.length)
+  const slash = value.indexOf('/')
+  if (slash <= 0 || slash === value.length - 1) return undefined
+  const seriesId = value.slice(0, slash)
+  const found = findEpisode(seriesId, value.slice(slash + 1))
+  if (!found) return undefined
+  const episode = nextDemoEpisode(found.series, found.episode)
+  return episode
+    ? { ref: episodeRef(seriesId, episode.id), title: episode.title, code: episodeCode(episode) }
+    : undefined
 }
 
 /** `findChannel` and `at` default to the demonstration catalogue; screens pass the store's catalogue and guide. */

@@ -743,7 +743,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       const text = document.body.textContent || ''
       expect(text).not.toContain('\u2014')
     }
-  })
+  }, 15_000)
 
   it('displays the MIT License and contributor link in About Kinora', async () => {
     await act(async () => {

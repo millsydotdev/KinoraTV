@@ -7,6 +7,7 @@ import {
   channelRef,
   episodeCode,
   episodeRef,
+  findNextEpisodeFromRef,
   localEpisodeRef,
   localMovieRef,
   mediaServerMovieRef,
@@ -55,6 +56,7 @@ import {
 } from '../lib/smartCollections'
 import { artworkEngine } from '../data/artworkEngine'
 import { VoiceSearchButton } from '../components/VoiceSearchButton'
+import { useUniversalPlayback } from '../state/playbackContext'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import {
   scoreMatrixItem,
@@ -106,6 +108,7 @@ export function Search() {
   const now = useNow()
   const navigate = useNavigate()
   const store = useStore()
+  const { activeStream } = useUniversalPlayback()
   const { catalogue: localCatalogue } = useLocalMedia()
   const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
@@ -1037,6 +1040,12 @@ export function Search() {
               onSearchQuery={(query) => {
                 setQ(query)
                 setParams({ q: query })
+              }}
+              onNextEpisode={() => {
+                const next = activeStream?.ref ? findNextEpisodeFromRef(activeStream.ref) : undefined
+                if (!next) return false
+                navigate(`/watch/${encodeURIComponent(next.ref)}`, { replace: true })
+                return true
               }}
             />
           )}

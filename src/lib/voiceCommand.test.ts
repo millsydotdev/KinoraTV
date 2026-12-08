@@ -136,6 +136,17 @@ describe('Voice Command Subsystem', () => {
       expect(handled).toBe(true)
     })
 
+    it('uses active episode context for next episode commands', () => {
+      const onNextEpisode = vi.fn(() => true)
+      const handled = executeVoiceAction(
+        { type: 'playback', command: 'next_episode' },
+        vi.fn(),
+        { onNextEpisode },
+      )
+      expect(handled).toBe(true)
+      expect(onNextEpisode).toHaveBeenCalledOnce()
+    })
+
     it('adjusts current volume by one tenth for voice volume commands', () => {
       const dispatch = vi.spyOn(commands, 'dispatchKinoraCommand')
       const navigate = vi.fn()

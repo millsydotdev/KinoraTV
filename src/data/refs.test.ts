@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { m3uCatchupRef, registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup, resolve } from './refs'
+import { episodeCode, episodeRef, findNextEpisodeFromRef, m3uCatchupRef, registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup, resolve } from './refs'
+import { series } from './catalog'
 import type { LocalEpisode, LocalMovie, LocalSeries } from '../lib/native'
 
 describe('refs resolution', () => {
+  it('finds the next demo episode from the active playback reference', () => {
+    const show = series.find((item) => item.seasons.flat().length > 1)!
+    const [current, next] = show.seasons.flat()
+
+    expect(findNextEpisodeFromRef(episodeRef(show.id, current!.id))).toEqual({
+      ref: episodeRef(show.id, next!.id),
+      title: next!.title,
+      code: episodeCode(next!),
+    })
+  })
+
   it('resolves local movie with registered catalogue metadata and direct stream URL', () => {
     const mockMovie: LocalMovie = {
       id: 'lm_test_123',
@@ -54,6 +66,13 @@ describe('refs resolution', () => {
       resolution: '1080p',
       container: 'MKV',
     }
+    const nextEp: LocalEpisode = {
+      ...mockEp,
+      id: 'le_ep_2',
+      filePath: '/storage/tv/Show.S01E03.mkv',
+      episodeNumber: 3,
+      title: 'The Second Discovery',
+    }
 
     const mockSeries: LocalSeries = {
       id: 'ls_series_1',
@@ -63,7 +82,7 @@ describe('refs resolution', () => {
       year: 2023,
       artPath: 'kstream://localhost/local/ls_series_1/art',
       backdropPath: null,
-      seasons: [{ seasonNumber: 1, episodes: [mockEp] }],
+      seasons: [{ seasonNumber: 1, episodes: [mockEp, nextEp] }],
     }
 
     registerLocalMediaLookups(
@@ -72,6 +91,11 @@ describe('refs resolution', () => {
     )
 
     const resolved = resolve('local-episode:le_ep_1')
+    expect(findNextEpisodeFromRef('local-episode:le_ep_1')).toEqual({
+      ref: 'local-episode:le_ep_2',
+      title: 'The Second Discovery',
+      code: 'S1E3',
+    })
     expect(resolved).toBeDefined()
     if (resolved && resolved.kind === 'episode') {
       expect(resolved.title).toBe('The Great Discovery')

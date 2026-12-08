@@ -97,4 +97,42 @@ describe('VoiceSearchButton component', () => {
     expect(host.textContent).toContain('Voice cannot change fullscreen')
     window.removeEventListener('kinora:command', command)
   })
+
+  it('runs the next episode action using the supplied active-player callback', async () => {
+    let recognition: {
+      onstart: (() => void) | null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+      start: () => void
+      stop: () => void
+    } | null = null
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onend: (() => void) | null = null
+      start = () => this.onstart?.()
+      stop = () => {}
+
+      constructor() {
+        recognition = this
+      }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+    const onNextEpisode = vi.fn(() => true)
+
+    await act(async () => {
+      root.render(<MemoryRouter><VoiceSearchButton onNextEpisode={onNextEpisode} /></MemoryRouter>)
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click()
+    })
+    await act(async () => {
+      recognition?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'next episode' } }] })
+      recognition?.onend?.()
+    })
+
+    expect(onNextEpisode).toHaveBeenCalledOnce()
+    expect(host.textContent).toContain('Recognised: "next episode"')
+    delete (window as any).SpeechRecognition
+  })
 })
