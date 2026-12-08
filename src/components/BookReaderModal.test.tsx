@@ -138,12 +138,37 @@ describe('Book reader keyboard and modal behavior', () => {
 
   it('keeps bookmark feedback inside the modal top layer', async () => {
     const { reader } = await openReader()
-    const bookmark = reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this section"]')!
+    const bookmark = reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!
     const status = reader.querySelector('[role="status"]')!
     await act(async () => bookmark.click())
-    expect(status.textContent).toBe('Bookmarked Section 1')
+    expect(status.textContent).toBe('Bookmarked Section 1, paragraph 1')
     await act(async () => bookmark.click())
     expect(status.textContent).toContain('Already bookmarked')
+  })
+
+  it('saves text bookmarks at the current paragraph', async () => {
+    await act(async () => root.render(
+      <BookReaderModal
+        isOpen
+        onClose={() => {}}
+        title="Bookmark book"
+        initialBook={{
+          id: 'epub:bookmark', title: 'Bookmark book', author: 'Reader', format: 'epub',
+          chapters: [{ title: 'Chapter', content: ['One', 'Two', 'Three'] }],
+        }}
+      />,
+    ))
+    const reader = container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Bookmark book"]')!
+    const content = reader.querySelector<HTMLElement>('[aria-label="Reading content"]')!
+    const paragraphs = Array.from(content.querySelectorAll<HTMLElement>('[data-reader-paragraph-index]'))
+    vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 500))
+    paragraphs.forEach((paragraph, index) => vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, index * 10, 600, 10)))
+    await act(async () => content.dispatchEvent(new Event('scroll')))
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')?.click())
+
+    expect(JSON.parse(localStorage.getItem('kinora.reading_progress.v1') ?? '{}')['epub:bookmark'].bookmarks).toMatchObject([
+      { chapterIndex: 0, paragraphIndex: 2, label: expect.stringContaining('paragraph 3') },
+    ])
   })
 
   it('restores the saved chapter and bookmarks when a book is reopened', async () => {

@@ -206,7 +206,12 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
       'epub:valid': {
         bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
         paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
-        bookmarks: [{ id: 'bm-1', chapterIndex: 1, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' }, null],
+        bookmarks: [
+          { id: 'bm-1', chapterIndex: 1, paragraphIndex: 2, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' },
+          { id: 'bm-legacy', chapterIndex: 0, label: 'Old section', createdAt: '2026-12-08T00:00:00.000Z' },
+          { id: 'bm-invalid', chapterIndex: 0, paragraphIndex: 0.5, label: 'Invalid', createdAt: '2026-12-08T00:00:00.000Z' },
+          null,
+        ],
       },
       'epub:negative-paragraph': {
         bookKey: 'epub:negative-paragraph', title: 'Negative', chapterIndex: 0, totalChapters: 1,
@@ -223,7 +228,10 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
       'epub:valid': {
         bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
         paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
-        bookmarks: [{ id: 'bm-1', chapterIndex: 1, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' }],
+        bookmarks: [
+          { id: 'bm-1', chapterIndex: 1, paragraphIndex: 2, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' },
+          { id: 'bm-legacy', chapterIndex: 0, label: 'Old section', createdAt: '2026-12-08T00:00:00.000Z' },
+        ],
       },
     })
   })

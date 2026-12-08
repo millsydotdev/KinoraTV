@@ -27,6 +27,7 @@ export interface ParsedBook {
 export interface BookBookmark {
   id: string
   chapterIndex: number
+  paragraphIndex?: number
   label: string
   createdAt: string
 }
@@ -79,6 +80,7 @@ export function loadAllBookProgress(profileId = 'default'): Record<string, BookR
         if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) return false
         const item = bookmark as Record<string, unknown>
         return typeof item.id === 'string' && Number.isFinite(item.chapterIndex)
+          && (item.paragraphIndex === undefined || (Number.isSafeInteger(item.paragraphIndex) && (item.paragraphIndex as number) >= 0))
           && typeof item.label === 'string' && typeof item.createdAt === 'string'
       }) ?? []
       return [[key, { ...entry, bookmarks } as BookReadingProgress]]

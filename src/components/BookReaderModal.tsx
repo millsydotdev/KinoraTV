@@ -264,7 +264,7 @@ export function BookReaderModal({
 
   const addBookmark = () => {
     if (!activeChapter && !isPdfMode) return
-    const existing = bookmarks.find((b) => b.chapterIndex === currentPage)
+    const existing = bookmarks.find((b) => b.chapterIndex === currentPage && (isPdfMode || (b.paragraphIndex ?? 0) === paragraphIndex))
     if (existing) {
       setReaderStatus(`Already bookmarked: ${existing.label}`)
       return
@@ -272,12 +272,13 @@ export function BookReaderModal({
     const next: BookBookmark = {
       id: `bm-${Date.now()}`,
       chapterIndex: currentPage,
-      label: isPdfMode ? `Page ${currentPage + 1}` : `Section ${currentPage + 1}: ${activeChapter!.title.slice(0, 48)}`,
+      ...(!isPdfMode ? { paragraphIndex } : {}),
+      label: isPdfMode ? `Page ${currentPage + 1}` : `Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}: ${activeChapter!.title.slice(0, 40)}`,
       createdAt: new Date().toISOString(),
     }
     const updated = [...bookmarks, next]
     setBookmarks(updated)
-    setReaderStatus(`Bookmarked ${isPdfMode ? 'Page' : 'Section'} ${currentPage + 1}`)
+    setReaderStatus(isPdfMode ? `Bookmarked Page ${currentPage + 1}` : `Bookmarked Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}`)
   }
 
   const removeBookmark = (id: string) => {
@@ -463,7 +464,7 @@ export function BookReaderModal({
               type="button"
               className="book-reader-tool-btn"
               onClick={addBookmark}
-              title={isPdfMode ? 'Save bookmark for this page' : 'Save bookmark for this section'}
+              title={isPdfMode ? 'Save bookmark for this page' : 'Save bookmark for this paragraph'}
             >
               <Icon name="bookmark" size={15} />
               <span>Bookmark</span>
@@ -608,7 +609,8 @@ export function BookReaderModal({
                     type="button"
                     className="book-reader-tool-btn"
                     onClick={() => {
-                      goToSection(bm.chapterIndex)
+                      if (isPdfMode) goToSection(bm.chapterIndex)
+                      else goToSearchResult(bm.chapterIndex, bm.paragraphIndex ?? 0)
                       setShowToc(false)
                     }}
                   >
