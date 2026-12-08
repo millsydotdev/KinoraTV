@@ -22,6 +22,7 @@ const native = vi.hoisted(() => ({
   fetchSourceIndex: vi.fn(),
   fetchPlaylist: vi.fn(),
   fetchGuide: vi.fn(),
+  cancelSetupFetch: vi.fn(),
   openStream: vi.fn(),
   closeStream: vi.fn(),
   loadPodcastProfileVault: vi.fn(),
@@ -150,6 +151,7 @@ beforeEach(() => {
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   native.fetchPlaylist.mockResolvedValue(report)
   native.fetchGuide.mockResolvedValue({ programmes: 1200, channels: 25, start: 0, stop: 0 })
+  native.cancelSetupFetch.mockResolvedValue(true)
   podcast.fetchPodcastFeed.mockReset()
   opds.fetchOpdsCatalogue.mockReset()
   opds.fetchOpdsCatalogue.mockResolvedValue({ title: 'Example books', entries: [], navigation: [] })
@@ -194,9 +196,9 @@ describe('a new user', () => {
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/playlists')
     await click('Load Source Index')
-    expect(native.fetchSourceIndex).toHaveBeenCalledWith('https://github.com/example-org/playlists')
+    expect(native.fetchSourceIndex).toHaveBeenCalledWith('https://github.com/example-org/playlists', expect.stringMatching(/^index-/))
     await click('United States')
-    expect(native.fetchPlaylist).toHaveBeenCalledWith('https://lists.example.com/us.m3u')
+    expect(native.fetchPlaylist).toHaveBeenCalledWith('https://lists.example.com/us.m3u', expect.stringMatching(/^playlist-/))
     await click('Continue')
     expect(text()).toContain('Electronic Programme Guide')
     await click('Skip guide')
@@ -220,6 +222,7 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations)
       .toEqual([expect.stringMatching(/^playlist-/)])
     await click('Cancel setup')
+    expect(native.cancelSetupFetch).toHaveBeenCalledWith(expect.stringMatching(/^playlist-/))
 
     await act(async () => { finishPlaylist(report); await Promise.resolve() })
     await settle()
@@ -353,13 +356,13 @@ describe('a new user', () => {
     await click('Easy Setup')
     await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/my-tv.m3u')
     await click('Add Playlist')
-    expect(native.fetchPlaylist).toHaveBeenCalledWith('https://lists.example.com/my-tv.m3u')
+    expect(native.fetchPlaylist).toHaveBeenCalledWith('https://lists.example.com/my-tv.m3u', expect.stringMatching(/^playlist-/))
     await click('Continue')
     expect(text()).toContain('Electronic Programme Guide')
     expect(text()).not.toContain('iptv-org')
     await setInput('input[placeholder*="epg.xml.gz"]', 'https://epg.example.com/guide.xml.gz')
     await click('Add XMLTV Guide')
-    expect(native.fetchGuide).toHaveBeenCalledWith(expect.any(String), 'https://epg.example.com/guide.xml.gz')
+    expect(native.fetchGuide).toHaveBeenCalledWith(expect.any(String), 'https://epg.example.com/guide.xml.gz', expect.stringMatching(/^guide-/))
     expect(text()).toContain('Logos & Artwork Privacy')
     await click('Finish setup')
     expect(text()).toContain('Setup review')
@@ -400,13 +403,14 @@ describe('a new user', () => {
     await act(async () => { nextProfileId = profileControls!.addProfile('Kids', true).id })
     await act(async () => { profileControls!.switchProfile(nextProfileId) })
     await settle()
+    expect(native.cancelSetupFetch).toHaveBeenCalledWith(expect.stringMatching(/^guide-/))
     expect(document.querySelector('h1')?.textContent).toBe('Welcome to Kinora')
 
     await act(async () => { finishGuide() })
     await settle()
     expect(document.querySelector('h1')?.textContent).toBe('Welcome to Kinora')
     expect(JSON.parse(localStorage.getItem(`kinora.onboarding.v2.${nextProfileId}`) ?? '{}')).toMatchObject({ status: 'not_started', step: 'welcome' })
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'artwork', completedSteps: ['guide'], unresolvedRequirements: ['channels'] })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'guide', completedSteps: [], pendingOperations: [], unresolvedRequirements: ['channels'] })
   })
 
   it('does not add a guide or advance after backing out while its import is pending', async () => {
@@ -420,6 +424,7 @@ describe('a new user', () => {
     await click('Add XMLTV Guide')
 
     await click('Back')
+    expect(native.cancelSetupFetch).toHaveBeenCalledWith(expect.stringMatching(/^guide-/))
     expect(text()).toContain('Add your channel source')
 
     await act(async () => { finishGuide({ programmes: 1200, channels: 25, start: 0, stop: 0 }); await Promise.resolve() })

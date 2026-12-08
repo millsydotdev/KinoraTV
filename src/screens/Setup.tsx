@@ -13,6 +13,7 @@ import {
   fetchGuide,
   fetchPlaylist,
   fetchSourceIndex,
+  cancelSetupFetch,
   getAppInfo,
   inNativeShell,
   type AppInfo,
@@ -59,6 +60,12 @@ export function Setup() {
   const navigate = useNavigate()
   const setupBodyRef = useRef<HTMLDivElement>(null)
   const operationEpoch = useRef(0)
+  const setupFetchIds = useRef(new Set<string>())
+  const setupProfileId = useRef(store.activeProfile.id)
+  const invalidateSetupOperations = () => {
+    operationEpoch.current += 1
+    for (const id of setupFetchIds.current) void cancelSetupFetch(id)
+  }
   const getWorkflow = (path: 'easy' | 'advanced') => getOnboardingWorkflowSteps({
     path,
     interests: store.setupInterests,
@@ -74,7 +81,7 @@ export function Setup() {
   const isKnownStep = (value: string): value is Step => value === 'welcome' || value === 'advanced' || workflow.some(({ id }) => id === value)
   const [step, setActiveStep] = useState<Step>(() => isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
   const setStep = (next: Step, outcome?: { completed?: string; deferred?: string }) => {
-    operationEpoch.current += 1
+    invalidateSetupOperations()
     setActiveStep(next)
     store.saveSetupStep(next, outcome)
   }
@@ -89,7 +96,7 @@ export function Setup() {
   }
   const startWorkflow = () => setStep((workflow[0]?.id ?? 'done') as Step)
   const beginSetup = (path: 'easy' | 'advanced', initialStep?: Step) => {
-    operationEpoch.current += 1
+    invalidateSetupOperations()
     const firstStep = initialStep ?? (getWorkflow(path)[0]?.id as Step | undefined) ?? 'done'
     setActiveStep(firstStep)
     store.beginSetup(path, firstStep)
@@ -98,19 +105,27 @@ export function Setup() {
     .map((id) => workflow.find((item) => item.id === id)?.title)
     .filter((title): title is string => Boolean(title))
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
-  const leave = (to: string) => { if (store.finishSetup()) navigate(to, { replace: true }) }
+  const leave = (to: string) => {
+    invalidateSetupOperations()
+    if (store.finishSetup()) navigate(to, { replace: true })
+  }
   const finishWithTour = () => {
-    operationEpoch.current += 1
+    invalidateSetupOperations()
     if (!store.finishSetup()) return
     navigate('/', { replace: true })
     window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run', profileId: store.activeProfile.id } }))
   }
   const cancel = () => {
-    operationEpoch.current += 1
+    invalidateSetupOperations()
     if (store.cancelSetup()) navigate('/', { replace: true })
   }
 
-  useEffect(() => () => { operationEpoch.current += 1 }, [])
+  useEffect(() => () => { invalidateSetupOperations() }, [])
+  useEffect(() => {
+    if (setupProfileId.current === store.activeProfile.id) return
+    setupProfileId.current = store.activeProfile.id
+    invalidateSetupOperations()
+  }, [store.activeProfile.id])
   useEffect(() => {
     void getAppInfo().then(setAppInfo)
   }, [])
@@ -147,8 +162,8 @@ export function Setup() {
     <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
-        {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => { operationEpoch.current += 1; setActiveStep(id as Step) }} />}
-        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { operationEpoch.current += 1; if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
+        {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => { invalidateSetupOperations(); setActiveStep(id as Step) }} />}
+        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { invalidateSetupOperations(); if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel setup</button>}
       </header>}
       <div className="setup-body" ref={setupBodyRef}>
@@ -209,11 +224,12 @@ export function Setup() {
         )}
         {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
         {step === 'channels' && (
-          <ChannelsStep operationEpoch={operationEpoch} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
+          <ChannelsStep operationEpoch={operationEpoch} setupFetchIds={setupFetchIds} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
         )}
         {step === 'guide' && (
           <GuideStep
             operationEpoch={operationEpoch}
+            setupFetchIds={setupFetchIds}
             onNext={(outcome) => advance('guide', outcome)}
             onBack={() => goBack('guide')}
           />
@@ -448,7 +464,7 @@ function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflo
   )
 }
 
-function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; onBack: () => void; operationEpoch: { current: number } }) {
+function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNext: () => void; onBack: () => void; operationEpoch: { current: number }; setupFetchIds: { current: Set<string> } }) {
   const store = useStore()
   const { playlistUrl, playlistName, sourceIndexUrl, sourceIndexQuery } = store.setupDraft
   const [vkOpen, setVkOpen] = useState(false)
@@ -476,10 +492,11 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
     const operation = operationEpoch.current
     const operationId = beginOperation('playlist')
     if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy('direct')
     setError(null)
     try {
-      const result = await readForPreview(() => fetchPlaylist(trimmed))
+      const result = await readForPreview(() => fetchPlaylist(trimmed, operationId))
       if (operationEpoch.current !== operation) return
       if ('error' in result) return setError(result.error)
       const taken = [...store.playlists, ...store.guides].map((x) => x.name)
@@ -489,6 +506,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
       store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
     } finally {
       store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
       if (operationEpoch.current === operation) setBusy(null)
     }
   }
@@ -499,10 +517,11 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
     const operation = operationEpoch.current
     const operationId = beginOperation('index')
     if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy('index')
     setError(null)
     try {
-      const report = await fetchSourceIndex(trimmed)
+      const report = await fetchSourceIndex(trimmed, operationId)
       if (operationEpoch.current !== operation) return
       if (!report) {
         setError('Loading remote source indexes requires the Kinora desktop app.')
@@ -514,6 +533,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
       setError(e instanceof Error ? e.message : 'Kinora could not read this source index.')
     } finally {
       store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
       if (operationEpoch.current === operation) setBusy(null)
     }
   }
@@ -522,10 +542,11 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
     const operation = operationEpoch.current
     const operationId = beginOperation('playlist')
     if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy(entry.id)
     setError(null)
     try {
-      const result = await readForPreview(() => fetchPlaylist(entry.url))
+      const result = await readForPreview(() => fetchPlaylist(entry.url, operationId))
       if (operationEpoch.current !== operation) return
       if ('error' in result) return setError(result.error)
       const taken = [...store.playlists, ...store.guides].map((x) => x.name)
@@ -535,6 +556,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch }: { onNext: () => void; 
       )
     } finally {
       store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
       if (operationEpoch.current === operation) setBusy(null)
     }
   }
@@ -706,10 +728,12 @@ function GuideStep({
   onNext,
   onBack,
   operationEpoch,
+  setupFetchIds,
 }: {
   onNext: (outcome: 'completed' | 'deferred') => void
   onBack: () => void
   operationEpoch: { current: number }
+  setupFetchIds: { current: Set<string> }
 }) {
   const store = useStore()
   const { guideUrl } = store.setupDraft
@@ -725,12 +749,13 @@ function GuideStep({
     const operation = operationEpoch.current
     const operationId = beginOperation()
     if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy(true)
     setError(null)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     try {
       const result = await readGuideForPreview(
-        () => fetchGuide(guideId, url.trim()),
+        () => fetchGuide(guideId, url.trim(), operationId),
         async () => ({ matched: 0, wanted: 0 }),
       )
       if (operationEpoch.current !== operation) return
@@ -755,6 +780,7 @@ function GuideStep({
       onNext('completed')
     } finally {
       store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
       if (operationEpoch.current === operation) setBusy(false)
     }
   }
