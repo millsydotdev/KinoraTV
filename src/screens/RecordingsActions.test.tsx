@@ -1,0 +1,127 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Recording } from '../lib/native'
+import { StoreContext } from '../state/store'
+import { Recordings } from './Recordings'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock('../components/Toast', () => ({ useToast: () => toast }))
+vi.mock('../components/PageHeader', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+
+const recording: Recording = {
+  id: 'rec-fixture', channelId: 'channel-fixture', channelName: 'Fixture Channel', channelLogo: null,
+  programmeId: 'programme-fixture', title: 'Fixture Programme', description: null,
+  startTime: 1_800_000_000, endTime: 1_800_003_600, durationSecs: 3600,
+  paddingStartMins: 0, paddingEndMins: 0, status: 'scheduled', errorMessage: null,
+  filePath: null, fileSizeBytes: 0, isProtected: false, seriesRuleId: null, createdAt: 1_799_000_000,
+}
+
+function deferred<T>() {
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((_resolve, rejectPromise) => { reject = rejectPromise })
+  return { promise, reject }
+}
+
+function mount(store: Record<string, unknown>) {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  act(() => {
+    root.render(
+      <MemoryRouter initialEntries={['/recordings']}>
+        <StoreContext.Provider value={store as never}>
+          <Routes><Route path="/recordings" element={<Recordings />} /></Routes>
+        </StoreContext.Provider>
+      </MemoryRouter>,
+    )
+  })
+  return { host, unmount: () => { act(() => root.unmount()); host.remove() } }
+}
+
+function storeWith(recordings: Recording[]) {
+  return {
+    recordings,
+    seriesRules: [],
+    prefs: { demoMode: false },
+    dvrStorageInfo: null,
+    dvrConfig: null,
+    findChannel: vi.fn(),
+    cancelRecording: vi.fn(),
+    deleteRecording: vi.fn(),
+  }
+}
+
+afterEach(() => {
+  document.body.replaceChildren()
+  toast.mockReset()
+})
+
+describe('Recordings action recovery', () => {
+  it('labels a reached recording quota separately from low free disk space', () => {
+    const store = storeWith([{ ...recording, status: 'completed', fileSizeBytes: 1024 }])
+    Object.assign(store, {
+      dvrStorageInfo: {
+        storagePath: '/fixture', totalDiskBytes: 10_000, availableDiskBytes: 5_000,
+        usedByRecordingsBytes: 1024, recordingCount: 1, isLowDisk: true,
+      },
+      dvrConfig: {
+        storagePath: '/fixture', maxStorageBytes: 1024, minFreeDiskSpaceBytes: 512,
+        defaultPaddingStartMins: 0, defaultPaddingEndMins: 0, retentionDays: 30,
+        autoDeleteUnprotected: true, timeshiftBufferMins: 10,
+      },
+    })
+    const { host, unmount } = mount(store)
+    const note = host.querySelector('.recordings-low-disk-note')
+    expect(note?.textContent).toContain('DVR storage quota reached.')
+    expect(note?.textContent).not.toContain('Low disk space detected.')
+    unmount()
+  })
+
+  it('prevents duplicate cancellation while the backend is pending and restores the action after failure', async () => {
+    const action = deferred<Recording>()
+    const store = storeWith([recording])
+    store.cancelRecording.mockReturnValue(action.promise)
+    const { host, unmount } = mount(store)
+    const cancel = host.querySelector<HTMLButtonElement>('[data-testid="recording-card-rec-fixture"] .recording-actions button')!
+
+    await act(async () => { cancel.click() })
+    expect(cancel.disabled).toBe(true)
+    expect(cancel.textContent).toContain('Cancelling...')
+    await act(async () => { cancel.click() })
+    expect(store.cancelRecording).toHaveBeenCalledTimes(1)
+
+    await act(async () => { action.reject(new Error('fixture cancellation failure')); await action.promise.catch(() => undefined) })
+    expect(cancel.disabled).toBe(false)
+    expect(cancel.textContent?.trim()).toBe('Cancel')
+    expect(toast).toHaveBeenCalledWith('Could not cancel recording')
+    unmount()
+  })
+
+  it('keeps the delete confirmation open and retryable after failure without duplicate requests', async () => {
+    const action = deferred<void>()
+    const store = storeWith([recording])
+    store.deleteRecording.mockReturnValue(action.promise)
+    const { host, unmount } = mount(store)
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!.click() })
+    const confirm = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Delete Permanently'))!
+
+    await act(async () => { confirm.click() })
+    expect(confirm.disabled).toBe(true)
+    expect(confirm.textContent).toContain('Deleting...')
+    await act(async () => { confirm.click() })
+    expect(store.deleteRecording).toHaveBeenCalledTimes(1)
+
+    await act(async () => { action.reject(new Error('fixture delete failure')); await action.promise.catch(() => undefined) })
+    expect(host.querySelector('[aria-label="Confirm Delete Recording"]')).not.toBeNull()
+    expect(confirm.disabled).toBe(false)
+    expect(confirm.textContent).toContain('Delete Permanently')
+    expect(toast).toHaveBeenCalledWith('Could not delete recording')
+    unmount()
+  })
+})

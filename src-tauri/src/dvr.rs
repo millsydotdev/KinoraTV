@@ -195,7 +195,7 @@ fn set_private_permissions(_: &Path, _: u32) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn query_disk_metrics(path: &Path) -> (u64, u64) {
+fn query_disk_metrics(path: &Path) -> Option<(u64, u64)> {
     use std::ffi::CString;
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt;
@@ -212,16 +212,16 @@ fn query_disk_metrics(path: &Path) -> (u64, u64) {
                 );
                 #[cfg(all(not(target_os = "macos"), target_pointer_width = "64"))]
                 let (total, avail) = (s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize);
-                return (total, avail);
+                return Some((total, avail));
             }
         }
     }
-    (500 * 1024 * 1024 * 1024, 250 * 1024 * 1024 * 1024)
+    None
 }
 
 #[cfg(not(unix))]
-fn query_disk_metrics(_path: &Path) -> (u64, u64) {
-    (500 * 1024 * 1024 * 1024, 250 * 1024 * 1024 * 1024)
+fn query_disk_metrics(_path: &Path) -> Option<(u64, u64)> {
+    None
 }
 
 fn now_secs() -> i64 {
@@ -491,12 +491,14 @@ impl DvrEngine {
         let path = PathBuf::from(&cfg.storage_path);
         let _ = fs::create_dir_all(&path);
 
-        let (total_disk_bytes, available_disk_bytes) = query_disk_metrics(&path);
+        let disk_metrics = query_disk_metrics(&path);
+        let (total_disk_bytes, available_disk_bytes) = disk_metrics.unwrap_or_default();
         let recordings = self.get_recordings();
         let used_by_recordings_bytes: u64 = recordings.iter().map(|r| r.file_size_bytes).sum();
         let recording_count = recordings.len();
 
-        let is_low_disk = available_disk_bytes < cfg.min_free_disk_space_bytes
+        let is_low_disk = disk_metrics
+            .is_some_and(|(_, available)| available < cfg.min_free_disk_space_bytes)
             || (cfg.max_storage_bytes > 0 && used_by_recordings_bytes >= cfg.max_storage_bytes);
 
         StorageInfo {
@@ -520,6 +522,7 @@ impl DvrEngine {
             .join(format!("{}_{}", title_safe, id))
     }
 
+    #[cfg(test)]
     fn write_initial_hls(
         &self,
         folder: &Path,
@@ -828,17 +831,12 @@ impl DvrEngine {
     ) -> Result<Recording, IngestError> {
         let Some(raw_url) = stream_url
             .map(|s| s.trim().to_owned())
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .filter(|s| !s.is_empty())
         else {
-            return self.start_manual_recording(
-                channel_id,
-                channel_name,
-                channel_logo,
-                programme_id,
-                title,
-                description,
-                duration_secs,
-            );
+            return Err(IngestError::new(
+                ErrorCode::UnsupportedStream,
+                "A usable stream is required to record this channel.",
+            ));
         };
 
         let validated_url = fetch::check_url(&raw_url, &fetch::Policy::default())?;
@@ -1025,6 +1023,7 @@ impl DvrEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub fn start_manual_recording(
         &self,
         channel_id: String,
@@ -1147,6 +1146,15 @@ impl DvrEngine {
         padding_end: Option<u32>,
         series_rule_id: Option<String>,
     ) -> Result<Recording, IngestError> {
+        let duration = end_time
+            .checked_sub(start_time)
+            .filter(|duration| *duration > 0)
+            .ok_or_else(|| {
+                IngestError::new(
+                    ErrorCode::InvalidSchedule,
+                    "Recording end time must be after its start time.",
+                )
+            })?;
         let cfg = self.get_config();
         let pad_start = padding_start.unwrap_or(cfg.default_padding_start_mins);
         let pad_end = padding_end.unwrap_or(cfg.default_padding_end_mins);
@@ -1170,7 +1178,7 @@ impl DvrEngine {
             }
         }
 
-        let dur = (end_time - start_time).max(60) as u64;
+        let dur = duration.max(60) as u64;
         let id = format!("rec_{}_{:08x}", start_time, rand_u32());
 
         let recording = Recording {
@@ -1373,13 +1381,13 @@ impl DvrEngine {
     pub fn check_storage_and_cleanup(&self) -> Result<usize, IngestError> {
         let cfg = self.get_config();
         let path = PathBuf::from(&cfg.storage_path);
-        let (_, avail_bytes) = query_disk_metrics(&path);
+        let disk_metrics = query_disk_metrics(&path);
 
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let total_used: u64 = recs.iter().map(|r| r.file_size_bytes).sum();
 
         let need_cleanup = (cfg.max_storage_bytes > 0 && total_used > cfg.max_storage_bytes)
-            || avail_bytes < cfg.min_free_disk_space_bytes;
+            || disk_metrics.is_some_and(|(_, available)| available < cfg.min_free_disk_space_bytes);
 
         let now = now_secs();
         let mut deleted_count = 0;
@@ -1400,6 +1408,12 @@ impl DvrEngine {
             // Remove expired first
             for idx in to_remove_indices.into_iter().rev() {
                 let rec = recs.remove(idx);
+                if let Some(dir) = &self.dir {
+                    if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                        recs.insert(idx, rec);
+                        return Err(error);
+                    }
+                }
                 deleted_count += 1;
                 if let Some(fp) = rec.file_path {
                     let p = PathBuf::from(fp);
@@ -1416,6 +1430,12 @@ impl DvrEngine {
                     .position(|r| !r.is_protected && r.status == RecordingStatus::Completed)
                 {
                     let rec = recs.remove(pos);
+                    if let Some(dir) = &self.dir {
+                        if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                            recs.insert(pos, rec);
+                            return Err(error);
+                        }
+                    }
                     deleted_count += 1;
                     if let Some(fp) = rec.file_path {
                         let p = PathBuf::from(fp);
@@ -1424,20 +1444,18 @@ impl DvrEngine {
                         }
                     }
                     let current_used: u64 = recs.iter().map(|r| r.file_size_bytes).sum();
-                    let (_, current_avail) = query_disk_metrics(&path);
-                    if current_used <= cfg.max_storage_bytes
-                        && current_avail >= cfg.min_free_disk_space_bytes
-                    {
+                    let current_avail = query_disk_metrics(&path).map(|(_, available)| available);
+                    let quota_ok =
+                        cfg.max_storage_bytes == 0 || current_used <= cfg.max_storage_bytes;
+                    let disk_ok = current_avail
+                        .is_none_or(|available| available >= cfg.min_free_disk_space_bytes);
+                    if quota_ok && disk_ok {
                         break;
                     }
                 }
             }
         }
 
-        drop(recs);
-        if deleted_count > 0 {
-            self.save_recordings_internal()?;
-        }
         Ok(deleted_count)
     }
 
@@ -1454,8 +1472,6 @@ impl DvrEngine {
                 let effective_end = rec.end_time + (rec.padding_end_mins as i64 * 60);
 
                 if rec.status == RecordingStatus::Scheduled && current_time >= effective_start {
-                    // Start recording
-                    rec.status = RecordingStatus::Recording;
                     let folder = self.get_recording_folder(&rec.channel_name, &rec.id, &rec.title);
                     let maybe_url = self
                         .scheduled_urls
@@ -1465,16 +1481,27 @@ impl DvrEngine {
                     if let Some(validated_url) = maybe_url
                         .and_then(|raw| fetch::check_url(&raw, &fetch::Policy::default()).ok())
                     {
-                        if let Ok((file_path, size)) = self.write_live_hls_manifest(&folder) {
-                            rec.file_path = Some(file_path);
-                            rec.file_size_bytes = size;
-                            to_spawn.push((rec.id.clone(), validated_url, effective_end));
+                        match self.write_live_hls_manifest(&folder) {
+                            Ok((file_path, size)) => {
+                                rec.status = RecordingStatus::Recording;
+                                rec.file_path = Some(file_path);
+                                rec.file_size_bytes = size;
+                                to_spawn.push((rec.id.clone(), validated_url, effective_end));
+                            }
+                            Err(_) => {
+                                let _ = fs::remove_dir_all(&folder);
+                                rec.status = RecordingStatus::Failed;
+                                rec.error_message = Some(
+                                    "Could not initialize stream capture for this recording."
+                                        .into(),
+                                );
+                            }
                         }
-                    } else if let Ok((file_path, size)) =
-                        self.write_initial_hls(&folder, &rec.title, false)
-                    {
-                        rec.file_path = Some(file_path);
-                        rec.file_size_bytes = size;
+                    } else {
+                        rec.status = RecordingStatus::Failed;
+                        rec.error_message = Some(
+                            "No usable stream was available when this recording was due.".into(),
+                        );
                     }
                     changed = true;
                 } else if rec.status == RecordingStatus::Recording && current_time >= effective_end
@@ -1875,6 +1902,31 @@ mod tests {
     }
 
     #[test]
+    fn invalid_schedule_ranges_are_rejected_without_creating_recordings() {
+        let temp = TempDir::new("invalid-schedule");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+
+        for (start, end) in [(100, 100), (101, 100), (i64::MIN, i64::MAX)] {
+            let result = engine.schedule_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                start,
+                end,
+                None,
+                None,
+                None,
+            );
+            assert_eq!(result.unwrap_err().code, ErrorCode::InvalidSchedule);
+        }
+
+        assert!(engine.get_recordings().is_empty());
+    }
+
+    #[test]
     fn append_segment_keeps_playlist_and_counters_consistent_on_io_failures() {
         let temp = TempDir::new("append-errors");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
@@ -2015,6 +2067,93 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_disk_metrics_do_not_trigger_recording_cleanup() {
+        let temp = TempDir::new("unknown_disk_metrics");
+        let missing_storage = temp.path().join("missing-mount");
+        assert_eq!(query_disk_metrics(&missing_storage), None);
+
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.storage_path = missing_storage.to_string_lossy().into_owned();
+        config.max_storage_bytes = 0;
+        config.min_free_disk_space_bytes = u64::MAX;
+        config.auto_delete_unprotected = false;
+        engine.save_config(config).unwrap();
+        engine.recordings.lock().unwrap().push(Recording {
+            id: "rec_keep_unknown_disk".into(),
+            channel_id: "channel".into(),
+            channel_name: "Channel".into(),
+            channel_logo: None,
+            programme_id: None,
+            title: "Keep this recording".into(),
+            description: None,
+            start_time: now_secs() - 60,
+            end_time: now_secs(),
+            duration_secs: 60,
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            status: RecordingStatus::Completed,
+            error_message: None,
+            file_path: None,
+            file_size_bytes: 1,
+            is_protected: false,
+            series_rule_id: None,
+            created_at: now_secs(),
+        });
+
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert_eq!(engine.get_recordings().len(), 1);
+    }
+
+    #[test]
+    fn cleanup_persistence_failure_keeps_recording_and_media_file() {
+        let temp = TempDir::new("cleanup_persist_failure");
+        let media_dir = temp.path().join("media").join("recording");
+        fs::create_dir_all(&media_dir).unwrap();
+        let media_file = media_dir.join("segment.ts");
+        fs::write(&media_file, b"recording data").unwrap();
+
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.storage_path = temp.path().join("media").to_string_lossy().into_owned();
+        config.auto_delete_unprotected = true;
+        config.retention_days = 1;
+        engine.save_config(config).unwrap();
+        engine.recordings.lock().unwrap().push(Recording {
+            id: "rec_keep_on_persist_failure".into(),
+            channel_id: "channel".into(),
+            channel_name: "Channel".into(),
+            channel_logo: None,
+            programme_id: None,
+            title: "Expired recording".into(),
+            description: None,
+            start_time: now_secs() - 3 * 86_400,
+            end_time: now_secs() - 3 * 86_400 + 60,
+            duration_secs: 60,
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            status: RecordingStatus::Completed,
+            error_message: None,
+            file_path: Some(media_file.to_string_lossy().into_owned()),
+            file_size_bytes: 14,
+            is_protected: false,
+            series_rule_id: None,
+            created_at: now_secs() - 3 * 86_400,
+        });
+        engine.save_recordings_internal().unwrap();
+        fs::create_dir(
+            temp.path()
+                .join("dvr")
+                .join(format!("{RECORDINGS_FILE}.tmp")),
+        )
+        .unwrap();
+
+        assert!(engine.check_storage_and_cleanup().is_err());
+        assert_eq!(engine.get_recordings().len(), 1);
+        assert!(media_file.exists());
+    }
+
+    #[test]
     fn test_series_rules_matching_and_tick() {
         let temp = TempDir::new("rules_matching");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
@@ -2075,11 +2214,37 @@ mod tests {
 
         engine.tick(1945).unwrap();
         let recs = engine.get_recordings();
-        assert_eq!(recs[0].status, RecordingStatus::Recording);
+        assert_eq!(recs[0].status, RecordingStatus::Failed);
+        assert!(recs[0]
+            .error_message
+            .as_deref()
+            .is_some_and(|error| error.contains("stream")));
 
         engine.tick(2665).unwrap();
         let recs = engine.get_recordings();
-        assert_eq!(recs[0].status, RecordingStatus::Completed);
+        assert_eq!(recs[0].status, RecordingStatus::Failed);
+    }
+
+    #[test]
+    fn missing_live_stream_does_not_create_a_synthetic_recording() {
+        let temp = TempDir::new("missing-live-stream");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+
+        let error = engine
+            .start_live_hls_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(60),
+                None,
+            )
+            .unwrap_err();
+
+        assert_eq!(error.code, ErrorCode::UnsupportedStream);
+        assert!(engine.get_recordings().is_empty());
     }
 
     #[test]
