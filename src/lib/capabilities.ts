@@ -431,6 +431,11 @@ class KinoraCapabilityService {
     if (!channelId && !channelName && channelNumber === undefined) {
       return { ok: false, code: 'INVALID', message: 'A channel name, ID, or positive number is required.' }
     }
+    if (typeof window === 'undefined' || !hasCommandHandler('navigate')) {
+      const message = 'Channel tuning is not available right now.'
+      this.recordAudit(caller, 'tune', 'control:channels', 'error', message)
+      return { ok: false, code: 'UNAVAILABLE', message }
+    }
 
     dispatchKinoraCommand({
       type: 'changeChannel',
@@ -438,19 +443,17 @@ class KinoraCapabilityService {
       source: caller ? 'api' : 'voice',
     })
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kinora:tune_channel', {
-        detail: {
-          channelId,
-          channelNumber,
-          channelName,
-        },
-      }))
-    }
+    window.dispatchEvent(new CustomEvent('kinora:tune_channel', {
+      detail: {
+        channelId,
+        channelNumber,
+        channelName,
+      },
+    }))
 
     const desc = channelNumber ? `Channel ${channelNumber}` : (channelName || channelId || 'channel')
-    this.recordAudit(caller, 'tune', 'control:channels', 'allowed', `Tuning to ${desc}`)
-    return { ok: true, code: 'OK', message: `Tuning to ${desc}` }
+    this.recordAudit(caller, 'tune', 'control:channels', 'allowed', `Dispatched tuning to ${desc}; channel change is not confirmed`)
+    return { ok: true, code: 'OK', message: `Tuning command dispatched for ${desc}; channel change is not confirmed.` }
   }
 
   public updateLibraryList(

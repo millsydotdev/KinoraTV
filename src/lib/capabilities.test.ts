@@ -120,6 +120,18 @@ describe('kinoraCapabilities unified service', () => {
     unregister()
   })
 
+  it('reports channel tuning unavailable without the application navigation handler', () => {
+    const tune = vi.fn()
+    window.addEventListener('kinora:tune_channel', tune)
+
+    const result = kinoraCapabilities.tuneChannel({ channelNumber: 102 })
+
+    expect(result).toMatchObject({ ok: false, code: 'UNAVAILABLE' })
+    expect(tune).not.toHaveBeenCalled()
+    expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
+    window.removeEventListener('kinora:tune_channel', tune)
+  })
+
   it('reports library updates unavailable when no application delegate is registered', () => {
     const result = kinoraCapabilities.updateLibraryList('favourites', 'add', 'movie:one')
 

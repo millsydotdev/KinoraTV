@@ -195,6 +195,7 @@ describe('executeAgentIntent capability enforcement', () => {
   it('dispatches channel tuning custom event', async () => {
     const tuneSpy = vi.fn()
     window.addEventListener('kinora:tune_channel', tuneSpy)
+    const unregisterNav = registerCommandHandler('navigate', () => {})
 
     const res = await executeAgentIntent({ type: 'tune', channelNumber: 102 })
     expect(res.success).toBe(true)
@@ -202,6 +203,7 @@ describe('executeAgentIntent capability enforcement', () => {
       expect.objectContaining({ detail: { channelNumber: 102 } })
     )
 
+    unregisterNav()
     window.removeEventListener('kinora:tune_channel', tuneSpy)
   })
 })
