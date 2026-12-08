@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
+  IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
@@ -260,6 +260,18 @@ describe('playlist boundary', () => {
 
     shell.invoke.mockResolvedValue({ ...report, channels: [{ ...channel, name: null }] })
     await expect(fetchPlaylist('https://playlists.example/list.m3u')).rejects.toThrow('unexpected shape')
+  })
+
+  it('passes an optional Setup operation id and cancels only through the native command', async () => {
+    shell.inside = true
+    shell.invoke.mockResolvedValue(report)
+    await fetchPlaylist('https://playlists.example/list.m3u', 'playlist-setup-1')
+    expect(shell.invoke).toHaveBeenLastCalledWith('fetch_playlist', { url: 'https://playlists.example/list.m3u', operationId: 'playlist-setup-1' })
+    shell.invoke.mockResolvedValueOnce(true)
+    await expect(cancelSetupFetch('playlist-setup-1')).resolves.toBe(true)
+    expect(shell.invoke).toHaveBeenLastCalledWith('cancel_setup_fetch', { operationId: 'playlist-setup-1' })
+    shell.inside = false
+    await expect(cancelSetupFetch('playlist-setup-1')).resolves.toBe(false)
   })
 
   it('surfaces Rust refusals as IngestError', async () => {
@@ -522,6 +534,10 @@ describe('source index boundary', () => {
     shell.invoke.mockResolvedValueOnce(sampleReport)
     await expect(fetchSourceIndex('https://github.com/example/playlists')).resolves.toEqual(sampleReport)
     expect(shell.invoke).toHaveBeenCalledWith('fetch_source_index', { url: 'https://github.com/example/playlists' })
+
+    shell.invoke.mockResolvedValueOnce(sampleReport)
+    await fetchSourceIndex('https://github.com/example/playlists', 'index-setup-2')
+    expect(shell.invoke).toHaveBeenLastCalledWith('fetch_source_index', { url: 'https://github.com/example/playlists', operationId: 'index-setup-2' })
 
     shell.invoke.mockRejectedValueOnce({ code: 'not-catalogue', message: 'No valid .m3u, .m3u8, or XMLTV guide links were found at this index address.' })
     await expect(fetchSourceIndex('https://example.com/empty.md')).rejects.toMatchObject({ code: 'not-catalogue' })

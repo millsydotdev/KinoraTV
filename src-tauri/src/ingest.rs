@@ -25,6 +25,9 @@ pub enum ErrorCode {
     Network,
     /// The stream session's in-flight memory budget is spent; the request can be retried.
     Busy,
+    /// The user left setup while a source request was still running.
+    Cancelled,
+    Internal,
     /// The stream is not something Kinora can play (not HLS, an unsupported scheme, sign-in in the address).
     UnsupportedStream,
     /// Saved sources could not be written (read-only store, disk error, or input in an unexpected shape).

@@ -586,7 +586,7 @@ function Shell() {
   // Each unfinished profile gets one automatic Setup offer per launch.
   const offeredSetup = useRef(new Set<string>())
   useEffect(() => {
-    if (!claimAutomaticSetupOpen(store.activeProfile.id, setupDone, pathname === '/', offeredSetup.current)) return
+    if (!claimAutomaticSetupOpen(store.activeProfile.id, setupDone, pathname, offeredSetup.current)) return
     navigate('/setup', { replace: true })
   }, [store.activeProfile.id, setupDone, pathname, navigate])
 

@@ -13,6 +13,7 @@ import {
   fetchGuide,
   fetchPlaylist,
   fetchSourceIndex,
+  cancelSetupFetch,
   getAppInfo,
   inNativeShell,
   type AppInfo,
@@ -48,11 +49,23 @@ import { appearanceLookSettings, type AppearanceLookSettings } from '../lib/appe
 import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
+type SetupOperationKind = 'playlist' | 'index' | 'guide'
+
+function createSetupOperationId(kind: SetupOperationKind) {
+  return `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 export function Setup() {
   const store = useStore()
   const navigate = useNavigate()
   const setupBodyRef = useRef<HTMLDivElement>(null)
+  const operationEpoch = useRef(0)
+  const setupFetchIds = useRef(new Set<string>())
+  const setupProfileId = useRef(store.activeProfile.id)
+  const invalidateSetupOperations = () => {
+    operationEpoch.current += 1
+    for (const id of setupFetchIds.current) void cancelSetupFetch(id)
+  }
   const getWorkflow = (path: 'easy' | 'advanced') => getOnboardingWorkflowSteps({
     path,
     interests: store.setupInterests,
@@ -68,6 +81,7 @@ export function Setup() {
   const isKnownStep = (value: string): value is Step => value === 'welcome' || value === 'advanced' || workflow.some(({ id }) => id === value)
   const [step, setActiveStep] = useState<Step>(() => isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
   const setStep = (next: Step, outcome?: { completed?: string; deferred?: string }) => {
+    invalidateSetupOperations()
     setActiveStep(next)
     store.saveSetupStep(next, outcome)
   }
@@ -82,6 +96,7 @@ export function Setup() {
   }
   const startWorkflow = () => setStep((workflow[0]?.id ?? 'done') as Step)
   const beginSetup = (path: 'easy' | 'advanced', initialStep?: Step) => {
+    invalidateSetupOperations()
     const firstStep = initialStep ?? (getWorkflow(path)[0]?.id as Step | undefined) ?? 'done'
     setActiveStep(firstStep)
     store.beginSetup(path, firstStep)
@@ -90,14 +105,27 @@ export function Setup() {
     .map((id) => workflow.find((item) => item.id === id)?.title)
     .filter((title): title is string => Boolean(title))
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
-  const leave = (to: string) => { if (store.finishSetup()) navigate(to, { replace: true }) }
+  const leave = (to: string) => {
+    invalidateSetupOperations()
+    if (store.finishSetup()) navigate(to, { replace: true })
+  }
   const finishWithTour = () => {
+    invalidateSetupOperations()
     if (!store.finishSetup()) return
     navigate('/', { replace: true })
     window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run', profileId: store.activeProfile.id } }))
   }
-  const cancel = () => { if (store.cancelSetup()) navigate('/', { replace: true }) }
+  const cancel = () => {
+    invalidateSetupOperations()
+    if (store.cancelSetup()) navigate('/', { replace: true })
+  }
 
+  useEffect(() => () => { invalidateSetupOperations() }, [])
+  useEffect(() => {
+    if (setupProfileId.current === store.activeProfile.id) return
+    setupProfileId.current = store.activeProfile.id
+    invalidateSetupOperations()
+  }, [store.activeProfile.id])
   useEffect(() => {
     void getAppInfo().then(setAppInfo)
   }, [])
@@ -131,15 +159,16 @@ export function Setup() {
   }
 
   return (
-    <div className={`setup ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
+    <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
-        {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => setActiveStep(id as Step)} />}
-        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
+        {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => { invalidateSetupOperations(); setActiveStep(id as Step) }} />}
+        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { invalidateSetupOperations(); if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel setup</button>}
       </header>}
       <div className="setup-body" ref={setupBodyRef}>
         {store.setupPersistence === 'session_only' && <p role="status" className="setup-storage-notice">Setup progress is available for this session only because persistent storage is unavailable.</p>}
+        {store.setupInterruptedOperations.length > 0 && <p role="status" className="setup-storage-notice">A previous setup request was interrupted before its result was confirmed. Review saved sources before retrying.</p>}
         {step === 'welcome' && (
           <>
           <section className="setup-welcome" aria-labelledby="setup-title">
@@ -193,12 +222,14 @@ export function Setup() {
           <button type="button" className="setup-sample-preview" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/movies/low-orbit', { replace: true }) }}><Icon name="play" size={15} />Sample preview</button>
           </>
         )}
-        {step === 'advanced' && <AdvancedStep onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
+        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
         {step === 'channels' && (
-          <ChannelsStep onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
+          <ChannelsStep operationEpoch={operationEpoch} setupFetchIds={setupFetchIds} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
         )}
         {step === 'guide' && (
           <GuideStep
+            operationEpoch={operationEpoch}
+            setupFetchIds={setupFetchIds}
             onNext={(outcome) => advance('guide', outcome)}
             onBack={() => goBack('guide')}
           />
@@ -331,7 +362,7 @@ function OnboardingHandoffStep({
   )
 }
 
-function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: () => void; onContinue: () => void; onFinish: () => void; onChooseStep: (id: string) => void }) {
+function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep }: { workflow: OnboardingWorkflowStep[]; onBack: () => void; onContinue: () => void; onFinish: () => void; onChooseStep: (id: string) => void }) {
   const store = useStore()
   const navigate = useNavigate()
   return (
@@ -343,7 +374,7 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
           <button type="button" className="setup-studio-nav-item" aria-current="page" onClick={onBack}><Icon name="home" size={20} />Welcome</button>
           <Link className="setup-studio-nav-item" to="/settings/appearance" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="adjustments" size={20} />Appearance &amp; Accessibility</Link>
           <Link className="setup-studio-nav-item" to="/sources" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="link" size={20} />Sources &amp; Services</Link>
-          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media libraries</Link>
+          <Link className="setup-studio-nav-item" to="/settings/storage" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="folder" size={20} />Media Library</Link>
           <button type="button" className="setup-studio-nav-item" onClick={onFinish}><Icon name="checkCircle" size={20} />Finish</button>
           <div className="setup-studio-nav-footer">
             <Link to="/settings" className="setup-studio-settings" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="settings" size={17} />Settings</Link>
@@ -380,6 +411,10 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
             <SetupChecklist variant="studio" onSelect={onChooseStep} />
           </section>
         </div>
+        <details className="setup-studio-compact-preview">
+          <summary>Setup preview</summary>
+          <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
+        </details>
         <div className="setup-studio-footer">
           <button type="button" className="btn btn-secondary" onClick={onBack}>Back to Welcome</button>
           <button type="button" className="btn btn-primary" onClick={onContinue}>Continue setup<Icon name="right" size={17} /></button>
@@ -387,8 +422,9 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
       </div>
       <aside className="setup-studio-preview" aria-label="Setup summary">
         <h2>Setup Preview</h2>
-          <p>This shows the steps selected for this setup. Optional work stays optional.</p>
+        <p>This shows the steps selected for this setup. Optional work stays optional.</p>
         <div className="setup-preview-path"><Icon name={store.setupPath === 'easy' ? 'sparkles' : 'adjustments'} size={17} />Path: {store.setupPath === 'easy' ? 'Easy Setup' : 'Advanced Setup'}</div>
+        <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
         <div className="setup-preview-divider" />
         <p className="setup-preview-label setup-preview-catalogue-heading">SAMPLE CATALOGUE <span>SAMPLE</span></p>
         <p className="setup-preview-footnote setup-preview-description">Preview of sample content you can explore during setup.</p>
@@ -412,73 +448,117 @@ function AdvancedStep({ onBack, onContinue, onFinish, onChooseStep }: { onBack: 
   )
 }
 
-function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
+function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflowStep[]; unresolvedRequirements: string[] }) {
+  const plannedSteps = steps.filter(({ id }) => id !== 'done')
+  return (
+    <section className="setup-preview-plan" aria-label="Steps in this setup">
+      <p className="setup-preview-label">IN THIS PATH</p>
+      {plannedSteps.length > 0 ? <ul>
+        {plannedSteps.map((step) => <li key={step.id}>
+          <span>{step.title}</span>
+          <small>{step.completed ? 'Complete' : unresolvedRequirements.includes(step.id) ? 'Optional' : 'In this path'}</small>
+        </li>)}
+      </ul> : <p className="setup-preview-plan-empty">Choose one or more media areas to preview their setup steps.</p>}
+      <p className="setup-preview-plan-note">Checklist progress does not verify service connectivity or playback.</p>
+    </section>
+  )
+}
+
+function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNext: () => void; onBack: () => void; operationEpoch: { current: number }; setupFetchIds: { current: Set<string> } }) {
   const store = useStore()
-  const [playlistUrl, setPlaylistUrl] = useState('')
-  const [playlistName, setPlaylistName] = useState('')
+  const { playlistUrl, playlistName, sourceIndexUrl, sourceIndexQuery } = store.setupDraft
   const [vkOpen, setVkOpen] = useState(false)
-  const [indexUrl, setIndexUrl] = useState('')
   const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
-  const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const beginOperation = (kind: Exclude<SetupOperationKind, 'guide'>) => {
+    const id = createSetupOperationId(kind)
+    return store.beginSetupOperation(id) ? id : null
+  }
 
   const playlistEntries = useMemo(() => {
     if (!indexReport) return []
     const playlists = indexReport.entries.filter((e) => e.kind === 'playlist')
-    const q = query.trim().toLowerCase()
+    const q = sourceIndexQuery.trim().toLowerCase()
     if (!q) return playlists.slice(0, 12)
     return playlists
       .filter((e) => e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
       .slice(0, 12)
-  }, [indexReport, query])
+  }, [indexReport, sourceIndexQuery])
 
   const addDirectPlaylist = async () => {
     const trimmed = playlistUrl.trim()
     if (!trimmed) return
+    const operation = operationEpoch.current
+    const operationId = beginOperation('playlist')
+    if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy('direct')
     setError(null)
-    const result = await readForPreview(() => fetchPlaylist(trimmed))
-    setBusy(null)
-    if ('error' in result) return setError(result.error)
-    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    const desired = playlistName.trim() || addressLabel(trimmed)
-    const finalName = uniqueImportName(desired, 'Playlist', taken)
-    store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
-    setPlaylistUrl('')
-    setPlaylistName('')
+    try {
+      const result = await readForPreview(() => fetchPlaylist(trimmed, operationId))
+      if (operationEpoch.current !== operation) return
+      if ('error' in result) return setError(result.error)
+      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      const desired = playlistName.trim() || addressLabel(trimmed)
+      const finalName = uniqueImportName(desired, 'Playlist', taken)
+      store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
+      store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
+    } finally {
+      store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
+      if (operationEpoch.current === operation) setBusy(null)
+    }
   }
 
   const loadIndex = async () => {
-    const trimmed = indexUrl.trim()
+    const trimmed = sourceIndexUrl.trim()
     if (!trimmed) return
+    const operation = operationEpoch.current
+    const operationId = beginOperation('index')
+    if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy('index')
     setError(null)
     try {
-      const report = await fetchSourceIndex(trimmed)
+      const report = await fetchSourceIndex(trimmed, operationId)
+      if (operationEpoch.current !== operation) return
       if (!report) {
         setError('Loading remote source indexes requires the Kinora desktop app.')
       } else {
         setIndexReport(report)
       }
     } catch (e) {
+      if (operationEpoch.current !== operation) return
       setError(e instanceof Error ? e.message : 'Kinora could not read this source index.')
     } finally {
-      setBusy(null)
+      store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
+      if (operationEpoch.current === operation) setBusy(null)
     }
   }
 
   const addFromIndex = async (entry: SourceIndexEntry) => {
+    const operation = operationEpoch.current
+    const operationId = beginOperation('playlist')
+    if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy(entry.id)
     setError(null)
-    const result = await readForPreview(() => fetchPlaylist(entry.url))
-    setBusy(null)
-    if ('error' in result) return setError(result.error)
-    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    store.addPlaylist(
-      { name: uniqueImportName(entry.name, indexReport?.title ?? 'Index', taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
-      result.report,
-    )
+    try {
+      const result = await readForPreview(() => fetchPlaylist(entry.url, operationId))
+      if (operationEpoch.current !== operation) return
+      if ('error' in result) return setError(result.error)
+      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      store.addPlaylist(
+        { name: uniqueImportName(entry.name, indexReport?.title ?? 'Index', taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
+        result.report,
+      )
+    } finally {
+      store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
+      if (operationEpoch.current === operation) setBusy(null)
+    }
   }
 
   return (
@@ -488,6 +568,7 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
         Kinora ships with no built-in TV providers or playlists. Paste any M3U/M3U8 playlist address, or load a
         GitHub repository, Markdown index, or JSON manifest of your choice. Only add sources you are allowed to use.
       </p>
+      <p className="muted">Unsubmitted addresses stay in memory while Kinora is open. Add a source to save it securely.</p>
 
       {!inNativeShell() ? (
         <StateBlock icon="warning" title="This needs the desktop app">
@@ -516,7 +597,7 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
                 type="url"
                 placeholder="https://example.com/channels.m3u"
                 value={playlistUrl}
-                onChange={(e) => setPlaylistUrl(e.target.value)}
+                onChange={(e) => store.updateSetupDraft({ playlistUrl: e.target.value })}
                 data-tour="setup-current-action"
               />
             </label>
@@ -527,7 +608,7 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
                 type="text"
                 placeholder="My Live TV"
                 value={playlistName}
-                onChange={(e) => setPlaylistName(e.target.value)}
+                onChange={(e) => store.updateSetupDraft({ playlistName: e.target.value })}
               />
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -552,7 +633,7 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
             <VirtualKeyboard
               open={vkOpen}
               value={playlistUrl}
-              onChange={setPlaylistUrl}
+              onChange={(value) => store.updateSetupDraft({ playlistUrl: value })}
               onSubmit={() => { setVkOpen(false); void addDirectPlaylist() }}
               onClose={() => setVkOpen(false)}
               title="Enter Playlist URL"
@@ -568,15 +649,15 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
                 className="input"
                 type="url"
                 placeholder="https://github.com/owner/repo or https://example.com/index.json"
-                value={indexUrl}
-                onChange={(e) => setIndexUrl(e.target.value)}
+                value={sourceIndexUrl}
+                onChange={(e) => store.updateSetupDraft({ sourceIndexUrl: e.target.value })}
               />
             </label>
             <div>
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={busy !== null || !indexUrl.trim()}
+                disabled={busy !== null || !sourceIndexUrl.trim()}
                 onClick={() => void loadIndex()}
               >
                 {busy === 'index' ? 'Reading index...' : 'Load Source Index'}
@@ -592,8 +673,8 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
                     className="input"
                     type="search"
                     placeholder={`Filter ${indexReport.title}`}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    value={sourceIndexQuery}
+                    onChange={(e) => store.updateSetupDraft({ sourceIndexQuery: e.target.value })}
                   />
                 </label>
                 <ul className="setup-list">
@@ -646,43 +727,62 @@ function ChannelsStep({ onNext, onBack }: { onNext: () => void; onBack: () => vo
 function GuideStep({
   onNext,
   onBack,
+  operationEpoch,
+  setupFetchIds,
 }: {
   onNext: (outcome: 'completed' | 'deferred') => void
   onBack: () => void
+  operationEpoch: { current: number }
+  setupFetchIds: { current: Set<string> }
 }) {
   const store = useStore()
-  const [guideUrl, setGuideUrl] = useState('')
+  const { guideUrl } = store.setupDraft
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const beginOperation = () => {
+    const id = createSetupOperationId('guide')
+    return store.beginSetupOperation(id) ? id : null
+  }
 
   const add = async (url: string, name: string) => {
     if (!url.trim()) return
+    const operation = operationEpoch.current
+    const operationId = beginOperation()
+    if (!operationId) return
+    setupFetchIds.current.add(operationId)
     setBusy(true)
     setError(null)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const result = await readGuideForPreview(
-      () => fetchGuide(guideId, url.trim()),
-      async () => ({ matched: 0, wanted: 0 }),
-    )
-    setBusy(false)
-    if ('error' in result) {
-      setError(result.error)
-      return
+    try {
+      const result = await readGuideForPreview(
+        () => fetchGuide(guideId, url.trim(), operationId),
+        async () => ({ matched: 0, wanted: 0 }),
+      )
+      if (operationEpoch.current !== operation) return
+      if ('error' in result) {
+        setError(result.error)
+        return
+      }
+      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      const finalName = taken.includes(name) ? `${name} (${store.guides.length + 1})` : name
+      store.addGuide(
+        guideId,
+        {
+          name: finalName,
+          origin: 'url',
+          url: url.trim(),
+          label: addressLabel(url.trim()),
+          playlists: store.playlists.map((p) => p.id),
+        },
+        result.summary,
+      )
+      store.updateSetupDraft({ guideUrl: '' })
+      onNext('completed')
+    } finally {
+      store.finishSetupOperation(operationId)
+      setupFetchIds.current.delete(operationId)
+      if (operationEpoch.current === operation) setBusy(false)
     }
-    const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-    const finalName = taken.includes(name) ? `${name} (${store.guides.length + 1})` : name
-    store.addGuide(
-      guideId,
-      {
-        name: finalName,
-        origin: 'url',
-        url: url.trim(),
-        label: addressLabel(url.trim()),
-        playlists: store.playlists.map((p) => p.id),
-      },
-      result.summary,
-    )
-    onNext('completed')
   }
 
   const existingGuides = store.guides
@@ -694,6 +794,7 @@ function GuideStep({
         An XMLTV guide supplies broadcast schedules, programme titles, and start/stop times for your Live TV channels.
         Paste any `.xml` or `.xml.gz` guide address you have; Kinora retrieves it directly without intermediate tracking.
       </p>
+      <p className="muted">Unsubmitted addresses stay in memory while Kinora is open. Add a guide to save it securely.</p>
 
       {existingGuides.length > 0 && (
         <div className="setup-card-box">
@@ -716,7 +817,7 @@ function GuideStep({
             type="url"
             placeholder="https://example.com/epg.xml.gz"
             value={guideUrl}
-            onChange={(e) => setGuideUrl(e.target.value)}
+            onChange={(e) => store.updateSetupDraft({ guideUrl: e.target.value })}
             data-tour="setup-current-action"
           />
         </label>

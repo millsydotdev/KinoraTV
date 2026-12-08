@@ -122,11 +122,11 @@ export interface PlaylistReport {
 
 const INGEST_CODES = [
   'invalid-url', 'blocked', 'too-many-redirects', 'timeout', 'too-large', 'too-many-entries',
-  'http-status', 'web-page', 'hls-media', 'hls-master', 'not-playlist', 'network', 'busy', 'unsupported-stream', 'storage',
-  'not-guide', 'not-catalogue', 'invalid-schedule',
+  'http-status', 'web-page', 'hls-media', 'hls-master', 'not-playlist', 'network', 'busy', 'cancelled', 'unsupported-stream', 'storage',
+  'not-guide', 'not-catalogue', 'invalid-schedule', 'internal',
 ] as const
-/** Codes from `ErrorCode` in ingest.rs, plus `internal` for a failure that did not come from it. */
-export type IngestErrorCode = (typeof INGEST_CODES)[number] | 'internal'
+/** Codes from `ErrorCode` in ingest.rs. */
+export type IngestErrorCode = (typeof INGEST_CODES)[number]
 
 export class IngestError extends Error {
   readonly code: IngestErrorCode
@@ -1385,9 +1385,20 @@ async function ingest(command: string, args: Record<string, string>): Promise<Pl
 }
 
 /** Downloads and parses a playlist in Rust. `null` outside the native shell (browser dev, tests). */
-export async function fetchPlaylist(url: string): Promise<PlaylistReport | null> {
+export async function fetchPlaylist(url: string, operationId?: string): Promise<PlaylistReport | null> {
   if (!isTauri()) return null
-  return ingest('fetch_playlist', { url })
+  return ingest('fetch_playlist', { url, ...(operationId ? { operationId } : {}) })
+}
+
+/** Cancels one Setup-owned playlist, index, or guide fetch. Other source imports are unaffected. */
+export async function cancelSetupFetch(operationId: string): Promise<boolean> {
+  if (!isTauri()) return false
+  try {
+    const result: unknown = await invoke('cancel_setup_fetch', { operationId })
+    return typeof result === 'boolean' ? result : false
+  } catch {
+    return false
+  }
 }
 
 const LOGO_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
@@ -2132,9 +2143,9 @@ async function guideCall(command: string, args: Parameters<typeof invoke>[1], op
 }
 
 /** Downloads and parses an XMLTV guide in Rust, under the page's id for it. `null` outside the native shell. */
-export async function fetchGuide(id: string, url: string): Promise<GuideSummary | null> {
+export async function fetchGuide(id: string, url: string, operationId?: string): Promise<GuideSummary | null> {
   if (!isTauri()) return null
-  return guideCall('fetch_guide', { id, url })
+  return guideCall('fetch_guide', { id, url, ...(operationId ? { operationId } : {}) })
 }
 
 /** Sends the bytes of a guide file the user picked (plain or gzip) to Rust; no path is shared. */
@@ -2319,11 +2330,11 @@ function parseSavedSourceIndex(raw: unknown): SavedSourceIndex {
  * Fetches and parses a user-supplied public source index (GitHub repo, Markdown table,
  * JSON manifest, or M3U/XMLTV URL list) through Rust's guarded fetcher.
  */
-export async function fetchSourceIndex(url: string): Promise<SourceIndexReport | null> {
+export async function fetchSourceIndex(url: string, operationId?: string): Promise<SourceIndexReport | null> {
   if (!isTauri()) return null
   let raw: unknown
   try {
-    raw = await invoke('fetch_source_index', { url })
+    raw = await invoke('fetch_source_index', { url, ...(operationId ? { operationId } : {}) })
   } catch (e) {
     throw toIngestError(e, 'Kinora could not read this source index.')
   }

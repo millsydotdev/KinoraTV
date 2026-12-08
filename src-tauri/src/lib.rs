@@ -39,6 +39,8 @@ mod pin;
 #[cfg(feature = "desktop")]
 mod receiver_relay;
 mod remote_server;
+#[cfg(feature = "desktop")]
+mod setup_fetch;
 mod source_index;
 mod source_index_store;
 mod sources;
@@ -1170,8 +1172,16 @@ mod desktop {
     /// Downloads and parses an M3U channel list from a user-supplied http(s) address. The address is
     /// validated in Rust (scheme, credentials, destination); the stream addresses inside are not fetched.
     #[tauri::command]
-    async fn fetch_playlist(url: String) -> Result<ingest::Report, ingest::IngestError> {
-        ingest::from_url(&url, &fetch::Policy::default()).await
+    async fn fetch_playlist(
+        url: String,
+        operation_id: Option<String>,
+        requests: tauri::State<'_, setup_fetch::Registry>,
+    ) -> Result<ingest::Report, ingest::IngestError> {
+        requests
+            .with_cancellation(operation_id, async {
+                ingest::from_url(&url, &fetch::Policy::default()).await
+            })
+            .await
     }
 
     /// Safely tests connectivity to a playlist or XMLTV guide address using Kinora's guarded network client.
@@ -1413,13 +1423,20 @@ mod desktop {
     async fn fetch_guide(
         id: String,
         url: String,
+        operation_id: Option<String>,
         app: tauri::AppHandle,
         guides: tauri::State<'_, guides::GuideStore>,
+        requests: tauri::State<'_, setup_fetch::Registry>,
     ) -> Result<guides::Summary, ingest::IngestError> {
         let generation = guides.begin(&id)?;
-        let accept = "application/xml, text/xml, application/gzip;q=0.9, */*;q=0.1";
-        let (bytes, _host) = fetch::download_bytes(&url, &fetch::Policy::guide(), accept).await?;
-        finish_guide(app, id, generation, bytes).await
+        requests
+            .with_cancellation(operation_id, async {
+                let accept = "application/xml, text/xml, application/gzip;q=0.9, */*;q=0.1";
+                let (bytes, _host) =
+                    fetch::download_bytes(&url, &fetch::Policy::guide(), accept).await?;
+                finish_guide(app, id, generation, bytes).await
+            })
+            .await
     }
 
     /// Reads a guide file the user picked in the webview, sent as raw bytes (it may be gzip) with the
@@ -1514,8 +1531,23 @@ mod desktop {
     #[tauri::command]
     async fn fetch_source_index(
         url: String,
+        operation_id: Option<String>,
+        requests: tauri::State<'_, setup_fetch::Registry>,
     ) -> Result<source_index::SourceIndexReport, ingest::IngestError> {
-        source_index::fetch_source_index(&url, now_ms()).await
+        requests
+            .with_cancellation(operation_id, async {
+                source_index::fetch_source_index(&url, now_ms()).await
+            })
+            .await
+    }
+
+    /// Cancels only the matching in-flight source request started by Setup.
+    #[tauri::command]
+    fn cancel_setup_fetch(
+        operation_id: String,
+        requests: tauri::State<'_, setup_fetch::Registry>,
+    ) -> bool {
+        requests.cancel(&operation_id)
     }
 
     /// Loads user-supplied source index reports from the private native store.
@@ -2034,6 +2066,7 @@ end run"#;
                 let dir = app_data.as_ref().map(|d| d.join("sources"));
                 let local_engine = local_media::LocalMediaEngine::new(app_data.clone());
                 let local_watcher = local_engine.clone();
+                app.manage(setup_fetch::Registry::default());
                 app.manage(local_engine);
                 app.manage(dvr::DvrEngine::new(app_data.clone()));
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
@@ -2265,6 +2298,7 @@ end run"#;
                 xtream_vod_details,
                 xtream_epg,
                 fetch_playlist,
+                cancel_setup_fetch,
                 parse_playlist_text,
                 open_stream,
                 close_stream,
