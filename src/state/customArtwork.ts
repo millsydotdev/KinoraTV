@@ -139,19 +139,28 @@ export function loadCustomArtworks(): Record<string, CustomArtworkRecord> {
   return memoryArtwork
 }
 
-function persistCustomArtworks(records: Record<string, CustomArtworkRecord>): boolean {
+function persistCustomArtworksWithReason(
+  records: Record<string, CustomArtworkRecord>,
+): { ok: true } | { ok: false; reason: 'quota' | 'storage' } {
   if (typeof window === 'undefined') {
     memoryArtwork = records
-    return true
+    return { ok: true }
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records))
     memoryArtwork = records
     window.dispatchEvent(new CustomEvent('kinora:custom-artwork-changed'))
-    return true
-  } catch {
-    return false
+    return { ok: true }
+  } catch (err) {
+    const isQuota = (typeof DOMException !== 'undefined' && err instanceof DOMException && (
+      err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    )) || (err instanceof Error && /quota/i.test(`${err.name} ${err.message}`))
+    return { ok: false, reason: isQuota ? 'quota' : 'storage' }
   }
+}
+
+function persistCustomArtworks(records: Record<string, CustomArtworkRecord>): boolean {
+  return persistCustomArtworksWithReason(records).ok
 }
 
 export function getCustomArtwork(contentId: string, artworkType: CustomArtworkType): CustomArtworkRecord | undefined {
@@ -201,7 +210,14 @@ export function saveCustomArtwork(
   }
 
   records[entry.contentId] = record
-  if (!persistCustomArtworks(records)) throw new Error('Custom artwork could not be saved.')
+  const persisted = persistCustomArtworksWithReason(records)
+  if (!persisted.ok) {
+    throw new Error(
+      persisted.reason === 'quota'
+        ? 'Storage is full. Remove unused custom artwork or choose a smaller image, then try again.'
+        : 'Custom artwork could not be saved to local storage. Try again.',
+    )
+  }
   void saveToIDB(record)
   return record
 }

@@ -409,15 +409,32 @@
   gap: 20px;
 }
 
+.artwork-action-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--danger, var(--accent)) 14%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--danger, var(--accent)) 36%, var(--line));
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.artwork-action-error > span {
+  flex: 1;
+}
+
 .artwork-modal-error {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
   border-radius: 8px;
-  background: color-mix(in oklab, var(--accent) 15%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
-  color: #ff7b72;
+  background: color-mix(in oklab, var(--danger, var(--accent)) 14%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--danger, var(--accent)) 36%, var(--line));
+  color: var(--text);
   font-size: 0.85rem;
 }
 

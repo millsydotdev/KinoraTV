@@ -32,6 +32,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
   const [searchQuery, setSearchQuery] = useState('')
   const [uploadModalOpen, setUploadModalOpen] = useState(false)
   const [replacingTarget, setReplacingTarget] = useState<CustomArtworkRecord | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const reload = () => setArtworks(listCustomArtworks())
 
@@ -71,17 +72,31 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
   }, [artworks, filterType, searchQuery])
 
   const handleRemove = (record: CustomArtworkRecord) => {
-    deleteCustomArtwork(record.contentId)
+    setActionError(null)
+    let removed = false
+    try {
+      removed = deleteCustomArtwork(record.contentId)
+    } catch {
+      removed = false
+    }
+    if (!removed) {
+      const message = `Could not restore automatic artwork for ${record.title}. The saved custom artwork was kept; try again.`
+      setActionError(message)
+      toast(message)
+      return
+    }
     reload()
     toast(`Restored automatic artwork for ${record.title}`)
   }
 
   const handleOpenReplace = (record: CustomArtworkRecord) => {
+    setActionError(null)
     setReplacingTarget(record)
     setUploadModalOpen(true)
   }
 
   const openUploadModal = () => {
+    setActionError(null)
     setReplacingTarget(null)
     setUploadModalOpen(true)
   }
@@ -128,6 +143,22 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
             </button>
           }
         />
+      )}
+
+      {/* Persistence error feedback */}
+      {actionError && (
+        <div className="artwork-action-error" role="alert">
+          <Icon name="alertCircle" size={16} aria-hidden="true" />
+          <span>{actionError}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss artwork error"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* Metrics HUD */}
@@ -313,6 +344,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
             setReplacingTarget(null)
           }}
           onSaved={() => {
+            setActionError(null)
             setUploadModalOpen(false)
             setReplacingTarget(null)
             reload()
@@ -359,7 +391,15 @@ function ArtworkUploadModal({
   )
 
   const [artworkType, setArtworkType] = useState<CustomArtworkType>(replacing?.artworkType ?? 'channel-logo')
-  const [targetKind, setTargetKind] = useState<'channel' | 'movie' | 'series' | 'custom'>('channel')
+  const [targetKind, setTargetKind] = useState<'channel' | 'movie' | 'series' | 'custom'>(() => {
+    if (!replacing) return 'channel'
+    if (replacing.artworkType === 'channel-logo' && store.channels.some((c) => c.id === replacing.contentId || c.tvgId === replacing.contentId)) {
+      return 'channel'
+    }
+    if (replacing.artworkType === 'movie-poster' || replacing.artworkType === 'movie-backdrop') return 'movie'
+    if (replacing.artworkType === 'series-poster' || replacing.artworkType === 'series-backdrop') return 'series'
+    return 'custom'
+  })
   const [selectedTargetId, setSelectedTargetId] = useState<string>(replacing?.contentId ?? '')
   const [customTitle, setCustomTitle] = useState<string>(replacing?.title ?? '')
   const [isProcessing, setIsProcessing] = useState(false)
@@ -419,18 +459,28 @@ function ArtworkUploadModal({
       title = contentId
     }
 
-    saveCustomArtwork({
-      contentId,
-      title,
-      artworkType,
-      aspectRatio: fileData.aspectRatio,
-      dataUrl: fileData.dataUrl,
-      fileName: fileData.fileName,
-      fileSize: fileData.fileSize,
-      width: fileData.width,
-      height: fileData.height,
-      mimeType: fileData.mimeType,
-    })
+    setErrorMsg(null)
+    try {
+      saveCustomArtwork({
+        contentId,
+        title,
+        artworkType,
+        aspectRatio: fileData.aspectRatio,
+        dataUrl: fileData.dataUrl,
+        fileName: fileData.fileName,
+        fileSize: fileData.fileSize,
+        width: fileData.width,
+        height: fileData.height,
+        mimeType: fileData.mimeType,
+      })
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Custom artwork could not be saved. Try again or choose a smaller image.',
+      )
+      return
+    }
 
     toast(`Custom artwork assigned to ${title}`)
     onSaved()
@@ -453,8 +503,8 @@ function ArtworkUploadModal({
 
         <div className="artwork-modal-body">
           {errorMsg && (
-            <div className="artwork-modal-error">
-              <Icon name="alertCircle" size={16} />
+            <div className="artwork-modal-error" role="alert">
+              <Icon name="alertCircle" size={16} aria-hidden="true" />
               <span>{errorMsg}</span>
             </div>
           )}
