@@ -71,7 +71,10 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
   }, [artworks, filterType, searchQuery])
 
   const handleRemove = (record: CustomArtworkRecord) => {
-    deleteCustomArtwork(record.contentId)
+    if (!deleteCustomArtwork(record.contentId)) {
+      toast(`Could not restore automatic artwork for ${record.title}.`)
+      return
+    }
     reload()
     toast(`Restored automatic artwork for ${record.title}`)
   }
@@ -419,18 +422,23 @@ function ArtworkUploadModal({
       title = contentId
     }
 
-    saveCustomArtwork({
-      contentId,
-      title,
-      artworkType,
-      aspectRatio: fileData.aspectRatio,
-      dataUrl: fileData.dataUrl,
-      fileName: fileData.fileName,
-      fileSize: fileData.fileSize,
-      width: fileData.width,
-      height: fileData.height,
-      mimeType: fileData.mimeType,
-    })
+    try {
+      saveCustomArtwork({
+        contentId,
+        title,
+        artworkType,
+        aspectRatio: fileData.aspectRatio,
+        dataUrl: fileData.dataUrl,
+        fileName: fileData.fileName,
+        fileSize: fileData.fileSize,
+        width: fileData.width,
+        height: fileData.height,
+        mimeType: fileData.mimeType,
+      })
+    } catch (err) {
+      setErrorMsg(err instanceof Error && err.message ? err.message : 'Could not save custom artwork.')
+      return
+    }
 
     toast(`Custom artwork assigned to ${title}`)
     onSaved()
@@ -453,7 +461,7 @@ function ArtworkUploadModal({
 
         <div className="artwork-modal-body">
           {errorMsg && (
-            <div className="artwork-modal-error">
+            <div className="artwork-modal-error" role="alert">
               <Icon name="alertCircle" size={16} />
               <span>{errorMsg}</span>
             </div>
