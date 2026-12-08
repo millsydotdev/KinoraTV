@@ -152,6 +152,22 @@ describe('the active catalogue', () => {
     expect(toSaved(urlSource('pl-a', report([entry()]))).channels[0]).not.toHaveProperty('logo')
   })
 
+  it('keeps the source archive duration in days', () => {
+    const [channel] = toChannels('pl-a', report([entry({ catchup: 'default', catchupDays: 3 })]).channels)
+    expect(channel?.tvArchiveDuration).toBe(3)
+  })
+
+  it('does not advertise an archive window without a playable catch-up route', () => {
+    const [channel] = toChannels('pl-a', report([entry({ catchupDays: 3 })]).channels)
+    expect(channel?.tvArchive).toBeUndefined()
+    expect(channel?.tvArchiveDuration).toBe(3)
+  })
+
+  it('does not treat the M3U catchup=none marker as an advertised replay route', () => {
+    const [channel] = toChannels('pl-a', report([entry({ catchup: 'none' })]).channels)
+    expect(channel?.tvArchive).toBeUndefined()
+  })
+
   it('never puts stream or logo addresses, credentials or tokens into anything a screen shows', () => {
     const [c] = toChannels('pl-a', report([entry({ key: 'name:00ff00ff00ff00ff', tvgId: null })]).channels)
     const shown = JSON.stringify({ id: c!.id, name: c!.name, group: c!.group, mark: c!.mark, number: c!.number, logo: Boolean(c!.logoUrl) })

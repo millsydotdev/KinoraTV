@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
@@ -1363,7 +1363,7 @@ export function AddSource() {
   }
 
   const report = preview?.report
-  const groups = report ? channelGroups(toChannels('preview', report.channels)) : []
+  const groups = useMemo(() => report ? channelGroups(toChannels('preview', report.channels)) : [], [report])
   const steps = ['Discover', 'Validate', 'Add']
   return (
     <>
