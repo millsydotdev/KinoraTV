@@ -1183,9 +1183,11 @@ impl DvrEngine {
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         for r in recs.iter() {
             if r.status != RecordingStatus::Cancelled && r.status != RecordingStatus::Failed {
-                if let (Some(pid_a), Some(pid_b)) = (&r.programme_id, &programme_id) {
-                    if pid_a == pid_b && !pid_a.is_empty() {
-                        return Ok(r.clone());
+                if r.channel_id == channel_id {
+                    if let (Some(pid_a), Some(pid_b)) = (&r.programme_id, &programme_id) {
+                        if pid_a == pid_b && !pid_a.is_empty() {
+                            return Ok(r.clone());
+                        }
                     }
                 }
                 if r.channel_id == channel_id && r.start_time == start_time && r.title == title {
@@ -2124,6 +2126,45 @@ mod tests {
             .iter()
             .all(|recording| recording.id == recordings[0].id));
         assert_eq!(engine.get_recordings().len(), 1);
+    }
+
+    #[test]
+    fn matching_programme_ids_on_different_channels_are_distinct_recordings() {
+        let temp = TempDir::new("programme_id_channel_scope");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let first = engine
+            .schedule_recording(
+                "channel-a".into(),
+                "Channel A".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let second = engine
+            .schedule_recording(
+                "channel-b".into(),
+                "Channel B".into(),
+                None,
+                Some("programme".into()),
+                "Programme".into(),
+                None,
+                1_900_000_000,
+                1_900_003_600,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert_ne!(first.id, second.id);
+        assert_eq!(engine.get_recordings().len(), 2);
     }
 
     #[test]
