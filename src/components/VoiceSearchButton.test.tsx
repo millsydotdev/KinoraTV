@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { VoiceSearchButton } from './VoiceSearchButton'
+import { voiceAndAgentManager } from '../lib/voiceAndAgent'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -12,6 +13,7 @@ describe('VoiceSearchButton component', () => {
   let host: HTMLDivElement
 
   beforeEach(() => {
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: false })
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -22,6 +24,7 @@ describe('VoiceSearchButton component', () => {
       root.unmount()
     })
     host.remove()
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: false })
   })
 
   it('renders gracefully in default state', async () => {
@@ -59,6 +62,29 @@ describe('VoiceSearchButton component', () => {
     expect(notice?.textContent).toContain('Voice search is not supported')
   })
 
+  it('does not start speech capture until microphone access is enabled', async () => {
+    const start = vi.fn()
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      onresult: ((event: unknown) => void) | null = null
+      onend: (() => void) | null = null
+      start = start
+      stop = vi.fn()
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+
+    await act(async () => {
+      root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>)
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click()
+    })
+
+    expect(start).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Enable microphone access in Settings')
+    delete (window as any).SpeechRecognition
+  })
+
   it('does not turn a voice fullscreen request into picture-in-picture mode', async () => {
     let recognition: {
       onstart: (() => void) | null
@@ -81,6 +107,7 @@ describe('VoiceSearchButton component', () => {
     Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
     const command = vi.fn()
     window.addEventListener('kinora:command', command)
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
 
     await act(async () => {
       root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>)
@@ -119,6 +146,7 @@ describe('VoiceSearchButton component', () => {
     }
     Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
     const onNextEpisode = vi.fn(() => true)
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
 
     await act(async () => {
       root.render(<MemoryRouter><VoiceSearchButton onNextEpisode={onNextEpisode} /></MemoryRouter>)
@@ -160,6 +188,7 @@ describe('VoiceSearchButton component', () => {
     }
     Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
     const onSearchQuery = vi.fn()
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
 
     await act(async () => {
       root.render(<MemoryRouter><VoiceSearchButton onSearchQuery={onSearchQuery} /></MemoryRouter>)
