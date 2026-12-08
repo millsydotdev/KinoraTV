@@ -9,6 +9,7 @@ export interface BookChapter {
   title: string
   subtitle?: string
   content: string[]
+  illustrations?: { src: string; alt: string; afterParagraph: number }[]
 }
 
 export interface ParsedBook {
@@ -26,6 +27,7 @@ export interface ParsedBook {
 export interface BookBookmark {
   id: string
   chapterIndex: number
+  paragraphIndex?: number
   label: string
   createdAt: string
 }
@@ -36,6 +38,7 @@ export interface BookReadingProgress {
   author?: string
   format?: string
   chapterIndex: number
+  paragraphIndex?: number
   totalChapters: number
   percent: number
   bookmarks: BookBookmark[]
@@ -49,6 +52,8 @@ const READING_PROGRESS_PREFIX = 'kinora.reading_progress.v1'
 const MAX_EPUB_ENTRIES = 4096
 const MAX_EPUB_TEXT_ENTRY_BYTES = 8 * 1024 * 1024
 const MAX_EPUB_TEXT_BYTES = 32 * 1024 * 1024
+const MAX_EPUB_IMAGE_BYTES = 2 * 1024 * 1024
+const MAX_EPUB_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024
 
 export function readingProgressStorageKey(profileId = 'default'): string {
   return profileId === 'default' ? READING_PROGRESS_PREFIX : `${READING_PROGRESS_PREFIX}.${profileId}`
@@ -60,7 +65,26 @@ export function loadAllBookProgress(profileId = 'default'): Record<string, BookR
     const raw = localStorage.getItem(readingProgressStorageKey(profileId))
     if (!raw) return {}
     const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, BookReadingProgress>) : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).flatMap(([key, value]) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+      const entry = value as Record<string, unknown>
+      if (typeof entry.bookKey !== 'string' || typeof entry.title !== 'string'
+        || !Number.isFinite(entry.chapterIndex) || !Number.isFinite(entry.totalChapters)
+        || (entry.paragraphIndex !== undefined && (!Number.isSafeInteger(entry.paragraphIndex) || (entry.paragraphIndex as number) < 0))
+        || !Number.isFinite(entry.percent) || typeof entry.updatedAt !== 'string'
+        || (entry.author !== undefined && typeof entry.author !== 'string')
+        || (entry.format !== undefined && typeof entry.format !== 'string')
+        || (entry.bookmarks !== undefined && !Array.isArray(entry.bookmarks))) return []
+      const bookmarks = (entry.bookmarks as unknown[] | undefined)?.filter((bookmark) => {
+        if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) return false
+        const item = bookmark as Record<string, unknown>
+        return typeof item.id === 'string' && Number.isFinite(item.chapterIndex)
+          && (item.paragraphIndex === undefined || (Number.isSafeInteger(item.paragraphIndex) && (item.paragraphIndex as number) >= 0))
+          && typeof item.label === 'string' && typeof item.createdAt === 'string'
+      }) ?? []
+      return [[key, { ...entry, bookmarks } as BookReadingProgress]]
+    }))
   } catch {
     return {}
   }
@@ -180,7 +204,7 @@ function readU32LE(bytes: Uint8Array, offset: number): number {
   )
 }
 
-async function inflateRawBytes(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+async function inflateRawBytes(compressed: Uint8Array, maxBytes: number, limitMessage = 'EPUB text content exceeds the supported size limit.'): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('EPUB DEFLATE decompression requires DecompressionStream support in this runtime.')
   }
@@ -199,7 +223,7 @@ async function inflateRawBytes(compressed: Uint8Array, maxBytes: number): Promis
       const { done, value } = await reader.read()
       if (done) break
       totalBytes += value.byteLength
-      if (totalBytes > maxBytes) throw new Error('EPUB text content exceeds the supported size limit.')
+      if (totalBytes > maxBytes) throw new Error(limitMessage)
       chunks.push(value)
     }
     await write
@@ -267,14 +291,18 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
   const files = new Map<string, Uint8Array>()
   let declaredTextBytes = 0
   let expandedTextBytes = 0
+  let expandedImageBytes = 0
+  let imageCount = 0
   for (const entry of entries) {
     if (entry.name.endsWith('/')) continue
-    // Reader only consumes EPUB metadata and chapter text, not artwork or font assets.
-    if (!/\.(xml|opf|xhtml|html?|htm)$/i.test(entry.name)) continue
-    if (entry.uncompressedSize > MAX_EPUB_TEXT_ENTRY_BYTES || declaredTextBytes + entry.uncompressedSize > MAX_EPUB_TEXT_BYTES) {
+    const isText = /\.(xml|opf|xhtml|html?|htm)$/i.test(entry.name)
+    const isImage = /\.(png|jpe?g|gif|webp)$/i.test(entry.name)
+    if (!isText && !isImage) continue
+    if (isText && (entry.uncompressedSize > MAX_EPUB_TEXT_ENTRY_BYTES || declaredTextBytes + entry.uncompressedSize > MAX_EPUB_TEXT_BYTES)) {
       throw new Error('EPUB text content exceeds the supported size limit.')
     }
-    declaredTextBytes += entry.uncompressedSize
+    if (isImage && (imageCount >= 64 || entry.uncompressedSize > MAX_EPUB_IMAGE_BYTES || expandedImageBytes + entry.uncompressedSize > MAX_EPUB_IMAGE_TOTAL_BYTES)) continue
+    if (isText) declaredTextBytes += entry.uncompressedSize
     const lh = entry.localHeaderOffset
     if (lh + 30 > bytes.length || readU32LE(bytes, lh) !== 0x04034b50) continue
     const lhNameLen = readU16LE(bytes, lh + 26)
@@ -289,14 +317,19 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
     if (entry.compressionMethod === 0) {
       content = slice
     } else if (entry.compressionMethod === 8) {
-      content = await inflateRawBytes(slice, Math.min(MAX_EPUB_TEXT_ENTRY_BYTES, MAX_EPUB_TEXT_BYTES - expandedTextBytes))
+      content = await inflateRawBytes(slice, isText
+        ? Math.min(MAX_EPUB_TEXT_ENTRY_BYTES, MAX_EPUB_TEXT_BYTES - expandedTextBytes)
+        : Math.min(MAX_EPUB_IMAGE_BYTES, MAX_EPUB_IMAGE_TOTAL_BYTES - expandedImageBytes),
+      isText ? undefined : 'EPUB illustration exceeds the supported size limit.')
     }
     if (!content) continue
     if (content.byteLength !== entry.uncompressedSize) throw new Error('Invalid EPUB archive: entry size does not match its ZIP directory.')
-    if (expandedTextBytes + content.byteLength > MAX_EPUB_TEXT_BYTES) {
+    if (isText && expandedTextBytes + content.byteLength > MAX_EPUB_TEXT_BYTES) {
       throw new Error('EPUB text content exceeds the supported size limit.')
     }
-    expandedTextBytes += content.byteLength
+    if (isText) expandedTextBytes += content.byteLength
+    else expandedImageBytes += content.byteLength
+    if (isImage) imageCount += 1
     files.set(entry.name, content)
   }
 
@@ -314,6 +347,53 @@ function resolveRelativeZipPath(baseDir: string, href: string): string {
     else resolved.push(part)
   }
   return resolved.join('/')
+}
+
+function epubRasterDataUrl(bytes: Uint8Array): string | null {
+  const type = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 ? 'image/png'
+    : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg'
+      : bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 ? 'image/gif'
+        : bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+          && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 ? 'image/webp'
+          : null
+  if (!type) return null
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  }
+  return `data:${type};base64,${btoa(binary)}`
+}
+
+function epubIllustrations(html: string, chapterPath: string, files: Map<string, Uint8Array>, imageUrls: Map<string, string>, paragraphCount: number): { src: string; alt: string; afterParagraph: number }[] {
+  if (typeof DOMParser === 'undefined') return []
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const chapterDir = chapterPath.includes('/') ? chapterPath.slice(0, chapterPath.lastIndexOf('/')) : ''
+  const illustrations: { src: string; alt: string; afterParagraph: number }[] = []
+  for (const image of Array.from(doc.querySelectorAll('img[src]')).slice(0, 8)) {
+    const href = image.getAttribute('src')?.trim() ?? ''
+    if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|\/)/i.test(href) || /[?#\\]/.test(href)) continue
+    let path: string
+    try {
+      path = resolveRelativeZipPath(chapterDir, href)
+    } catch {
+      continue
+    }
+    const bytes = files.get(path)
+    if (!bytes) continue
+    let src = imageUrls.get(path)
+    if (!src) {
+      const dataUrl = epubRasterDataUrl(bytes)
+      if (!dataUrl) continue
+      src = dataUrl
+      imageUrls.set(path, src)
+    }
+    const alt = (image.getAttribute('alt') ?? image.getAttribute('title') ?? 'Book illustration').trim().slice(0, 240)
+    const afterParagraph = Array.from(doc.querySelectorAll('p')).filter((paragraph) =>
+      Boolean(paragraph.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).length
+    illustrations.push({ src, alt, afterParagraph: Math.min(afterParagraph, paragraphCount) })
+  }
+  return illustrations
 }
 
 /** Parses an EPUB ArrayBuffer into structured chapters using container.xml and OPF spine. */
@@ -374,16 +454,19 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
   }
 
   const chapters: BookChapter[] = []
+  const imageUrls = new Map<string, string>()
   for (let idx = 0; idx < chapterPaths.length; idx++) {
     const path = chapterPaths[idx]!
     const bytes = files.get(path)
     if (!bytes) continue
     const html = decoder.decode(bytes)
     const extracted = extractParagraphsFromHtml(html)
-    if (extracted.paragraphs.length > 0) {
+    const illustrations = epubIllustrations(html, path, files, imageUrls, extracted.paragraphs.length)
+    if (extracted.paragraphs.length > 0 || illustrations.length > 0) {
       chapters.push({
         title: extracted.title || `Section ${chapters.length + 1}`,
         content: extracted.paragraphs,
+        illustrations,
       })
     }
   }

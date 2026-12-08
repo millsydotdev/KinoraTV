@@ -102,8 +102,8 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
 
   const selectedResource = useMemo(() => {
     if (!selectedResourceId) return null
-    return store.mediaLibrary.allResources.find((r) => r.id === selectedResourceId) ?? null
-  }, [selectedResourceId, store.mediaLibrary.allResources])
+    return categoryResources.find((r) => r.id === selectedResourceId) ?? null
+  }, [selectedResourceId, categoryResources])
 
   const hasNarrowedResults = selectedSubcategory !== 'all' || searchQuery.trim() !== '' || statusFilter !== 'all'
   const isFiltering = hasNarrowedResults || viewFilter !== 'all'

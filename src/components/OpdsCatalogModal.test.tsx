@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
 import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
 
-const { fetchOpdsCatalogue, fetchMetadata, startDownload, toast } = vi.hoisted(() => ({
+const { fetchOpdsCatalogue, fetchMetadata, loadCachedArtwork, startDownload, toast } = vi.hoisted(() => ({
   fetchOpdsCatalogue: vi.fn(),
   fetchMetadata: vi.fn(),
+  loadCachedArtwork: vi.fn(),
   startDownload: vi.fn(),
   toast: vi.fn(),
 }))
@@ -32,6 +33,7 @@ vi.mock('../state/opdsCatalogs', () => ({
 }))
 vi.mock('../lib/native', () => ({
   fetchMetadata,
+  loadCachedArtwork,
   inNativeShell: () => true,
   startDownload,
 }))
@@ -68,6 +70,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     root = createRoot(host)
     fetchOpdsCatalogue.mockReset()
     fetchMetadata.mockReset()
+    loadCachedArtwork.mockReset().mockResolvedValue(null)
     startDownload.mockReset()
     toast.mockReset()
   })
@@ -134,6 +137,21 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(host.querySelector('.opds-acq-btn')).toBeNull()
     expect(startDownload).not.toHaveBeenCalled()
     expect(fetchMetadata).not.toHaveBeenCalled()
+  })
+
+  it('loads OPDS covers through guarded artwork and shows a labelled fallback when unavailable', async () => {
+    const coverUrl = 'https://books.example.test/cover.jpg'
+    fetchOpdsCatalogue.mockResolvedValue(feed('covers', [{ ...entry('cover'), coverUrl }]))
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/covers" />)
+    })
+
+    await act(async () => {
+      await vi.waitFor(() => expect(loadCachedArtwork).toHaveBeenCalledWith(expect.stringContaining('opds-book:cover'), coverUrl))
+    })
+    expect(host.querySelector('.opds-book-cover-wrap img')?.getAttribute('src')).not.toBe(coverUrl)
+    expect(host.querySelector('[role="img"][aria-label="Artwork for Book cover"]')).not.toBeNull()
   })
 
   it('does not download an unreadable text edition as EPUB and offers retry', async () => {

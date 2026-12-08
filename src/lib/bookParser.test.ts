@@ -13,7 +13,7 @@ import {
 } from './bookParser'
 
 /** Builds a minimal ZIP fixture with stored or DEFLATE entries. */
-function buildZip(files: { name: string; content: string; compression?: 0 | 8; declaredUncompressedSize?: number }[]): ArrayBuffer {
+function buildZip(files: { name: string; content: string | Uint8Array; compression?: 0 | 8; declaredUncompressedSize?: number }[]): ArrayBuffer {
   const enc = new TextEncoder()
   const localParts: Uint8Array[] = []
   const centralParts: Uint8Array[] = []
@@ -21,7 +21,7 @@ function buildZip(files: { name: string; content: string; compression?: 0 | 8; d
 
   for (const file of files) {
     const nameBytes = enc.encode(file.name)
-    const plainBytes = enc.encode(file.content)
+    const plainBytes = typeof file.content === 'string' ? enc.encode(file.content) : file.content
     const compressionMethod = file.compression ?? 0
     const dataBytes = compressionMethod === 8 ? new Uint8Array(deflateRawSync(plainBytes)) : plainBytes
 
@@ -138,6 +138,24 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     expect(book.chapters[1]?.content).toContain('Compass steady due north.')
   })
 
+  it('renders only bounded embedded raster EPUB illustrations with their alt text', async () => {
+    const zip = buildZip([
+      { name: 'META-INF/container.xml', content: `<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>` },
+      { name: 'OPS/book.opf', content: `<package><metadata><dc:title>Illustrated</dc:title></metadata><manifest><item id="chapter" href="Text/chapter.xhtml"/></manifest><spine><itemref idref="chapter"/></spine></package>` },
+      { name: 'OPS/Text/chapter.xhtml', content: `<html><body><h1>Morning</h1><p>First light.</p><img src="../Images/diagram.png" alt="A route across the bay"/><img src="../Images/diagram.png" alt=""/><img src="https://example.test/remote.png" alt="Remote"/><img src="../Images/active.svg" alt="SVG"/></body></html>` },
+      { name: 'OPS/Images/diagram.png', content: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]) },
+      { name: 'OPS/Images/active.svg', content: '<svg/>' },
+    ])
+
+    const book = await parseEpubBuffer(zip, 'Fallback')
+    expect(book.chapters[0]?.illustrations).toHaveLength(2)
+    expect(book.chapters[0]?.illustrations?.[0]).toMatchObject({
+      src: expect.stringMatching(/^data:image\/png;base64,/),
+      alt: 'A route across the bay',
+    })
+    expect(book.chapters[0]?.illustrations?.[1]?.alt).toBe('')
+  })
+
   it('bounds actual EPUB text expansion even when the ZIP directory understates the size', async () => {
     const zip = buildZip([{
       name: 'chapter.xhtml',
@@ -181,6 +199,41 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
 
     expect(loadAllBookProgress('profile-a')['epub:northern-meridian']?.percent).toBe(100)
     expect(loadAllBookProgress('profile-b')['epub:northern-meridian']).toBeUndefined()
+  })
+
+  it('keeps valid progress while skipping malformed saved rows and bookmarks', () => {
+    localStorage.setItem('kinora.reading_progress.v1.profile-a', JSON.stringify({
+      'epub:valid': {
+        bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
+        paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
+        bookmarks: [
+          { id: 'bm-1', chapterIndex: 1, paragraphIndex: 2, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' },
+          { id: 'bm-legacy', chapterIndex: 0, label: 'Old section', createdAt: '2026-12-08T00:00:00.000Z' },
+          { id: 'bm-invalid', chapterIndex: 0, paragraphIndex: 0.5, label: 'Invalid', createdAt: '2026-12-08T00:00:00.000Z' },
+          null,
+        ],
+      },
+      'epub:negative-paragraph': {
+        bookKey: 'epub:negative-paragraph', title: 'Negative', chapterIndex: 0, totalChapters: 1,
+        paragraphIndex: -1, percent: 0, updatedAt: '2026-12-08T00:00:00.000Z',
+      },
+      'epub:fractional-paragraph': {
+        bookKey: 'epub:fractional-paragraph', title: 'Fractional', chapterIndex: 0, totalChapters: 1,
+        paragraphIndex: 0.5, percent: 0, updatedAt: '2026-12-08T00:00:00.000Z',
+      },
+      'epub:broken': { bookKey: 'epub:broken', title: 'Broken' },
+    }))
+
+    expect(loadAllBookProgress('profile-a')).toEqual({
+      'epub:valid': {
+        bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
+        paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
+        bookmarks: [
+          { id: 'bm-1', chapterIndex: 1, paragraphIndex: 2, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' },
+          { id: 'bm-legacy', chapterIndex: 0, label: 'Old section', createdAt: '2026-12-08T00:00:00.000Z' },
+        ],
+      },
+    })
   })
 
   it('validates real PDF headers and stores raw PDF bytes for canvas rendering', async () => {

@@ -129,6 +129,8 @@ export function AudioPlayerBar({
   const hlsCleanupRef = useRef<(() => void) | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryAttempt, setRetryAttempt] = useState(0)
+  const [playbackPhase, setPlaybackPhase] = useState<'connecting' | 'buffering' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const [timerOpen, setTimerOpen] = useState(false)
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
@@ -146,9 +148,16 @@ export function AudioPlayerBar({
     : volume
   const togglePlayRef = useRef(onTogglePlay)
   togglePlayRef.current = onTogglePlay
+  const handleTogglePlay = () => {
+    if (!isPlaying && !sourceReadyRef.current && !loading) setRetryAttempt((attempt) => attempt + 1)
+    onTogglePlay()
+  }
+  const transportToggleRef = useRef(handleTogglePlay)
+  transportToggleRef.current = handleTogglePlay
 
   const handlePlayFailure = useCallback(() => {
     setLoading(false)
+    setPlaybackPhase(null)
     if (playIntentRef.current) {
       setError('Stream playback unavailable or blocked by network.')
       togglePlayRef.current()
@@ -207,10 +216,10 @@ export function AudioPlayerBar({
       }
       ms.playbackState = isPlaying ? 'playing' : 'paused'
       ms.setActionHandler('play', () => {
-        if (!playIntentRef.current) togglePlayRef.current()
+        if (!playIntentRef.current) transportToggleRef.current()
       })
       ms.setActionHandler('pause', () => {
-        if (playIntentRef.current) togglePlayRef.current()
+        if (playIntentRef.current) transportToggleRef.current()
       })
       ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => handlePrevious() : null)
       ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => onPlayNext() : null)
@@ -408,6 +417,7 @@ export function AudioPlayerBar({
       releaseActiveSession()
       setError(null)
       setLoading(false)
+      setPlaybackPhase(null)
       setNowPlayingExpanded(false)
       setQueueOpen(false)
       setTimerOpen(false)
@@ -443,6 +453,7 @@ export function AudioPlayerBar({
     const currentTrack = track
     setError(null)
     setLoading(true)
+    setPlaybackPhase('connecting')
     releaseActiveSession()
 
     async function loadAudio() {
@@ -472,8 +483,11 @@ export function AudioPlayerBar({
         if (isHls) {
           const destroyHls = await attachHlsMedia(el, src, (msg) => {
             if (active) {
+              sourceReadyRef.current = false
               setLoading(false)
+              setPlaybackPhase(null)
               setError(msg)
+              if (playIntentRef.current) togglePlayRef.current()
             }
           })
           if (!active) {
@@ -503,11 +517,15 @@ export function AudioPlayerBar({
           }
         } else {
           el.pause()
-          if (active) setLoading(false)
+          if (active) {
+            setLoading(false)
+            setPlaybackPhase(null)
+          }
         }
       } catch {
         if (active) {
           setLoading(false)
+          setPlaybackPhase(null)
           if (playIntentRef.current) handlePlayFailure()
           else setError('Stream playback unavailable or blocked by network.')
         }
@@ -520,7 +538,7 @@ export function AudioPlayerBar({
       active = false
       releaseActiveSession()
     }
-  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure])
+  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, retryAttempt])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
@@ -609,6 +627,7 @@ export function AudioPlayerBar({
 
   const handleStop = () => {
     releaseActiveSession()
+    setPlaybackPhase(null)
     if (audioRef.current) {
       audioRef.current.pause()
       audioRef.current.removeAttribute('src')
@@ -629,7 +648,7 @@ export function AudioPlayerBar({
       track={track}
       isPlaying={isPlaying}
       volume={volume}
-      onTogglePlay={onTogglePlay}
+      onTogglePlay={handleTogglePlay}
       onVolumeChange={onVolumeChange}
       onPlayNext={onPlayNext}
       hasQueue={queue.length > 0}
@@ -655,18 +674,31 @@ export function AudioPlayerBar({
       <aside ref={barRef} className="audio-player-bar material-surface" data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
-          onWaiting={() => setLoading(true)}
+          onWaiting={() => {
+            setLoading(true)
+            setPlaybackPhase('buffering')
+          }}
+          onStalled={() => {
+            setLoading(true)
+            setPlaybackPhase('buffering')
+          }}
           onPlaying={() => {
             setLoading(false)
+            setPlaybackPhase(null)
             setError(null)
             if (audioRef.current) {
               audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
             }
           }}
           onError={() => {
+            sourceReadyRef.current = false
             setLoading(false)
+            setPlaybackPhase(null)
             setError('Unable to connect to audio stream.')
             if (playIntentRef.current) togglePlayRef.current()
+          }}
+          onPause={() => {
+            if (!playIntentRef.current) setPlaybackPhase(null)
           }}
           onTimeUpdate={() => {
             if (audioRef.current) {
@@ -721,6 +753,8 @@ export function AudioPlayerBar({
             }
             if (queue.length > 0 && onPlayNext) {
               onPlayNext()
+            } else if (playIntentRef.current) {
+              togglePlayRef.current()
             }
           }}
         />
@@ -792,7 +826,7 @@ export function AudioPlayerBar({
               <button
                 type="button"
                 className="audio-player-btn audio-player-btn-main"
-                onClick={onTogglePlay}
+                onClick={handleTogglePlay}
                 aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
                 title={isPlaying ? 'Pause' : 'Play'}
               >
@@ -1023,6 +1057,13 @@ export function AudioPlayerBar({
                 <Icon name="close" size={14} />
               </button>
             </div>
+          </div>
+        )}
+        {!error && playbackPhase && (
+          <div className="audio-player-status-row">
+            <span className="faint" role="status">
+              {playbackPhase === 'buffering' ? 'Buffering audio…' : 'Connecting to audio stream…'}
+            </span>
           </div>
         )}
       </aside>

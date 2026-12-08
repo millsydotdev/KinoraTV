@@ -22,6 +22,7 @@ import {
 import { getOpdsCatalogs, markOpdsCatalogValidated, saveOpdsCatalog } from '../state/opdsCatalogs'
 import { fetchMetadata, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
 import { extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
+import { Art } from './ui'
 import './OpdsCatalogModal.css'
 
 export interface OpdsCatalogModalProps {
@@ -307,13 +308,15 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
             feedResult.entries.map((entry) => (
               <article key={entry.id} className="opds-book-card">
                 <div className="opds-book-cover-wrap">
-                  {entry.coverUrl ? (
-                    <img src={entry.coverUrl} alt={entry.title} className="opds-book-cover" />
-                  ) : (
-                    <div className="opds-book-cover-placeholder">
-                      <Icon name="book" size={32} />
-                    </div>
-                  )}
+                  <Art
+                    src={entry.coverUrl ?? ''}
+                    alt={entry.title}
+                    fitMode="poster"
+                    contentId={`opds-book:${entry.id}`}
+                    artworkType="book-cover"
+                    className="opds-book-cover"
+                    fallbackIcon="book"
+                  />
                 </div>
 
                 <div className="opds-book-info">

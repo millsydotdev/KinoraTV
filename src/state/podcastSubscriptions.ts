@@ -24,6 +24,22 @@ export interface EpisodeProgress {
   updatedAt: string
 }
 
+function loadEpisodeProgress(profileId: string): Record<string, EpisodeProgress> {
+  try {
+    const raw = localStorage.getItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId))
+    const parsed = raw ? JSON.parse(raw) : null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+      const progress = value as Record<string, unknown>
+      return typeof progress.positionMs === 'number' && Number.isFinite(progress.positionMs) && progress.positionMs >= 0
+        && typeof progress.isFinished === 'boolean' && typeof progress.updatedAt === 'string'
+    })) as Record<string, EpisodeProgress>
+  } catch {
+    return {}
+  }
+}
+
 interface PodcastProfileData {
   subscriptions: PodcastSubscription[]
   episodes: Record<string, PodcastEpisode[]>
@@ -288,8 +304,8 @@ function clearPodcastEpisodesCache(podcastId: string, profileId: string): void {
 
 export function saveEpisodePlaybackProgress(episodeId: string, positionMs: number, isFinished = false, profileId = 'default'): void {
   try {
-    const raw = localStorage.getItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId))
-    const map: Record<string, EpisodeProgress> = raw ? JSON.parse(raw) : {}
+    if (!Number.isFinite(positionMs) || positionMs < 0) return
+    const map = loadEpisodeProgress(profileId)
     map[episodeId] = {
       positionMs,
       isFinished,
@@ -302,14 +318,7 @@ export function saveEpisodePlaybackProgress(episodeId: string, positionMs: numbe
 }
 
 export function getEpisodePlaybackProgress(episodeId: string, profileId = 'default'): EpisodeProgress | null {
-  try {
-    const raw = localStorage.getItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId))
-    if (!raw) return null
-    const map: Record<string, EpisodeProgress> = JSON.parse(raw)
-    return map[episodeId] || null
-  } catch {
-    return null
-  }
+  return loadEpisodeProgress(profileId)[episodeId] ?? null
 }
 
 export async function refreshPodcastSubscription(feedUrl: string, profileId = 'default'): Promise<PodcastEpisode[]> {

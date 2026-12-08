@@ -135,6 +135,8 @@ const sampleVodDetails: XtreamMovieDetails = {
 
 const sampleSeriesDetails: XtreamSeriesDetails = {
   plot: 'A sprawling journey through the orbital colonies.',
+  genre: 'Drama, Mystery',
+  cast: 'Ada Actor, Bo Performer',
   seasons: [
     {
       number: 1,
@@ -145,6 +147,7 @@ const sampleSeriesDetails: XtreamSeriesDetails = {
           title: 'Departure',
           plot: 'The maiden voyage begins.',
           runtimeSeconds: 3000,
+          releaseDate: '2023-10-12',
           extension: 'mp4',
           artworkKey: 'xtream:ep:1',
         },
@@ -154,6 +157,7 @@ const sampleSeriesDetails: XtreamSeriesDetails = {
           title: 'Signal Lost',
           plot: 'Communication goes silent.',
           runtimeSeconds: 3100,
+          releaseDate: null,
           extension: 'mp4',
           artworkKey: 'xtream:ep:2',
         },
@@ -168,6 +172,7 @@ const sampleSeriesDetails: XtreamSeriesDetails = {
           title: 'Resurfacing',
           plot: 'A new expedition discovers debris.',
           runtimeSeconds: 2900,
+          releaseDate: null,
           extension: 'mp4',
           artworkKey: 'xtream:ep:3',
         },
@@ -504,6 +509,26 @@ describe('Phase 3: Movies and Series Experience', () => {
 
     // Season 2 episode rendered
     expect(host.textContent).toContain('Resurfacing')
+  })
+
+  it('shows provider series cast, genre, and episode release date in the matching detail', async () => {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201/episode/1']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/series/:id/episode/:epId" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    expect(host.querySelector('.detail-hero-content')?.textContent).toContain('Drama · Mystery')
+    const episodeDialog = host.querySelector('[role="dialog"][aria-label^="S01 E01"]')
+    expect(episodeDialog?.textContent).toContain('Ada Actor')
+    expect(episodeDialog?.textContent).toContain('2023-10-12')
   })
 
   it('does not reuse the series poster as an episode still or series backdrop', async () => {

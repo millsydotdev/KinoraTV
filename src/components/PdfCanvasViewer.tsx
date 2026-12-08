@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Icon } from './Icon'
 
 export interface PdfCanvasViewerProps {
   bytes: Uint8Array
   title: string
   initialPage?: number
+  pageIndex?: number
   onPageChange?: (pageIndex: number, totalPages: number) => void
 }
 
@@ -12,6 +13,7 @@ interface PdfDocumentLike {
   numPages: number
   getPage: (pageNumber: number) => Promise<{
     getViewport: (opts: { scale: number; rotation?: number }) => { width: number; height: number }
+    getTextContent: () => Promise<{ items: Array<{ str?: string }> }>
     render: (opts: {
       canvasContext: CanvasRenderingContext2D
       viewport: { width: number; height: number }
@@ -29,11 +31,14 @@ export function PdfCanvasViewer({
   bytes,
   title,
   initialPage = 0,
+  pageIndex,
   onPageChange,
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const docRef = useRef<PdfDocumentLike | null>(null)
+  const searchGeneration = useRef(0)
+  const pageIndexRef = useRef(pageIndex)
   const [pageNumber, setPageNumber] = useState(Math.max(1, initialPage + 1))
   const [pageInput, setPageInput] = useState(String(Math.max(1, initialPage + 1)))
   const [numPages, setNumPages] = useState(0)
@@ -44,6 +49,18 @@ export function PdfCanvasViewer({
   const [loading, setLoading] = useState(true)
   const [rendering, setRendering] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [matchingPages, setMatchingPages] = useState<number[]>([])
+  const [selectedMatch, setSelectedMatch] = useState(0)
+  const [searchStatus, setSearchStatus] = useState('')
+  const [searching, setSearching] = useState(false)
+
+  useEffect(() => {
+    pageIndexRef.current = pageIndex
+    if (pageIndex !== undefined && numPages > 0) {
+      setPageNumber(Math.max(1, Math.min(pageIndex + 1, numPages)))
+    }
+  }, [pageIndex, numPages])
 
   useEffect(() => {
     setPageInput(String(pageNumber))
@@ -63,8 +80,12 @@ export function PdfCanvasViewer({
   // Load PDF document lazily when bytes change
   useEffect(() => {
     let cancelled = false
+    searchGeneration.current++
     setLoading(true)
     setError(null)
+    setMatchingPages([])
+    setSearchStatus('')
+    setSearching(false)
 
     const loadDoc = async () => {
       try {
@@ -93,7 +114,7 @@ export function PdfCanvasViewer({
         }
 
         docRef.current = doc
-        const clamped = Math.max(1, Math.min(initialPage + 1, doc.numPages))
+        const clamped = Math.max(1, Math.min((pageIndexRef.current ?? initialPage) + 1, doc.numPages))
         setNumPages(doc.numPages)
         setPageNumber(clamped)
         onPageChange?.(clamped - 1, doc.numPages)
@@ -109,6 +130,7 @@ export function PdfCanvasViewer({
 
     return () => {
       cancelled = true
+      searchGeneration.current++
       const doc = docRef.current
       docRef.current = null
       if (doc) {
@@ -116,6 +138,55 @@ export function PdfCanvasViewer({
       }
     }
   }, [bytes])
+
+  const searchPdf = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const query = searchQuery.trim().toLowerCase()
+    const doc = docRef.current
+    const generation = ++searchGeneration.current
+    setMatchingPages([])
+    setSelectedMatch(0)
+    if (!query || !doc) {
+      setSearchStatus('')
+      setSearching(false)
+      return
+    }
+
+    setSearching(true)
+    setSearchStatus('Searching PDF…')
+    try {
+      const matches: number[] = []
+      for (let page = 1; page <= doc.numPages; page++) {
+        const content = await (await doc.getPage(page)).getTextContent()
+        if (generation !== searchGeneration.current) return
+        if (content.items.map((item) => item.str ?? '').join(' ').toLowerCase().includes(query)) matches.push(page)
+      }
+      if (generation !== searchGeneration.current) return
+      setMatchingPages(matches)
+      setSelectedMatch(0)
+      const firstMatch = matches[0]
+      if (firstMatch !== undefined) {
+        setPageNumber(firstMatch)
+        setSearchStatus(`${matches.length} matching ${matches.length === 1 ? 'page' : 'pages'}. Match 1 of ${matches.length}, page ${firstMatch}.`)
+      } else {
+        setSearchStatus('No matching pages in this PDF.')
+      }
+    } catch {
+      if (generation === searchGeneration.current) setSearchStatus('Could not search this PDF.')
+    } finally {
+      if (generation === searchGeneration.current) setSearching(false)
+    }
+  }
+
+  const moveMatch = (direction: -1 | 1) => {
+    if (matchingPages.length < 2) return
+    const next = (selectedMatch + direction + matchingPages.length) % matchingPages.length
+    const page = matchingPages[next]
+    if (page === undefined) return
+    setSelectedMatch(next)
+    setPageNumber(page)
+    setSearchStatus(`${matchingPages.length} matching pages. Match ${next + 1} of ${matchingPages.length}, page ${page}.`)
+  }
 
   // Render active page onto canvas
   useEffect(() => {
@@ -188,6 +259,7 @@ export function PdfCanvasViewer({
   useEffect(() => {
     if (numPages <= 1) return
     const onKey = (e: KeyboardEvent) => {
+      if (document.activeElement !== canvasRef.current) return
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault()
         setPageNumber((p) => Math.min(numPages, p + 1))
@@ -325,7 +397,28 @@ export function PdfCanvasViewer({
             +
           </button>
         </div>
+        <form onSubmit={searchPdf} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => {
+              searchGeneration.current++
+              setSearchQuery(event.target.value)
+              setMatchingPages([])
+              setSearchStatus('')
+              setSearching(false)
+            }}
+            aria-label="Search PDF"
+            placeholder="Search this PDF"
+            style={{ width: 'min(220px, 40vw)', minHeight: '36px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)' }}
+          />
+          <button type="submit" className="book-reader-tool-btn" disabled={loading || searching || !searchQuery.trim()}>Search</button>
+          <button type="button" className="book-reader-tool-btn" aria-label="Previous PDF match" onClick={() => moveMatch(-1)} disabled={searching || matchingPages.length < 2}>Prev match</button>
+          <button type="button" className="book-reader-tool-btn" aria-label="Next PDF match" onClick={() => moveMatch(1)} disabled={searching || matchingPages.length < 2}>Next match</button>
+        </form>
       </div>
+
+      {searchStatus && <div role="status" aria-live="polite" style={{ alignSelf: 'flex-start', fontSize: '0.85rem' }}>{searchStatus}</div>}
 
       {error && (
         <div
@@ -354,6 +447,8 @@ export function PdfCanvasViewer({
       >
         <canvas
           ref={canvasRef}
+          className="pdf-reader-page-canvas"
+          tabIndex={0}
           aria-label={`PDF page ${pageNumber} of ${title}`}
           data-rendered={(!loading && !rendering && numPages > 0 && !error) ? 'true' : 'false'}
           style={{

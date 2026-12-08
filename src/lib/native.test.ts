@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -77,6 +77,31 @@ describe('native boundary', () => {
     await expect(loadChannelLogo('https://img.example/logo.png', 'tvg:bbcone.uk', 'bbcone.uk')).resolves.toBeNull()
     await expect(loadXtreamArtwork('art-key-1')).resolves.toBeNull()
     await expect(loadProgrammeArtwork('https://img.example/prog.jpg')).resolves.toBeNull()
+  })
+
+  it('validates bounded series genres, cast, and episode release dates from native metadata', async () => {
+    shell.inside = true
+    shell.invoke.mockResolvedValueOnce({
+      plot: 'Orbiting colonies.',
+      genre: 'Drama, Mystery',
+      cast: 'Ada Actor, Bo Performer',
+      seasons: [{ number: 1, episodes: [{
+        id: 'ep-1', number: 1, title: 'Departure', plot: 'The voyage begins.',
+        runtimeSeconds: 3000, releaseDate: '2026-12-08', extension: 'mp4', artworkKey: 'src:episode:ep-1',
+      }] }],
+    })
+    await expect(loadXtreamSeries('source-1', 'series-1')).resolves.toMatchObject({
+      genre: 'Drama, Mystery',
+      cast: 'Ada Actor, Bo Performer',
+      seasons: [{ episodes: [{ releaseDate: '2026-12-08' }] }],
+    })
+
+    shell.invoke.mockResolvedValueOnce({
+      plot: null, genre: 'x'.repeat(513), cast: [],
+      seasons: [{ number: 1, episodes: [{ id: 'ep-1', number: 1, title: 'Departure', plot: null,
+        runtimeSeconds: null, releaseDate: 'x'.repeat(65), extension: 'mp4', artworkKey: 'src:episode:ep-1' }] }],
+    })
+    await expect(loadXtreamSeries('source-1', 'series-1')).rejects.toThrow('Kinora could not read this provider series.')
   })
 
   it('does not report fabricated browser-host storage measurements', async () => {

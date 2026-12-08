@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act, useEffect } from 'react'
+import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
+import * as playback from '../lib/playback'
 import { StoreProvider } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState } from '../state/mediaLibrary'
@@ -279,6 +280,83 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       document.querySelector<HTMLButtonElement>('[aria-label="Dismiss audio playback error"]')?.click()
     })
     expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('clears play intent after a fatal HLS error while keeping the engine message', async () => {
+    let failHls: ((message: string) => void) | undefined
+    native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/audio-hls-handle', session: 43, format: 'hls' })
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-retry-handle', session: 44, format: 'direct' })
+    vi.spyOn(playback, 'attachHlsMedia').mockImplementation(async (_element, _url, onFatalError) => {
+      failHls = onFatalError
+      return () => {}
+    })
+    const hlsTrack = { ...sampleTrack, streamUrl: 'https://radio.example.com/live.m3u8' }
+    function Harness() {
+      const [isPlaying, setIsPlaying] = useState(true)
+      return <AudioPlayerBar track={hlsTrack} isPlaying={isPlaying} volume={0.8} onTogglePlay={() => setIsPlaying((playing) => !playing)} onStop={() => {}} onVolumeChange={() => {}} />
+    }
+
+    await act(async () => {
+      root.render(<Harness />)
+    })
+    await settle()
+
+    expect(failHls).toBeTypeOf('function')
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    await act(async () => failHls?.('HLS decoder stopped'))
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')).not.toBeNull()
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('HLS decoder stopped')
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click())
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/audio-retry-handle')
+  })
+
+  it('reopens a native audio session when playback is started again after stream-open failure', async () => {
+    native.openStream.mockRejectedValueOnce(new Error('fixture connection failure'))
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-recovered-handle', session: 45, format: 'direct' })
+    function Harness() {
+      const [isPlaying, setIsPlaying] = useState(true)
+      return <AudioPlayerBar track={sampleTrack} isPlaying={isPlaying} volume={0.8} onTogglePlay={() => setIsPlaying((playing) => !playing)} onStop={() => {}} onVolumeChange={() => {}} />
+    }
+
+    await act(async () => root.render(<Harness />))
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')).not.toBeNull()
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click())
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/audio-recovered-handle')
+  })
+
+  it.each(['podcast', 'audiobook'] as const)('clears play intent when a %s ends with an empty queue', async (mediaType) => {
+    const onTogglePlay = vi.fn()
+    const track = { ...sampleTrack, id: `${mediaType}-ended`, mediaType }
+    await act(async () => {
+      root.render(<AudioPlayerBar track={track} isPlaying volume={0.8} onTogglePlay={onTogglePlay} onStop={() => {}} onVolumeChange={() => {}} />)
+    })
+    await settle()
+
+    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('ended')))
+
+    expect(onTogglePlay).toHaveBeenCalledOnce()
+    expect(podcastProgress.save).toHaveBeenCalledWith(mediaType === 'audiobook' ? `audiobook:${track.id}` : track.id, 0, true, 'default')
+  })
+
+  it('reports connecting and buffering until the media element actually plays', async () => {
+    await act(async () => {
+      root.render(<AudioPlayerBar track={sampleTrack} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />)
+    })
+    await settle()
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Connecting to audio stream…')
+    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('waiting')))
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Buffering audio…')
+    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('playing')))
+    expect(document.querySelector('[role="status"]')).toBeNull()
   })
 
   it('portals AudioNowPlayingModal directly to document.body outside .audio-player-bar', async () => {

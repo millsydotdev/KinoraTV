@@ -253,10 +253,10 @@ export interface XtreamCatalogue {
   capabilities?: XtreamCapabilities | null
 }
 export interface XtreamEpisode {
-  id: string; number: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string
+  id: string; number: number; title: string; plot: string | null; runtimeSeconds: number | null; releaseDate: string | null; extension: string; artworkKey: string
 }
 export interface XtreamSeason { number: number; episodes: XtreamEpisode[] }
-export interface XtreamSeriesDetails { plot: string | null; seasons: XtreamSeason[] }
+export interface XtreamSeriesDetails { plot: string | null; genre: string | null; cast: string | null; seasons: XtreamSeason[] }
 
 export interface StalkerProfile {
   mac: string
@@ -582,21 +582,25 @@ export async function loadXtreamSeries(sourceId: string, seriesId: string): Prom
   if (!isTauri()) return null
   try {
     const raw = await invoke('xtream_series_details', { sourceId, seriesId }) as Record<string, unknown>
-    if (!isOptText(raw.plot, 8192) || !Array.isArray(raw.seasons) || raw.seasons.length > 200) throw new Error('The native shell returned series data in an unexpected shape.')
+    if (!isOptText(raw.plot, 8192) || !(raw.genre === undefined || isOptText(raw.genre, 512)) ||
+        !(raw.cast === undefined || isOptText(raw.cast, 2048)) || !Array.isArray(raw.seasons) || raw.seasons.length > 200) {
+      throw new Error('The native shell returned series data in an unexpected shape.')
+    }
     const seasons = raw.seasons.map((s: unknown): XtreamSeason => {
       const v = s as Record<string, unknown>
       if (!isCount(v.number, 1000) || !Array.isArray(v.episodes) || v.episodes.length > 25_000) throw new Error('The native shell returned series data in an unexpected shape.')
       const episodes = v.episodes.map((e: unknown): XtreamEpisode => {
         const ep = e as Record<string, unknown>
         if (!isText(ep.id, 128) || !isCount(ep.number, 100_000) || !isText(ep.title, 2048) || !isOptText(ep.plot, 8192) ||
-            !(ep.runtimeSeconds === null || isCount(ep.runtimeSeconds, 86_400)) || !isText(ep.extension, 12) || !isText(ep.artworkKey, 256)) {
+            !(ep.runtimeSeconds === null || isCount(ep.runtimeSeconds, 86_400)) ||
+            !(ep.releaseDate === undefined || isOptText(ep.releaseDate, 64)) || !isText(ep.extension, 12) || !isText(ep.artworkKey, 256)) {
           throw new Error('The native shell returned episode data in an unexpected shape.')
         }
-        return { id: ep.id, number: ep.number, title: ep.title, plot: ep.plot, runtimeSeconds: ep.runtimeSeconds, extension: ep.extension, artworkKey: ep.artworkKey }
+        return { id: ep.id, number: ep.number, title: ep.title, plot: ep.plot, runtimeSeconds: ep.runtimeSeconds, releaseDate: typeof ep.releaseDate === 'string' ? ep.releaseDate : null, extension: ep.extension, artworkKey: ep.artworkKey }
       })
       return { number: v.number, episodes }
     })
-    return { plot: raw.plot, seasons }
+    return { plot: raw.plot, genre: typeof raw.genre === 'string' ? raw.genre : null, cast: typeof raw.cast === 'string' ? raw.cast : null, seasons }
   } catch (e) { throw toIngestError(e, 'Kinora could not read this provider series.') }
 }
 

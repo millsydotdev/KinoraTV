@@ -3,6 +3,9 @@ export type ReaderPreferences = {
   fontFamily: 'serif' | 'sans' | 'mono'
   fontSize: number
   lineHeight: number
+  measure: 'narrow' | 'standard' | 'wide'
+  margins: 'compact' | 'comfortable' | 'wide'
+  readingMode: 'paged' | 'continuous'
 }
 
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
@@ -10,6 +13,9 @@ export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   fontFamily: 'serif',
   fontSize: 18,
   lineHeight: 1.75,
+  measure: 'standard',
+  margins: 'comfortable',
+  readingMode: 'paged',
 }
 
 const LEGACY_KEY = 'kinora.reader_prefs.v1'
@@ -28,6 +34,12 @@ function parsePreferences(raw: string | null): ReaderPreferences | null {
         ? saved.fontSize : DEFAULT_READER_PREFERENCES.fontSize,
       lineHeight: typeof saved.lineHeight === 'number' && saved.lineHeight >= 1.2 && saved.lineHeight <= 2.4
         ? saved.lineHeight : DEFAULT_READER_PREFERENCES.lineHeight,
+      measure: saved.measure === 'narrow' || saved.measure === 'standard' || saved.measure === 'wide'
+        ? saved.measure : DEFAULT_READER_PREFERENCES.measure,
+      margins: saved.margins === 'compact' || saved.margins === 'comfortable' || saved.margins === 'wide'
+        ? saved.margins : DEFAULT_READER_PREFERENCES.margins,
+      readingMode: saved.readingMode === 'paged' || saved.readingMode === 'continuous'
+        ? saved.readingMode : DEFAULT_READER_PREFERENCES.readingMode,
     }
   } catch {
     return null

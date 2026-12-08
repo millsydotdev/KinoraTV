@@ -545,6 +545,8 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   }
 
   const episodes = activeSeason?.episodes ?? []
+  const providerGenres = details?.genre?.split(/[,;|\/]/).map((genre) => genre.trim()).filter(Boolean) ?? []
+  const providerCast = details?.cast?.split(/[,;]/).map((person) => person.trim()).filter(Boolean) ?? []
   const invalidRouteEpisode = Boolean(details && routeEpisodeId && !seasons.some((season) => season.episodes.some((episode) => String(episode.id) === String(routeEpisodeId))) && selectedEpisodeId === routeEpisodeId)
   const seasonRefs = episodes.map((e) => `episode:xt:${show.sourceId}:${show.id}/${e.id}`)
   const seasonWatched = seasonRefs.length > 0 && seasonRefs.every((r) => store.library.watched.includes(r))
@@ -603,6 +605,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
             {show.year !== null && <span>{show.year}</span>}
             {seasons.length > 0 && <span>{seasons.length} season{seasons.length > 1 ? 's' : ''}</span>}
             {totalEps > 0 && <span>{totalEps} episodes</span>}
+            {providerGenres.length > 0 && <span>{providerGenres.join(' · ')}</span>}
             {deriveMediaBadges({ title: show.name }).map((b) => (
               <TechnicalBadge key={b} format={b} compact />
             ))}
@@ -852,6 +855,8 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
         seriesId={`xt:${show.sourceId}:${show.id}`}
         seriesTitle={show.name}
         seasonNumber={seasonNo}
+        seriesGenres={providerGenres}
+        cast={providerCast}
         availableSeasonNumbers={seasons.map((season) => season.number)}
         episodesInSeason={episodes.map((e) => ({
           id: String(e.id),
@@ -859,6 +864,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           title: e.title,
           synopsis: e.plot || undefined,
           runtime: e.runtimeSeconds != null ? Math.round(e.runtimeSeconds / 60) : undefined,
+          airDate: e.releaseDate || undefined,
           artworkKey: e.artworkKey || null,
         }))}
         currentEpisodeId={selectedEpisodeId || ''}

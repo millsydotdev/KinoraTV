@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
-import { bookCacheKey, cacheBookFile, canMigrateLegacyBookCache, getBookshelfStorageKey } from './bookshelf'
+import { bookCacheKey, cacheBookFile, canMigrateLegacyBookCache, getBookshelfStorageKey, loadBookshelf } from './bookshelf'
 
 describe('profile-scoped book cache keys', () => {
   it('keeps the legacy default key while separating identical books across profiles', () => {
@@ -27,5 +27,26 @@ describe('profile-scoped book cache keys', () => {
     } as unknown as File
 
     await expect(cacheBookFile('pdf:large', file, 'profile-a')).resolves.toBe(false)
+  })
+})
+
+describe('saved Bookshelf records', () => {
+  it('keeps valid legacy entries and skips malformed rows', () => {
+    const valid = {
+      id: 'txt:sample',
+      title: 'Sample',
+      author: 'Reader',
+      format: 'txt',
+      addedAt: '2026-12-08T00:00:00.000Z',
+      lastOpenedAt: '2026-12-08T00:00:00.000Z',
+    }
+    localStorage.setItem(getBookshelfStorageKey('profile-a'), JSON.stringify([
+      valid,
+      null,
+      { ...valid, format: 'other' },
+      { ...valid, hasCachedFile: 'yes' },
+    ]))
+
+    expect(loadBookshelf('profile-a')).toEqual([valid])
   })
 })

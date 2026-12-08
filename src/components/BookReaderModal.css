@@ -190,9 +190,28 @@
   padding: 40px 24px;
 }
 
+.book-reader-content-wrap.margins-compact { padding: 24px 12px; }
+.book-reader-content-wrap.margins-wide { padding: 48px 48px; }
+.book-reader-content-wrap.is-continuous {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 48px;
+}
+
+.book-reader-content-wrap.is-continuous .book-reader-page + .book-reader-page {
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+
 .book-reader-content-wrap:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -3px;
+}
+
+.pdf-reader-page-canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .book-reader-page {
@@ -243,6 +262,21 @@
   line-height: 0.8;
   margin-right: 0.12em;
   font-weight: 700;
+}
+
+.book-reader-illustration {
+  margin: 1.5em auto;
+  text-align: center;
+}
+
+.book-reader-illustration img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 70vh;
+  height: auto;
+  margin-inline: auto;
+  object-fit: contain;
 }
 
 /* Footer Navigation Bar */
@@ -305,6 +339,9 @@
   .book-reader-content-wrap {
     padding: 16px 12px;
   }
+
+  .book-reader-content-wrap.margins-compact { padding: 12px; }
+  .book-reader-content-wrap.margins-wide { padding: 28px 20px; }
 
   .book-reader-page-info {
     flex-direction: column;

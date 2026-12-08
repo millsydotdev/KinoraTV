@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MediaCategoryPage } from './MediaCategoryPage'
 import { ToastProvider } from './Toast'
 import { StoreContext, StoreProvider, useStore } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import type { MediaResource } from '../data/personalLibrary'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -27,7 +28,11 @@ const directory: MediaResource = {
   playbackUrl: 'https://example.test/sample.mp3',
 }
 
-const fixtures = [directory, station]
+const adultStation: MediaResource = {
+  ...station, id: 'test-adult-station', name: 'Zeta Station', description: 'Erotic programming', tags: ['erotic'],
+}
+
+const fixtures = [directory, station, adultStation]
 
 function MixedCategory() {
   const store = useStore()
@@ -36,6 +41,11 @@ function MixedCategory() {
       <MediaCategoryPage categoryId="radio" />
     </StoreContext.Provider>
   )
+}
+
+function EnableKidsMode() {
+  const { activeProfile, updateProfile } = useProfiles()
+  return <button type="button" aria-label="Enable Kids Mode" onClick={() => updateProfile(activeProfile.id, { isKids: true })}>Enable Kids Mode</button>
 }
 
 describe('MediaCategoryPage discovery result groups', () => {
@@ -65,9 +75,12 @@ describe('MediaCategoryPage discovery result groups', () => {
       root.render(
         <MemoryRouter>
           <ToastProvider>
-            <StoreProvider>
-              <MixedCategory />
-            </StoreProvider>
+            <ProfileProvider>
+              <StoreProvider>
+                <MixedCategory />
+                <EnableKidsMode />
+              </StoreProvider>
+            </ProfileProvider>
           </ToastProvider>
         </MemoryRouter>,
       )
@@ -116,6 +129,18 @@ describe('MediaCategoryPage discovery result groups', () => {
       .find((button) => button.textContent?.trim() === label)
     await act(async () => { detailAction('Pause Audio')!.click() })
     expect(detailAction('Play Stream')).toBeTruthy()
+  })
+
+  it('closes an open unsafe resource detail when Kids Mode is enabled', async () => {
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Open details for Zeta Station"]')!.click()
+    })
+    expect(host.textContent).toContain('Zeta Station')
+    expect(host.querySelector('button[aria-label="Play stream"]')).toBeTruthy()
+
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Enable Kids Mode"]')!.click())
+
+    expect(host.textContent).not.toContain('Zeta Station')
   })
 
   it('keeps search and favourites working for both types without merging their sections', async () => {

@@ -220,6 +220,8 @@ pub struct Artwork {
 #[serde(rename_all = "camelCase")]
 pub struct SeriesDetails {
     pub plot: Option<String>,
+    pub genre: Option<String>,
+    pub cast: Option<String>,
     pub seasons: Vec<Season>,
 }
 
@@ -238,6 +240,7 @@ pub struct Episode {
     pub title: String,
     pub plot: Option<String>,
     pub runtime_seconds: Option<u32>,
+    pub release_date: Option<String>,
     pub extension: String,
     pub artwork_key: String,
 }
@@ -639,6 +642,25 @@ fn text(value: Option<&Value>, max: usize) -> Option<String> {
     let value = value?.as_str()?.trim();
     (!value.is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control))
         .then(|| value.to_owned())
+}
+
+fn series_metadata(info: Option<&Value>) -> (Option<String>, Option<String>) {
+    (
+        text(info.and_then(|value| value.get("genre")), 512),
+        text(info.and_then(|value| value.get("cast")), 2048),
+    )
+}
+
+fn episode_release_date(info: Option<&Value>) -> Option<String> {
+    text(
+        info.and_then(|value| {
+            value
+                .get("releasedate")
+                .or_else(|| value.get("release_date"))
+                .or_else(|| value.get("air_date"))
+        }),
+        64,
+    )
 }
 
 fn number(value: Option<&Value>) -> Option<i32> {
@@ -1495,6 +1517,7 @@ impl Providers {
                     runtime_seconds: info
                         .and_then(|v| number(v.get("duration_secs")))
                         .and_then(|n| u32::try_from(n).ok()),
+                    release_date: episode_release_date(info),
                     extension: extension(value.get("container_extension")),
                     artwork_key,
                 });
@@ -1507,8 +1530,12 @@ impl Providers {
             }
         }
         seasons.sort_by_key(|s| s.number);
+        let info = data.get("info");
+        let (genre, cast) = series_metadata(info);
         Ok(SeriesDetails {
-            plot: data.get("info").and_then(|v| text(v.get("plot"), 8_192)),
+            plot: info.and_then(|value| text(value.get("plot"), 8_192)),
+            genre,
+            cast,
             seasons,
         })
     }
@@ -1589,6 +1616,34 @@ impl Providers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_bounded_series_and_episode_metadata() {
+        let info = serde_json::json!({
+            "genre": "Drama, Mystery",
+            "cast": "Ada Actor, Bo Performer",
+            "releasedate": "2023-10-12"
+        });
+        assert_eq!(
+            series_metadata(Some(&info)),
+            (
+                Some("Drama, Mystery".to_string()),
+                Some("Ada Actor, Bo Performer".to_string())
+            )
+        );
+        assert_eq!(episode_release_date(Some(&info)), Some("2023-10-12".into()));
+
+        let fallback = serde_json::json!({ "air_date": "2023-10-13" });
+        assert_eq!(
+            episode_release_date(Some(&fallback)),
+            Some("2023-10-13".into())
+        );
+
+        let oversized = serde_json::json!({ "genre": "g".repeat(513), "cast": "c".repeat(2049) });
+        assert_eq!(series_metadata(Some(&oversized)), (None, None));
+        let oversized_date = serde_json::json!({ "releasedate": "d".repeat(65) });
+        assert_eq!(episode_release_date(Some(&oversized_date)), None);
+    }
 
     #[test]
     fn server_address_validation_and_normalization() {
