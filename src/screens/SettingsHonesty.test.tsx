@@ -399,7 +399,98 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
 
-    expect(document.body.textContent).toContain('Could not restore personal media data')
+    expect(document.body.textContent).toContain('Invalid backup file: personal media')
+    expect(document.body.textContent).not.toContain('Backup restored successfully')
+  })
+
+  it('rolls back earlier sections when a later section of a JSON backup is invalid', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, reduceTransparency: false }))
+    localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
+      version: 1,
+      ratings: { 'movie:existing': 'like' },
+    }))
+    localStorage.setItem('kinora.userPreferences.v1', JSON.stringify({
+      version: 1,
+      ratings: { 'movie:existing': 'like' },
+    }))
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    const backup = new File([JSON.stringify({
+      userPreferences: { version: 1, ratings: { 'movie:imported': 'love' } },
+      prefs: { reduceTransparency: true },
+      personalMedia: '{not-json',
+    })], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
+    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    const exposed = (window as typeof window & {
+      __kinora_store?: { prefs: { reduceTransparency: boolean }; userPreferences: { preferences: { ratings: Record<string, string> } } }
+    }).__kinora_store!
+    expect(exposed.prefs.reduceTransparency).toBe(false)
+    expect(exposed.userPreferences.preferences.ratings).toEqual({ 'movie:existing': 'like' })
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).reduceTransparency).toBe(false)
+    expect(JSON.parse(localStorage.getItem('kinora.userPreferences.v1.default')!).ratings).toEqual({ 'movie:existing': 'like' })
+    expect(document.body.textContent).toContain('Invalid backup file: personal media')
+    expect(document.body.textContent).not.toContain('Backup restored successfully')
+  })
+
+  it('rolls back earlier sections when saving a later JSON backup section fails', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, reduceTransparency: false }))
+    localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({ version: 1, ratings: { 'movie:existing': 'like' } }))
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'kinora.library.v2') throw new Error('Synthetic storage failure')
+      originalSetItem(key, value)
+    })
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    const backup = new File([JSON.stringify({
+      userPreferences: { version: 1, ratings: { 'movie:imported': 'love' } },
+      prefs: { reduceTransparency: true },
+      library: { watchlist: ['movie:imported'] },
+    })], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
+    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    setItemSpy.mockRestore()
+
+    const exposed = (window as typeof window & {
+      __kinora_store?: { prefs: { reduceTransparency: boolean }; userPreferences: { preferences: { ratings: Record<string, string> } } }
+    }).__kinora_store!
+    expect(exposed.prefs.reduceTransparency).toBe(false)
+    expect(exposed.userPreferences.preferences.ratings).toEqual({ 'movie:existing': 'like' })
+    expect(document.body.textContent).toContain('Could not restore the library to this profile')
     expect(document.body.textContent).not.toContain('Backup restored successfully')
   })
 
