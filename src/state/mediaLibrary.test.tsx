@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { usePersonalMediaLibrary, type PersonalMediaLibrary } from './mediaLibrary'
+import { usePersonalMediaLibrary, type AudioTrackState, type PersonalMediaLibrary } from './mediaLibrary'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource } from '../data/personalLibrary'
 
@@ -219,11 +219,26 @@ describe('usePersonalMediaLibrary', () => {
     expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('private-value')
   })
 
+  it('keeps only radio tracks in recently played stations', async () => {
+    await act(async () => currentLib.playAudio({
+      id: 'music-track', name: 'Music Track', provider: 'Music Source',
+      streamUrl: 'https://audio.example/music.mp3', mediaType: 'music',
+    }))
+    expect(currentLib.recentlyPlayedStations).toEqual([])
+
+    await act(async () => currentLib.playAudio({
+      id: 'radio-track', name: 'Radio Track', provider: 'Radio Source',
+      streamUrl: 'https://radio.example/live.mp3', mediaType: 'radio',
+    }))
+    expect(currentLib.recentlyPlayedStations.map((track) => track.id)).toEqual(['radio-track'])
+  })
+
   it('removes legacy custom radio URLs when restoring persisted station history', async () => {
     await act(async () => root.unmount())
     localStorage.setItem('kinora.recently_played_stations.v1', JSON.stringify([
       { id: 'custom-radio-old', name: 'Old custom station', provider: 'Custom Radio Stream', streamUrl: 'https://radio.example/live?token=legacy-secret' },
       { id: 'public-station', name: 'Public station', provider: 'Example Radio', streamUrl: 'https://radio.example/public.mp3' },
+      { id: 'old-music-item', name: 'Old Music Item', provider: 'Music Provider', streamUrl: 'https://audio.example/music.mp3', mediaType: 'music' },
     ]))
 
     root = createRoot(host)
@@ -267,5 +282,54 @@ describe('usePersonalMediaLibrary', () => {
     // Scoped storage keys exist independently
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1.profile-alpha')).not.toBeNull()
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1.profile-beta')).not.toBeNull()
+  })
+
+  it('stops and clears the previous profile audio when switching profiles', async () => {
+    const betaTrack: AudioTrackState = {
+      id: 'beta-track', name: 'Beta Track', provider: 'Beta Library',
+      streamUrl: 'https://audio.example/beta.mp3', mediaType: 'music',
+    }
+    localStorage.setItem('kinora.audio_queue.v1.profile-beta', JSON.stringify([betaTrack]))
+    let profileId = 'profile-alpha'
+    let queueSeenDuringSwitch: string[] = []
+    let audioStateSeenDuringSwitch: { current: string | null; playing: boolean; error: string | null; history: string[]; recent: string[]; sleepTimer: number | null } | null = null
+    function ProfileHarness() {
+      currentLib = usePersonalMediaLibrary(profileId)
+      if (profileId === 'profile-beta') {
+        queueSeenDuringSwitch = currentLib.audioQueue.map((track) => track.id)
+        audioStateSeenDuringSwitch = {
+          current: currentLib.currentAudio?.id ?? null,
+          playing: currentLib.isAudioPlaying,
+          error: currentLib.audioError,
+          history: currentLib.audioHistory.map((track) => track.id),
+          recent: currentLib.recentlyPlayedStations.map((track) => track.id),
+          sleepTimer: currentLib.sleepTimerRemaining,
+        }
+      }
+      return null
+    }
+
+    await act(async () => root.render(<ProfileHarness />))
+    const alphaTrack: AudioTrackState = {
+      id: 'alpha-track', name: 'Alpha Track', provider: 'Alpha Library',
+      streamUrl: 'https://audio.example/alpha.mp3', mediaType: 'music',
+    }
+    await act(async () => currentLib.playAudio(alphaTrack))
+    await act(async () => currentLib.playAudio({ ...alphaTrack, id: 'alpha-track-2', name: 'Alpha Track 2' }))
+    await act(async () => currentLib.setAudioError('Alpha error'))
+    await act(async () => currentLib.setSleepTimer(10))
+    expect(currentLib.currentAudio?.id).toBe('alpha-track-2')
+    expect(currentLib.isAudioPlaying).toBe(true)
+    expect(currentLib.sleepTimerRemaining).toBe(600)
+
+    profileId = 'profile-beta'
+    await act(async () => root.render(<ProfileHarness />))
+    expect(queueSeenDuringSwitch).toEqual(['beta-track'])
+    expect(audioStateSeenDuringSwitch).toEqual({ current: null, playing: false, error: null, history: [], recent: [], sleepTimer: null })
+    expect(currentLib.currentAudio).toBeNull()
+    expect(currentLib.isAudioPlaying).toBe(false)
+    expect(currentLib.audioHistory).toEqual([])
+    expect(currentLib.sleepTimerRemaining).toBeNull()
+    expect(currentLib.audioQueue.map((track) => track.id)).toEqual(['beta-track'])
   })
 })

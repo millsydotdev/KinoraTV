@@ -1,8 +1,16 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BookReaderModal } from './BookReaderModal'
+
+vi.mock('./PdfCanvasViewer', () => ({
+  PdfCanvasViewer: ({ pageIndex = 0, onPageChange }: { pageIndex?: number; onPageChange?: (pageIndex: number, totalPages: number) => void }) => (
+    <div data-testid="pdf-view" data-page-index={pageIndex}>
+      <button type="button" onClick={() => onPageChange?.(pageIndex + 1, 5)}>Next PDF page</button>
+    </div>
+  ),
+}))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -121,5 +129,98 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(status.textContent).toBe('Bookmarked Section 1')
     await act(async () => bookmark.click())
     expect(status.textContent).toContain('Already bookmarked')
+  })
+
+  it('restores the saved chapter and bookmarks when a book is reopened', async () => {
+    localStorage.setItem('kinora.reading_progress.v1', JSON.stringify({
+      'book:test book': {
+        bookKey: 'book:test book',
+        title: 'Test book',
+        chapterIndex: 1,
+        totalChapters: 2,
+        percent: 100,
+        bookmarks: [{ id: 'bookmark-2', chapterIndex: 1, label: 'Saved section', createdAt: '2026-12-01T00:00:00Z' }],
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    }))
+    const { reader } = await openReader()
+    expect(reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow')).toBe('2')
+
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')?.click())
+    expect(reader.querySelector('[aria-label="Table of contents and bookmarks"]')?.textContent).toContain('Saved section')
+  })
+
+  it('saves and reopens bookmarks on PDF pages', async () => {
+    await act(async () => root.render(
+      <BookReaderModal
+        isOpen
+        onClose={() => {}}
+        title="PDF book"
+        initialBook={{ id: 'pdf:sample', title: 'PDF book', author: 'Reader', format: 'pdf', chapters: [], pdfBytes: new Uint8Array([1]) }}
+      />,
+    ))
+    const reader = container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: PDF book"]')!
+    const pdfView = reader.querySelector<HTMLElement>('[data-testid="pdf-view"]')!
+
+    await act(async () => pdfView.querySelector('button')?.click())
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this page"]')?.click())
+    expect(reader.querySelector('[role="status"]')?.textContent).toBe('Bookmarked Page 2')
+    await act(async () => pdfView.querySelector('button')?.click())
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="PDF bookmarks"]')?.click())
+
+    const bookmarks = reader.querySelector('[aria-label="PDF bookmarks"]')!
+    expect(bookmarks.textContent).toContain('Page 2')
+    await act(async () => Array.from(bookmarks.querySelectorAll('button')).find((button) => button.textContent === 'Page 2')?.click())
+    expect(reader.querySelector('[data-testid="pdf-view"]')?.getAttribute('data-page-index')).toBe('1')
+    expect(JSON.parse(localStorage.getItem('kinora.reading_progress.v1') ?? '{}')['pdf:sample'].bookmarks[0].label).toBe('Page 2')
+  })
+
+  it('persists reading measure, margins, and continuous flow by profile', async () => {
+    const { reader } = await openReader()
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Typography and appearance settings"]')?.click())
+
+    await act(async () => Array.from(reader.querySelectorAll('button')).find((button) => button.textContent === 'Narrow')?.click())
+    await act(async () => reader.querySelector('[aria-label="Page margins"]')?.querySelector<HTMLButtonElement>('button')?.click())
+    await act(async () => Array.from(reader.querySelectorAll('button')).find((button) => button.textContent === 'Continuous')?.click())
+
+    const content = reader.querySelector('[aria-label="Reading content"]')!
+    expect(content.classList.contains('is-continuous')).toBe(true)
+    expect(content.classList.contains('margins-compact')).toBe(true)
+    expect(content.querySelectorAll('article')).toHaveLength(2)
+    expect(content.querySelector('article')?.getAttribute('style')).toContain('max-width: 560px')
+
+    const [firstChapter, secondChapter] = Array.from(content.querySelectorAll('article'))
+    vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 700, 500))
+    vi.spyOn(firstChapter!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -200, 680, 200))
+    vi.spyOn(secondChapter!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 24, 680, 400))
+    await act(async () => content.dispatchEvent(new Event('scroll')))
+    expect(reader.querySelector('.book-reader-page-info')?.textContent).toContain('Section 2 of 2 (100%)')
+    expect(JSON.parse(localStorage.getItem('kinora.reader_prefs.v1.default') ?? '{}')).toMatchObject({
+      measure: 'narrow',
+      margins: 'compact',
+      readingMode: 'continuous',
+    })
+  })
+
+  it('reports fullscreen support honestly when the view cannot enter fullscreen', async () => {
+    const { reader } = await openReader()
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[aria-label="Enter fullscreen reader"]')?.click())
+    expect(reader.querySelector('[role="status"]')?.textContent).toBe('Fullscreen is not supported in this view.')
+  })
+
+  it('finds text across chapters and opens the matching section', async () => {
+    const { reader } = await openReader()
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')?.click())
+    const search = reader.querySelector<HTMLInputElement>('input[aria-label="Search this book"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Second chapter text.')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const contents = reader.querySelector('[aria-label="Table of contents and bookmarks"]')!
+    expect(Array.from(contents.querySelectorAll('button'), (button) => button.textContent)).toEqual(['2. Second chapter'])
+    await act(async () => contents.querySelector<HTMLButtonElement>('button')?.click())
+    expect(reader.querySelector('[aria-label="Reading content"] h2')?.textContent).toBe('Second chapter')
+    expect(reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow')).toBe('2')
   })
 })

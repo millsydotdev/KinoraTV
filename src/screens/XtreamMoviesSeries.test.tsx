@@ -18,6 +18,7 @@ const mockNative = vi.hoisted(() => ({
   closeStream: vi.fn(),
   loadXtreamVodDetails: vi.fn(),
   loadXtreamSeries: vi.fn(),
+  loadXtreamArtwork: vi.fn(),
   loadSources: vi.fn(),
   saveSources: vi.fn(),
   isXtreamConnected: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../lib/native', async (importOriginal) => ({
   closeStream: mockNative.closeStream,
   loadXtreamVodDetails: mockNative.loadXtreamVodDetails,
   loadXtreamSeries: mockNative.loadXtreamSeries,
+  loadXtreamArtwork: mockNative.loadXtreamArtwork,
   loadSources: mockNative.loadSources,
   saveSources: mockNative.saveSources,
   isXtreamConnected: mockNative.isXtreamConnected,
@@ -182,6 +184,7 @@ describe('Phase 3: Movies and Series Experience', () => {
     vi.clearAllMocks()
     mockNative.loadSources.mockResolvedValue(null)
     mockNative.isXtreamConnected.mockResolvedValue(true)
+    mockNative.loadXtreamArtwork.mockResolvedValue(null)
     mockNative.loadXtreamVodDetails.mockResolvedValue(sampleVodDetails)
     mockNative.loadXtreamSeries.mockResolvedValue(sampleSeriesDetails)
   })
@@ -465,6 +468,34 @@ describe('Phase 3: Movies and Series Experience', () => {
 
     // Season 2 episode rendered
     expect(host.textContent).toContain('Resurfacing')
+  })
+
+  it('does not reuse the series poster as an episode still or series backdrop', async () => {
+    mockNative.loadXtreamArtwork.mockImplementation(async (key) => `data:image/mock,${key}`)
+    mockNative.loadXtreamSeries.mockResolvedValueOnce({
+      ...sampleSeriesDetails,
+      seasons: sampleSeriesDetails.seasons.map((season) => ({
+        ...season,
+        episodes: season.episodes.map((episode) => episode.id === '2' ? { ...episode, artworkKey: '' } : episode),
+      })),
+    })
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201/episode/2']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: Date.now(), lastSuccess: Date.now(),
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/series/:id/episode/:epId" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    expect(mockNative.loadXtreamArtwork).toHaveBeenCalledWith('xtream:series:201')
+    expect(mockNative.loadXtreamArtwork.mock.calls.filter(([key]) => key === 'xtream:series:201')).toHaveLength(1)
+    expect(host.querySelector<HTMLImageElement>('.detail-backdrop img')?.getAttribute('src')).toBe('data:image/mock,xtream:series:201')
+    expect(host.querySelector<HTMLImageElement>('.episode-detail-hero img')?.getAttribute('src')).not.toBe('data:image/mock,xtream:series:201')
   })
 
   it('opens a deep-linked episode in its owning provider season', async () => {

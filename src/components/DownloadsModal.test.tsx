@@ -130,7 +130,7 @@ describe('DownloadsModal', () => {
       'Downloads & Offline Playback',
     )
     expect(document.getElementById(descriptionId as string)?.textContent).toContain(
-      'Manage downloaded VOD movies, episodes, and offline media',
+      'Manage downloaded movies, episodes, audio, and books on this device',
     )
   })
 
@@ -261,6 +261,24 @@ describe('DownloadsModal', () => {
       expect.objectContaining({ id: 'dl-2', title: 'Dune: Part Two' }),
       'kstream://localhost/downloads/dl-2/video.mp4'
     )
+  })
+
+  it('routes a completed book download to the reader action instead of video playback', async () => {
+    const book = { ...mockItems[1]!, id: 'book-1', title: 'The Fixture Book', kind: 'book', extension: 'epub' }
+    const onOpenBookItem = vi.fn()
+    const onPlay = vi.fn()
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue([book])
+    await act(async () => {
+      root.render(<DownloadsModal open onClose={vi.fn()} onPlayItem={onPlay} onOpenBookItem={onOpenBookItem} />)
+    })
+
+    const openBook = host.querySelector<HTMLButtonElement>('button[title="Open book in Kinora Reader"]')!
+    expect(openBook.textContent).toContain('Open book')
+    expect(host.querySelector('button[title="Play offline stream"]')).toBeNull()
+    await act(async () => openBook.click())
+
+    expect(onOpenBookItem).toHaveBeenCalledWith(expect.objectContaining({ id: 'book-1', kind: 'book' }))
+    expect(onPlay).not.toHaveBeenCalled()
   })
 
   it('renders empty state when no items match', async () => {

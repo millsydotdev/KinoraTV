@@ -140,6 +140,18 @@ describe('qualityBadges', () => {
       })
       expect(badges).toEqual([])
     })
+
+    it('does not present static channel tags as detected facts for a real stream without telemetry', () => {
+      const badges = deriveLiveStreamBadges({
+        videoWidth: 0,
+        videoHeight: 0,
+        tracks: EMPTY_TRACKS,
+        channel: makeChannel({ name: 'Sports 4K HDR10 HEVC 50fps Dolby Atmos', hd: true }),
+        title: 'Sports 4K HDR10 HEVC 50fps Dolby Atmos',
+        hasRealStream: true,
+      })
+      expect(badges).toEqual([])
+    })
   })
 
   describe('deriveChannelBadges', () => {

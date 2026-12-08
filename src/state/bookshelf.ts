@@ -3,6 +3,7 @@
  * Lets users reopen local EPUB/PDF/TXT books and OPDS titles across restarts.
  * Strictly adheres to project typography standards: zero em-dashes.
  */
+import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
 
 export interface BookshelfEntry {
   id: string
@@ -14,9 +15,24 @@ export interface BookshelfEntry {
   fileName?: string
   hasCachedFile?: boolean
   opdsHref?: string
+  downloadId?: string
 }
 
-const MAX_CACHED_BOOK_BYTES = 25 * 1024 * 1024
+function isBookshelfEntry(value: unknown): value is BookshelfEntry {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  return typeof entry.id === 'string'
+    && typeof entry.title === 'string'
+    && typeof entry.author === 'string'
+    && ['epub', 'pdf', 'txt', 'html', 'md'].includes(entry.format as string)
+    && typeof entry.addedAt === 'string'
+    && typeof entry.lastOpenedAt === 'string'
+    && (entry.fileName === undefined || typeof entry.fileName === 'string')
+    && (entry.hasCachedFile === undefined || typeof entry.hasCachedFile === 'boolean')
+    && (entry.opdsHref === undefined || typeof entry.opdsHref === 'string')
+    && (entry.downloadId === undefined || typeof entry.downloadId === 'string')
+}
+
 const DB_NAME = 'kinora.bookshelf.blobs.v1'
 const STORE_NAME = 'books'
 
@@ -33,7 +49,7 @@ export function loadBookshelf(profileId = 'default'): BookshelfEntry[] {
     const raw = localStorage.getItem(getBookshelfStorageKey(profileId))
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    return Array.isArray(parsed) ? parsed.filter(isBookshelfEntry) : []
   } catch {
     return []
   }
@@ -82,7 +98,7 @@ function openBlobDb(): Promise<IDBDatabase | null> {
 }
 
 export async function cacheBookFile(id: string, file: File, profileId = 'default'): Promise<boolean> {
-  if (file.size <= 0 || file.size > MAX_CACHED_BOOK_BYTES) return false
+  if (file.size <= 0 || file.size > MAX_BOOK_FILE_BYTES) return false
   const db = await openBlobDb()
   if (!db) return false
   try {

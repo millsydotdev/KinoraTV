@@ -28,11 +28,12 @@ export interface DownloadsModalProps {
   open: boolean
   onClose: () => void
   onPlayItem?: (item: DownloadItem, streamUrl: string) => void
+  onOpenBookItem?: (item: DownloadItem) => void
 }
 
 type FilterTab = 'all' | 'active' | 'completed'
 
-export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProps) {
+export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: DownloadsModalProps) {
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
   const descriptionId = useId()
@@ -161,7 +162,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
     >
       <div className="downloads-modal">
         <p id={descriptionId} className="downloads-modal-subtitle">
-          Manage downloaded VOD movies, episodes, and offline media
+          Manage downloaded movies, episodes, audio, and books on this device
         </p>
 
         <div className="downloads-filter-tabs" role="tablist">
@@ -206,7 +207,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                   : 'No downloads saved on this device'}
               </p>
               <p className="downloads-empty-hint">
-                Downloaded movies and TV episodes will appear here for offline viewing.
+                Downloaded books open in Reader; movies, episodes, and audio are ready for offline playback.
               </p>
             </div>
           ) : (
@@ -268,7 +269,7 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                       {isCompleted && (
                         <div className="download-completed-info">
                           <span>
-                            {formatBytes(item.totalBytes)} · Ready for offline playback
+                            {formatBytes(item.totalBytes)} · {item.kind === 'book' ? 'Ready to open in Reader' : 'Ready for offline playback'}
                           </span>
                         </div>
                       )}
@@ -282,7 +283,19 @@ export function DownloadsModal({ open, onClose, onPlayItem }: DownloadsModalProp
                     </div>
 
                     <div className="download-row-actions">
-                      {isCompleted && onPlayItem && (
+                      {isCompleted && item.kind === 'book' && onOpenBookItem && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-small"
+                          onClick={() => onOpenBookItem(item)}
+                          title="Open book in Kinora Reader"
+                        >
+                          <Icon name="book" size={14} />
+                          Open book
+                        </button>
+                      )}
+
+                      {isCompleted && item.kind !== 'book' && onPlayItem && (
                         <button
                           type="button"
                           className="btn btn-primary btn-small"

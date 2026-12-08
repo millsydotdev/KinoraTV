@@ -945,6 +945,10 @@ function Shell() {
           <DownloadsModal
             open
             onClose={() => setDownloadsModalOpen(false)}
+            onOpenBookItem={(item) => {
+              setDownloadsModalOpen(false)
+              navigate('/books', { state: { bookDownloadId: item.id } })
+            }}
             onPlayItem={(item) => {
               setDownloadsModalOpen(false)
               navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)

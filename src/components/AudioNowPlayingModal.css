@@ -79,15 +79,27 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   border-radius: 9999px;
-  background: rgba(239, 68, 68, 0.2);
-  color: #ef4444;
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: color-mix(in srgb, var(--bad) 20%, transparent);
+  color: var(--bad);
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+}
+.anp-media-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  border-radius: 9999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
 }
 .anp-live-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--bad);
 }
 
 .anp-close-btn {
@@ -168,27 +180,10 @@
   color: rgba(255, 255, 255, 0.7);
 }
 
-/* Spectrum Wave Visualizer */
-.anp-visualizer-bars {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 4px;
-  height: 48px;
-  width: 100%;
-  margin-bottom: 24px;
-  padding: 0 20px;
-}
-.anp-bar {
-  flex: 1;
-  max-width: 6px;
-  background: linear-gradient(to top, var(--accent), var(--accent-text, #ff6b73));
-  border-radius: 3px;
-  min-height: 4px;
-  transition: height 80ms ease;
-}
-.anp-bar.is-animated {
-  height: 55%;
+.anp-visualizer-unavailable {
+  margin: 0 0 24px;
+  opacity: 0.7;
+  text-align: center;
 }
 
 /* Track Information */

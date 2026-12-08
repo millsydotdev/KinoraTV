@@ -11,6 +11,23 @@ import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../stat
 import './AudioPlayerBar.css'
 
 const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
+const audioPreferenceKey = (name: 'speed' | 'eq_preset', profileId: string) => `kinora.audio_${name}.v1.${profileId}`
+
+function readAudioSpeed(profileId: string): number {
+  try {
+    const saved = Number(localStorage.getItem(audioPreferenceKey('speed', profileId)) ?? (profileId === 'default' ? localStorage.getItem('kinora.audio_speed.v1') : null))
+    if (AUDIO_SPEEDS.includes(saved as (typeof AUDIO_SPEEDS)[number])) return saved
+  } catch {}
+  return 1
+}
+
+function readEqPreset(profileId: string): EqualizerPreset {
+  try {
+    const saved = localStorage.getItem(audioPreferenceKey('eq_preset', profileId)) ?? (profileId === 'default' ? localStorage.getItem('kinora.audio_eq_preset.v1') : null)
+    if (saved && EQ_PRESETS.includes(saved as EqualizerPreset)) return saved as EqualizerPreset
+  } catch {}
+  return 'Flat'
+}
 
 function formatAudioClock(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00'
@@ -21,6 +38,10 @@ function formatAudioClock(sec: number): string {
   const ss = String(rem).padStart(2, '0')
   if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${ss}`
   return `${mins}:${ss}`
+}
+
+function progressTrackId(track: AudioTrackState): string {
+  return track.mediaType === 'audiobook' ? `audiobook:${track.id}` : track.id
 }
 
 export interface EqGains {
@@ -107,18 +128,15 @@ export function AudioPlayerBar({
   const hlsCleanupRef = useRef<(() => void) | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryAttempt, setRetryAttempt] = useState(0)
+  const [playbackPhase, setPlaybackPhase] = useState<'connecting' | 'buffering' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const [timerOpen, setTimerOpen] = useState(false)
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [playbackRate, setPlaybackRate] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('kinora.audio_speed.v1'))
-      if (AUDIO_SPEEDS.includes(saved as (typeof AUDIO_SPEEDS)[number])) return saved
-    } catch {}
-    return 1
-  })
+  const [savedPlaybackRate, setSavedPlaybackRate] = useState(() => ({ profileId, value: readAudioSpeed(profileId) }))
+  const playbackRate = savedPlaybackRate.profileId === profileId ? savedPlaybackRate.value : readAudioSpeed(profileId)
   const lastProgressSaveRef = useRef<number>(0)
   const resumedTrackIdRef = useRef<string | null>(null)
   const playIntentRef = useRef(isPlaying)
@@ -129,9 +147,16 @@ export function AudioPlayerBar({
     : volume
   const togglePlayRef = useRef(onTogglePlay)
   togglePlayRef.current = onTogglePlay
+  const handleTogglePlay = () => {
+    if (!isPlaying && !sourceReadyRef.current && !loading) setRetryAttempt((attempt) => attempt + 1)
+    onTogglePlay()
+  }
+  const transportToggleRef = useRef(handleTogglePlay)
+  transportToggleRef.current = handleTogglePlay
 
   const handlePlayFailure = useCallback(() => {
     setLoading(false)
+    setPlaybackPhase(null)
     if (playIntentRef.current) {
       setError('Stream playback unavailable or blocked by network.')
       togglePlayRef.current()
@@ -143,8 +168,8 @@ export function AudioPlayerBar({
       const clamped = duration > 0 ? Math.max(0, Math.min(duration, targetSec)) : Math.max(0, targetSec)
       audioRef.current.currentTime = clamped
       setCurrentTime(clamped)
-      if (track?.mediaType === 'podcast') {
-        saveEpisodePlaybackProgress(track.id, Math.round(clamped * 1000), false, profileId)
+      if (track?.mediaType === 'podcast' || track?.mediaType === 'audiobook') {
+        saveEpisodePlaybackProgress(progressTrackId(track), Math.round(clamped * 1000), false, profileId)
       }
     }
   }
@@ -190,10 +215,10 @@ export function AudioPlayerBar({
       }
       ms.playbackState = isPlaying ? 'playing' : 'paused'
       ms.setActionHandler('play', () => {
-        if (!playIntentRef.current) togglePlayRef.current()
+        if (!playIntentRef.current) transportToggleRef.current()
       })
       ms.setActionHandler('pause', () => {
-        if (playIntentRef.current) togglePlayRef.current()
+        if (playIntentRef.current) transportToggleRef.current()
       })
       ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => handlePrevious() : null)
       ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => onPlayNext() : null)
@@ -217,9 +242,9 @@ export function AudioPlayerBar({
   const handleCycleSpeed = () => {
     const idx = AUDIO_SPEEDS.indexOf(playbackRate as (typeof AUDIO_SPEEDS)[number])
     const next = AUDIO_SPEEDS[(idx + 1) % AUDIO_SPEEDS.length] ?? 1
-    setPlaybackRate(next)
+    setSavedPlaybackRate({ profileId, value: next })
     try {
-      localStorage.setItem('kinora.audio_speed.v1', String(next))
+      localStorage.setItem(audioPreferenceKey('speed', profileId), String(next))
     } catch {}
   }
 
@@ -237,15 +262,8 @@ export function AudioPlayerBar({
   }, [track?.id, profileId])
 
   // Web Audio Equalizer & Analyser DSP Nodes
-  const [eqPreset, setEqPreset] = useState<EqualizerPreset>(() => {
-    try {
-      const saved = localStorage.getItem('kinora.audio_eq_preset.v1')
-      if (saved && EQ_PRESETS.includes(saved as EqualizerPreset)) {
-        return saved as EqualizerPreset
-      }
-    } catch {}
-    return 'Flat'
-  })
+  const [savedEqPreset, setSavedEqPreset] = useState(() => ({ profileId, value: readEqPreset(profileId) }))
+  const eqPreset = savedEqPreset.profileId === profileId ? savedEqPreset.value : readEqPreset(profileId)
 
   const audioCtxRef = useRef<AudioContext | null>(null)
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null)
@@ -341,7 +359,7 @@ export function AudioPlayerBar({
   // Apply EQ gains in decibels whenever preset or play state changes
   useEffect(() => {
     try {
-      localStorage.setItem('kinora.audio_eq_preset.v1', eqPreset)
+      localStorage.setItem(audioPreferenceKey('eq_preset', profileId), eqPreset)
     } catch {}
 
     const ctx = audioCtxRef.current
@@ -358,7 +376,7 @@ export function AudioPlayerBar({
     bass.gain.value = gains.bass
     mid.gain.value = gains.mid
     treble.gain.value = gains.treble
-  }, [eqPreset, isPlaying])
+  }, [eqPreset, isPlaying, profileId])
 
   // Close Web Audio context and Rust session on full component unmount
   useEffect(() => {
@@ -398,6 +416,7 @@ export function AudioPlayerBar({
       releaseActiveSession()
       setError(null)
       setLoading(false)
+      setPlaybackPhase(null)
       setNowPlayingExpanded(false)
       setQueueOpen(false)
       setTimerOpen(false)
@@ -433,6 +452,7 @@ export function AudioPlayerBar({
     const currentTrack = track
     setError(null)
     setLoading(true)
+    setPlaybackPhase('connecting')
     releaseActiveSession()
 
     async function loadAudio() {
@@ -462,8 +482,11 @@ export function AudioPlayerBar({
         if (isHls) {
           const destroyHls = await attachHlsMedia(el, src, (msg) => {
             if (active) {
+              sourceReadyRef.current = false
               setLoading(false)
+              setPlaybackPhase(null)
               setError(msg)
+              if (playIntentRef.current) togglePlayRef.current()
             }
           })
           if (!active) {
@@ -493,11 +516,15 @@ export function AudioPlayerBar({
           }
         } else {
           el.pause()
-          if (active) setLoading(false)
+          if (active) {
+            setLoading(false)
+            setPlaybackPhase(null)
+          }
         }
       } catch {
         if (active) {
           setLoading(false)
+          setPlaybackPhase(null)
           if (playIntentRef.current) handlePlayFailure()
           else setError('Stream playback unavailable or blocked by network.')
         }
@@ -510,7 +537,7 @@ export function AudioPlayerBar({
       active = false
       releaseActiveSession()
     }
-  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure])
+  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, retryAttempt])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
@@ -579,6 +606,7 @@ export function AudioPlayerBar({
 
   const handleStop = () => {
     releaseActiveSession()
+    setPlaybackPhase(null)
     if (audioRef.current) {
       audioRef.current.pause()
       audioRef.current.removeAttribute('src')
@@ -599,12 +627,12 @@ export function AudioPlayerBar({
       track={track}
       isPlaying={isPlaying}
       volume={volume}
-      onTogglePlay={onTogglePlay}
+      onTogglePlay={handleTogglePlay}
       onVolumeChange={onVolumeChange}
       onPlayNext={onPlayNext}
       hasQueue={queue.length > 0}
       eqPreset={eqPreset}
-      onSelectEqPreset={setEqPreset}
+      onSelectEqPreset={(value) => setSavedEqPreset({ profileId, value })}
       analyserNode={analyserNode}
       sampleRate={sampleRate}
       currentTime={currentTime}
@@ -625,24 +653,41 @@ export function AudioPlayerBar({
       <aside ref={barRef} className="audio-player-bar material-surface" data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
-          onWaiting={() => setLoading(true)}
+          onWaiting={() => {
+            setLoading(true)
+            setPlaybackPhase('buffering')
+          }}
+          onStalled={() => {
+            setLoading(true)
+            setPlaybackPhase('buffering')
+          }}
           onPlaying={() => {
             setLoading(false)
+            setPlaybackPhase(null)
             setError(null)
             if (audioRef.current) {
               audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
             }
           }}
-          onError={() => { setLoading(false); setError('Unable to connect to audio stream.') }}
+          onError={() => {
+            sourceReadyRef.current = false
+            setLoading(false)
+            setPlaybackPhase(null)
+            setError('Unable to connect to audio stream.')
+            if (playIntentRef.current) togglePlayRef.current()
+          }}
+          onPause={() => {
+            if (!playIntentRef.current) setPlaybackPhase(null)
+          }}
           onTimeUpdate={() => {
             if (audioRef.current) {
               const nowSec = audioRef.current.currentTime
               setCurrentTime(nowSec)
-              if (track.mediaType === 'podcast' && nowSec > 0) {
+              if ((track.mediaType === 'podcast' || track.mediaType === 'audiobook') && nowSec > 0) {
                 const nowMs = Date.now()
                 if (nowMs - lastProgressSaveRef.current >= 5000) {
                   lastProgressSaveRef.current = nowMs
-                  saveEpisodePlaybackProgress(track.id, Math.round(nowSec * 1000), false, profileId)
+                  saveEpisodePlaybackProgress(progressTrackId(track), Math.round(nowSec * 1000), false, profileId)
                 }
               }
             }
@@ -657,10 +702,11 @@ export function AudioPlayerBar({
               const dur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
               setDuration(dur)
               audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
-              const resumeKey = `${profileId}:${track.id}`
-              if (track.mediaType === 'podcast' && resumedTrackIdRef.current !== resumeKey) {
+              const progressId = progressTrackId(track)
+              const resumeKey = `${profileId}:${track.mediaType}:${track.id}`
+              if ((track.mediaType === 'podcast' || track.mediaType === 'audiobook') && resumedTrackIdRef.current !== resumeKey) {
                 resumedTrackIdRef.current = resumeKey
-                const saved = getEpisodePlaybackProgress(track.id, profileId)
+                const saved = getEpisodePlaybackProgress(progressId, profileId)
                 if (saved && !saved.isFinished && saved.positionMs > 2000) {
                   const targetSec = saved.positionMs / 1000
                   if (dur <= 0 || targetSec < dur - 5) {
@@ -675,14 +721,19 @@ export function AudioPlayerBar({
             if (repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
               setCurrentTime(0)
+              if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
+                saveEpisodePlaybackProgress(progressTrackId(track), 0, false, profileId)
+              }
               void audioRef.current.play().catch(() => {})
               return
             }
-            if (track.mediaType === 'podcast') {
-              saveEpisodePlaybackProgress(track.id, 0, true, profileId)
+            if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
+              saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
             }
             if (queue.length > 0 && onPlayNext) {
               onPlayNext()
+            } else if (playIntentRef.current) {
+              togglePlayRef.current()
             }
           }}
         />
@@ -754,7 +805,7 @@ export function AudioPlayerBar({
               <button
                 type="button"
                 className="audio-player-btn audio-player-btn-main"
-                onClick={onTogglePlay}
+                onClick={handleTogglePlay}
                 aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
                 title={isPlaying ? 'Pause' : 'Play'}
               >
@@ -985,6 +1036,13 @@ export function AudioPlayerBar({
                 <Icon name="close" size={14} />
               </button>
             </div>
+          </div>
+        )}
+        {!error && playbackPhase && (
+          <div className="audio-player-status-row">
+            <span className="faint" role="status">
+              {playbackPhase === 'buffering' ? 'Buffering audio…' : 'Connecting to audio stream…'}
+            </span>
           </div>
         )}
       </aside>

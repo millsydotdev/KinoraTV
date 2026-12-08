@@ -21,12 +21,13 @@ export interface AudioVisualizerProps {
 }
 
 const BAR_COUNT = 48
+const FALLBACK_ACCENT = 'rgb(220, 38, 38)'
 
 export function AudioVisualizer({
   analyserNode,
   isPlaying,
   defaultMode = 'bars',
-  accentColor = 'rgb(var(--accent, 220 38 38))',
+  accentColor = `var(--accent, ${FALLBACK_ACCENT})`,
   height = 96,
   showControls = true,
   className = '',
@@ -58,7 +59,24 @@ export function AudioVisualizer({
       timeData = new Uint8Array(analyserNode.frequencyBinCount)
     }
 
-    let phase = 0
+    // Canvas gradients cannot resolve CSS variables. Ask the DOM for the actual colour,
+    // then let the canvas parser accept it or retain a known-good fallback.
+    const resolveAccent = () => {
+      const previousFill = ctx.fillStyle
+      ctx.fillStyle = FALLBACK_ACCENT
+      ctx.fillStyle = window.getComputedStyle(canvas).color
+      const resolved = ctx.fillStyle
+      ctx.fillStyle = previousFill
+      return typeof resolved === 'string' ? resolved : FALLBACK_ACCENT
+    }
+    let resolvedAccent = resolveAccent()
+    const themeObserver = typeof MutationObserver === 'undefined'
+      ? null
+      : new MutationObserver(() => { resolvedAccent = resolveAccent() })
+    themeObserver?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'class', 'data-theme'],
+    })
 
     const renderFrame = () => {
       ctx.clearRect(0, 0, width, height)
@@ -67,16 +85,13 @@ export function AudioVisualizer({
         analyserNode.getByteFrequencyData(freqData as any)
         analyserNode.getByteTimeDomainData(timeData as any)
       }
-
-      phase += 0.05
-
       // Mode 1: Frequency Spectrum Bars with Peak Decay
       if (mode === 'bars') {
         const gap = 2
         const barWidth = Math.max(2, (width - (BAR_COUNT - 1) * gap) / BAR_COUNT)
         const gradient = ctx.createLinearGradient(0, height, 0, 0)
         gradient.addColorStop(0, 'rgba(255, 255, 255, 0.15)')
-        gradient.addColorStop(0.5, accentColor)
+        gradient.addColorStop(0.5, resolvedAccent)
         gradient.addColorStop(1, '#ffffff')
 
         for (let i = 0; i < BAR_COUNT; i++) {
@@ -84,11 +99,6 @@ export function AudioVisualizer({
           if (analyserNode && isPlaying && freqData) {
             const binIdx = Math.floor((i / BAR_COUNT) * (freqData.length * 0.75))
             value = (freqData[binIdx] || 0) / 255
-          } else if (isPlaying) {
-            // Simulated harmonic bars when live analyser is bypassed
-            const harmonic = Math.sin(phase + i * 0.3) * 0.5 + 0.5
-            const sub = Math.sin(phase * 0.7) * 0.2
-            value = Math.max(0.08, harmonic * (1 - (i / BAR_COUNT) * 0.4) + sub)
           } else {
             value = 0.04
           }
@@ -132,9 +142,9 @@ export function AudioVisualizer({
       else if (mode === 'wave') {
         ctx.beginPath()
         ctx.lineWidth = 2.5
-        ctx.strokeStyle = accentColor
+        ctx.strokeStyle = resolvedAccent
         ctx.shadowBlur = 10
-        ctx.shadowColor = accentColor
+        ctx.shadowColor = resolvedAccent
 
         const points = 64
         const sliceWidth = width / (points - 1)
@@ -143,8 +153,6 @@ export function AudioVisualizer({
           if (analyserNode && isPlaying && timeData) {
             const idx = Math.floor((i / points) * timeData.length)
             v = (timeData[idx] || 128) / 255
-          } else if (isPlaying) {
-            v = 0.5 + Math.sin(phase * 2 + i * 0.25) * 0.35 * Math.cos(phase * 0.5)
           }
 
           const y = v * height
@@ -169,15 +177,13 @@ export function AudioVisualizer({
         if (analyserNode && isPlaying && freqData) {
           const bassSum = freqData.slice(0, 8).reduce((a, b) => a + b, 0)
           power = bassSum / (8 * 255)
-        } else if (isPlaying) {
-          power = Math.sin(phase * 1.5) * 0.3 + 0.5
         }
 
         for (let r = 1; r <= 3; r++) {
           const ringRadius = (maxRadius * (r / 3)) * (0.8 + power * 0.3)
           ctx.beginPath()
           ctx.arc(cx, cy, Math.max(4, ringRadius), 0, Math.PI * 2)
-          ctx.strokeStyle = accentColor
+          ctx.strokeStyle = resolvedAccent
           ctx.lineWidth = 2
           ctx.globalAlpha = Math.max(0.15, (4 - r) / 4 * power)
           ctx.stroke()
@@ -194,13 +200,11 @@ export function AudioVisualizer({
         if (analyserNode && isPlaying && freqData) {
           const sum = freqData.reduce((a, b) => a + b, 0)
           rms = sum / (freqData.length * 255)
-        } else if (isPlaying) {
-          rms = 0.2 + Math.abs(Math.sin(phase)) * 0.4
         }
 
         const radius = Math.min(cx, cy) * (0.6 + rms * 0.6)
         const radGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius)
-        radGrad.addColorStop(0, accentColor)
+        radGrad.addColorStop(0, resolvedAccent)
         radGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
 
         ctx.fillStyle = radGrad
@@ -209,12 +213,13 @@ export function AudioVisualizer({
         ctx.fill()
       }
 
-      animFrameRef.current = requestAnimationFrame(renderFrame)
+      if (analyserNode && isPlaying) animFrameRef.current = requestAnimationFrame(renderFrame)
     }
 
     renderFrame()
 
     return () => {
+      themeObserver?.disconnect()
       if (animFrameRef.current !== null) {
         cancelAnimationFrame(animFrameRef.current)
       }
@@ -223,7 +228,7 @@ export function AudioVisualizer({
 
   return (
     <div className={`audio-vis-container ${className}`}>
-      <canvas ref={canvasRef} className="audio-vis-canvas" style={{ height }} />
+      <canvas ref={canvasRef} className="audio-vis-canvas" style={{ height, color: accentColor }} />
 
       {showControls && (
         <div className="audio-vis-modes" role="group" aria-label="Audio Visualizer Mode">
@@ -232,6 +237,7 @@ export function AudioVisualizer({
               key={m}
               type="button"
               className={`audio-vis-mode-btn ${mode === m ? 'is-active' : ''}`}
+              aria-pressed={mode === m}
               onClick={() => setMode(m)}
             >
               {m === 'bars' ? 'Bars' : m === 'wave' ? 'Wave' : m === 'halo' ? 'Halo' : 'Glow'}

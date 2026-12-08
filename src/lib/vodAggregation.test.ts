@@ -110,6 +110,13 @@ describe('aggregateVodTitles', () => {
     ], sourceNames)
     expect(aggregated[0]?.id).toBe('4k')
   })
+
+  it('does not duplicate a source variant when a catalogue repeats the same item', () => {
+    const aggregated = aggregateVodTitles([mockTitles[0]!, mockTitles[0]!], sourceNames)
+    expect(aggregated).toHaveLength(1)
+    expect(aggregated[0]?.variants).toHaveLength(1)
+    expect(aggregated[0]?.totalSources).toBe(1)
+  })
 })
 
 describe('findAlternateVodVariants', () => {
@@ -152,6 +159,17 @@ describe('findAlternateVodVariants', () => {
     expect(variants[1]?.name).toBe('Backup Mirror - 4K')
     expect(variants[1]?.streamUrl).toBe('xtream://src-2/movie/movie-2?ext=mkv')
   })
+
+  it('does not repeat a provider title in the detail-page stream switcher', () => {
+    const variants = findAlternateVodVariants(
+      'Inception',
+      2010,
+      [...mockCatalogue, mockCatalogue[0]!],
+      { 'src-1': 'Primary Server', 'src-2': 'Backup Mirror' },
+    )
+
+    expect(variants.map((variant) => variant.id)).toEqual(['src-1:movie-1', 'src-2:movie-2'])
+  })
 })
 
 describe('aggregateUniversalMedia', () => {
@@ -166,5 +184,16 @@ describe('aggregateUniversalMedia', () => {
     ])
     expect(groups).toHaveLength(2)
     expect(new Set(groups.map((group) => group.canonicalId)).size).toBe(2)
+  })
+
+  it('keeps a repeated source item to one variant in the unified library', () => {
+    const shared = {
+      id: 'same-id', sourceId: 'src-1', sourceName: 'Source', sourceKind: 'media-server' as const,
+      title: 'The Signal', year: 2024, streamUrl: 'https://example.com/video.mp4', mediaKind: 'movie' as const,
+    }
+    const groups = aggregateUniversalMedia([shared, shared])
+    expect(groups).toHaveLength(1)
+    expect(groups[0]?.variants).toHaveLength(1)
+    expect(groups[0]?.totalSources).toBe(1)
   })
 })

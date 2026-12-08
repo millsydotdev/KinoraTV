@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act, useEffect } from 'react'
+import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
+import * as playback from '../lib/playback'
 import { StoreProvider } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState } from '../state/mediaLibrary'
@@ -16,9 +17,19 @@ const native = vi.hoisted(() => ({
   saveSources: vi.fn(() => Promise.resolve()),
 }))
 
+const podcastProgress = vi.hoisted(() => ({
+  get: vi.fn((): { positionMs: number; isFinished: boolean } | null => null),
+  save: vi.fn(),
+}))
+
 vi.mock('../lib/native', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/native')>()),
   ...native,
+}))
+vi.mock('../state/podcastSubscriptions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../state/podcastSubscriptions')>()),
+  getEpisodePlaybackProgress: podcastProgress.get,
+  saveEpisodePlaybackProgress: podcastProgress.save,
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -42,6 +53,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
   beforeEach(() => {
     localStorage.clear()
+    podcastProgress.get.mockReset().mockReturnValue(null)
+    podcastProgress.save.mockReset()
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -238,13 +251,14 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
   })
 
   it('keeps playback errors out of the transport row and lets the listener dismiss them', async () => {
+    const onTogglePlay = vi.fn()
     await act(async () => {
       root.render(
         <AudioPlayerBar
           track={sampleTrack}
-          isPlaying={false}
+          isPlaying
           volume={0.8}
-          onTogglePlay={() => {}}
+          onTogglePlay={onTogglePlay}
           onStop={() => {}}
           onVolumeChange={() => {}}
         />,
@@ -258,6 +272,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     const alert = document.querySelector('[role="alert"]')!
     expect(alert.textContent).toContain('Unable to connect to audio stream.')
+    expect(onTogglePlay).toHaveBeenCalledTimes(1)
     expect(alert.closest('.audio-player-controls')).toBeNull()
     expect(alert.parentElement?.classList.contains('audio-player-status-row')).toBe(true)
 
@@ -265,6 +280,83 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       document.querySelector<HTMLButtonElement>('[aria-label="Dismiss audio playback error"]')?.click()
     })
     expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('clears play intent after a fatal HLS error while keeping the engine message', async () => {
+    let failHls: ((message: string) => void) | undefined
+    native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/audio-hls-handle', session: 43, format: 'hls' })
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-retry-handle', session: 44, format: 'direct' })
+    vi.spyOn(playback, 'attachHlsMedia').mockImplementation(async (_element, _url, onFatalError) => {
+      failHls = onFatalError
+      return () => {}
+    })
+    const hlsTrack = { ...sampleTrack, streamUrl: 'https://radio.example.com/live.m3u8' }
+    function Harness() {
+      const [isPlaying, setIsPlaying] = useState(true)
+      return <AudioPlayerBar track={hlsTrack} isPlaying={isPlaying} volume={0.8} onTogglePlay={() => setIsPlaying((playing) => !playing)} onStop={() => {}} onVolumeChange={() => {}} />
+    }
+
+    await act(async () => {
+      root.render(<Harness />)
+    })
+    await settle()
+
+    expect(failHls).toBeTypeOf('function')
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    await act(async () => failHls?.('HLS decoder stopped'))
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')).not.toBeNull()
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('HLS decoder stopped')
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click())
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/audio-retry-handle')
+  })
+
+  it('reopens a native audio session when playback is started again after stream-open failure', async () => {
+    native.openStream.mockRejectedValueOnce(new Error('fixture connection failure'))
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-recovered-handle', session: 45, format: 'direct' })
+    function Harness() {
+      const [isPlaying, setIsPlaying] = useState(true)
+      return <AudioPlayerBar track={sampleTrack} isPlaying={isPlaying} volume={0.8} onTogglePlay={() => setIsPlaying((playing) => !playing)} onStop={() => {}} onVolumeChange={() => {}} />
+    }
+
+    await act(async () => root.render(<Harness />))
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')).not.toBeNull()
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click())
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/audio-recovered-handle')
+  })
+
+  it.each(['podcast', 'audiobook'] as const)('clears play intent when a %s ends with an empty queue', async (mediaType) => {
+    const onTogglePlay = vi.fn()
+    const track = { ...sampleTrack, id: `${mediaType}-ended`, mediaType }
+    await act(async () => {
+      root.render(<AudioPlayerBar track={track} isPlaying volume={0.8} onTogglePlay={onTogglePlay} onStop={() => {}} onVolumeChange={() => {}} />)
+    })
+    await settle()
+
+    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('ended')))
+
+    expect(onTogglePlay).toHaveBeenCalledOnce()
+    expect(podcastProgress.save).toHaveBeenCalledWith(mediaType === 'audiobook' ? `audiobook:${track.id}` : track.id, 0, true, 'default')
+  })
+
+  it('reports connecting and buffering until the media element actually plays', async () => {
+    await act(async () => {
+      root.render(<AudioPlayerBar track={sampleTrack} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />)
+    })
+    await settle()
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Connecting to audio stream…')
+    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('waiting')))
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Buffering audio…')
+    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('playing')))
+    expect(document.querySelector('[role="status"]')).toBeNull()
   })
 
   it('portals AudioNowPlayingModal directly to document.body outside .audio-player-bar', async () => {
@@ -425,5 +517,159 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       audio.dispatchEvent(new Event('ended'))
     })
     expect(onPlayNext).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads audio speed and EQ preferences from the active profile', async () => {
+    localStorage.setItem('kinora.audio_speed.v1', '2')
+    localStorage.setItem('kinora.audio_eq_preset.v1', 'Club')
+    localStorage.setItem('kinora.audio_speed.v1.profile-alpha', '1.5')
+    localStorage.setItem('kinora.audio_speed.v1.profile-beta', '0.75')
+    localStorage.setItem('kinora.audio_eq_preset.v1.profile-alpha', 'Bass Boost')
+    localStorage.setItem('kinora.audio_eq_preset.v1.profile-beta', 'Spoken Word')
+    const podcastTrack: AudioTrackState = {
+      id: 'profile-audio-preferences',
+      streamUrl: 'https://podcast.example.com/preferences.mp3',
+      name: 'Profile preferences',
+      provider: 'Example Cast',
+      mediaType: 'podcast',
+    }
+    const props = {
+      track: podcastTrack,
+      isPlaying: false,
+      volume: 0.8,
+      onTogglePlay: vi.fn(),
+      onStop: vi.fn(),
+      onVolumeChange: vi.fn(),
+    }
+
+    await act(async () => root.render(
+      <StoreProvider><PlaybackProvider><AudioPlayerBar {...props} profileId="profile-alpha" /></PlaybackProvider></StoreProvider>,
+    ))
+    expect(document.querySelector('[aria-label="Playback speed 1.5x"]')).not.toBeNull()
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Expand Now Playing Visualizer"]')!.click())
+    expect(document.querySelector('[aria-label="Equalizer preset"] button[aria-pressed="true"]')?.textContent).toBe('Bass Boost')
+
+    await act(async () => root.render(
+      <StoreProvider><PlaybackProvider><AudioPlayerBar {...props} profileId="profile-beta" /></PlaybackProvider></StoreProvider>,
+    ))
+    expect(document.querySelector('[aria-label="Playback speed 0.75x"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Equalizer preset"] button[aria-pressed="true"]')?.textContent).toBe('Spoken Word')
+    expect(localStorage.getItem('kinora.audio_speed.v1.profile-beta')).toBe('0.75')
+    expect(localStorage.getItem('kinora.audio_eq_preset.v1.profile-beta')).toBe('Spoken Word')
+
+    await act(async () => root.render(
+      <StoreProvider><PlaybackProvider><AudioPlayerBar {...props} profileId="default" /></PlaybackProvider></StoreProvider>,
+    ))
+    expect(document.querySelector('[aria-label="Playback speed 2x"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Equalizer preset"] button[aria-pressed="true"]')?.textContent).toBe('Club')
+  })
+
+  it('resumes an in-progress podcast after audio metadata loads', async () => {
+    const podcastTrack: AudioTrackState = {
+      id: 'ep-resume-fixture',
+      streamUrl: 'https://podcast.example.test/resume-fixture.mp3',
+      name: 'Resume Fixture',
+      provider: 'Fixture Cast',
+      mediaType: 'podcast',
+      accentHue: 35,
+    }
+    podcastProgress.get.mockReturnValue({ positionMs: 125000, isFinished: false })
+
+    await act(async () => root.render(
+      <StoreProvider>
+        <PlaybackProvider>
+          <AudioPlayerBar
+            track={podcastTrack}
+            isPlaying={true}
+            volume={0.8}
+            onTogglePlay={vi.fn()}
+            onStop={vi.fn()}
+            onVolumeChange={vi.fn()}
+          />
+        </PlaybackProvider>
+      </StoreProvider>,
+    ))
+    await settle()
+
+    const audio = document.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 600, configurable: true })
+    await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+
+    expect(podcastProgress.get).toHaveBeenCalledWith('ep-resume-fixture', expect.any(String))
+    expect(audio.currentTime).toBe(125)
+
+    audio.currentTime = 130
+    await act(async () => audio.dispatchEvent(new Event('timeupdate')))
+    expect(podcastProgress.save).toHaveBeenCalledWith('ep-resume-fixture', 130000, false, expect.any(String))
+  })
+
+  it('resumes and saves audiobook progress in the active profile without colliding with podcast ids', async () => {
+    const audiobookTrack: AudioTrackState = {
+      id: 'shared-item-id',
+      streamUrl: 'https://audio.example.test/book.mp3',
+      name: 'Fixture Book',
+      provider: 'Fixture Library',
+      mediaType: 'audiobook',
+    }
+    podcastProgress.get.mockReturnValue({ positionMs: 125000, isFinished: false })
+
+    await act(async () => root.render(
+      <StoreProvider>
+        <PlaybackProvider>
+          <AudioPlayerBar
+            profileId="profile-reader"
+            track={audiobookTrack}
+            isPlaying={true}
+            volume={0.8}
+            onTogglePlay={vi.fn()}
+            onStop={vi.fn()}
+            onVolumeChange={vi.fn()}
+          />
+        </PlaybackProvider>
+      </StoreProvider>,
+    ))
+    await settle()
+
+    const audio = document.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 600, configurable: true })
+    await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+
+    expect(podcastProgress.get).toHaveBeenCalledWith('audiobook:shared-item-id', 'profile-reader')
+    expect(audio.currentTime).toBe(125)
+
+    audio.currentTime = 130
+    await act(async () => audio.dispatchEvent(new Event('timeupdate')))
+    expect(podcastProgress.save).toHaveBeenCalledWith('audiobook:shared-item-id', 130000, false, 'profile-reader')
+
+    await act(async () => audio.dispatchEvent(new Event('ended')))
+    expect(podcastProgress.save).toHaveBeenLastCalledWith('audiobook:shared-item-id', 0, true, 'profile-reader')
+  })
+
+  it.each(['podcast', 'audiobook'] as const)('resets %s progress when repeat-one restarts playback', async (mediaType) => {
+    const track: AudioTrackState = {
+      id: 'repeat-progress-fixture', name: 'Repeat Fixture', provider: 'Fixture Source',
+      streamUrl: 'https://audio.example.test/repeat.mp3', mediaType,
+    }
+    await act(async () => root.render(
+      <AudioPlayerBar
+        track={track}
+        isPlaying
+        volume={0.8}
+        repeatMode="one"
+        onTogglePlay={vi.fn()}
+        onStop={vi.fn()}
+        onVolumeChange={vi.fn()}
+      />,
+    ))
+    await settle()
+
+    const audio = document.querySelector('audio')!
+    audio.currentTime = 270
+    await act(async () => audio.dispatchEvent(new Event('ended')))
+
+    const progressId = mediaType === 'audiobook' ? 'audiobook:repeat-progress-fixture' : 'repeat-progress-fixture'
+    expect(audio.currentTime).toBe(0)
+    expect(podcastProgress.save).toHaveBeenCalledWith(progressId, 0, false, expect.any(String))
+    expect(podcastProgress.save).not.toHaveBeenCalledWith(progressId, 0, true, expect.any(String))
   })
 })

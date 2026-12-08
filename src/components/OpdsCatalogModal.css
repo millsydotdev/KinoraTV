@@ -200,6 +200,23 @@
   background: var(--surface-3);
 }
 
+.opds-acq-unsupported {
+  color: var(--text-3);
+  font-size: 0.72rem;
+}
+
+.opds-feed-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m, 8px);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
 .opds-pagination-bar {
   display: flex;
   justify-content: center;

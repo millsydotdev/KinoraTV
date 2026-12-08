@@ -184,7 +184,7 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
   }
 
   // Direct contentId lookup in metadata engine
-  if (contentId) {
+  if (contentId && type !== 'season-artwork' && type !== 'episode-still') {
     const byId = artworkEngine.getArtwork(contentId, type)
     if (byId?.sourceUrl?.trim() && byId.sourceProvider !== 'embedded' && isValidArtForRole(byId.sourceUrl, type, title)) {
       return {
@@ -208,7 +208,7 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
   }
 
   // Title + year lookup in metadata engine (external enriched records only; bundled handled separately)
-  if (title) {
+  if (title && type !== 'season-artwork' && type !== 'episode-still') {
     const enriched = artworkEngine.findArtwork(title, type, year, channelId)
     if (enriched?.sourceUrl?.trim() && isValidArtForRole(enriched.sourceUrl, type, title)) {
       const isExternal = enriched.sourceProvider === 'tmdb' || enriched.sourceProvider === 'tvmaze' || enriched.sourceProvider === 'tvdb'

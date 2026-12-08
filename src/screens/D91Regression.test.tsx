@@ -42,7 +42,7 @@ describe('D9.1 Interaction Closure Regression & Validation Suite', () => {
       mediaType: 'radio',
     }
 
-    it('displays (Simulated) when AnalyserNode is unavailable to avoid false live claims', async () => {
+    it('reports unavailable analysis without animated simulated bars when AnalyserNode is missing', async () => {
       await mount(
         <AudioNowPlayingModal
           isOpen={true}
@@ -56,12 +56,12 @@ describe('D9.1 Interaction Closure Regression & Validation Suite', () => {
         />
       )
 
-      expect(container.textContent).toContain('Kinora Audio Engine (Simulated)')
+      expect(container.textContent).toContain('Audio analysis unavailable')
       const bars = container.querySelectorAll('.anp-bar.is-animated')
-      expect(bars.length).toBe(24)
+      expect(bars.length).toBe(0)
     })
 
-    it('renders live DSP badge when real AnalyserNode is supplied', async () => {
+    it('renders active audio analysis status when real AnalyserNode is supplied', async () => {
       const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((_cb) => {
         // Run once for initial frame then return dummy handle
         return 1
@@ -85,7 +85,7 @@ describe('D9.1 Interaction Closure Regression & Validation Suite', () => {
         />
       )
 
-      expect(container.textContent).toContain('Kinora Audio Engine (Live DSP)')
+      expect(container.textContent).toContain('Audio analysis active')
       rafSpy.mockRestore()
     })
 

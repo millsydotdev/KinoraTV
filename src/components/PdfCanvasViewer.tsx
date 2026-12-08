@@ -5,6 +5,7 @@ export interface PdfCanvasViewerProps {
   bytes: Uint8Array
   title: string
   initialPage?: number
+  pageIndex?: number
   onPageChange?: (pageIndex: number, totalPages: number) => void
 }
 
@@ -23,18 +24,19 @@ interface PdfDocumentLike {
 
 /**
  * CSP-safe canvas PDF renderer powered by pdfjs-dist.
- * Uses `isEvalSupported: false` and a bundled same-origin worker asset so Kinora's
- * strict `script-src 'self'` CSP remains completely intact across WebKitGTK, WKWebView, and WebView2.
+ * Uses a bundled same-origin worker asset so Kinora's strict script CSP remains intact across WebViews.
  */
 export function PdfCanvasViewer({
   bytes,
   title,
   initialPage = 0,
+  pageIndex,
   onPageChange,
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const docRef = useRef<PdfDocumentLike | null>(null)
+  const pageIndexRef = useRef(pageIndex)
   const [pageNumber, setPageNumber] = useState(Math.max(1, initialPage + 1))
   const [pageInput, setPageInput] = useState(String(Math.max(1, initialPage + 1)))
   const [numPages, setNumPages] = useState(0)
@@ -45,6 +47,13 @@ export function PdfCanvasViewer({
   const [loading, setLoading] = useState(true)
   const [rendering, setRendering] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    pageIndexRef.current = pageIndex
+    if (pageIndex !== undefined && numPages > 0) {
+      setPageNumber(Math.max(1, Math.min(pageIndex + 1, numPages)))
+    }
+  }, [pageIndex, numPages])
 
   useEffect(() => {
     setPageInput(String(pageNumber))
@@ -94,7 +103,7 @@ export function PdfCanvasViewer({
         }
 
         docRef.current = doc
-        const clamped = Math.max(1, Math.min(initialPage + 1, doc.numPages))
+        const clamped = Math.max(1, Math.min((pageIndexRef.current ?? initialPage) + 1, doc.numPages))
         setNumPages(doc.numPages)
         setPageNumber(clamped)
         onPageChange?.(clamped - 1, doc.numPages)
@@ -189,6 +198,7 @@ export function PdfCanvasViewer({
   useEffect(() => {
     if (numPages <= 1) return
     const onKey = (e: KeyboardEvent) => {
+      if (document.activeElement !== canvasRef.current) return
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault()
         setPageNumber((p) => Math.min(numPages, p + 1))
@@ -355,6 +365,8 @@ export function PdfCanvasViewer({
       >
         <canvas
           ref={canvasRef}
+          className="pdf-reader-page-canvas"
+          tabIndex={0}
           aria-label={`PDF page ${pageNumber} of ${title}`}
           data-rendered={(!loading && !rendering && numPages > 0 && !error) ? 'true' : 'false'}
           style={{

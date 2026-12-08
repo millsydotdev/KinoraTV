@@ -134,7 +134,10 @@ describe('OPDS 1.2 and 2.0 Catalogue Parser', () => {
     expect(classifyEbookFormat('application/pdf')).toBe('pdf')
     expect(classifyEbookFormat('', 'document.pdf')).toBe('pdf')
     expect(classifyEbookFormat('text/html')).toBe('html')
+    expect(classifyEbookFormat('', 'document.xhtml')).toBe('html')
     expect(classifyEbookFormat('text/plain')).toBe('txt')
+    expect(classifyEbookFormat('text/markdown')).toBe('txt')
+    expect(classifyEbookFormat('', 'document.md')).toBe('txt')
     expect(classifyEbookFormat('application/octet-stream')).toBe('other')
   })
 

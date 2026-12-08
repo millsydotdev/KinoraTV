@@ -13,6 +13,8 @@ import {
   getPodcastEpisodes,
   saveEpisodePlaybackProgress,
   getEpisodePlaybackProgress,
+  podcastStorageKey,
+  PODCAST_PROGRESS_STORAGE_KEY,
 } from '../../state/podcastSubscriptions'
 
 describe('Podcast RSS and Atom Parser', () => {
@@ -234,5 +236,21 @@ describe('Podcast Subscription and Progress Store', () => {
     expect(getEpisodePlaybackProgress(testEpisode.id)?.positionMs).toBe(12000)
     expect(getEpisodePlaybackProgress(testEpisode.id, 'profile-a')?.positionMs).toBe(45000)
     expect(getEpisodePlaybackProgress(testEpisode.id, 'profile-b')).toBeNull()
+  })
+
+  it('skips malformed progress and preserves valid rows on the next save', () => {
+    const key = podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, 'profile-a')
+    localStorage.setItem(key, JSON.stringify({
+      kept: { positionMs: 12_000, isFinished: false, updatedAt: '2026-12-08T00:00:00.000Z' },
+      broken: { positionMs: 'later', isFinished: false, updatedAt: '2026-12-08T00:00:00.000Z' },
+    }))
+
+    expect(getEpisodePlaybackProgress('broken', 'profile-a')).toBeNull()
+    expect(getEpisodePlaybackProgress('kept', 'profile-a')?.positionMs).toBe(12_000)
+    saveEpisodePlaybackProgress('next', 25_000, false, 'profile-a')
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toEqual({
+      kept: { positionMs: 12_000, isFinished: false, updatedAt: '2026-12-08T00:00:00.000Z' },
+      next: { positionMs: 25_000, isFinished: false, updatedAt: expect.any(String) },
+    })
   })
 })

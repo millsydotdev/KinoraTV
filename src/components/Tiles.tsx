@@ -368,6 +368,7 @@ export function XtreamArt({
   fallbackIcon = 'film',
   contentId,
   artType,
+  autoEnrich = true,
 }: {
   artworkKey?: string | null
   alt?: string
@@ -378,6 +379,7 @@ export function XtreamArt({
   fallbackIcon?: IconName
   contentId?: string
   artType?: ArtworkType
+  autoEnrich?: boolean
 }) {
   const artRef = useRef<HTMLDivElement>(null)
   const [art, setArt] = useState('')
@@ -390,7 +392,7 @@ export function XtreamArt({
     title: effectiveTitle,
     type: resolvedType,
     year: fallbackYear,
-    autoEnrich: true,
+    autoEnrich,
   })
   const preferMetadata = loadMetadataConfig().artworkSourcePreference === 'metadata-first'
 
@@ -618,6 +620,9 @@ export function EpisodeCard({
               <XtreamArt
                 artworkKey={artworkKey}
                 alt={episodeTitle}
+                contentId={ref}
+                artType="episode-still"
+                autoEnrich={false}
                 className="card-media episode-card-art"
                 fallbackTitle={`Episode ${episodeNumber}`}
                 fallbackIcon="series"
@@ -653,7 +658,7 @@ export function EpisodeCard({
             )}
           </Link> : <button type="button" className="episode-still" data-rail-primary onClick={onOpenDetails} disabled={!onOpenDetails} aria-label={`View details for ${epCode}, ${episodeTitle}`}>
             {artworkKey ? (
-              <XtreamArt artworkKey={artworkKey} alt={episodeTitle} className="card-media episode-card-art" fallbackTitle={`Episode ${episodeNumber}`} fallbackIcon="series" />
+              <XtreamArt artworkKey={artworkKey} alt={episodeTitle} contentId={ref} artType="episode-still" autoEnrich={false} className="card-media episode-card-art" fallbackTitle={`Episode ${episodeNumber}`} fallbackIcon="series" />
             ) : (
             <Art src={displayStill} alt={episodeTitle} contentId={ref} artworkType="episode-still" candidateSrcs={resolvedEp.candidateSrcs} className="card-media episode-card-art" fallbackIcon="series" />
             )}

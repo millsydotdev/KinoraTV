@@ -144,7 +144,7 @@ export function aggregateVodTitles(
         }
         existing.primaryQuality = quality
       }
-      existing.variants.push(variant)
+      if (!existing.variants.some((entry) => entry.id === variant.id)) existing.variants.push(variant)
     }
   }
 
@@ -173,7 +173,7 @@ export function findAlternateVodVariants(
     return canonicalVodKey(itemNorm.cleanTitle, itemNorm.year) === targetKey
   })
 
-  return matches.map((item, index) => {
+  return [...new Map(matches.map((item) => [`${item.sourceId}:${item.id}`, item])).values()].map((item, index) => {
     const { quality } = normalizeVodTitle(item.name, item.year)
     const srcName = sourceNames[item.sourceId] || `Server ${index + 1}`
     const streamId = String(item.id)
@@ -270,7 +270,7 @@ export function aggregateUniversalMedia(items: UniversalMediaInput[]): Aggregate
           year: year ?? item.year,
         }
       }
-      existing.variants.push(variant)
+      if (!existing.variants.some((entry) => entry.id === variant.id)) existing.variants.push(variant)
     }
   }
 

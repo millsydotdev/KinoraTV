@@ -51,6 +51,7 @@ export function BookReaderModal({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const chapterRefs = useRef<(HTMLElement | null)[]>([])
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -69,18 +70,24 @@ export function BookReaderModal({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadingFile, setLoadingFile] = useState(false)
   const [readerStatus, setReaderStatus] = useState('')
+  const [readerFullscreen, setReaderFullscreen] = useState(false)
 
   const [currentPage, setCurrentPage] = useState(0)
+  const [pdfPageCount, setPdfPageCount] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
   const [readerPreferences, setReaderPreferences] = useState<ReaderPreferences>(() => loadReaderPreferences(profileId))
   const [readerPreferencesProfile, setReaderPreferencesProfile] = useState(profileId)
-  const { theme, fontFamily, fontSize, lineHeight } = readerPreferences
+  const { theme, fontFamily, fontSize, lineHeight, measure, margins, readingMode } = readerPreferences
   const setTheme = (theme: ReaderTheme) => setReaderPreferences((current) => ({ ...current, theme }))
   const setFontFamily = (fontFamily: ReaderFont) => setReaderPreferences((current) => ({ ...current, fontFamily }))
   const setFontSize: Dispatch<SetStateAction<number>> = (value) => setReaderPreferences((current) => ({ ...current, fontSize: typeof value === 'function' ? value(current.fontSize) : value }))
   const setLineHeight: Dispatch<SetStateAction<number>> = (value) => setReaderPreferences((current) => ({ ...current, lineHeight: typeof value === 'function' ? value(current.lineHeight) : value }))
+  const setMeasure = (measure: ReaderPreferences['measure']) => setReaderPreferences((current) => ({ ...current, measure }))
+  const setMargins = (margins: ReaderPreferences['margins']) => setReaderPreferences((current) => ({ ...current, margins }))
+  const setReadingMode = (readingMode: ReaderPreferences['readingMode']) => setReaderPreferences((current) => ({ ...current, readingMode }))
   const [showSettings, setShowSettings] = useState(false)
   const [showToc, setShowToc] = useState(false)
+  const [bookSearch, setBookSearch] = useState('')
 
   useEffect(() => {
     if (readerPreferencesProfile === profileId) return
@@ -97,7 +104,22 @@ export function BookReaderModal({
     setUseSamplePreview(false)
     setLoadError(null)
     setReaderStatus('')
+    setBookSearch('')
+    setPdfPageCount(0)
   }, [initialBook, isOpen])
+
+  useEffect(() => {
+    const sync = () => setReaderFullscreen(document.fullscreenElement === dialogRef.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen && document.fullscreenElement === dialogRef.current) void document.exitFullscreen()
+  }, [isOpen])
 
   // Clean up PDF object URLs when unmounting or swapping books
   useEffect(() => {
@@ -118,7 +140,14 @@ export function BookReaderModal({
   const bookKey = loadedBook?.id ?? `book:${effectiveTitle.toLowerCase().trim()}`
   const totalPages = Math.max(1, effectiveChapters.length)
   const activeChapter = effectiveChapters[currentPage] ?? effectiveChapters[0] ?? null
+  const searchTerm = bookSearch.trim().toLocaleLowerCase()
+  const visibleChapters = effectiveChapters.flatMap((chapter, index) =>
+    !searchTerm || chapter.title.toLocaleLowerCase().includes(searchTerm) || chapter.content.some((paragraph) => paragraph.toLocaleLowerCase().includes(searchTerm))
+      ? [{ chapter, index }]
+      : [],
+  )
   const isPdfMode = loadedBook?.format === 'pdf' && Boolean(loadedBook.pdfBytes || loadedBook.pdfBlobUrl)
+  const progressPageCount = isPdfMode ? pdfPageCount : effectiveChapters.length
 
   // Restore saved reading progress & bookmarks on open
   useEffect(() => {
@@ -126,19 +155,22 @@ export function BookReaderModal({
     const all = loadAllBookProgress(profileId)
     const saved = all[bookKey]
     if (saved) {
-      const clamped = Math.max(0, Math.min(saved.chapterIndex, Math.max(0, effectiveChapters.length - 1)))
+      const pageCount = isPdfMode ? saved.totalChapters : effectiveChapters.length
+      const clamped = Math.max(0, Math.min(saved.chapterIndex, Math.max(0, pageCount - 1)))
       setCurrentPage(clamped)
       setBookmarks(Array.isArray(saved.bookmarks) ? saved.bookmarks : [])
+      if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[clamped]?.scrollIntoView?.({ block: 'start' })
     } else {
       setCurrentPage(0)
       setBookmarks([])
+      if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[0]?.scrollIntoView?.({ block: 'start' })
     }
-  }, [isOpen, bookKey, profileId, effectiveChapters.length])
+  }, [isOpen, bookKey, profileId, effectiveChapters.length, isPdfMode, readingMode])
 
   // Persist reading progress automatically whenever chapter changes
   useEffect(() => {
-    if (!isOpen || effectiveChapters.length === 0 || useSamplePreview) return
-    const percent = Math.round(((currentPage + 1) / totalPages) * 100)
+    if (!isOpen || progressPageCount === 0 || useSamplePreview) return
+    const percent = Math.round(((currentPage + 1) / progressPageCount) * 100)
     saveBookProgress(
       {
         bookKey,
@@ -146,14 +178,14 @@ export function BookReaderModal({
         author: effectiveAuthor,
         format: loadedBook?.format ?? 'text',
         chapterIndex: currentPage,
-        totalChapters: totalPages,
+        totalChapters: progressPageCount,
         percent,
         bookmarks,
         updatedAt: new Date().toISOString(),
       },
       profileId,
     )
-  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, totalPages, bookmarks, profileId, effectiveChapters.length, useSamplePreview])
+  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, progressPageCount, bookmarks, profileId, useSamplePreview])
 
   // Text zoom belongs to the reading surface, not the toolbar or PDF viewer.
   useEffect(() => {
@@ -180,7 +212,7 @@ export function BookReaderModal({
       const step = event.key === 'ArrowRight' ? 1 : -1
       event.preventDefault()
       event.stopPropagation()
-      setCurrentPage((page) => Math.max(0, Math.min(totalPages - 1, page + step)))
+      goToSection(Math.max(0, Math.min(totalPages - 1, currentPage + step)))
     }
   }
 
@@ -206,7 +238,7 @@ export function BookReaderModal({
   }
 
   const addBookmark = () => {
-    if (!activeChapter) return
+    if (!activeChapter && !isPdfMode) return
     const existing = bookmarks.find((b) => b.chapterIndex === currentPage)
     if (existing) {
       setReaderStatus(`Already bookmarked: ${existing.label}`)
@@ -215,16 +247,64 @@ export function BookReaderModal({
     const next: BookBookmark = {
       id: `bm-${Date.now()}`,
       chapterIndex: currentPage,
-      label: `Section ${currentPage + 1}: ${activeChapter.title.slice(0, 48)}`,
+      label: isPdfMode ? `Page ${currentPage + 1}` : `Section ${currentPage + 1}: ${activeChapter!.title.slice(0, 48)}`,
       createdAt: new Date().toISOString(),
     }
     const updated = [...bookmarks, next]
     setBookmarks(updated)
-    setReaderStatus(`Bookmarked Section ${currentPage + 1}`)
+    setReaderStatus(`Bookmarked ${isPdfMode ? 'Page' : 'Section'} ${currentPage + 1}`)
   }
 
   const removeBookmark = (id: string) => {
     setBookmarks((prev) => prev.filter((b) => b.id !== id))
+  }
+
+  const goToSection = (index: number) => {
+    setCurrentPage(index)
+    if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[index]?.scrollIntoView?.({ block: 'start' })
+  }
+
+  const handleContinuousScroll = () => {
+    const content = contentRef.current
+    if (!content || readingMode !== 'continuous') return
+    const threshold = content.getBoundingClientRect().top + 24
+    const index = chapterRefs.current.findIndex((chapter) => chapter && chapter.getBoundingClientRect().bottom > threshold)
+    if (index >= 0) setCurrentPage((page) => page === index ? page : index)
+  }
+
+  const renderChapter = (chapter: BookChapter, index: number) => (
+    <article
+      key={index}
+      ref={(element) => { chapterRefs.current[index] = element }}
+      aria-current={index === currentPage ? 'page' : undefined}
+      className={`book-reader-page font-${fontFamily}`}
+      style={{ fontSize: `${fontSize}px`, lineHeight, maxWidth: `${measure === 'narrow' ? 560 : measure === 'wide' ? 840 : 680}px` }}
+    >
+      <header className="book-reader-page-header">
+        <h2 className="book-reader-chapter-title">{chapter.title}</h2>
+        {chapter.subtitle && <div className="book-reader-chapter-sub">{chapter.subtitle}</div>}
+      </header>
+      <div className="book-reader-text">
+        {chapter.content.map((paragraph, paragraphIndex) => <p key={paragraphIndex}>{paragraph}</p>)}
+      </div>
+    </article>
+  )
+
+  const toggleFullscreen = async () => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    try {
+      if (document.fullscreenElement === dialog) await document.exitFullscreen()
+      else if (typeof dialog.requestFullscreen === 'function') await dialog.requestFullscreen()
+      else setReaderStatus('Fullscreen is not supported in this view.')
+    } catch {
+      setReaderStatus('Fullscreen could not be changed in this view.')
+    }
+  }
+
+  const closeReader = () => {
+    if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen().finally(onClose)
+    else onClose()
   }
 
   if (!isOpen) return null
@@ -238,7 +318,7 @@ export function BookReaderModal({
       onCancel={(event) => {
         event.preventDefault()
         event.stopPropagation()
-        onClose()
+        closeReader()
       }}
     >
       <input
@@ -287,16 +367,6 @@ export function BookReaderModal({
 
               <button
                 type="button"
-                className="book-reader-tool-btn"
-                onClick={addBookmark}
-                title="Save bookmark for this section"
-              >
-                <Icon name="bookmark" size={15} />
-                <span>Bookmark</span>
-              </button>
-
-              <button
-                type="button"
                 className={`book-reader-tool-btn ${showSettings ? 'is-active' : ''}`}
                 onClick={() => setShowSettings(!showSettings)}
                 aria-expanded={showSettings}
@@ -307,11 +377,43 @@ export function BookReaderModal({
               </button>
             </>
           )}
+          {isPdfMode && (
+            <button
+              type="button"
+              className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`}
+              onClick={() => setShowToc((v) => !v)}
+              aria-expanded={showToc}
+              title="PDF bookmarks"
+            >
+              <Icon name="library" size={15} />
+              <span>Bookmarks ({bookmarks.length})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="book-reader-tool-btn"
+            onClick={() => void toggleFullscreen()}
+            aria-pressed={readerFullscreen}
+            aria-label={readerFullscreen ? 'Exit fullscreen reader' : 'Enter fullscreen reader'}
+          >
+            {readerFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+          </button>
+          {(isPdfMode || effectiveChapters.length > 0) && (
+            <button
+              type="button"
+              className="book-reader-tool-btn"
+              onClick={addBookmark}
+              title={isPdfMode ? 'Save bookmark for this page' : 'Save bookmark for this section'}
+            >
+              <Icon name="bookmark" size={15} />
+              <span>Bookmark</span>
+            </button>
+          )}
 
           <button
             type="button"
             className="book-reader-tool-btn"
-            onClick={onClose}
+            onClick={closeReader}
             aria-label="Close reader"
             title="Close reader (Esc)"
           >
@@ -382,27 +484,59 @@ export function BookReaderModal({
               </button>
             ))}
           </div>
+
+          <div className="book-setting-group" role="group" aria-label="Reading measure">
+            <span className="book-setting-label">Measure:</span>
+            {(['narrow', 'standard', 'wide'] as const).map((value) => (
+              <button key={value} type="button" className={`book-reader-tool-btn ${measure === value ? 'is-active' : ''}`} onClick={() => setMeasure(value)} aria-pressed={measure === value}>
+                {value.charAt(0).toUpperCase() + value.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <div className="book-setting-group" role="group" aria-label="Page margins">
+            <span className="book-setting-label">Margins:</span>
+            {(['compact', 'comfortable', 'wide'] as const).map((value) => (
+              <button key={value} type="button" className={`book-reader-tool-btn ${margins === value ? 'is-active' : ''}`} onClick={() => setMargins(value)} aria-pressed={margins === value}>
+                {value.charAt(0).toUpperCase() + value.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <div className="book-setting-group" role="group" aria-label="Reading flow">
+            <span className="book-setting-label">Flow:</span>
+            {(['paged', 'continuous'] as const).map((value) => (
+              <button key={value} type="button" className={`book-reader-tool-btn ${readingMode === value ? 'is-active' : ''}`} onClick={() => setReadingMode(value)} aria-pressed={readingMode === value}>
+                {value === 'paged' ? 'Paged' : 'Continuous'}
+              </button>
+            ))}
+          </div>
         </section>
       )}
 
-      {showToc && effectiveChapters.length > 0 && !isPdfMode && (
+      {showToc && (isPdfMode || effectiveChapters.length > 0) && (
         <section
           className="book-reader-settings-bar"
-          aria-label="Table of contents and bookmarks"
+          aria-label={isPdfMode ? 'PDF bookmarks' : 'Table of contents and bookmarks'}
           style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px', maxHeight: '220px', overflowY: 'auto' }}
         >
+          {!isPdfMode && <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span>Find in book</span>
+            <input type="search" aria-label="Search this book" value={bookSearch} onChange={(event) => setBookSearch(event.target.value)} />
+          </label>}
+          {!isPdfMode && searchTerm && visibleChapters.length === 0 && <p role="status">No matching sections in this book.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {effectiveChapters.map((ch, idx) => (
+            {!isPdfMode && visibleChapters.map(({ chapter, index }) => (
               <button
-                key={idx}
+                key={index}
                 type="button"
-                className={`book-reader-tool-btn ${idx === currentPage ? 'is-active' : ''}`}
+                className={`book-reader-tool-btn ${index === currentPage ? 'is-active' : ''}`}
                 onClick={() => {
-                  setCurrentPage(idx)
+                  goToSection(index)
                   setShowToc(false)
                 }}
               >
-                {idx + 1}. {ch.title}
+                {index + 1}. {chapter.title}
               </button>
             ))}
           </div>
@@ -415,7 +549,7 @@ export function BookReaderModal({
                     type="button"
                     className="book-reader-tool-btn"
                     onClick={() => {
-                      setCurrentPage(bm.chapterIndex)
+                      goToSection(bm.chapterIndex)
                       setShowToc(false)
                     }}
                   >
@@ -433,15 +567,17 @@ export function BookReaderModal({
               ))}
             </div>
           )}
+          {isPdfMode && bookmarks.length === 0 && <p role="status">No bookmarks saved.</p>}
         </section>
       )}
 
       <div
         ref={contentRef}
-        className="book-reader-content-wrap"
+        className={`book-reader-content-wrap margins-${margins}${readingMode === 'continuous' && !isPdfMode ? ' is-continuous' : ''}`}
         role="region"
         aria-label="Reading content"
         tabIndex={0}
+        onScroll={handleContinuousScroll}
       >
         {loadError && (
           <div role="alert" style={{ maxWidth: '680px', margin: '16px auto', padding: '12px 16px', borderRadius: '8px', border: '1px solid var(--red, #d44)', color: 'var(--red, #f66)' }}>
@@ -454,37 +590,16 @@ export function BookReaderModal({
             bytes={loadedBook.pdfBytes}
             title={effectiveTitle}
             initialPage={currentPage}
+            pageIndex={currentPage}
             onPageChange={(pageIdx, pdfTotal) => {
-              const percent = Math.round(((pageIdx + 1) / Math.max(1, pdfTotal)) * 100)
-              saveBookProgress(
-                {
-                  bookKey,
-                  title: effectiveTitle,
-                  author: effectiveAuthor,
-                  format: 'pdf',
-                  chapterIndex: pageIdx,
-                  totalChapters: pdfTotal,
-                  percent,
-                  bookmarks,
-                  updatedAt: new Date().toISOString(),
-                },
-                profileId,
-              )
+              setCurrentPage(pageIdx)
+              setPdfPageCount(pdfTotal)
             }}
           />
-        ) : activeChapter ? (
-          <article className={`book-reader-page font-${fontFamily}`} style={{ fontSize: `${fontSize}px`, lineHeight }}>
-            <header className="book-reader-page-header">
-              <h2 className="book-reader-chapter-title">{activeChapter.title}</h2>
-              {activeChapter.subtitle && <div className="book-reader-chapter-sub">{activeChapter.subtitle}</div>}
-            </header>
-
-            <div className="book-reader-text">
-              {activeChapter.content.map((paragraph, idx) => (
-                <p key={idx}>{paragraph}</p>
-              ))}
-            </div>
-          </article>
+        ) : activeChapter ? readingMode === 'continuous' ? (
+          effectiveChapters.map(renderChapter)
+        ) : (
+          renderChapter(activeChapter, currentPage)
         ) : (
           <div style={{ maxWidth: '560px', margin: '48px auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'center' }}>
             <Icon name="book" size={40} />
@@ -510,7 +625,7 @@ export function BookReaderModal({
           <button
             type="button"
             className="book-reader-tool-btn"
-            onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+            onClick={() => goToSection(Math.max(0, currentPage - 1))}
             disabled={currentPage === 0}
             aria-label="Previous page"
           >
@@ -530,7 +645,7 @@ export function BookReaderModal({
           <button
             type="button"
             className="book-reader-tool-btn"
-            onClick={() => setCurrentPage((p) => Math.min(totalPages - 1, p + 1))}
+            onClick={() => goToSection(Math.min(totalPages - 1, currentPage + 1))}
             disabled={currentPage === totalPages - 1}
             aria-label="Next page"
           >
