@@ -461,6 +461,7 @@ export function Player() {
     muted: contextMuted,
     volume: contextVolume,
     ready: playbackReady,
+    hasTimeshiftWindow,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -2475,7 +2476,7 @@ export function Player() {
                       <Icon name="right" size={15} />
                     </button>
                   </div>
-                  {isTimeshiftEnabled && (
+                  {isTimeshiftEnabled && hasTimeshiftWindow && (
                     <div className="dock-seg-group dock-timeshift-group" role="group" aria-label="Timeshift seek">
                       <button
                         type="button"

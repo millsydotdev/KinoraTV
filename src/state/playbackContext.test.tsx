@@ -862,14 +862,65 @@ describe('Universal PlaybackContext', () => {
 
     await act(async () => {
       currentContext?.seekTimeshift(-90)
+      videoEl?.dispatchEvent(new Event('timeupdate'))
     })
     expect(videoEl?.currentTime).toBe(90)
     expect(currentContext?.timeshiftOffsetSecs).toBe(90)
+    expect(currentContext?.hasTimeshiftWindow).toBe(true)
 
     await act(async () => {
       currentContext?.jumpToLiveEdge()
+      videoEl?.dispatchEvent(new Event('timeupdate'))
     })
     expect(videoEl?.currentTime).toBe(179.5)
     expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+  })
+
+  it('keeps the delayed state when Jump to Live rejects the seek or range disappears', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>,
+      )
+    })
+    await act(async () => currentContext?.playStream({
+      ref: 'channel:dvr-rejected-live',
+      streamUrl: 'https://example.com/dvr-live.m3u8',
+      title: 'Live DVR Window',
+      isLive: true,
+    }))
+
+    const videoEl = currentContext?.videoRef.current
+    expect(videoEl).not.toBeNull()
+    if (!videoEl) return
+    expect(currentContext?.hasTimeshiftWindow).toBe(false)
+
+    let currentTime = 120
+    Object.defineProperty(videoEl, 'currentTime', {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => {
+        if (value > 115) throw new Error('seek rejected')
+        currentTime = value
+      },
+    })
+    Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+    Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 90, end: () => 120 } })
+
+    await act(async () => videoEl.dispatchEvent(new Event('progress')))
+    expect(currentContext?.hasTimeshiftWindow).toBe(true)
+
+    await act(async () => {
+      currentContext?.seekTimeshift(-30)
+      videoEl.dispatchEvent(new Event('timeupdate'))
+    })
+    expect(currentContext?.timeshiftOffsetSecs).toBe(30)
+
+    await act(async () => currentContext?.jumpToLiveEdge())
+    expect(videoEl.currentTime).toBe(90)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(30)
   })
 })

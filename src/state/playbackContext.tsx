@@ -100,6 +100,7 @@ export interface UniversalPlaybackContextValue {
   volume: number
   ready: boolean
   isSeekable: boolean
+  hasTimeshiftWindow: boolean
   playbackSpeed: number
   audioDelayMs: number
   subDelaySecs: number
@@ -201,6 +202,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [isSeekable, setIsSeekable] = useState(false)
+  const [hasTimeshiftWindow, setHasTimeshiftWindow] = useState(false)
   const currentTimeRef = useRef(0)
   const durationRef = useRef(0)
   currentTimeRef.current = currentTime
@@ -380,6 +382,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       currentTimeRef.current = 0
       durationRef.current = 0
       setIsSeekable(false)
+      setHasTimeshiftWindow(false)
       setCurrentTime(0)
       setDuration(0)
       setTimeshiftOffsetSecs(0)
@@ -426,6 +429,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     currentTimeRef.current = 0
     durationRef.current = 0
     setIsSeekable(false)
+    setHasTimeshiftWindow(false)
     setActiveStream(null)
     setPipMode('hidden')
     setFallbackNotice(null)
@@ -692,12 +696,14 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
       }
       const stream = activeStreamRef.current
-      if (stream?.isLive && el.buffered.length > 0) {
+      if (stream?.isLive && (el.seekable.length > 0 || el.buffered.length > 0)) {
         const liveEdge = el.seekable.length > 0
           ? el.seekable.end(el.seekable.length - 1)
           : el.buffered.end(el.buffered.length - 1)
-        const lagSecs = Math.max(0, Math.round(liveEdge - nextTime))
-        setTimeshiftOffsetSecs(lagSecs > 4 ? lagSecs : 0)
+        if (Number.isFinite(liveEdge)) {
+          const lagSecs = Math.max(0, Math.round(liveEdge - nextTime))
+          setTimeshiftOffsetSecs(lagSecs > 4 ? lagSecs : 0)
+        }
       }
       if (stream?.ref && !stream.isLive && el.duration > 0) {
         const pos = Math.floor(nextTime)
@@ -721,11 +727,31 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    const computeHasTimeshiftWindow = () => {
+      if (!activeStreamRef.current?.isLive) return false
+      try {
+        if (el.seekable.length > 0) {
+          const start = el.seekable.start(0)
+          const end = el.seekable.end(el.seekable.length - 1)
+          if (Number.isFinite(start) && Number.isFinite(end) && end - start > 1) return true
+        }
+        if (el.buffered.length > 0) {
+          const start = el.buffered.start(0)
+          const end = el.buffered.end(el.buffered.length - 1)
+          if (Number.isFinite(start) && Number.isFinite(end) && end - start > 1) return true
+        }
+      } catch {
+        return false
+      }
+      return false
+    }
+
     const onLoadedMetadata = () => {
       const dur = el.duration || 0
       durationRef.current = dur
       setDuration(dur)
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+      setHasTimeshiftWindow(computeHasTimeshiftWindow())
       const stream = activeStreamRef.current
       if (stream?.position && stream.position > 0) {
         try {
@@ -741,10 +767,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       durationRef.current = dur
       setDuration(dur)
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+      setHasTimeshiftWindow(computeHasTimeshiftWindow())
     }
 
     const onSeekableChange = () => {
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+      setHasTimeshiftWindow(computeHasTimeshiftWindow())
     }
 
     const onPlaying = () => {
@@ -834,8 +862,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const seekTimeshift = useCallback((deltaSecs: number) => {
     const v = videoRef.current
     if (!v || (v.buffered.length === 0 && v.seekable.length === 0)) {
-      // Never fabricate a synthetic rewind offset when the media exposes no seekable or buffered range.
-      setTimeshiftOffsetSecs(0)
+      // Keep the last confirmed offset until media reports a valid range and playback time.
       return
     }
     try {
@@ -846,31 +873,27 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         ? v.seekable.end(v.seekable.length - 1)
         : v.buffered.end(v.buffered.length - 1)
       if (!Number.isFinite(minBuffered) || !Number.isFinite(liveEdge) || liveEdge - minBuffered <= 1) {
-        setTimeshiftOffsetSecs(0)
         return
       }
       const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
       const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
       v.currentTime = clampedTarget
-      const lag = Math.max(0, Math.round(liveEdge - clampedTarget))
-      setTimeshiftOffsetSecs(lag > 3 ? lag : 0)
     } catch {
       // Keep the truthful state if the media element refuses the seek.
     }
   }, [maxTimeshiftSecs])
 
   const jumpToLiveEdge = useCallback(() => {
-    setTimeshiftOffsetSecs(0)
     const v = videoRef.current
-    if (v && (v.seekable.length > 0 || v.buffered.length > 0)) {
-      try {
-        const end = v.seekable.length > 0
-          ? v.seekable.end(v.seekable.length - 1)
-          : v.buffered.end(v.buffered.length - 1)
-        if (Number.isFinite(end)) v.currentTime = Math.max(0, end - 0.5)
-      } catch {
-        // Ignore
-      }
+    if (!v || (v.seekable.length === 0 && v.buffered.length === 0)) return
+    try {
+      const end = v.seekable.length > 0
+        ? v.seekable.end(v.seekable.length - 1)
+        : v.buffered.end(v.buffered.length - 1)
+      if (!Number.isFinite(end)) return
+      v.currentTime = Math.max(0, end - 0.5)
+    } catch {
+      // Keep the delayed state when the media element rejects the seek.
     }
   }, [])
 
@@ -1048,6 +1071,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     volume: playback.volume,
     ready: playback.ready,
     isSeekable,
+    hasTimeshiftWindow,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -1101,6 +1125,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     playback.volume,
     playback.ready,
     isSeekable,
+    hasTimeshiftWindow,
     playbackSpeed,
     audioDelayMs,
     subDelaySecs,
@@ -1174,6 +1199,7 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   volume: 1,
   ready: false,
   isSeekable: false,
+  hasTimeshiftWindow: false,
   playbackSpeed: 1.0,
   audioDelayMs: 0,
   subDelaySecs: 0,

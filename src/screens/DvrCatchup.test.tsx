@@ -166,27 +166,30 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     // Initially at live edge
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
 
-    // Without a seekable or buffered media window, rewind never fabricates a synthetic delay badge
-    const rewindBtn = host.querySelector('[data-testid="timeshift-rewind-btn"]') as HTMLButtonElement | null
-    expect(rewindBtn).not.toBeNull()
-    await act(async () => {
-      rewindBtn?.click()
-    })
+    // Without a seekable or buffered media window, live seek controls stay hidden
+    expect(host.querySelector('[data-testid="timeshift-rewind-btn"]')).toBeNull()
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
 
-    // With a real seekable live DVR window (0..120s), rewind seeks the video element and updates delay truthfully
+    // With a real seekable live DVR window (0..120s), rewind appears, seeks the video element, and updates delay truthfully
     const videoEl = document.querySelector('video')
     expect(videoEl).not.toBeNull()
     if (videoEl) {
       Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 120 })
       Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
       Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 90, end: () => 120 } })
+      await act(async () => {
+        videoEl.dispatchEvent(new Event('progress'))
+      })
     }
+
+    const rewindBtn = host.querySelector('[data-testid="timeshift-rewind-btn"]') as HTMLButtonElement | null
+    expect(rewindBtn).not.toBeNull()
 
     // Rewind 15s twice (-30s)
     await act(async () => {
       rewindBtn?.click()
       rewindBtn?.click()
+      videoEl?.dispatchEvent(new Event('timeupdate'))
     })
 
     const delayBadge = host.querySelector('[data-testid="timeshift-delay-badge"]')
@@ -199,6 +202,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     expect(jumpLiveBtn).not.toBeNull()
     await act(async () => {
       jumpLiveBtn?.click()
+      videoEl?.dispatchEvent(new Event('timeupdate'))
     })
 
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
