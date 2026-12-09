@@ -120,6 +120,11 @@ export function Setup() {
     invalidateSetupOperations()
     if (store.cancelSetup()) navigate('/', { replace: true })
   }
+  const exploreSample = () => {
+    if (!store.deferSetup()) return
+    store.setPref('demoMode', true)
+    navigate('/movies/low-orbit', { replace: true })
+  }
 
   useEffect(() => () => { invalidateSetupOperations() }, [])
   useEffect(() => {
@@ -187,10 +192,7 @@ export function Setup() {
                   <p>Bring together your own media, TV sources, music, podcasts, books and optional services in one comfortable experience.</p>
                   <span className="setup-tv-privacy">No Kinora account is required. Optional services connect only when you choose.</span>
                 </div>
-                <fieldset className="setup-interests setup-tv-interests">
-                  <legend>What are you interested in?</legend>
-                  <InterestOptions />
-                </fieldset>
+                <button type="button" className="setup-sample-preview" onClick={exploreSample}><Icon name="play" size={15} />Sample preview</button>
               </div>
               <div className="setup-tv-action-region">
                 <div className="setup-tv-action-heading">
@@ -205,6 +207,10 @@ export function Setup() {
                 <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={34} /><strong>Set up later</strong><span>Skip setup for now and explore Kinora.</span><Icon name="right" size={20} /></button>
                 </div>
               </div>
+              <fieldset className="setup-interests setup-tv-interests">
+                <legend>What are you interested in?</legend>
+                <InterestOptions />
+              </fieldset>
             </div> : <div className="setup-welcome-copy">
               <span className="setup-version"><span className="setup-version-brand">Kinora</span><span>v{appInfo?.version ?? APP_VERSION}</span></span>
               <h1 id="setup-title">Welcome to Kinora</h1>
@@ -225,8 +231,8 @@ export function Setup() {
                 <button type="button" className="setup-defer" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}>Set up later</button>
               </div>
             </div>}
+            {store.prefs.viewMode !== 'tv' && <button type="button" className="setup-sample-preview" onClick={exploreSample}><Icon name="play" size={15} />Sample preview</button>}
           </section>
-          <button type="button" className="setup-sample-preview" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/movies/low-orbit', { replace: true }) }}><Icon name="play" size={15} />Sample preview</button>
           </>
         )}
         {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
@@ -426,8 +432,8 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep }: 
             <p>Add the media experiences you are interested in. You can change this at any time.</p>
             <InterestOptions variant="rows" />
           </fieldset>
-          <section className="setup-studio-next" aria-label="Setup checklist navigation">
-            <SetupChecklist variant="studio" onSelect={onChooseStep} />
+          <section className="setup-studio-next" aria-label="What happens next">
+            <SetupChecklist variant="studio" title="What happens next" onSelect={onChooseStep} />
           </section>
         </div>
         <details className="setup-studio-compact-preview">

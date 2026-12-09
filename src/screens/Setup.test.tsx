@@ -189,6 +189,35 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').theme).toBe('light')
   })
 
+  it('keeps the sample preview action inside the Welcome composition', async () => {
+    await mount('/setup')
+
+    expect(document.querySelector('.setup-welcome .setup-sample-preview')).not.toBeNull()
+  })
+
+  it('defers setup before opening sample content', async () => {
+    await mount('/setup')
+    await click('Sample preview')
+
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+  })
+
+  it('presents TV setup actions in reference order with Easy Setup first', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'tv' }))
+
+    await mount('/setup')
+
+    const actions = [...document.querySelectorAll<HTMLElement>('.setup-tv-actions > *')]
+    expect(actions.map((action) => action.querySelector('strong')?.textContent)).toEqual([
+      'Easy Setup', 'Advanced Setup', 'Restore a backup', 'Explore sample content', 'Set up later',
+    ])
+    expect(actions[0]?.classList.contains('is-primary')).toBe(true)
+    expect(document.querySelector('.setup-tv-hero .setup-sample-preview')).not.toBeNull()
+    expect(document.querySelector('.setup-tv-action-region')!.compareDocumentPosition(document.querySelector('.setup-tv-interests')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
     await mount('/setup')
     await click('TV')
@@ -486,6 +515,7 @@ describe('a new user', () => {
     expect(text()).toContain('SAMPLE CATALOGUE')
     expect(document.querySelectorAll('.setup-preview-sample')).toHaveLength(3)
     expect(document.querySelector('.setup-checklist--studio')).not.toBeNull()
+    expect(document.querySelector('.setup-checklist--studio h2')?.textContent).toBe('What happens next')
 
     const appearanceTask = [...document.querySelectorAll<HTMLButtonElement>('.setup-checklist-item')].find((button) => button.textContent?.includes('Appearance and accessibility'))
     expect(appearanceTask).toBeDefined()
