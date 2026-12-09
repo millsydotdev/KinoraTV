@@ -812,6 +812,9 @@
 .material-preview-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* Fallback / responsive rules */
+.settings-mobile-group-label { display: grid; gap: 4px; }
+.settings-mobile-group-label > span { color: var(--text-3); font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+
 @media (max-width: 860px) {
   .settings-columns-grid {
     grid-template-columns: 1fr;

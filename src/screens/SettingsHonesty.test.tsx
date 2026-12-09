@@ -956,6 +956,46 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
   }, 20_000)
 
+  it('keeps every settings category in a named group for the narrow 200 percent layout', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider>
+            <StoreProvider>
+              <SettingsLocationProbe />
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const expectedGroups = ['Experience & Controls', 'Content & Libraries', 'Recording & Household', 'System']
+    const desktopGroups = [...document.querySelectorAll('.settings-nav-group')]
+    expect(desktopGroups.map((group) => group.querySelector('h3')?.textContent)).toEqual(expectedGroups)
+    expect(desktopGroups.flatMap((group) => [...group.querySelectorAll('.settings-nav-btn')])).toHaveLength(19)
+
+    const select = document.querySelector<HTMLSelectElement>('.settings-mobile-section-select')!
+    expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Experience & Controls')
+    const optgroups = [...select.querySelectorAll('optgroup')]
+    expect(optgroups.map((group) => group.label)).toEqual(expectedGroups)
+    expect(select.querySelectorAll(':scope > option')).toHaveLength(0)
+    const groupedValues = optgroups.flatMap((group) => [...group.querySelectorAll('option')].map((option) => option.value))
+    expect(new Set(groupedValues).size).toBe(19)
+
+    await act(async () => {
+      select.value = 'storage'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
+    expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Content & Libraries')
+    expect(document.getElementById('set-local-folders')).not.toBeNull()
+  })
+
   it('groups sections and opens the exact matching setting by keyboard without losing route state when cleared', async () => {
     await act(async () => {
       root!.render(

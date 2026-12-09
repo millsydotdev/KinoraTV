@@ -639,6 +639,52 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(dividers.length).toBeGreaterThan(0)
   })
 
+  it('closes the mobile drawer on Escape and restores its opener', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    const Navigation = () => {
+      const [open, setOpen] = useState(false)
+      const close = useCallback(() => setOpen(false), [])
+      const { pathname } = useLocation()
+      return <>
+        <button data-testid="open-mobile-drawer" onClick={() => setOpen(true)}>Open menu</button>
+        <main id="main" tabIndex={-1} data-open={String(open)} data-path={pathname} />
+        <Sidebar open={open} onClose={close} />
+      </>
+    }
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <Navigation />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+
+    const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="open-mobile-drawer"]')!
+    openBtn.focus()
+    await act(async () => openBtn.click())
+    expect(container.querySelector('#main')?.getAttribute('data-open')).toBe('true')
+    expect(document.activeElement).toBe(container.querySelector('.sidebar-mobile-close'))
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+
+    expect(container.querySelector('#main')?.getAttribute('data-open')).toBe('false')
+    expect(document.activeElement).toBe(openBtn)
+  })
+
   it('closes an open mobile drawer first on browser Back while keeping the current route', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 760px'),

@@ -249,6 +249,7 @@ export function Settings() {
 
   const [settingsSearch, setSettingsSearch] = useState('')
   const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
+  const activeGroupLabel = sectionGroups.find((group) => (group.ids as readonly string[]).includes(activeSectionId))?.label ?? 'Settings'
   const searchNeedle = settingsSearch.trim().toLowerCase()
   const filteredSections = searchNeedle
     ? sections.filter((s) => s.id === activeSectionId || s.label.toLowerCase().includes(searchNeedle) || s.blurb.toLowerCase().includes(searchNeedle) || SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle))))
@@ -271,6 +272,8 @@ export function Settings() {
         <div className="settings-columns-grid">
           <div className="settings-mobile-nav">
             <SettingsSearch value={settingsSearch} onChange={setSettingsSearch} />
+            <label className="settings-mobile-group-label">
+              <span>{activeGroupLabel}</span>
             <select
               className="input settings-mobile-section-select"
               value={activeSectionId}
@@ -282,6 +285,7 @@ export function Settings() {
                 return options.length ? <optgroup key={group.label} label={group.label}>{options.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}</optgroup> : null
               })}
             </select>
+            </label>
           </div>
           {/* COLUMN 1: Category Sub-Navigation */}
           <nav className="settings-nav-col" aria-label="Settings sub navigation">
