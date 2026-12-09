@@ -25,7 +25,7 @@ libx264 and AAC, `unshare`, and a Wayland or X session.
 After the shared native/browser slot is released, the generated fixture-backed proof can run in an isolated profile:
 
 ```bash
-export KINORA_SMOKE_DIR=/tmp/kinora-artwork-proof
+export KINORA_SMOKE_DIR=/home/millsy/Downloads/KinoraTV-Artwork-Sources-Proof
 bash scripts/native-smoke/make-fixtures.sh
 python3 scripts/native-smoke/server.py "$KINORA_SMOKE_DIR/fx" 18765 "$KINORA_SMOKE_DIR/fixture.log" &
 npm run dev &
