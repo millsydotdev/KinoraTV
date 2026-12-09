@@ -20,6 +20,22 @@ phase. They were used for the Gate D8 release-readiness report (`docs/RELEASE-RE
 `tauri-driver` (`cargo install tauri-driver`), `WebKitWebDriver`, Node, Python 3, `ffmpeg` with
 libx264 and AAC, `unshare`, and a Wayland or X session.
 
+## Artwork, Sources and playback evidence
+
+After the shared native/browser slot is released, the generated fixture-backed proof can run in an isolated profile:
+
+```bash
+export KINORA_SMOKE_DIR=/tmp/kinora-artwork-proof
+bash scripts/native-smoke/make-fixtures.sh
+python3 scripts/native-smoke/server.py "$KINORA_SMOKE_DIR/fx" 18765 "$KINORA_SMOKE_DIR/fixture.log" &
+npm run dev &
+(cd src-tauri && cargo build --features loopback-fixtures)
+bash scripts/native-smoke/run.sh artwork dev artwork-sources
+bash scripts/native-smoke/run.sh artwork dev artwork-restart
+```
+
+The first phase covers a failed playlist read followed by retry, imports two channels with the same TVG ID but distinct generated PNG logos, checks both logos decode and both channels match one guide listing, and records pause/resume current-time samples. The second phase launches the same disposable profile again and checks saved sources and guide matching. Screenshots and playback/decode metadata are saved under `$KINORA_SMOKE_DIR`; the phase prints each assertion result. Keep the runner exclusive and wait for QA's explicit release before running these commands.
+
 ## Run
 
 ```bash

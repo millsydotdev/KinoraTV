@@ -79,10 +79,28 @@ EOF
 printf 'this is not a playlist\n<<<>>>\n' > "$F/bad.m3u"
 printf '<!doctype html><html><body>Sign in</body></html>' > "$F/login.html"
 python3 - "$F" <<'PY'
-import gzip, sys, time
+import gzip, os, struct, sys, time, zlib
 F = sys.argv[1]
+S = 'http://127.0.0.1:18765'
+def png(path, colour, accent):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body) & 0xffffffff)
+    pixels = b''.join(b'\x00' + b''.join(bytes(accent if (x // 8 + y // 8) % 2 else colour) for x in range(64)) for y in range(64))
+    data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', 64, 64, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b'')
+    open(path, 'wb').write(data)
+os.makedirs(f'{F}/art', exist_ok=True)
+png(f'{F}/art/logo-a.png', (18, 68, 92), (58, 184, 208))
+png(f'{F}/art/logo-b.png', (112, 38, 72), (238, 150, 56))
+for name, logo, title in [('logo-a', 'logo-a.png', 'A Logo Channel'), ('logo-b', 'logo-b.png', 'B Logo Channel')]:
+    with open(f'{F}/{name}.m3u', 'w') as m:
+        m.write(f'#EXTM3U\n#EXTINF:-1 tvg-id="fx.shared" tvg-logo="{S}/art/{logo}" group-title="Artwork Proof",{title}\n{S}/hls/index.m3u8\n')
+with open(f'{F}/retry.m3u', 'w') as m:
+    m.write(f'#EXTM3U\n#EXTINF:-1 tvg-id="fx.retry" group-title="Artwork Proof",Retry Channel\n{S}/hls/index.m3u8\n')
 now = int(time.time()) // 1800 * 1800
 fmt = lambda t: time.strftime('%Y%m%d%H%M%S', time.gmtime(t)) + ' +0000'
+with open(f'{F}/logo-guide.xml', 'w') as guide:
+    guide.write(f'<?xml version="1.0"?><tv><channel id="FX.SHARED"><display-name>Shared Artwork Guide</display-name></channel><programme start="{fmt(now - 1800)}" stop="{fmt(now + 1800)}" channel="FX.SHARED"><title>Shared Guide Programme</title></programme></tv>')
 with open(f'{F}/big.m3u', 'w') as f:  # 10,000 channels
     f.write('#EXTM3U\n')
     for i in range(10000):

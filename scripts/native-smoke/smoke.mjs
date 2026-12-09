@@ -12,7 +12,7 @@ const phases = new Set([
   'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
   'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
   'release-offline', 'release-removal', 'external-link',
-  'settings-storage',
+  'settings-storage', 'artwork-sources', 'artwork-restart',
   'input-ownership',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
@@ -462,6 +462,70 @@ try {
     await go('/library')
     ok('watch history records the channel', (await text()).includes('Fixture HLS'))
     await noSecrets()
+  }
+
+  if (phase === 'artwork-sources') {
+    const firstAttempt = await addUrl(`${S1}/retry.m3u`)
+    ok('a transient source read failure is shown and stays retryable', !!firstAttempt && !/Playlist read/.test(firstAttempt))
+    await clickText('button', 'Scan & Validate')
+    const retryRead = await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 30000)
+    ok('retry reads the source successfully', /Playlist read: 1 channels/.test(retryRead ?? ''), retryRead)
+    await setValue('.add-form input.input', 'Retry Source')
+    await clickText('button', 'Continue'); await wait(300)
+    await clickText('.add-actions button', 'Add Source'); await wait(800)
+    for (const [file, name] of [['logo-a.m3u', 'Logo Source A'], ['logo-b.m3u', 'Logo Source B']]) {
+      ok(`${name} imports`, /Playlist read: 1 channels/.test(await addUrl(`${S1}/${file}`, name) ?? ''))
+    }
+    ok('shared-id guide imports', /Guide read: 1 channels, 1 programmes/.test(await addUrl(`${S1}/logo-guide.xml`, 'Shared Artwork Guide', { guide: true }) ?? ''))
+    await go('/sources')
+    const sourceNames = await js(`return [...document.querySelectorAll('.source-row strong')].map(e => e.textContent)`)
+    ok('Sources lists the retried source, both logo sources and the guide', ['Retry Source', 'Logo Source A', 'Logo Source B', 'Shared Artwork Guide'].every(n => sourceNames.includes(n)), sourceNames.join(', '))
+    await capture('artwork-sources.png')
+
+    await go('/live?view=channels')
+    const decoded = await until(`(() => { const imgs = [...document.querySelectorAll('.channel-mark img')]; return imgs.length >= 2 && imgs.every(i => i.complete && i.naturalWidth > 0) && new Set(imgs.map(i => i.src)).size >= 2 ? imgs.map(i => ({ src: i.src, width: i.naturalWidth, height: i.naturalHeight })) : null })()`, 30000)
+    ok('A/B logos decode as distinct images for channels sharing one guide id', !!decoded, JSON.stringify(decoded))
+    const fallback = await js(`return [...document.querySelectorAll('.channel-mark')].some(m => !m.querySelector('img') && m.textContent.trim().length > 0)`)
+    ok('a channel without a logo shows its initials fallback', fallback)
+    await capture('artwork-live-channels.png')
+    await go('/live')
+    const guideRows = await until(`(() => { const rows = [...document.querySelectorAll('.guide-row')]; return ['A Logo Channel', 'B Logo Channel'].every(n => rows.some(r => r.textContent.includes(n) && r.querySelector('.prog.is-now')?.textContent.includes('Shared Guide Programme'))) })()`)
+    ok('one guide id matches both distinct channels', !!guideRows)
+    await capture('artwork-live-guide.png')
+
+    await watch('A Logo Channel')
+    ok('synthetic HLS starts and advances', !!(await playing(20000, 1)), await status())
+    const video = 'document.querySelector("video.player-video")'
+    const beforePause = await js(`return ${video}.currentTime`)
+    await clickSel('[aria-label="Pause"]'); await wait(1000)
+    const paused = await js(`return { paused: ${video}.paused, before: ${JSON.stringify(beforePause)}, after: ${video}.currentTime }`)
+    ok('pause holds the playback position', paused.paused && paused.after - paused.before < 0.15, JSON.stringify(paused))
+    await capture('artwork-playback-paused.png')
+    await clickSel('[aria-label="Play"]')
+    const resumed = await until(`(() => { const v = document.querySelector('video.player-video'); return v && !v.paused && v.currentTime > ${JSON.stringify(paused.after + 0.75)} ? { currentTime: v.currentTime, paused: v.paused, readyState: v.readyState } : null })()`, 15000)
+    ok('resume advances the same playback session', !!resumed, JSON.stringify(resumed))
+    await capture('artwork-playback-resumed.png')
+    const evidence = {
+      candidate: execFileSync('git', ['rev-parse', 'HEAD']).toString().trim(),
+      screenshots: ['artwork-sources.png', 'artwork-live-channels.png', 'artwork-live-guide.png', 'artwork-playback-paused.png', 'artwork-playback-resumed.png'],
+      decodedLogos: decoded?.map(({ width, height }) => ({ width, height })) ?? [],
+      initialsFallback: fallback,
+      playback: { paused, resumed },
+    }
+    fs.writeFileSync(`${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/artwork-sources-evidence.json`, JSON.stringify(evidence, null, 2))
+    note('proof metadata', `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/artwork-sources-evidence.json`)
+  }
+
+  if (phase === 'artwork-restart') {
+    await go('/sources')
+    await until(`[...document.querySelectorAll('.source-row .pill')].length > 0 && [...document.querySelectorAll('.source-row .pill')].every(p => !/Importing|Updating/.test(p.textContent))`, 60000)
+    const names = await js(`return [...document.querySelectorAll('.source-row strong')].map(e => e.textContent)`)
+    ok('retried source, both sources and the guide survive app restart', ['Retry Source', 'Logo Source A', 'Logo Source B', 'Shared Artwork Guide'].every(n => names.includes(n)), names.join(', '))
+    await capture('artwork-sources-after-restart.png')
+    await go('/live')
+    const matched = await until(`(() => { const rows = [...document.querySelectorAll('.guide-row')]; return ['A Logo Channel', 'B Logo Channel'].every(n => rows.some(r => r.textContent.includes(n) && r.querySelector('.prog.is-now')?.textContent.includes('Shared Guide Programme'))) })()`)
+    ok('shared-id listings survive app restart', !!matched)
+    await capture('artwork-guide-after-restart.png')
   }
 
   if (phase === 'guide') {

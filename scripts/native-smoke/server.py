@@ -2,11 +2,18 @@
 # every request with its User-Agent and Referer so direct (non-Kinora) requests would show up.
 import http.server, sys, time
 root, port, log = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+retry_hits = 0
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(s, *a, **k): super().__init__(*a, directory=root, **k)
     def do_GET(s):
         with open(log, 'a') as f: f.write(f"{time.time():.2f} GET {s.path} ua={s.headers.get('User-Agent')} referer={s.headers.get('Referer')} origin={s.headers.get('Origin')}\n")
         path = s.path.split('?')[0]
+        global retry_hits
+        if path == '/retry.m3u' and retry_hits == 0:
+            retry_hits += 1
+            s.send_error(503, 'Synthetic first-request failure')
+            return
+        if path == '/retry.m3u': retry_hits += 1
         if path.startswith('/slow/'):
             time.sleep(5); path = path[5:]
         if path == '/live/index.m3u8':  # a sliding window over 10 minutes of 2 s segments
