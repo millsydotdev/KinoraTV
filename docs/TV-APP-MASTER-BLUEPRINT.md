@@ -1,6 +1,8 @@
 # Kinora TV App Master Blueprint
 
 **Current source baseline:** `c878176bae44658aceedd9fa7ed133f1e91264a2` (built on `origin/v0.6.2` base `eeff957d8de54267409ddbdc0c44daeef49cf10a`)  
+**Current checkout reviewed:** `51d4bfc2d7267979f205688ad013f0854648f3f6` (2026-12-09)  
+**Source delta after the baseline:** 8 commits, 25 files, +797/-66. Source changes: live seek honesty in `src/state/playbackContext.tsx`, `src/state/playbackContext.test.tsx` and `src/screens/Player.tsx`; the visible Settings group label in `src/screens/Settings.tsx` and `Settings.css`; new Settings and sidebar regressions; sources streaming and native smoke changes in `src-tauri/src/sources.rs`, `guides.rs`, `lib.rs` and `scripts/native-smoke/`.  
 **Application version:** `0.6.2`  
 **Prepared:** 2026-12-09  
 **Evidence type:** source reconstruction and local artifact inspection. This document does not claim owner approval, independent acceptance, live-provider availability, native runtime acceptance, or physical-device support.
@@ -140,7 +142,7 @@ The full current command list is available in the generated appendix. The comple
 
 ## Source indexes
 
-The appendices below are generated from checked-out source at the baseline SHA. They are snapshots, not generated-at-build APIs. Update this document only after checking current ownership and preserving unrelated edits.
+The appendices below are generated from checked-out source at the baseline SHA. They are snapshots, not generated-at-build APIs. The delta line above lists source changes after the baseline, so the appendices are an index, not a complete current inventory. Re-run the census before treating them as complete. Update this document only after checking current ownership and preserving unrelated edits.
 
 ### Route index
 
