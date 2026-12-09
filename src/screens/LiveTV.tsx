@@ -1017,12 +1017,18 @@ export function LiveTV() {
   const guideActions = view === 'guide' && (
     <div className="guide-actions material-surface" data-material-surface="guideToolbar">
       {!prefs.guideShowOverview && <div className="guide-date-inline">{guideDateControls}</div>}
-      <button type="button" className="now-btn" onClick={jumpToNow} aria-label="Jump to current time">
+      <button type="button" className="now-btn" onClick={() => { jumpToNow(); setOpenMenu(null) }} aria-label="Jump to current time">
         <Icon name="clock" size={14} />
         <span>Now</span>
       </button>
 
-      <div className="live-popover-wrap">
+      <div
+        className="live-popover-wrap"
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget
+          if (!(next instanceof Node) || !event.currentTarget.contains(next)) setOpenMenu(null)
+        }}
+      >
         <button
           type="button"
           className={`now-btn${openMenu === 'time' ? ' is-open' : ''}`}
