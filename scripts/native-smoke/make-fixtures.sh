@@ -100,7 +100,7 @@ with open(f'{F}/retry.m3u', 'w') as m:
 now = int(time.time()) // 1800 * 1800
 fmt = lambda t: time.strftime('%Y%m%d%H%M%S', time.gmtime(t)) + ' +0000'
 with open(f'{F}/logo-guide.xml', 'w') as guide:
-    guide.write(f'<?xml version="1.0"?><tv><channel id="FX.SHARED"><display-name>Shared Artwork Guide</display-name></channel><programme start="{fmt(now - 1800)}" stop="{fmt(now + 1800)}" channel="FX.SHARED"><title>Shared Guide Programme</title></programme></tv>')
+    guide.write(f'<?xml version="1.0"?><tv><channel id="FX.SHARED"><display-name>Shared Artwork Guide</display-name></channel><programme start="{fmt(now - 21600)}" stop="{fmt(now + 21600)}" channel="FX.SHARED"><title>Shared Guide Programme</title></programme></tv>')
 with open(f'{F}/big.m3u', 'w') as f:  # 10,000 channels
     f.write('#EXTM3U\n')
     for i in range(10000):

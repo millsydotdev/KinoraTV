@@ -483,7 +483,7 @@ try {
     await capture('artwork-sources.png')
 
     await go('/live?view=channels')
-    const decoded = await until(`(() => { const imgs = [...document.querySelectorAll('.channel-mark img')]; return imgs.length >= 2 && imgs.every(i => i.complete && i.naturalWidth > 0) && new Set(imgs.map(i => i.src)).size >= 2 ? imgs.map(i => ({ src: i.src, width: i.naturalWidth, height: i.naturalHeight })) : null })()`, 30000)
+    const decoded = await until(`(() => { const imgs = [...document.querySelectorAll('.channel-mark img')]; const distinct = new Set(imgs.map(i => i.src)).size; return imgs.length >= 2 && imgs.every(i => i.complete && i.naturalWidth > 0) && distinct >= 2 ? { count: imgs.length, distinct, dimensions: imgs.map(i => ({ width: i.naturalWidth, height: i.naturalHeight })) } : null })()`, 30000)
     ok('A/B logos decode as distinct images for channels sharing one guide id', !!decoded, JSON.stringify(decoded))
     const fallback = await js(`return [...document.querySelectorAll('.channel-mark')].some(m => !m.querySelector('img') && m.textContent.trim().length > 0)`)
     ok('a channel without a logo shows its initials fallback', fallback)
@@ -508,7 +508,8 @@ try {
     const evidence = {
       candidate: execFileSync('git', ['rev-parse', 'HEAD']).toString().trim(),
       screenshots: ['artwork-sources.png', 'artwork-live-channels.png', 'artwork-live-guide.png', 'artwork-playback-paused.png', 'artwork-playback-resumed.png'],
-      decodedLogos: decoded?.map(({ width, height }) => ({ width, height })) ?? [],
+      decodedLogos: decoded?.dimensions ?? [],
+      distinctLogoCount: decoded?.distinct ?? 0,
       initialsFallback: fallback,
       playback: { paused, resumed },
     }
