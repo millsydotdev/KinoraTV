@@ -132,7 +132,7 @@ export interface UniversalPlaybackContextValue {
   seek: (toSecs: number) => void
   seekDelta: (deltaSecs: number) => void
   seekTimeshift: (deltaSecs: number) => void
-  jumpToLiveEdge: () => void
+  jumpToLiveEdge: () => boolean
   setPlaybackSpeed: (speed: number) => void
   setAudioDelayMs: (ms: number) => void
   setSubDelaySecs: (secs: number) => void
@@ -729,21 +729,16 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const computeHasTimeshiftWindow = () => {
       if (!activeStreamRef.current?.isLive) return false
+      // Buffered media alone is not a rewind window: some live streams buffer ahead
+      // without granting seeks. Only a real seekable range may expose seek controls.
       try {
-        if (el.seekable.length > 0) {
-          const start = el.seekable.start(0)
-          const end = el.seekable.end(el.seekable.length - 1)
-          if (Number.isFinite(start) && Number.isFinite(end) && end - start > 1) return true
-        }
-        if (el.buffered.length > 0) {
-          const start = el.buffered.start(0)
-          const end = el.buffered.end(el.buffered.length - 1)
-          if (Number.isFinite(start) && Number.isFinite(end) && end - start > 1) return true
-        }
+        if (el.seekable.length === 0) return false
+        const start = el.seekable.start(0)
+        const end = el.seekable.end(el.seekable.length - 1)
+        return Number.isFinite(start) && Number.isFinite(end) && end - start > 1
       } catch {
         return false
       }
-      return false
     }
 
     const onLoadedMetadata = () => {
@@ -861,22 +856,22 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const seekTimeshift = useCallback((deltaSecs: number) => {
     const v = videoRef.current
-    if (!v || (v.buffered.length === 0 && v.seekable.length === 0)) {
-      // Keep the last confirmed offset until media reports a valid range and playback time.
+    if (!v) return
+    let minBuffered: number
+    let liveEdge: number
+    try {
+      if (v.seekable.length === 0) return
+      minBuffered = v.seekable.start(0)
+      liveEdge = v.seekable.end(v.seekable.length - 1)
+    } catch {
       return
     }
+    if (!Number.isFinite(minBuffered) || !Number.isFinite(liveEdge) || liveEdge - minBuffered <= 1) {
+      return
+    }
+    const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
+    const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
     try {
-      const minBuffered = v.seekable.length > 0
-        ? v.seekable.start(0)
-        : v.buffered.start(0)
-      const liveEdge = v.seekable.length > 0
-        ? v.seekable.end(v.seekable.length - 1)
-        : v.buffered.end(v.buffered.length - 1)
-      if (!Number.isFinite(minBuffered) || !Number.isFinite(liveEdge) || liveEdge - minBuffered <= 1) {
-        return
-      }
-      const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
-      const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
       v.currentTime = clampedTarget
     } catch {
       // Keep the truthful state if the media element refuses the seek.
@@ -885,15 +880,21 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const jumpToLiveEdge = useCallback(() => {
     const v = videoRef.current
-    if (!v || (v.seekable.length === 0 && v.buffered.length === 0)) return
+    if (!v) return false
+    let end: number
     try {
-      const end = v.seekable.length > 0
-        ? v.seekable.end(v.seekable.length - 1)
-        : v.buffered.end(v.buffered.length - 1)
-      if (!Number.isFinite(end)) return
+      if (v.seekable.length === 0) return false
+      end = v.seekable.end(v.seekable.length - 1)
+    } catch {
+      return false
+    }
+    if (!Number.isFinite(end)) return false
+    try {
       v.currentTime = Math.max(0, end - 0.5)
+      return true
     } catch {
       // Keep the delayed state when the media element rejects the seek.
+      return false
     }
   }, [])
 
@@ -1231,7 +1232,7 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   seek: () => {},
   seekDelta: () => {},
   seekTimeshift: () => {},
-  jumpToLiveEdge: () => {},
+  jumpToLiveEdge: () => false,
   setPlaybackSpeed: () => {},
   setAudioDelayMs: () => {},
   setSubDelaySecs: () => {},

@@ -832,6 +832,47 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.timeshiftOffsetSecs).toBe(0)
   })
 
+  it('keeps rewind hidden when media buffers ahead but exposes no seekable range', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>,
+      )
+    })
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'channel:buffered-only-live',
+        streamUrl: 'https://example.com/buffered-only.m3u8',
+        title: 'Buffered Only Live',
+        isLive: true,
+      })
+    })
+
+    const videoEl = currentContext?.videoRef.current
+    expect(videoEl).not.toBeNull()
+    if (!videoEl) return
+    let currentTime = 120
+    Object.defineProperty(videoEl, 'currentTime', {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => { currentTime = value },
+    })
+    Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 0, start: () => 0, end: () => 0 } })
+    Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+
+    await act(async () => videoEl.dispatchEvent(new Event('progress')))
+    expect(currentContext?.hasTimeshiftWindow).toBe(false)
+    expect(currentContext?.jumpToLiveEdge()).toBe(false)
+
+    await act(async () => currentContext?.seekTimeshift(-30))
+    expect(currentTime).toBe(120)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+  })
+
   it('supports >30s live rewind when the stream exposes a real seekable DVR window and jumps cleanly to live edge', async () => {
     await act(async () => {
       root.render(
@@ -868,10 +909,12 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.timeshiftOffsetSecs).toBe(90)
     expect(currentContext?.hasTimeshiftWindow).toBe(true)
 
+    let jumped = false
     await act(async () => {
-      currentContext?.jumpToLiveEdge()
+      jumped = currentContext?.jumpToLiveEdge() ?? false
       videoEl?.dispatchEvent(new Event('timeupdate'))
     })
+    expect(jumped).toBe(true)
     expect(videoEl?.currentTime).toBe(179.5)
     expect(currentContext?.timeshiftOffsetSecs).toBe(0)
   })
@@ -919,7 +962,9 @@ describe('Universal PlaybackContext', () => {
     })
     expect(currentContext?.timeshiftOffsetSecs).toBe(30)
 
-    await act(async () => currentContext?.jumpToLiveEdge())
+    let jumped = true
+    await act(async () => { jumped = currentContext?.jumpToLiveEdge() ?? true })
+    expect(jumped).toBe(false)
     expect(videoEl.currentTime).toBe(90)
     expect(currentContext?.timeshiftOffsetSecs).toBe(30)
   })

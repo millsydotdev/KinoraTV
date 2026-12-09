@@ -1245,8 +1245,7 @@ export function Player() {
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
         if (channelItem) {
           e.preventDefault()
-          jumpToLiveEdge()
-          showTransientNotice('Jumped to Live Edge')
+          if (!jumpToLiveEdge()) showTransientNotice('Could not jump to live on this stream')
           return
         }
       }
@@ -3384,8 +3383,7 @@ export function Player() {
               isTimeshiftDelayed={isTimeshiftDelayed}
               timeshiftOffsetSecs={timeshiftOffsetSecs}
               onJumpToLive={() => {
-                jumpToLiveEdge()
-                showTransientNotice('Jumped to Live Edge')
+                if (!jumpToLiveEdge()) showTransientNotice('Could not jump to live on this stream')
               }}
               onRecallPreviousChannel={recallPreviousChannel}
               onOpenBroadcastHub={() => dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })}
