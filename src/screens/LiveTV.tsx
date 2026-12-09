@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
 import { movies, series } from '../data/catalog'
-import { catchupRef, channelRef, m3uCatchupRef, recordingRef } from '../data/refs'
+import { channelRef, recordingRef } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
 import { DropdownSelect } from '../components/design-system/DropdownSelect'
@@ -18,7 +18,7 @@ import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from
 import { useUniversalPlayback } from '../state/playbackContext'
 import { clock, dayLabel, localTimeOnDay, useNow } from '../lib/time'
 import { noListingsText } from '../state/guides'
-import { getProgrammeCatchupAvailability, getProgrammeStartOverAvailability, isCatchupSupportedChannel } from '../lib/xtreamCatchup'
+import { getCatchupWatchRef, getProgrammeCatchupAvailability, getProgrammeStartOverAvailability, isCatchupSupportedChannel } from '../lib/xtreamCatchup'
 import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
 import { LIVE_TV_CATEGORIES, classifyChannelCategory, extractChannelLocation, getCategoryIcon } from '../data/channelCategories'
 import { BouquetManagerModal } from '../components/BouquetManagerModal'
@@ -2196,6 +2196,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
   const existingRule = store.seriesRules.find((r) => r.title.toLowerCase() === p.title.toLowerCase() && r.isActive && (!r.channelId || r.channelId === channel?.id))
   const catchupAvailability = getProgrammeCatchupAvailability(channel, p, now)
   const startOverAvailability = getProgrammeStartOverAvailability(channel, p, now)
+  const catchupWatchRef = channel ? getCatchupWatchRef(channel, p) : null
   const canCatchup = ended && catchupAvailability === 'available'
   const replayAvailability = onNow ? startOverAvailability : catchupAvailability
   const dvrChannelReady = Boolean(channel?.sourceId && (channel.streamUrl || channel.xtreamStreamId))
@@ -2374,13 +2375,9 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
           </p>
         )}
         {ended && (
-          catchupAvailability !== 'unavailable' && channel ? (
+          catchupAvailability !== 'unavailable' && catchupWatchRef ? (
             <Link
-              to={`/watch/${encodeURIComponent(
-                channel.xtreamStreamId
-                  ? catchupRef(channel.sourceId!, channel.xtreamStreamId, Math.floor(p.start / 1000), Math.max(1, mins))
-                  : m3uCatchupRef(channel.id, Math.floor(p.start / 1000), Math.max(1, mins), Math.floor(p.stop / 1000))
-              )}`}
+              to={`/watch/${encodeURIComponent(catchupWatchRef)}`}
               className="btn btn-primary"
             >
               <Icon name="play" size={16} />{catchupAvailability === 'unknown' ? 'Try Catch-up' : 'Watch on Catch-up'}
@@ -2389,13 +2386,9 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <span className="faint">Catch-up unavailable for this broadcast</span>
           )
         )}
-        {onNow && channel && startOverAvailability !== 'unavailable' && (
+        {onNow && channel && startOverAvailability !== 'unavailable' && catchupWatchRef && (
           <Link
-            to={`/watch/${encodeURIComponent(
-              channel.xtreamStreamId
-                  ? catchupRef(channel.sourceId!, channel.xtreamStreamId, Math.floor(p.start / 1000), Math.max(1, mins))
-                : m3uCatchupRef(channel.id, Math.floor(p.start / 1000), Math.max(1, mins), Math.floor(p.stop / 1000))
-            )}`}
+            to={`/watch/${encodeURIComponent(catchupWatchRef)}`}
             className="btn btn-secondary"
           >
             <Icon name="rotateCw" size={16} />{startOverAvailability === 'unknown' ? 'Try Start Over' : 'Start Over'}

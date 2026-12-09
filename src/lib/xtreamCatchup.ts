@@ -34,7 +34,7 @@ export function isCatchupSupportedChannel(channel: Channel | null | undefined): 
   if (!hasArchive) return false
 
   // Must have an Xtream stream ID or valid M3U catch-up format
-  const hasXtream = Boolean(channel.xtreamStreamId && channel.sourceId)
+  const hasXtream = Boolean(channel.xtreamStreamId && (channel.catchupSourceId ?? channel.sourceId))
   const catchupType = channel.catchupType?.trim().toLowerCase()
   const hasM3u = Boolean(channel.streamUrl && catchupType !== 'none' && (catchupType || channel.catchupSource))
   return hasXtream || hasM3u
@@ -96,8 +96,9 @@ export function getCatchupWatchRef(
   const stopSec = Math.floor(programme.stop / 1000)
   const durationMins = Math.max(1, Math.round((programme.stop - programme.start) / 60000))
 
-  if (channel.xtreamStreamId && channel.sourceId) {
-    return catchupRef(channel.sourceId, channel.xtreamStreamId, startSec, durationMins)
+  const xtreamSourceId = channel.catchupSourceId ?? channel.sourceId
+  if (channel.xtreamStreamId && xtreamSourceId) {
+    return catchupRef(xtreamSourceId, channel.xtreamStreamId, startSec, durationMins)
   }
 
   if (channel.streamUrl && (channel.catchupType || channel.catchupSource)) {
