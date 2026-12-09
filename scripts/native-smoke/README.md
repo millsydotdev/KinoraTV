@@ -34,7 +34,7 @@ bash scripts/native-smoke/run.sh artwork dev artwork-sources
 bash scripts/native-smoke/run.sh artwork dev artwork-restart
 ```
 
-The first phase covers a failed playlist read followed by retry, imports two channels with the same TVG ID but distinct generated PNG logos, checks both logos decode and both channels match one guide listing, and records pause/resume current-time samples. The second phase launches the same disposable profile again and checks saved sources and guide matching. Screenshots and playback/decode metadata are saved under `$KINORA_SMOKE_DIR`; the phase prints each assertion result. Keep the runner exclusive and wait for QA's explicit release before running these commands.
+The first phase covers a failed playlist read followed by retry, imports two channels with distinct feed-suffixed TVG IDs and generated PNG logos that both match one base guide ID, checks both logos decode and both guide rows resolve, and records pause/resume current-time samples. The second phase launches the same disposable profile again and checks saved sources and guide matching. Screenshots and playback/decode metadata are saved under `$KINORA_SMOKE_DIR`; the phase prints each assertion result. Keep the runner exclusive and wait for QA's explicit release before running these commands.
 
 ## Run
 

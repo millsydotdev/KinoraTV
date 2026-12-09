@@ -92,9 +92,9 @@ def png(path, colour, accent):
 os.makedirs(f'{F}/art', exist_ok=True)
 png(f'{F}/art/logo-a.png', (18, 68, 92), (58, 184, 208))
 png(f'{F}/art/logo-b.png', (112, 38, 72), (238, 150, 56))
-for name, logo, title in [('logo-a', 'logo-a.png', 'A Logo Channel'), ('logo-b', 'logo-b.png', 'B Logo Channel')]:
+for name, logo, title, tvg_id in [('logo-a', 'logo-a.png', 'A Logo Channel', 'fx.shared@a'), ('logo-b', 'logo-b.png', 'B Logo Channel', 'fx.shared@b')]:
     with open(f'{F}/{name}.m3u', 'w') as m:
-        m.write(f'#EXTM3U\n#EXTINF:-1 tvg-id="fx.shared" tvg-logo="{S}/art/{logo}" group-title="Artwork Proof",{title}\n{S}/hls/index.m3u8\n')
+        m.write(f'#EXTM3U\n#EXTINF:-1 tvg-id="{tvg_id}" tvg-logo="{S}/art/{logo}" group-title="Artwork Proof",{title}\n{S}/hls/index.m3u8\n')
 with open(f'{F}/retry.m3u', 'w') as m:
     m.write(f'#EXTM3U\n#EXTINF:-1 tvg-id="fx.retry" group-title="Artwork Proof",Retry Channel\n{S}/hls/index.m3u8\n')
 now = int(time.time()) // 1800 * 1800
