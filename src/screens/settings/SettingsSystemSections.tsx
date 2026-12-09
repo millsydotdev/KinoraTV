@@ -1,0 +1,772 @@
+import { useEffect, useState } from 'react'
+import { Icon } from '../../components/Icon'
+import { InputControllerSettings } from '../../components/InputControllerSettings'
+import { KPlayMark } from '../../components/KPlayMark'
+import { useToast } from '../../components/Toast'
+import { Switch } from '../../components/ui'
+import { WhatsNewModal } from '../../components/WhatsNewModal'
+import { normalizeProgressPercent } from '../../components/design-system/Feedback'
+import { evaluateServerCompatibility, useClientSync } from '../../lib/clientSync'
+import { useAllFeatureFlags, type FlagCategory } from '../../lib/featureFlags'
+import {
+  APP_ENV,
+  APP_VERSION,
+  checkForUpdates,
+  formatChannelName,
+  getAppInfo,
+  getVersionChannel,
+  inNativeShell,
+  installUpdate,
+  isProduction,
+  isStaging,
+  restartApp,
+  type AppInfo,
+} from '../../lib/native'
+import {
+  createInitialUpdaterState,
+  describeUpdaterStage,
+  formatDownloadSize,
+  recordUpdateHistory,
+  reduceUpdateCheckResult,
+  saveAutoCheckEnabled,
+  saveUpdateChannel,
+  type UpdateChannel,
+  type UpdaterState,
+} from '../../lib/updaterState'
+import { useStore } from '../../state/store'
+import { useOptionalUpdater } from '../../state/updater'
+import { Group, Row } from './SettingsPrimitives'
+
+export function NotificationsSection() {
+  const store = useStore()
+  const { prefs, setPref } = store
+  const remindersCount = store.library.reminders?.length ?? 0
+  const [permission, setPermission] = useState<string>(() => {
+    return typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
+  })
+
+  const requestPermission = async () => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        const perm = await Notification.requestPermission()
+        setPermission(perm)
+      } catch {}
+    }
+  }
+
+  return (
+    <>
+      <Group title="Programme Reminders">
+        <Row title="Upcoming Programme Alerts" hint="Show on-screen alerts 5 minutes before scheduled programmes begin airing.">
+          <Switch
+            label="Upcoming programme alerts"
+            checked={prefs.reminderAlerts}
+            onChange={(v) => setPref('reminderAlerts', v)}
+          />
+        </Row>
+        <Row title="Active Reminders" hint="Number of upcoming programmes scheduled for reminder notification.">
+          <span className="muted">{remindersCount === 1 ? '1 programme' : `${remindersCount} programmes`}</span>
+        </Row>
+      </Group>
+
+      <Group title="DVR & Recording Notifications">
+        <Row title="Recording Alerts" hint="Notify when a scheduled DVR recording begins capturing or completes.">
+          <Switch
+            label="Recording alerts"
+            checked={prefs.recordingAlerts}
+            onChange={(v) => setPref('recordingAlerts', v)}
+          />
+        </Row>
+      </Group>
+
+      <Group title="System & Source Notices">
+        <Row title="Background Refresh Alerts" hint="Notify when playlist sources or XMLTV guides finish refreshing.">
+          <Switch
+            label="Background refresh alerts"
+            checked={prefs.refreshAlerts}
+            onChange={(v) => setPref('refreshAlerts', v)}
+          />
+        </Row>
+        <Row title="Desktop Alerts" hint="Deliver native desktop notifications when programmes air or recordings start.">
+          {permission === 'granted' ? (
+            <span className="muted">Enabled</span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={requestPermission}
+            >
+              Enable Desktop Alerts
+            </button>
+          )}
+        </Row>
+      </Group>
+    </>
+  )
+}
+
+export function ShortcutsSection() {
+  return (
+    <>
+      <InputControllerSettings />
+
+      <Group title="Playback & Navigation Shortcuts">
+        <Row title="Play / Pause" hint="Toggle active playback.">
+          <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>Space</kbd>
+        </Row>
+        <Row title="Fullscreen" hint="Enter or exit fullscreen video mode.">
+          <span style={{ display: 'flex', gap: 6 }}>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>F</kbd>
+            <span className="faint">or</span>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>Esc</kbd>
+          </span>
+        </Row>
+        <Row title="Mute Volume" hint="Toggle audio output muting.">
+          <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>M</kbd>
+        </Row>
+        <Row title="Seek -10s / +10s" hint="Jump backward or forward by 10 seconds.">
+          <span style={{ display: 'flex', gap: 6 }}>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>←</kbd>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>→</kbd>
+          </span>
+        </Row>
+        <Row title="Volume Level" hint="Increase or decrease audio volume.">
+          <span style={{ display: 'flex', gap: 6 }}>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>↑</kbd>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>↓</kbd>
+          </span>
+        </Row>
+        <Row title="Subtitles" hint="Toggle primary subtitle track.">
+          <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>C</kbd>
+        </Row>
+      </Group>
+
+      <Group title="Channel & 10-Foot Remote Navigation">
+        <Row title="Direct Channel Keypad" hint="Type numbers (0-9) on remote or keyboard to tune directly.">
+          <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>0 - 9</kbd>
+        </Row>
+        <Row title="Next / Previous Channel" hint="Tune up or down through the current channel list.">
+          <span style={{ display: 'flex', gap: 6 }}>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>Page Up</kbd>
+            <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>Page Down</kbd>
+          </span>
+        </Row>
+        <Row title="Directional Remote" hint="Navigate menus and guides in 10-foot TV mode.">
+          <span className="muted">D-Pad / Arrow Keys + OK / Enter</span>
+        </Row>
+        <Row title="Back / Return" hint="Return to previous screen or close sheet.">
+          <kbd className="kbd" style={{ padding: '2px 8px', borderRadius: 4, background: 'var(--surface-3)', border: '1px solid var(--line)' }}>Esc</kbd>
+        </Row>
+      </Group>
+
+      <Group title="TV Remote Dedicated Color Buttons">
+        <Row title="Red Button (F1)" hint="Instant jump to Library and Favourites.">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#ef4444' }} aria-hidden="true" />
+            <span className="muted">Library / Favourites</span>
+          </span>
+        </Row>
+        <Row title="Green Button (F2)" hint="Instant jump to Live TV Programme Guide.">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#10b981' }} aria-hidden="true" />
+            <span className="muted">Live TV Guide</span>
+          </span>
+        </Row>
+        <Row title="Yellow Button (F3)" hint="Open Universal Command Palette and Search.">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#f59e0b' }} aria-hidden="true" />
+            <span className="muted">Command Palette</span>
+          </span>
+        </Row>
+        <Row title="Blue Button (F4)" hint="Instant jump to Sources and Catalogue Discovery.">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#3b82f6' }} aria-hidden="true" />
+            <span className="muted">Sources & Discovery</span>
+          </span>
+        </Row>
+      </Group>
+    </>
+  )
+}
+
+export function PrivacySection() {
+  return (
+    <>
+      <Group title="Security & Network Boundaries">
+        <Row title="Strict Guarded Resolver" hint="All network connections strictly bypass system proxies and refuse private, loopback, or LAN destinations.">
+          <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>Active (Rust Enforced)</span>
+        </Row>
+        <Row title="Stream Address Obfuscation" hint="Upstream stream addresses and private tokens are rewritten into opaque 128-bit handles and never exposed to the DOM or logs.">
+          <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>Active (kstream://)</span>
+        </Row>
+        <Row title="Encrypted Credential Vault" hint="Provider credentials and parental PINs are stored in an encrypted local vault with strict filesystem permissions (0700/0600).">
+          <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>AES-256-GCM Vault</span>
+        </Row>
+      </Group>
+
+      <Group title="Telemetry & Data Collection">
+        <Row title="Application Telemetry" hint="Kinora collects zero tracking data, analytics, or behavioral telemetry. No analytics SDKs exist in the binary.">
+          <span className="muted">Zero Telemetry (Strict)</span>
+        </Row>
+        <Row title="Crash Reports" hint="Crash dumps remain strictly local and are never transmitted over the network without explicit user consent.">
+          <span className="muted">Local Only</span>
+        </Row>
+      </Group>
+    </>
+  )
+}
+
+/** Version and shell details from Rust via the `app_info` IPC command; browser-only runs say so. */
+function BuildRow() {
+  const [state, setState] = useState<{ info: AppInfo | null } | { error: string } | 'loading'>('loading')
+  useEffect(() => {
+    let live = true
+    getAppInfo()
+      .then((info) => { if (live) setState({ info }) })
+      .catch((e: unknown) => { if (live) setState({ error: e instanceof Error ? e.message : 'Could not read app information.' }) })
+    return () => { live = false }
+  }, [])
+
+  const appDisplayName = isStaging() ? 'Kinora Staging' : 'Kinora'
+  const envLabel = isStaging() ? 'Staging' : isProduction() ? 'Production' : 'Development'
+
+  if (state === 'loading') return <Row title={appDisplayName}><span className="muted">Reading build details…</span></Row>
+  if ('error' in state) return <Row title={appDisplayName} hint={state.error}><span className="pending-tag">Unavailable</span></Row>
+  if (!state.info) {
+    const channelName = formatChannelName(getVersionChannel(APP_VERSION, 'preview'))
+    return (
+      <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Channel: ${channelName}.`}>
+        <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
+      </Row>
+    )
+  }
+  const { name, version, profile, os, arch, tauriVersion, commitHash, dataDir } = state.info
+  const effectiveName = name || appDisplayName
+  const channelName = formatChannelName(getVersionChannel(version, profile))
+  const devBuildNotice = profile === 'debug' ? ' [Source / Development Build]' : ''
+  const commitText = commitHash ? ` Commit: ${commitHash.slice(0, 7)}.` : ''
+  return (
+    <>
+      <Row title={effectiveName} hint={`Native shell: Tauri ${tauriVersion} on ${os} (${arch}). Channel: ${channelName}.${commitText} Environment: ${APP_ENV}.`}>
+        <span className="muted tnum">v{version} ({profile}) [{envLabel}]{devBuildNotice}</span>
+      </Row>
+      {dataDir && (
+        <Row title="Active data directory" hint="Storage location for sources, cached guides, and credentials.">
+          <span className="muted tnum" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>{dataDir}</span>
+        </Row>
+      )}
+    </>
+  )
+}
+
+function formatLastChecked(iso: string | null): string {
+  if (!iso) return 'Not checked yet'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return 'Not checked yet'
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
+  const sharedUpdater = useOptionalUpdater()
+  const [localUpd, setLocalUpd] = useState<UpdaterState>(() => createInitialUpdaterState(APP_VERSION))
+  const clientSync = useClientSync()
+  const toast = useToast()
+
+  const upd = sharedUpdater ? sharedUpdater.state : localUpd
+  const updatePercent = upd.percent === null ? null : normalizeProgressPercent(upd.percent)
+
+  const serverCompat = clientSync.serverInfo
+    ? evaluateServerCompatibility(APP_VERSION, clientSync.serverInfo)
+    : null
+
+  const onChannelChange = (channel: UpdateChannel) => {
+    if (sharedUpdater) {
+      sharedUpdater.setChannel(channel)
+    } else {
+      saveUpdateChannel(channel)
+      setLocalUpd((prev) => ({ ...prev, channel }))
+    }
+    toast(`Release channel set to ${channel === 'prerelease' ? 'Pre-release (opt-in)' : 'Stable'}`)
+  }
+
+  const onAutoCheckChange = (enabled: boolean) => {
+    if (sharedUpdater) {
+      sharedUpdater.setAutoCheckEnabled(enabled)
+    } else {
+      saveAutoCheckEnabled(enabled)
+      setLocalUpd((prev) => ({ ...prev, autoCheckEnabled: enabled }))
+    }
+    toast(enabled ? 'Automatic background update checks enabled' : 'Automatic background update checks disabled')
+  }
+
+  const onCheck = async () => {
+    if (sharedUpdater) {
+      await sharedUpdater.checkNow({ force: true, silent: false })
+      return
+    }
+    setLocalUpd((prev) => ({
+      ...prev,
+      stage: 'checking',
+      error: null,
+      message: 'Checking official Kinora release channel...',
+    }))
+    try {
+      const res = await checkForUpdates(null, upd.channel === 'prerelease', true)
+      setLocalUpd((prev) => reduceUpdateCheckResult(prev, res))
+      if (res?.status === 'available') {
+        toast(`Update available: Kinora v${res.latestVersion}`)
+      } else if (res?.status === 'upToDate') {
+        toast(`Kinora is up to date (v${res.currentVersion})`)
+      } else if (res?.status === 'unsupportedPlatform') {
+        toast(`Update found for other platforms: ${res.error ?? 'Platform unsupported'}`)
+      } else if (res?.error) {
+        toast(`Update check failed: ${res.error}`)
+      }
+    } catch {
+      setLocalUpd((prev) => ({
+        ...prev,
+        stage: 'failed',
+        error: 'Could not reach update service.',
+        message: 'Update check failed: could not reach release server.',
+      }))
+      toast('Could not check for updates')
+    }
+  }
+
+  const onInstall = async () => {
+    if (sharedUpdater) {
+      await sharedUpdater.downloadAndInstall()
+      return
+    }
+    if (!upd.hasSignature) {
+      const err = 'Refused to install update: missing cryptographic Minisign signature.'
+      toast(err)
+      setLocalUpd((prev) => ({ ...prev, stage: 'failed', error: err, message: err }))
+      return
+    }
+    setLocalUpd((prev) => ({
+      ...prev,
+      stage: 'downloading',
+      percent: 0,
+      error: null,
+      message: 'Downloading signed update package...',
+    }))
+    try {
+      const res = await installUpdate((progress) => {
+        setLocalUpd((prev) => {
+          if (progress.stage === 'downloading') {
+            return {
+              ...prev,
+              stage: 'downloading',
+              percent: progress.percent ?? prev.percent,
+              downloadedBytes: progress.downloadedBytes ?? prev.downloadedBytes,
+              totalBytes: progress.totalBytes ?? prev.totalBytes,
+              message: progress.percent !== undefined ? `Downloading update (${progress.percent}%)...` : 'Downloading update...',
+            }
+          }
+          if (progress.stage === 'downloaded') {
+            return { ...prev, stage: 'downloaded', percent: 100, message: 'Download completed. Preparing verification...' }
+          }
+          if (progress.stage === 'verifying') {
+            return { ...prev, stage: 'verifying', message: 'Verifying Minisign signature...' }
+          }
+          if (progress.stage === 'verified') {
+            return { ...prev, stage: 'verified', signatureVerified: true, message: 'Signature verified. Ready to install.' }
+          }
+          if (progress.stage === 'installing') {
+            return { ...prev, stage: 'installing', message: 'Installing verified update package...' }
+          }
+          if (progress.stage === 'restartRequired' || progress.stage === 'done') {
+            return { ...prev, stage: 'restartRequired', signatureVerified: true, message: 'Update installed. Restart Kinora to complete the upgrade.' }
+          }
+          return prev
+        })
+      }, upd.manifestUrl)
+      if (res.success) {
+        recordUpdateHistory({
+          fromVersion: upd.currentVersion,
+          toVersion: res.installedVersion ?? upd.targetVersion ?? 'latest',
+          stage: 'restartRequired',
+          note: 'Verified and installed via Tauri updater; restart required.',
+        })
+        toast('Update verified and installed. Restart Kinora to apply.')
+        setLocalUpd((prev) => ({
+          ...prev,
+          stage: 'restartRequired',
+          signatureVerified: true,
+          message: 'Update installed. Restart Kinora to apply the new version.',
+        }))
+      } else {
+        const err = res.error ?? 'Unknown error'
+        recordUpdateHistory({
+          fromVersion: upd.currentVersion,
+          toVersion: upd.targetVersion ?? 'unknown',
+          stage: 'failed',
+          note: err,
+        })
+        toast(`Update installation failed: ${err}`)
+        setLocalUpd((prev) => ({
+          ...prev,
+          stage: 'failed',
+          error: err,
+          message: `Update failed (v${prev.currentVersion} remains intact): ${err}`,
+        }))
+      }
+    } catch (e) {
+      const err = e instanceof Error ? e.message : 'Unknown error'
+      toast(`Update installation failed: ${err}`)
+      setLocalUpd((prev) => ({
+        ...prev,
+        stage: 'failed',
+        error: err,
+        message: `Update failed (v${prev.currentVersion} remains intact): ${err}`,
+      }))
+    }
+  }
+
+  const onRestart = async () => {
+    if (sharedUpdater) {
+      await sharedUpdater.restartNow()
+    } else {
+      await restartApp()
+    }
+  }
+
+  const isBusy = sharedUpdater
+    ? sharedUpdater.isBusy
+    : upd.stage === 'checking' ||
+      upd.stage === 'downloading' ||
+      upd.stage === 'verifying' ||
+      upd.stage === 'installing'
+
+  const canSelfInstall = upd.canSelfInstall !== false
+  const externalUpdateUrl = upd.downloadUrl ?? upd.releaseUrl
+  const sizeLabel = formatDownloadSize(upd.assetSizeBytes ?? upd.totalBytes)
+  const releaseDateShort = upd.releaseDate ? upd.releaseDate.slice(0, 10) : null
+  const lastCheckedText = formatLastChecked(upd.lastSuccessfulCheckAt ?? upd.lastCheckedAt)
+  const availableDetails = [
+    upd.targetVersion ? `Version v${upd.targetVersion}` : null,
+    releaseDateShort ? `Released ${releaseDateShort}` : null,
+    sizeLabel ? `Size ${sizeLabel}` : null,
+    canSelfInstall
+      ? upd.hasSignature
+        ? 'Minisign signature present'
+        : 'Missing signature (install blocked)'
+      : upd.installHint ?? 'External package update',
+    canSelfInstall ? 'Restart required after installation' : null,
+  ].filter(Boolean).join(' | ')
+
+  return (
+    <>
+      <Row
+        title="Software updates"
+        hint={`${describeUpdaterStage(upd.stage)}: ${upd.message} (Installed v${upd.currentVersion}. Last checked: ${lastCheckedText}.)`}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <select
+              aria-label="Update release channel"
+              className="select"
+              value={upd.channel}
+              disabled={isBusy}
+              onChange={(e) => onChannelChange(e.target.value as UpdateChannel)}
+              style={{ fontSize: '0.8125rem' }}
+            >
+              <option value="stable">Stable Channel</option>
+              <option value="prerelease">Pre-release Channel</option>
+            </select>
+            {upd.stage === 'restartRequired' && inNativeShell() && (
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                onClick={() => void onRestart()}
+              >
+                Restart Now to Apply
+              </button>
+            )}
+            {upd.stage === 'available' && inNativeShell() && canSelfInstall && upd.hasSignature && (
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                disabled={isBusy}
+                onClick={() => void onInstall()}
+              >
+                Download &amp; Install
+              </button>
+            )}
+            {upd.stage === 'available' && externalUpdateUrl && (!inNativeShell() || !canSelfInstall) && (
+              <a href={externalUpdateUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-small">
+                {upd.installKind === 'android-apk'
+                  ? 'Download APK'
+                  : upd.installKind === 'linux-flatpak' || upd.installKind === 'linux-package'
+                    ? 'View Release'
+                    : 'Download update'}
+              </a>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              disabled={isBusy}
+              onClick={() => void onCheck()}
+            >
+              {upd.stage === 'checking' ? 'Checking...' : upd.stage === 'failed' ? 'Retry check' : 'Check for updates'}
+            </button>
+            {onOpenWhatsNew && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={onOpenWhatsNew}
+              >
+                What's New &amp; History
+              </button>
+            )}
+          </div>
+          {(upd.stage === 'downloading' || upd.stage === 'verifying' || upd.stage === 'installing') && updatePercent !== null && (
+            <div style={{ width: '240px', height: '6px', borderRadius: '4px', background: 'var(--surface-3, rgba(255,255,255,0.1))', overflow: 'hidden' }} role="progressbar" aria-valuenow={Math.round(updatePercent)} aria-valuemin={0} aria-valuemax={100}>
+              <div style={{ width: `${updatePercent}%`, height: '100%', background: 'var(--accent)' }} />
+            </div>
+          )}
+        </div>
+      </Row>
+      {upd.stage === 'available' && upd.targetVersion && (
+        <Row
+          title={`Update available: v${upd.targetVersion}`}
+          hint={availableDetails}
+        >
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {onOpenWhatsNew && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={onOpenWhatsNew}
+              >
+                View Release Notes
+              </button>
+            )}
+            {upd.releaseUrl && (
+              <a
+                href={upd.releaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-link"
+              >
+                GitHub Release
+              </a>
+            )}
+          </div>
+        </Row>
+      )}
+      <Row
+        title="Automatic update checks"
+        hint="Check the official Kinora GitHub release manifest at startup and periodically in the background. Updates are never installed without your confirmation."
+      >
+        <Switch
+          label="Automatic update checks"
+          checked={upd.autoCheckEnabled}
+          onChange={onAutoCheckChange}
+        />
+      </Row>
+      {serverCompat && (
+        <Row title="Kinora Server compatibility" hint={serverCompat.message}>
+          <span className="muted tnum">
+            {serverCompat.status === 'compatible'
+              ? `Compatible (Server v${serverCompat.serverVersion})`
+              : serverCompat.status === 'clientOutdated'
+              ? 'Client update required'
+              : serverCompat.status === 'serverOutdated'
+              ? 'Server update recommended'
+              : 'Unknown'}
+          </span>
+        </Row>
+      )}
+    </>
+  )
+}
+
+export function LabsSection() {
+  const { flags, definitions, setFlag, resetFlags } = useAllFeatureFlags()
+  const toast = useToast()
+
+  const categories: { key: FlagCategory; title: string; hint: string }[] = [
+    { key: 'playback', title: 'Playback & Audio DSP', hint: 'Core player capabilities and timeshift systems' },
+    { key: 'integrations', title: 'Integrations & Protocols', hint: 'External servers, middleware, and casting targets' },
+    { key: 'discovery', title: 'Discovery & Media Organisation', hint: 'Multi-screen grids, taxonomy, and directory browsing' },
+    { key: 'system', title: 'System & Automation', hint: 'Screensavers, voice input, and health telemetry' },
+  ]
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p className="faint" style={{ margin: 0, fontSize: '0.875rem' }}>
+          Enable or disable modular subsystems and experimental features. Changes take effect immediately.
+        </p>
+        <button
+          type="button"
+          className="btn btn-secondary btn-small"
+          onClick={() => {
+            resetFlags()
+            toast('Reset all feature flags to defaults')
+          }}
+        >
+          <Icon name="refresh" size={14} />
+          Reset All Defaults
+        </button>
+      </div>
+
+      {categories.map((cat) => {
+        const catFlags = definitions.filter((f) => f.category === cat.key)
+        if (catFlags.length === 0) return null
+        return (
+          <Group key={cat.key} title={cat.title}>
+            {catFlags.map((meta) => {
+              const enabled = flags[meta.key] ?? meta.defaultValue
+              return (
+                <Row
+                  key={meta.key}
+                  id={`flag-${meta.key}`}
+                  title={meta.name}
+                  badge={
+                    <span
+                      className={`badge ${meta.stability === 'stable' ? 'badge-accent' : meta.stability === 'beta' ? 'badge-warn' : 'badge-bad'}`}
+                      style={{ fontSize: '0.625rem', padding: '1px 6px', textTransform: 'uppercase' }}
+                    >
+                      {meta.stability}
+                    </span>
+                  }
+                  hint={meta.description}
+                >
+                  <Switch
+                    checked={enabled}
+                    onChange={(v) => {
+                      setFlag(meta.key, v)
+                      toast(v ? `Enabled ${meta.name}` : `Disabled ${meta.name}`)
+                    }}
+                    label={meta.name}
+                  />
+                </Row>
+              )
+            })}
+          </Group>
+        )
+      })}
+    </>
+  )
+}
+
+export function About() {
+  const store = useStore()
+  const sharedUpdater = useOptionalUpdater()
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false)
+  const [appVersion, setAppVersion] = useState<string>(APP_VERSION)
+
+  useEffect(() => {
+    void getAppInfo().then((info) => {
+      if (info) setAppVersion(info.version)
+    })
+  }, [])
+  const shortcuts: [string, string][] = [
+    ['/', 'Search from anywhere'],
+    ['Page Up / Page Down', 'Change channel in Live TV'],
+    ['Arrow keys', 'Move through the guide, tabs and search results'],
+    ['Enter', 'Open the focused programme or result'],
+    ['Escape', 'Close a dialog, clear search, leave the player'],
+    ['Left / Right', 'Move the resume point 10 seconds in the player'],
+    ['C', 'Subtitles on or off in the player'],
+    ['F', 'Full screen in the player'],
+    ['M', 'Mute in the player'],
+  ]
+  return (
+    <>
+      <div className="about-creator-card">
+        <div className="about-creator-brand">
+          <div className="about-creator-logo" aria-hidden="true">
+            <KPlayMark size={28} idPrefix="about" />
+          </div>
+          <div>
+            <h3 className="about-creator-product">{isStaging() ? 'Kinora Staging (KinoraTV)' : 'Kinora (KinoraTV)'}</h3>
+            <p className="about-creator-by">
+              Created by{' '}
+              <a
+                href="https://github.com/millsydotdev"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="about-creator-link"
+              >
+                millsydotdev
+              </a>
+            </p>
+          </div>
+        </div>
+        <p className="about-creator-licence">
+          Open-source software released under the MIT License. Contributions, bug reports, and pull requests are welcome.
+        </p>
+        <div className="about-creator-actions">
+          <a
+            href="https://github.com/millsydotdev/KinoraTV"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-ghost btn-small"
+          >
+            <Icon name="link" size={14} /> GitHub Repository
+          </a>
+          <a
+            href="https://github.com/millsydotdev/KinoraTV/blob/main/CONTRIBUTING.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-ghost btn-small"
+          >
+            <Icon name="link" size={14} /> Contributing Guide
+          </a>
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => setWhatsNewOpen(true)}
+          >
+            <Icon name="sparkles" size={14} /> What's New in v{appVersion}
+          </button>
+        </div>
+      </div>
+
+      <Group title="This build">
+        <BuildRow />
+        <UpdatesRow onOpenWhatsNew={() => setWhatsNewOpen(true)} />
+        <Row title="Your content" hint="Kinora has no channels or films of its own. It plays the sources you add, and is not responsible for what they contain."><span className="muted">Your sources</span></Row>
+        <Row title="Sample mode" hint="Optional. Its films, series, channels and schedules are fictional, and its artwork was generated by AI for this project."><span className="muted">{store.channelMode === 'demo' ? 'On' : 'Off'}</span></Row>
+      </Group>
+      <Group title="Typefaces">
+        <Row title="Hanken Grotesk" hint="Interface text. SIL Open Font License 1.1."><span className="muted">OFL</span></Row>
+        <Row title="Third-party notices" hint="Every package Kinora ships, with its licence text.">
+          <a href="/THIRD-PARTY-NOTICES.txt" target="_self" className="text-link">Open</a>
+        </Row>
+      </Group>
+      <Group title="Keyboard shortcuts">
+        <dl className="shortcut-list">
+          {shortcuts.map(([k, v]) => (
+            <div key={k}><dt><span className="kbd">{k}</span></dt><dd>{v}</dd></div>
+          ))}
+        </dl>
+      </Group>
+
+      <WhatsNewModal
+        open={whatsNewOpen}
+        onClose={() => setWhatsNewOpen(false)}
+        profileId={store.activeProfile.id}
+        onlineReleaseNotice={
+          sharedUpdater?.state.stage === 'available' && sharedUpdater.state.targetVersion
+            ? {
+                version: sharedUpdater.state.targetVersion,
+                releaseDate: sharedUpdater.state.releaseDate,
+                notes: sharedUpdater.state.releaseNotes,
+              }
+            : null
+        }
+      />
+    </>
+  )
+}
