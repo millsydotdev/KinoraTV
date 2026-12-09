@@ -189,6 +189,35 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').theme).toBe('light')
   })
 
+  it('keeps the sample preview action inside the Welcome composition', async () => {
+    await mount('/setup')
+
+    expect(document.querySelector('.setup-welcome .setup-sample-preview')).not.toBeNull()
+  })
+
+  it('defers setup before opening sample content', async () => {
+    await mount('/setup')
+    await click('Sample preview')
+
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+  })
+
+  it('presents TV setup actions in reference order with Easy Setup first', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'tv' }))
+
+    await mount('/setup')
+
+    const actions = [...document.querySelectorAll<HTMLElement>('.setup-tv-actions > *')]
+    expect(actions.map((action) => action.querySelector('strong')?.textContent)).toEqual([
+      'Easy Setup', 'Advanced Setup', 'Restore a backup', 'Explore sample content', 'Set up later',
+    ])
+    expect(actions[0]?.classList.contains('is-primary')).toBe(true)
+    expect(document.querySelector('.setup-tv-hero .setup-sample-preview')).not.toBeNull()
+    expect(document.querySelector('.setup-tv-action-region')!.compareDocumentPosition(document.querySelector('.setup-tv-interests')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
     await mount('/setup')
     await click('TV')
@@ -234,6 +263,80 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
     await click('Resume setup')
     expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value).toBe('')
+  })
+
+  it('ignores a playlist result after the user edits its draft and keeps the newer values', async () => {
+    let finishPlaylist = (_value: PlaylistReport) => {}
+    native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/old.m3u')
+    await setInput('input[placeholder="My Live TV"]', 'Old name')
+    await click('Add Playlist')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/new.m3u')
+    await setInput('input[placeholder="My Live TV"]', 'New name')
+
+    await act(async () => { finishPlaylist(report); await Promise.resolve() })
+    await settle()
+
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/old.m3u' })]),
+    }))
+    expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
+      .toBe('https://lists.example.com/new.m3u')
+    expect((document.querySelector('input[placeholder="My Live TV"]') as HTMLInputElement).value).toBe('New name')
+  })
+
+  it('discards a source-index result when its address changes during the request', async () => {
+    let finishIndex = (_value: SourceIndexReport) => {}
+    native.fetchSourceIndex.mockImplementationOnce(() => new Promise<SourceIndexReport>((resolve) => { finishIndex = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/old-index')
+    await click('Load Source Index')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/new-index')
+
+    await act(async () => { finishIndex(sampleIndex); await Promise.resolve() })
+    await settle()
+
+    expect(text()).not.toContain('United States')
+    expect((document.querySelector('input[placeholder*="github.com"]') as HTMLInputElement).value)
+      .toBe('https://github.com/example-org/new-index')
+  })
+
+  it('clears a loaded index when its draft address changes', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    const indexInput = 'input[placeholder*="github.com"]'
+    await setInput(indexInput, 'https://github.com/example-org/old-index')
+    await click('Load Source Index')
+    expect(text()).toContain('United States')
+
+    await setInput(indexInput, 'https://github.com/example-org/new-index')
+
+    expect(text()).not.toContain('United States')
+  })
+
+  it('discards an indexed playlist result when the source index changes during the request', async () => {
+    let finishPlaylist = (_value: PlaylistReport) => {}
+    native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/old-index')
+    await click('Load Source Index')
+    await click('United States')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/new-index')
+
+    await act(async () => { finishPlaylist(report); await Promise.resolve() })
+    await settle()
+
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/us.m3u' })]),
+    }))
   })
 
   it('keeps the saved Easy Setup checkpoint when backing out of its first step', async () => {
@@ -458,6 +561,29 @@ describe('a new user', () => {
     }))
   })
 
+  it('does not add or advance for a guide result after its draft changes', async () => {
+    let finishGuide = (_value: { programmes: number; channels: number; start: number; stop: number }) => {}
+    native.fetchGuide.mockImplementationOnce(() => new Promise((resolve) => { finishGuide = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    const guideInput = 'input[placeholder="https://example.com/epg.xml.gz"]'
+    await setInput(guideInput, 'https://guides.example.com/old.xml.gz')
+    await click('Add XMLTV Guide')
+    await setInput(guideInput, 'https://guides.example.com/new.xml.gz')
+
+    await act(async () => { finishGuide({ programmes: 1200, channels: 25, start: 0, stop: 0 }); await Promise.resolve() })
+    await settle()
+
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    expect((document.querySelector(guideInput) as HTMLInputElement).value).toBe('https://guides.example.com/new.xml.gz')
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      guides: expect.arrayContaining([expect.objectContaining({ label: 'https://guides.example.com/…' })]),
+    }))
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('guide')
+  })
+
   it('can skip every step and is told how to come back', async () => {
     await mount('/setup')
     await click('TV')
@@ -486,6 +612,7 @@ describe('a new user', () => {
     expect(text()).toContain('SAMPLE CATALOGUE')
     expect(document.querySelectorAll('.setup-preview-sample')).toHaveLength(3)
     expect(document.querySelector('.setup-checklist--studio')).not.toBeNull()
+    expect(document.querySelector('.setup-checklist--studio h2')?.textContent).toBe('What happens next')
 
     const appearanceTask = [...document.querySelectorAll<HTMLButtonElement>('.setup-checklist-item')].find((button) => button.textContent?.includes('Appearance and accessibility'))
     expect(appearanceTask).toBeDefined()
@@ -494,6 +621,48 @@ describe('a new user', () => {
     expect(text()).toContain('Make Kinora yours')
     expect(text()).toContain('Open full Appearance Studio')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
+  })
+
+  it('keeps Studio utility actions outside the horizontally scrolling section links', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    const nav = document.querySelector('.setup-studio-nav')
+    const scroll = nav?.querySelector('.setup-studio-nav-scroll')
+    const links = nav?.querySelector('.setup-studio-nav-links')
+    const footer = nav?.querySelector('.setup-studio-nav-footer')
+    expect(scroll?.parentElement).toBe(nav)
+    expect(footer?.parentElement).toBe(scroll)
+    expect(links?.contains(footer as Node)).toBe(false)
+    expect([...footer!.querySelectorAll('a, button')].map((action) => action.textContent?.trim())).toEqual([
+      'Settings', 'Save and leave', 'Cancel setup',
+    ])
+  })
+
+  it.each([
+    { label: 'left', scrollLeft: 150, left: -90, right: 46, expected: 248 },
+    { label: 'right', scrollLeft: 0, left: 153, right: 407, expected: 95 },
+  ])('scrolls a focused Studio section fully into view from the $label', async ({ scrollLeft, left, right, expected }) => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    const strip = document.querySelector<HTMLElement>('.setup-studio-nav-links')!
+    const appearance = strip.querySelector<HTMLAnchorElement>('a[href="/settings/appearance"]')!
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 320 } as DOMRect)
+    vi.spyOn(appearance, 'getBoundingClientRect').mockReturnValue({ left, right } as DOMRect)
+    strip.scrollLeft = scrollLeft
+
+    await act(async () => { appearance.focus() })
+
+    expect(strip.scrollLeft).toBe(expected)
   })
 
   it.each(['paused', 'deferred'] as const)('marks a reopened %s Studio checkpoint active without losing progress', async (status) => {

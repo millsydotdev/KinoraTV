@@ -25,7 +25,7 @@ import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
-import { defaultPrefs, useStore, type Prefs } from '../state/store'
+import { defaultPrefs, useStore, type Library, type Prefs } from '../state/store'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
@@ -3596,43 +3596,81 @@ function DataSection() {
   const handleImportFile = (file: File) => {
     const reader = new FileReader()
     reader.onload = (e) => {
+      let parsed: unknown
       try {
         const text = e.target?.result as string
-        const parsed = JSON.parse(text)
-        if (!parsed || typeof parsed !== 'object') {
-          toast('Invalid backup file: not valid JSON')
-          return
+        parsed = JSON.parse(text)
+      } catch {
+        toast('Invalid backup file: not valid JSON')
+        return
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        toast('Invalid backup file: not valid JSON')
+        return
+      }
+
+      const backup = parsed as Record<string, unknown>
+      const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+      if (backup.userPreferences && (!isRecord(backup.userPreferences) || backup.userPreferences.version !== 1)) {
+        toast('Invalid backup file: user preferences section')
+        return
+      }
+      if ((backup.prefs != null && !isRecord(backup.prefs)) || (backup.library != null && !isRecord(backup.library)) || (backup.personalMedia != null && typeof backup.personalMedia !== 'string')) {
+        toast('Invalid backup file: data section')
+        return
+      }
+
+      const previous = {
+        userPreferences: store.userPreferences.preferences,
+        prefs: store.prefs,
+        library: store.library,
+      }
+      const restored: ('userPreferences' | 'prefs' | 'library')[] = []
+      let failure = ''
+      try {
+        if (backup.userPreferences) {
+          if (!store.userPreferences.restorePreferences(backup.userPreferences)) throw new Error('Could not restore user preferences to this profile. Check storage and try again.')
+          restored.push('userPreferences')
         }
-        if (parsed.userPreferences) {
-          if (!store.userPreferences.restorePreferences(parsed.userPreferences)) {
-            toast('Could not restore user preferences to this profile. Check storage and try again.')
-            return
-          }
+        if (backup.prefs && isRecord(backup.prefs)) {
+          if (!store.importPrefs(backup.prefs)) throw new Error('Could not restore settings to this profile. Check storage and try again.')
+          restored.push('prefs')
         }
-        if (parsed.prefs && typeof parsed.prefs === 'object') {
-          if (!store.importPrefs(parsed.prefs)) {
-            toast('Could not restore settings to this profile. Check storage and try again.')
-            return
-          }
+        if (backup.library && isRecord(backup.library)) {
+          if (!store.importLibrary(backup.library as unknown as Library)) throw new Error('Could not restore the library to this profile. Check storage and try again.')
+          restored.push('library')
         }
-        if (parsed.library && typeof parsed.library === 'object') {
-          if (!store.importLibrary(parsed.library)) {
-            toast('Could not restore the library to this profile. Check storage and try again.')
-            return
-          }
-        }
-        if (parsed.personalMedia) {
-          const result = store.mediaLibrary.importPersonalLibrary(parsed.personalMedia)
+        if (backup.personalMedia) {
+          const result = store.mediaLibrary.importPersonalLibrary(backup.personalMedia as string)
           if (!result.success) {
-            toast('Could not restore personal media data from this backup.')
-            return
+            throw new Error(result.error?.startsWith('Could not save')
+              ? 'Could not save restored personal media data. Check storage and try again.'
+              : 'Invalid backup file: personal media section')
           }
         }
         toast('Backup restored successfully.')
-      } catch {
-        toast('Failed to read or parse backup file.')
+        return
+      } catch (error) {
+        failure = error instanceof Error ? error.message : 'Could not restore backup. Check storage and try again.'
       }
+
+      let rollbackSucceeded = true
+      for (const section of restored.reverse()) {
+        try {
+          const succeeded = section === 'userPreferences'
+            ? store.userPreferences.restorePreferences(previous.userPreferences)
+            : section === 'prefs'
+              ? store.importPrefs(previous.prefs)
+              : store.importLibrary(previous.library)
+          if (!succeeded) rollbackSucceeded = false
+        } catch {
+          rollbackSucceeded = false
+        }
+      }
+      toast(rollbackSucceeded ? failure : `${failure} Earlier data could not all be restored; retry from your backup.`)
     }
+    reader.onerror = () => toast('Could not read the selected backup file. Try again.')
+    reader.onabort = () => toast('Backup file reading was cancelled. Select the file and try again.')
     reader.readAsText(file)
   }
 

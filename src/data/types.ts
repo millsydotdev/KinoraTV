@@ -195,6 +195,8 @@ export interface Channel {
   catchupSource?: string | null
   /** Raw Xtream stream ID for catch-up playback. */
   xtreamStreamId?: string
+  /** Xtream source that owns `xtreamStreamId` after channels are combined across sources. */
+  catchupSourceId?: string
 }
 
 /** Shaped after an XMLTV `<programme>` element (start, stop, channel, title, desc, category, episode-num). */

@@ -215,6 +215,7 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
       tvArchive: archiveMember.tvArchive,
       tvArchiveDuration: archiveMember.tvArchiveDuration,
       xtreamStreamId: archiveMember.xtreamStreamId,
+      catchupSourceId: archiveMember.xtreamStreamId ? archiveMember.sourceId ?? undefined : undefined,
     }
   })
 

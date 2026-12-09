@@ -38,7 +38,7 @@ export function isCatchupSupportedChannel(channel: Channel | null | undefined): 
   if (!hasArchive) return false
 
   // Must have an Xtream stream ID or valid M3U catch-up format
-  const hasXtream = Boolean(channel.xtreamStreamId && channel.sourceId)
+  const hasXtream = Boolean(channel.xtreamStreamId && (channel.catchupSourceId ?? channel.sourceId))
   const catchupType = channel.catchupType?.trim().toLowerCase()
   const hasM3u = Boolean(channel.streamUrl && catchupType !== 'none' && (catchupType || channel.catchupSource))
   return hasXtream || hasM3u
@@ -61,10 +61,26 @@ export function getProgrammeCatchupAvailability(
 ): 'available' | 'unknown' | 'unavailable' {
   if (!channel || !programme) return 'unavailable'
   if (!hasValidProgrammeRange(programme)) return 'unavailable'
-  if (!isCatchupSupportedChannel(channel)) return 'unavailable'
-
   // A broadcast is replayable only after its scheduled end time.
   if (programme.stop > now) return 'unavailable'
+  return getProgrammeArchiveWindowAvailability(channel, programme, now)
+}
+
+export function getProgrammeStartOverAvailability(
+  channel: Channel | null | undefined,
+  programme: Programme | null | undefined,
+  now: number = Date.now(),
+): 'available' | 'unknown' | 'unavailable' {
+  if (!programme || !hasValidProgrammeRange(programme) || programme.start > now || programme.stop <= now) return 'unavailable'
+  return getProgrammeArchiveWindowAvailability(channel, programme, now)
+}
+
+function getProgrammeArchiveWindowAvailability(
+  channel: Channel | null | undefined,
+  programme: Programme,
+  now: number,
+): 'available' | 'unknown' | 'unavailable' {
+  if (!channel || !isCatchupSupportedChannel(channel)) return 'unavailable'
 
   const archiveDays = channel.tvArchiveDuration
   if (!Number.isFinite(archiveDays) || !archiveDays || archiveDays < 0) return 'unknown'
@@ -84,8 +100,9 @@ export function getCatchupWatchRef(
   const stopSec = Math.floor(programme.stop / 1000)
   const durationMins = Math.max(1, Math.round((programme.stop - programme.start) / 60000))
 
-  if (channel.xtreamStreamId && channel.sourceId) {
-    return catchupRef(channel.sourceId, channel.xtreamStreamId, startSec, durationMins)
+  const xtreamSourceId = channel.catchupSourceId ?? channel.sourceId
+  if (channel.xtreamStreamId && xtreamSourceId) {
+    return catchupRef(xtreamSourceId, channel.xtreamStreamId, startSec, durationMins)
   }
 
   if (channel.streamUrl && (channel.catchupType || channel.catchupSource)) {

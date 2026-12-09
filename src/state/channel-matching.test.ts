@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { Channel } from '../data/types'
+import { catchupRef } from '../data/refs'
+import type { Channel, Programme } from '../data/types'
 import type { GuideMatch } from './guides'
 import { canonicalTvgId, combineChannels } from './channel-matching'
 import type { PlaylistSource } from './playlists'
+import { getCatchupWatchRef } from '../lib/xtreamCatchup'
 
 const channel = (sourceId: string, id: string, tvgId: string | null, name = id, logoUrl: string | null = null): Channel => ({
   id: `${sourceId}~${id}`,
@@ -24,6 +26,26 @@ const sources = [
 ] as PlaylistSource[]
 
 describe('automatic channel matching', () => {
+  it('keeps the archive provider source when a preferred playlist channel is combined with Xtream', () => {
+    const playlist = channel('pl-uk', 'bbc', 'bbc.one.uk', 'BBC One')
+    const xtream = {
+      ...channel('xt-main', '1001', 'bbc.one.uk', 'BBC One'),
+      streamUrl: 'xtream://xt-main/live/1001',
+      tvArchive: 1,
+      tvArchiveDuration: 3,
+      xtreamStreamId: '1001',
+    }
+    const [combined] = combineChannels([playlist, xtream], [
+      { id: 'pl-uk', name: 'UK' }, { id: 'xt-main', name: 'Provider' },
+    ], new Map())
+    const programme: Programme = {
+      id: 'bbc-programme', channelId: combined!.id, title: 'News', desc: '', category: '', episode: null,
+      start: 1_800_000_000_000, stop: 1_800_003_600_000,
+    }
+
+    expect(getCatchupWatchRef(combined!, programme)).toBe(catchupRef('xt-main', '1001', 1_800_000_000, 60))
+  })
+
   it('combines trimmed, case-insensitive tvg-ids and keeps every source in preferred order', () => {
     const worldwide = channel('pl-world', 'one', ' BBC.One.UK ', 'BBC One HD')
     const uk = channel('pl-uk', 'one', 'bbc.one.uk', 'BBC One')

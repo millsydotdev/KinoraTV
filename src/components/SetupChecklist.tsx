@@ -7,10 +7,11 @@ import './SetupChecklist.css'
 
 interface SetupChecklistProps {
   variant?: 'header' | 'home' | 'studio'
+  title?: string
   onSelect?: (stepId: string) => void
 }
 
-export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistProps) {
+export function SetupChecklist({ variant = 'header', title = 'Setup checklist', onSelect }: SetupChecklistProps) {
   const store = useStore()
   const steps = getOnboardingWorkflowSteps({
     path: store.setupPath ?? 'advanced',
@@ -31,12 +32,12 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
   return (
     <section className={`setup-checklist setup-checklist--${variant}`} aria-labelledby={`setup-checklist-title-${variant}`}>
       <div className="setup-checklist-heading">
-        <h2 id={`setup-checklist-title-${variant}`}>Setup checklist</h2>
+        <h2 id={`setup-checklist-title-${variant}`}>{title}</h2>
         <p>{completed} of {steps.length} complete{skipped > 0 ? ` · ${skipped} optional` : ''}</p>
       </div>
       {variant === 'home' && (interruptedChannels || interruptedGuide) && <p className="setup-checklist-interrupted" role="status">A source request was interrupted before its result could be confirmed. Review saved sources; re-enter the address if it was not added.</p>}
       <ol className="setup-checklist-items">
-        {steps.map((step) => {
+        {steps.map((step, index) => {
           const deferred = store.setupUnresolvedRequirements.includes(step.id)
           const current = store.setupStep === step.id
           const interrupted = step.id === 'channels' ? interruptedChannels : step.id === 'guide' && interruptedGuide
@@ -55,7 +56,7 @@ export function SetupChecklist({ variant = 'header', onSelect }: SetupChecklistP
                   window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: `setup-step-${step.id}`, profileId: store.activeProfile.id } }))
                 }}
               >
-                <span className="setup-checklist-marker" aria-hidden="true">{step.completed ? <Icon name="check" size={14} /> : step.id === 'done' ? <Icon name="right" size={14} /> : ''}</span>
+                <span className="setup-checklist-marker" aria-hidden="true">{step.completed ? <Icon name="check" size={14} /> : variant === 'studio' ? index + 1 : step.id === 'done' ? <Icon name="right" size={14} /> : ''}</span>
                 <span className="setup-checklist-label">{step.title}</span>
                 <span className="setup-checklist-status">{status}</span>
               </button>
