@@ -204,6 +204,14 @@ export interface Playback {
   setVolume: (v: number) => void
 }
 
+/** Bounded MSE buffer caps for WebKitGTK / GStreamer so long playback cannot spike WebKitWebProcess RSS. */
+export const HLS_MSE_BUFFER_LIMITS = {
+  backBufferLength: 30,
+  maxBufferLength: 15,
+  maxMaxBufferLength: 30,
+  maxBufferSize: 20 * 1000 * 1000,
+} as const
+
 /**
  * Lazily attaches hls.js (with workers disabled for CSP parity) to any media element
  * (used by AudioPlayerBar for HLS audio/radio streams while keeping hls.js centralized here).
@@ -215,7 +223,11 @@ export async function attachHlsMedia(
 ): Promise<(() => void) | null> {
   const { default: Hls } = await import('hls.js')
   if (!Hls.isSupported()) return null
-  const hls = new Hls({ enableWorker: false, lowLatencyMode: false })
+  const hls = new Hls({
+    enableWorker: false,
+    lowLatencyMode: false,
+    ...HLS_MSE_BUFFER_LIMITS,
+  })
   let recoveredMediaError = false
   hls.on(Hls.Events.ERROR, (_event, data) => {
     if (!data.fatal) return
@@ -717,9 +729,14 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       const bufferMins = prefsRef.current.timeshiftBufferMins
       const backBufferLength =
         typeof bufferMins === 'number' && bufferMins > 0
-          ? Math.min(bufferMins * 60, 1800)
-          : 90
-      const player = new Hls({ enableWorker: false, lowLatencyMode: false, backBufferLength })
+          ? Math.min(bufferMins * 60, HLS_MSE_BUFFER_LIMITS.backBufferLength)
+          : HLS_MSE_BUFFER_LIMITS.backBufferLength
+      const player = new Hls({
+        enableWorker: false,
+        lowLatencyMode: false,
+        ...HLS_MSE_BUFFER_LIMITS,
+        backBufferLength,
+      })
       hls = player
       hlsRef.current = player
       const showTracks = () => {

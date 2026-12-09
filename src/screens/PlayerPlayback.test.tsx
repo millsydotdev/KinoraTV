@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { attachHlsMedia, fromDashError, fromHlsError, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
+import { attachHlsMedia, fromDashError, fromHlsError, HLS_MSE_BUFFER_LIMITS, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
 import { IngestError, type OpenedStream, type PlaylistChannel, type Recording } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
@@ -193,7 +193,14 @@ describe('starting playback', () => {
     expect(FakeHls.instances).toHaveLength(1)
     expect(latest().source).toBe(opened(1).url)
     expect(latest().media).toBe(video())
-    expect(latest().config).toMatchObject({ enableWorker: false })
+    expect(latest().config).toMatchObject({
+      enableWorker: false,
+      lowLatencyMode: false,
+      backBufferLength: HLS_MSE_BUFFER_LIMITS.backBufferLength,
+      maxBufferLength: HLS_MSE_BUFFER_LIMITS.maxBufferLength,
+      maxMaxBufferLength: HLS_MSE_BUFFER_LIMITS.maxMaxBufferLength,
+      maxBufferSize: HLS_MSE_BUFFER_LIMITS.maxBufferSize,
+    })
     expect(document.querySelector('[data-testid="player-record-btn"]')).not.toBeNull()
     expect(text()).toContain('Loading stream…')
     for (const s of SECRETS) expect(document.documentElement.outerHTML).not.toContain(s)
