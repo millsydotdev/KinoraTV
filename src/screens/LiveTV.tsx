@@ -285,6 +285,7 @@ export function LiveTV() {
 
 
   const availableCountries = useMemo(() => {
+    if (openMenu !== 'filters' && countryFilter === 'All') return []
     const set = new Set<string>()
     for (const c of notHidden) {
       const loc = extractChannelLocation(c)
@@ -294,7 +295,7 @@ export function LiveTV() {
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b))
-  }, [notHidden])
+  }, [notHidden, openMenu, countryFilter])
 
   const availableSources = useMemo(() => {
     const map = new Map<string, string>()
@@ -514,6 +515,34 @@ export function LiveTV() {
     }
   }, [colW, dayEnd, dayMinutes, dayStart, ppm, prefs.timeFormat, scrollState.clientWidth])
 
+  const shiftedLabelsRef = useRef<Set<HTMLElement>>(new Set())
+  const syncStraddlingLabels = useCallback((leftPx: number) => {
+    const container = scroller.current
+    if (!container) return
+    const nextShifted = new Set<HTMLElement>()
+    const nodes = container.querySelectorAll<HTMLElement>('.prog[data-p-left]')
+    for (let i = 0; i < nodes.length; i++) {
+      const cell = nodes[i]!
+      const pLeft = Number(cell.dataset.pLeft)
+      const pWidth = Number(cell.dataset.pWidth)
+      if (pLeft < leftPx && pLeft + pWidth > leftPx + 36) {
+        const label = cell.querySelector<HTMLElement>('.prog-label')
+        if (label) {
+          const maxShift = Math.max(0, pWidth - 76)
+          const dx = Math.min(Math.round(leftPx - pLeft), maxShift)
+          if (dx > 0) {
+            label.style.transform = `translateX(${dx}px)`
+            nextShifted.add(label)
+          }
+        }
+      }
+    }
+    for (const prev of shiftedLabelsRef.current) {
+      if (!nextShifted.has(prev)) prev.style.transform = ''
+    }
+    shiftedLabelsRef.current = nextShifted
+  }, [])
+
   const onGridScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget
     const left = el.scrollLeft
@@ -540,8 +569,9 @@ export function LiveTV() {
       scrollLeftRef.current = curLeft
       geometryRef.current.left = curLeft
       syncOverviewFromLeft(curLeft)
+      syncStraddlingLabels(curLeft)
       // Only re-render when crossing a row boundary, a large horizontal virtualisation step,
-      // or a viewport resize; sticky CSS keeps programme labels aligned on the compositor.
+      // or a viewport resize; straddling labels stay pinned via compositor-only translateX.
       const hStep = Math.max(360, Math.round(Math.max(240, curW - colW) * 0.55))
       setScrollState((prev) => {
         const sameRow = Math.floor(prev.top / rowH) === Math.floor(curTop / rowH)
@@ -552,7 +582,7 @@ export function LiveTV() {
         return { left: curLeft, top: curTop, clientWidth: curW, clientHeight: curH }
       })
     })
-  }, [colW, rowH, syncOverviewFromLeft])
+  }, [colW, rowH, syncOverviewFromLeft, syncStraddlingLabels])
 
   useEffect(() => {
     return () => {
@@ -597,6 +627,7 @@ export function LiveTV() {
     geometryRef.current.left = targetLeft
     scroller.current?.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' })
     syncOverviewFromLeft(targetLeft)
+    syncStraddlingLabels(targetLeft)
     if (!smooth) {
       setScrollState((prev) => (prev.left === targetLeft ? prev : { ...prev, left: targetLeft }))
     }
@@ -1965,6 +1996,8 @@ export function LiveTV() {
                                     <div
                                       key={`gap-${c.id}-${cursor}`}
                                       className="prog prog-gap"
+                                      data-p-left={Math.round(gapLeft)}
+                                      data-p-width={Math.round(Math.max(0, gapW))}
                                       style={{ left: gapLeft, width: Math.max(0, gapW) }}
                                       aria-hidden="true"
                                     >
@@ -2014,6 +2047,8 @@ export function LiveTV() {
                                   type="button"
                                   role="gridcell"
                                   data-pid={p.id}
+                                  data-p-left={Math.round(left)}
+                                  data-p-width={Math.round(Math.max(0, w))}
                                   tabIndex={p.id === effectiveFocus ? 0 : -1}
                                   aria-selected={selected?.id === p.id}
                                   className={`prog${onNow ? ' is-now' : ''}${onNow && isPlaying ? ' is-playing' : ''}${onNow && isBuffering ? ' is-buffering' : ''}${onNow && isPaused ? ' is-paused' : ''}${past ? ' is-past' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
