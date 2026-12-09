@@ -405,12 +405,14 @@
   .setup-studio-nav-title { margin: 0; }
   .setup-studio-nav-scroll { width: 100%; min-width: 0; flex: 0 0 auto; }
   .setup-studio-nav-links { flex: 0 0 auto; flex-direction: row; gap: 5px; overflow-x: auto; padding: 0 12px 8px; scroll-padding-inline: 12px; scrollbar-width: thin; }
-  .setup-studio-nav-footer { display: grid; width: 100%; box-sizing: border-box; flex: 0 0 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0 12px 12px; padding: 8px 0 0; border-top: 1px solid var(--line); }
+  .setup-studio-nav-footer { display: grid; flex: 0 0 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'save save' 'settings cancel'; gap: 6px; margin: 0 12px 12px; padding: 8px 0 0; border-top: 1px solid var(--line); }
   .setup-studio-nav-title { display: none; }
   .setup-studio-nav-item, .setup-studio-settings { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
   .setup-studio-nav-item { gap: 8px; padding-inline: 12px; scroll-margin-inline: 12px; }
   .setup-studio-settings { min-width: 0; margin: 0; justify-content: center; gap: 6px; padding-inline: 8px; font-size: .82rem; }
-  .setup-studio-nav-footer > :last-child { grid-column: 1 / -1; }
+  .setup-studio-nav-footer > :first-child { grid-area: settings; }
+  .setup-studio-nav-footer > :nth-child(2) { grid-area: save; color: var(--text); background: var(--surface); border-color: var(--line-strong); }
+  .setup-studio-nav-footer > :last-child { grid-area: cancel; }
   .setup-studio-workspace { min-height: 420px; padding: 22px 18px; }
   .setup-studio-workspace h1 { font-size: 2rem; }
   .setup-studio-subtitle { margin: 5px 0 8px 6px; font-size: 1.15rem; }

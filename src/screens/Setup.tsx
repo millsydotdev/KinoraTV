@@ -492,6 +492,8 @@ function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflo
 function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNext: () => void; onBack: () => void; operationEpoch: { current: number }; setupFetchIds: { current: Set<string> } }) {
   const store = useStore()
   const { playlistUrl, playlistName, sourceIndexUrl, sourceIndexQuery } = store.setupDraft
+  const draftRef = useRef(store.setupDraft)
+  draftRef.current = store.setupDraft
   const [vkOpen, setVkOpen] = useState(false)
   const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -513,6 +515,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
 
   const addDirectPlaylist = async () => {
     const trimmed = playlistUrl.trim()
+    const requestedName = playlistName.trim()
     if (!trimmed) return
     const operation = operationEpoch.current
     const operationId = beginOperation('playlist')
@@ -522,10 +525,10 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
     setError(null)
     try {
       const result = await readForPreview(() => fetchPlaylist(trimmed, operationId))
-      if (operationEpoch.current !== operation) return
+      if (operationEpoch.current !== operation || draftRef.current.playlistUrl.trim() !== trimmed || draftRef.current.playlistName.trim() !== requestedName) return
       if ('error' in result) return setError(result.error)
       const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-      const desired = playlistName.trim() || addressLabel(trimmed)
+      const desired = requestedName || addressLabel(trimmed)
       const finalName = uniqueImportName(desired, 'Playlist', taken)
       store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
       store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
@@ -547,14 +550,14 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
     setError(null)
     try {
       const report = await fetchSourceIndex(trimmed, operationId)
-      if (operationEpoch.current !== operation) return
+      if (operationEpoch.current !== operation || draftRef.current.sourceIndexUrl.trim() !== trimmed) return
       if (!report) {
         setError('Loading remote source indexes requires the Kinora desktop app.')
       } else {
         setIndexReport(report)
       }
     } catch (e) {
-      if (operationEpoch.current !== operation) return
+      if (operationEpoch.current !== operation || draftRef.current.sourceIndexUrl.trim() !== trimmed) return
       setError(e instanceof Error ? e.message : 'Kinora could not read this source index.')
     } finally {
       store.finishSetupOperation(operationId)
@@ -565,6 +568,8 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
 
   const addFromIndex = async (entry: SourceIndexEntry) => {
     const operation = operationEpoch.current
+    const requestedIndex = sourceIndexUrl.trim()
+    const requestedQuery = sourceIndexQuery.trim()
     const operationId = beginOperation('playlist')
     if (!operationId) return
     setupFetchIds.current.add(operationId)
@@ -572,7 +577,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
     setError(null)
     try {
       const result = await readForPreview(() => fetchPlaylist(entry.url, operationId))
-      if (operationEpoch.current !== operation) return
+      if (operationEpoch.current !== operation || draftRef.current.sourceIndexUrl.trim() !== requestedIndex || draftRef.current.sourceIndexQuery.trim() !== requestedQuery) return
       if ('error' in result) return setError(result.error)
       const taken = [...store.playlists, ...store.guides].map((x) => x.name)
       store.addPlaylist(
@@ -622,7 +627,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                 type="url"
                 placeholder="https://example.com/channels.m3u"
                 value={playlistUrl}
-                onChange={(e) => store.updateSetupDraft({ playlistUrl: e.target.value })}
+                onChange={(e) => { setError(null); store.updateSetupDraft({ playlistUrl: e.target.value }) }}
                 data-tour="setup-current-action"
               />
             </label>
@@ -633,7 +638,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                 type="text"
                 placeholder="My Live TV"
                 value={playlistName}
-                onChange={(e) => store.updateSetupDraft({ playlistName: e.target.value })}
+                onChange={(e) => { setError(null); store.updateSetupDraft({ playlistName: e.target.value }) }}
               />
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -675,7 +680,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                 type="url"
                 placeholder="https://github.com/owner/repo or https://example.com/index.json"
                 value={sourceIndexUrl}
-                onChange={(e) => store.updateSetupDraft({ sourceIndexUrl: e.target.value })}
+                onChange={(e) => { setError(null); setIndexReport(null); store.updateSetupDraft({ sourceIndexUrl: e.target.value }) }}
               />
             </label>
             <div>
@@ -699,7 +704,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                     type="search"
                     placeholder={`Filter ${indexReport.title}`}
                     value={sourceIndexQuery}
-                    onChange={(e) => store.updateSetupDraft({ sourceIndexQuery: e.target.value })}
+                    onChange={(e) => { setError(null); store.updateSetupDraft({ sourceIndexQuery: e.target.value }) }}
                   />
                 </label>
                 <ul className="setup-list">
@@ -762,6 +767,8 @@ function GuideStep({
 }) {
   const store = useStore()
   const { guideUrl } = store.setupDraft
+  const draftRef = useRef(store.setupDraft)
+  draftRef.current = store.setupDraft
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const beginOperation = () => {
@@ -770,7 +777,8 @@ function GuideStep({
   }
 
   const add = async (url: string, name: string) => {
-    if (!url.trim()) return
+    const requestedUrl = url.trim()
+    if (!requestedUrl) return
     const operation = operationEpoch.current
     const operationId = beginOperation()
     if (!operationId) return
@@ -780,10 +788,10 @@ function GuideStep({
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     try {
       const result = await readGuideForPreview(
-        () => fetchGuide(guideId, url.trim(), operationId),
+        () => fetchGuide(guideId, requestedUrl, operationId),
         async () => ({ matched: 0, wanted: 0 }),
       )
-      if (operationEpoch.current !== operation) return
+      if (operationEpoch.current !== operation || draftRef.current.guideUrl.trim() !== requestedUrl) return
       if ('error' in result) {
         setError(result.error)
         return
@@ -795,8 +803,8 @@ function GuideStep({
         {
           name: finalName,
           origin: 'url',
-          url: url.trim(),
-          label: addressLabel(url.trim()),
+          url: requestedUrl,
+          label: addressLabel(requestedUrl),
           playlists: store.playlists.map((p) => p.id),
         },
         result.summary,
@@ -842,7 +850,7 @@ function GuideStep({
             type="url"
             placeholder="https://example.com/epg.xml.gz"
             value={guideUrl}
-            onChange={(e) => store.updateSetupDraft({ guideUrl: e.target.value })}
+            onChange={(e) => { setError(null); store.updateSetupDraft({ guideUrl: e.target.value }) }}
             data-tour="setup-current-action"
           />
         </label>

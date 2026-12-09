@@ -265,6 +265,80 @@ describe('a new user', () => {
     expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value).toBe('')
   })
 
+  it('ignores a playlist result after the user edits its draft and keeps the newer values', async () => {
+    let finishPlaylist = (_value: PlaylistReport) => {}
+    native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/old.m3u')
+    await setInput('input[placeholder="My Live TV"]', 'Old name')
+    await click('Add Playlist')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://lists.example.com/new.m3u')
+    await setInput('input[placeholder="My Live TV"]', 'New name')
+
+    await act(async () => { finishPlaylist(report); await Promise.resolve() })
+    await settle()
+
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/old.m3u' })]),
+    }))
+    expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
+      .toBe('https://lists.example.com/new.m3u')
+    expect((document.querySelector('input[placeholder="My Live TV"]') as HTMLInputElement).value).toBe('New name')
+  })
+
+  it('discards a source-index result when its address changes during the request', async () => {
+    let finishIndex = (_value: SourceIndexReport) => {}
+    native.fetchSourceIndex.mockImplementationOnce(() => new Promise<SourceIndexReport>((resolve) => { finishIndex = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/old-index')
+    await click('Load Source Index')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/new-index')
+
+    await act(async () => { finishIndex(sampleIndex); await Promise.resolve() })
+    await settle()
+
+    expect(text()).not.toContain('United States')
+    expect((document.querySelector('input[placeholder*="github.com"]') as HTMLInputElement).value)
+      .toBe('https://github.com/example-org/new-index')
+  })
+
+  it('clears a loaded index when its draft address changes', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    const indexInput = 'input[placeholder*="github.com"]'
+    await setInput(indexInput, 'https://github.com/example-org/old-index')
+    await click('Load Source Index')
+    expect(text()).toContain('United States')
+
+    await setInput(indexInput, 'https://github.com/example-org/new-index')
+
+    expect(text()).not.toContain('United States')
+  })
+
+  it('discards an indexed playlist result when the source index changes during the request', async () => {
+    let finishPlaylist = (_value: PlaylistReport) => {}
+    native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/old-index')
+    await click('Load Source Index')
+    await click('United States')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/new-index')
+
+    await act(async () => { finishPlaylist(report); await Promise.resolve() })
+    await settle()
+
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/us.m3u' })]),
+    }))
+  })
+
   it('keeps the saved Easy Setup checkpoint when backing out of its first step', async () => {
     await mount('/setup')
     await click('TV')
@@ -485,6 +559,29 @@ describe('a new user', () => {
     expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
       guides: expect.arrayContaining([expect.objectContaining({ label: 'https://epg.example.com/…' })]),
     }))
+  })
+
+  it('does not add or advance for a guide result after its draft changes', async () => {
+    let finishGuide = (_value: { programmes: number; channels: number; start: number; stop: number }) => {}
+    native.fetchGuide.mockImplementationOnce(() => new Promise((resolve) => { finishGuide = resolve }))
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    const guideInput = 'input[placeholder="https://example.com/epg.xml.gz"]'
+    await setInput(guideInput, 'https://guides.example.com/old.xml.gz')
+    await click('Add XMLTV Guide')
+    await setInput(guideInput, 'https://guides.example.com/new.xml.gz')
+
+    await act(async () => { finishGuide({ programmes: 1200, channels: 25, start: 0, stop: 0 }); await Promise.resolve() })
+    await settle()
+
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    expect((document.querySelector(guideInput) as HTMLInputElement).value).toBe('https://guides.example.com/new.xml.gz')
+    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
+      guides: expect.arrayContaining([expect.objectContaining({ label: 'https://guides.example.com/…' })]),
+    }))
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('guide')
   })
 
   it('can skip every step and is told how to come back', async () => {
