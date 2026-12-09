@@ -22,13 +22,25 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-09-settings-200-percent-720x450-dpr2.png` | `/settings/appearance` | 720 x 450 at DPR 2 | 200 percent of a 1440x900 screen. The active group label is visible above the grouped category select. No horizontal overflow. |
 | `2026-12-09-mobile-navigation-drawer-375x812.png` | `/` | 375 x 812 | Open navigation drawer with dialog role and focus on the close button. |
 | `2026-12-09-dvr-rewind-native-trace.txt` | `/watch/channel:Fixture Live DVR` | Native 1600 x 960 | 14 of 14 native DVR checks. Three 15 s rewinds on a real 70 s window reached a 50.85 s delay; Jump to Live returned to the edge. Trace notes and hash are in `docs/release/v0.6.2-dvr-rewind-trace.md`. |
+| `2026-12-09-player-control-hub-1440x900.png` | `/watch/movie:harbour-lights` | 1440 x 900, DPR 1 | Control Hub open in the player drawer, close control focused. 392 x 667 drawer, 12 px clear of the dock. |
+| `2026-12-09-player-control-hub-1024x768.png` | `/watch/movie:harbour-lights` | 1024 x 768, DPR 1 | Compact desktop. Hub body scrolls 424 of 464 px. 12 px clear of the dock. |
+| `2026-12-09-player-control-hub-720x450-dpr2.png` | `/watch/movie:harbour-lights` | 720 x 450, DPR 2 | 200 percent of 1440 x 900. 252 px tall drawer, 137 of 464 px of hub body visible, 12 px clear of the dock. |
+| `2026-12-09-player-control-hub-375x812.png` | `/watch/movie:harbour-lights` | 375 x 812, DPR 2 | Mobile. 343 px wide drawer, no horizontal overflow, 12 px clear of the dock. |
+| `2026-12-09-player-control-hub-audio-375x812.png` | `/watch/movie:harbour-lights` | 375 x 812, DPR 2 | Audio and 5-band EQ submenu at mobile width. The panel scrolls inside the hub body and adds no page overflow. |
+| `2026-12-09-player-control-hub-focus.txt` | `/watch/movie:harbour-lights` | Chromium over DevTools, four viewports | Focus containment, Tab and Shift+Tab wrap, Escape focus return and dock clearance measurements. Includes the negative control line. Note: `docs/release/v0.6.2-player-control-hub-focus.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.
 
+The Control Hub captures and the focus trace come from Google Chrome 156
+driven over the DevTools protocol by `scripts/e2e/player-control-hub.cdp.mjs`,
+not from Playwright.
+
 ## Limits
 
 - These are browser dev captures, not Tauri (WebKitGTK) captures.
+- Keyboard checks in the Control Hub run use real browser key events, not a TV
+  remote or a gamepad.
 - A populated Live TV guide needs an imported M3U playlist. The browser dev
   path cannot import a playlist, so the guide capture is the empty state.
 - The compact flyout duplicate-destination fix is covered by
