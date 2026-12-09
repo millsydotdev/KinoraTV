@@ -6,6 +6,7 @@ import {
   isCatchupSupportedChannel,
   isProgrammeCatchupAvailable,
   getProgrammeCatchupAvailability,
+  getProgrammeStartOverAvailability,
 } from './xtreamCatchup'
 import type { Channel, Programme } from '../data/types'
 
@@ -120,6 +121,22 @@ describe('Xtream & M3U Catch-up Programme Linkage', () => {
     expect(isProgrammeCatchupAvailable(unknownDuration, programme, now)).toBe(false)
     expect(getProgrammeCatchupAvailability(baseChannel, programme, now)).toBe('available')
     expect(getProgrammeCatchupAvailability({ ...baseChannel, tvArchiveDuration: 1 }, programme, now)).toBe('unavailable')
+  })
+
+  it('checks Start Over separately from completed Catch-up and respects the archive window', () => {
+    const now = 1731636000000
+    const inProgress: Programme = {
+      id: 'p-live', channelId: baseChannel.id, title: 'Live Show', desc: '', category: '', episode: null,
+      start: now - 3600000, stop: now + 1800000,
+    }
+
+    expect(getProgrammeStartOverAvailability(baseChannel, inProgress, now)).toBe('available')
+    expect(getProgrammeStartOverAvailability({ ...baseChannel, tvArchiveDuration: 0 }, inProgress, now)).toBe('unknown')
+    expect(getProgrammeStartOverAvailability(baseChannel, { ...inProgress, start: now + 1 }, now)).toBe('unavailable')
+    expect(getProgrammeStartOverAvailability(baseChannel, { ...inProgress, stop: now }, now)).toBe('unavailable')
+    expect(getProgrammeStartOverAvailability({ ...baseChannel, tvArchiveDuration: 0.01 }, {
+      ...inProgress, start: now - 86400000,
+    }, now)).toBe('unavailable')
   })
 
   it('includes the exact archive cutoff and excludes the first millisecond outside it', () => {

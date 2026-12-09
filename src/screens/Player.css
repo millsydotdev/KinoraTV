@@ -159,6 +159,8 @@
   margin-bottom: 4px;
   background: #000;
 }
+.scrub-hover-thumb > .art { width: 100%; height: 100%; }
+.scrub-hover-thumb > .art img:not(.art-ambient-blur) { object-fit: contain; }
 .scrub-hover-sprite {
   background-repeat: no-repeat;
   image-rendering: -webkit-optimize-contrast;

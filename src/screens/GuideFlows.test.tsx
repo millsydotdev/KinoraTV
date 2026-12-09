@@ -497,6 +497,21 @@ describe('Live TV with a guide', () => {
     expect(text()).not.toContain('7 days available')
   })
 
+  it('offers Start Over for an in-progress programme with an active archive route', async () => {
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((channel) => channel.key === 'tvg:one'
+        ? { ...channel, catchup: 'default', catchupSource: '?start=${start}&duration=${duration}', catchupDays: 1 }
+        : channel),
+    })
+    await mount('/live')
+    await click([...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((programme) => programme.textContent?.includes('Current Show'))!)
+
+    expect(text()).toContain('Start Over available')
+    expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((link) => link.textContent?.includes('Start Over'))).toBe(true)
+  })
+
   it('keeps a failed recording visible in programme detail with a route to its diagnostics', async () => {
     await mount('/live')
     const channel = activeStore.findChannel(channelId('tvg:one'))!
@@ -823,6 +838,23 @@ describe('adding a guide', () => {
 })
 
 describe('managing a guide', () => {
+  it('refreshes match metadata when a channel is hand-mapped to its existing guide id', async () => {
+    listings['gone.uk'] = { id: 'gone.uk', programmes: [show('Gone Channel Listing', -10, 20)] }
+    await mount('/live')
+    const channel = activeStore.findChannel(channelId('tvg:gone'))!
+    expect(activeStore.guideMatch(channel)).toMatchObject({ state: 'matched', manual: false })
+    native.guideProgrammes.mockClear()
+
+    await act(async () => activeStore.setMapping(channel.id, savedGuide.id, 'gone.uk'))
+    await settle()
+
+    expect(activeStore.guideMatch(channel)).toMatchObject({ state: 'matched', manual: true })
+    expect(native.guideProgrammes.mock.calls.some((call) => {
+      const [queries, from, to] = call as unknown as [GuideQuery[], number, number]
+      return from <= now && now < to && queries.some((query) => query.guide === savedGuide.id && query.ids.includes('gone.uk'))
+    })).toBe(true)
+  })
+
   it('updates programme selection when a playlist leaves a guide but native query IDs do not change', async () => {
     const primary = { ...playlist, channels: playlist.channels.slice(0, 1) }
     const other: SavedSource = {

@@ -18,6 +18,7 @@
 .setup-checklist--studio { margin-top: 18px; }
 .setup-checklist--studio .setup-checklist-items { grid-template-columns: 1fr; gap: 5px; max-height: 38vh; overflow-y: auto; padding-right: 4px; }
 .setup-checklist--studio .setup-checklist-item { min-height: 38px; padding-block: 5px; }
+.setup-checklist--studio .setup-checklist-marker { flex-basis: 28px; width: 28px; height: 28px; border-color: transparent; background: rgb(var(--accent-rgb) / .18); font-size: .88rem; font-weight: 700; }
 @media (max-width: 600px) {
   .setup-checklist-heading { align-items: flex-start; flex-direction: column; gap: 3px; }
   .setup-checklist-items { grid-template-columns: 1fr; }

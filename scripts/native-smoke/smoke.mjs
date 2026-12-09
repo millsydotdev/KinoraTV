@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
-import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { evaluateMemorySamples, evaluateScrollBudgets, readPerformanceBudget, summarizeCombinedRss, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
 const phases = new Set([
   'fresh', 'soak', 'formats', 'playback', 'guide', 'bigplaylist', 'associate', 'release-perf', 'perf',
@@ -43,7 +43,12 @@ const isProfiling = phase === 'perf' || phase === 'release-perf'
 const profileStartedAt = new Date().toISOString()
 const profileStarted = Date.now()
 const profileSamples = []
+let profileSamplingPaused = false
+let profileSampleTimer
 const profileTrace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/profile-${kind}-${Date.now()}.json`
+const performanceBudget = isProfiling ? readPerformanceBudget(fs.readFileSync(
+  process.env.KINORA_PERFORMANCE_BUDGET_FILE ?? new URL('./performance-budget.json', import.meta.url), 'utf8',
+)) : null
 const ok = (name, pass, detail = '') => { results.push(pass); console.log(`${pass ? 'PASS' : 'FAIL'}  [${kind}:${phase}] ${name}${detail ? '  ' + String(detail).slice(0, 220) : ''}`) }
 const note = (name, value) => console.log(`NOTE  [${kind}:${phase}] ${name}: ${value}`)
 async function wd(method, path, body) {
@@ -116,9 +121,13 @@ const recordProfileSample = (label) => {
     environment: { platform: process.platform, release: os.release(), architecture: os.arch(), cpu: os.cpus()[0]?.model ?? 'unknown' },
     samples: profileSamples,
     memoryByProcess: rssSummary(profileSamples),
+    combinedRss: summarizeCombinedRss(profileSamples),
   }, null, 2))
   return sample
 }
+if (isProfiling) profileSampleTimer = setInterval(() => {
+  if (!profileSamplingPaused) recordProfileSample('interval')
+}, 1000).unref()
 assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100, fdCount: 2, threadCount: 1 }] }, { processes: [{ process: 'kinora', rssBytes: 140, fdCount: 3, threadCount: 2 }] }]).kinora, {
   baselineBytes: 100, peakBytes: 140, finalBytes: 140, growthBytes: 40,
   peakFileDescriptors: 3, finalFileDescriptors: 3, peakThreads: 2, finalThreads: 2,
@@ -127,11 +136,19 @@ assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100, f
 const timed = (action, ready) => jsAsync(`const done = arguments[arguments.length - 1]; const t0 = performance.now();
   (${action})(); const check = () => { let r = false; try { r = (${ready})() } catch {} if (r) done(Math.round(performance.now() - t0)); else if (performance.now() - t0 > 60000) done(-1); else requestAnimationFrame(check) }; requestAnimationFrame(check)`)
 /** Scrolls an element for ~2 s and reports frame times plus actual distance scrolled. */
-const scrollFrames = (sel, dx, dy) => jsAsync(`const done = arguments[arguments.length - 1]; const el = document.querySelector(arguments[0]); const dx = arguments[1]; const dy = arguments[2];
-  if (dx > 0 && el.scrollWidth > el.clientWidth && el.scrollLeft > (el.scrollWidth - el.clientWidth) * 0.4) el.scrollLeft = 0;
-  if (dy > 0 && el.scrollHeight > el.clientHeight && el.scrollTop > (el.scrollHeight - el.clientHeight) * 0.4) el.scrollTop = 0;
-  const startLeft = el.scrollLeft, startTop = el.scrollTop; const times = []; let last = performance.now(); const t0 = last;
-  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * 0.95)]), max: Math.round(times[times.length - 1]), distancePx: Math.round(Math.hypot(el.scrollLeft - startLeft, el.scrollTop - startTop)) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
+const scrollFrames = async (sel, dx, dy) => {
+  profileSamplingPaused = true
+  try {
+    return await jsAsync(`const done = arguments[arguments.length - 1]; const el = document.querySelector(arguments[0]); const dx = arguments[1]; const dy = arguments[2];
+      if (dx > 0 && el.scrollWidth > el.clientWidth && el.scrollLeft > (el.scrollWidth - el.clientWidth) * 0.4) el.scrollLeft = 0;
+      if (dy > 0 && el.scrollHeight > el.clientHeight && el.scrollTop > (el.scrollHeight - el.clientHeight) * 0.4) el.scrollTop = 0;
+      const startLeft = el.scrollLeft, startTop = el.scrollTop; const times = []; let last = performance.now(); const t0 = last;
+      const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * 0.95)]), max: Math.round(times[times.length - 1]), distancePx: Math.round(Math.hypot(el.scrollLeft - startLeft, el.scrollTop - startTop)) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
+  } finally {
+    profileSamplingPaused = false
+    if (isProfiling) recordProfileSample('after-scroll')
+  }
+}
 const fileInput = (name, content, b64 = false) => js(`const data = arguments[2] ? Uint8Array.from(atob(arguments[1]), c => c.charCodeAt(0)) : arguments[1];
   const dt = new DataTransfer(); dt.items.add(new File([data], arguments[0])); const i = document.querySelector('input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true`, name, content, b64)
 const addUrl = async (url, name, opts = {}) => {
@@ -560,16 +577,11 @@ try {
     recordProfileSample('stage:after-scroll')
     note('vertical scroll frames (ms)', JSON.stringify(verticalScroll))
     note('horizontal scroll frames (ms)', JSON.stringify(horizontalScroll))
-    if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
-      const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
-      if (budget.scroll) {
-        const verticalFailures = evaluateScrollBudget(verticalScroll, budget.scroll)
-        if (!(verticalScroll.distancePx > 0)) verticalFailures.push('vertical scroll did not move')
-        ok('vertical scroll performance budget', verticalFailures.length === 0, verticalFailures.join('; ') || `p95 ${verticalScroll.p95} ms <= ${budget.scroll.maxP95Ms} ms (${verticalScroll.distancePx} px)`)
-        const horizontalFailures = evaluateScrollBudget(horizontalScroll, budget.scroll)
-        if (!(horizontalScroll.distancePx > 0)) horizontalFailures.push('horizontal scroll did not move')
-        ok('horizontal scroll performance budget', horizontalFailures.length === 0, horizontalFailures.join('; ') || `p95 ${horizontalScroll.p95} ms <= ${budget.scroll.maxP95Ms} ms (${horizontalScroll.distancePx} px)`)
-      }
+    if (performanceBudget?.scroll) {
+      const failures = evaluateScrollBudgets({ vertical: verticalScroll, horizontal: horizontalScroll }, performanceBudget.scroll)
+      if (!(verticalScroll.distancePx > 0)) failures.push('vertical scroll did not move')
+      if (!(horizontalScroll.distancePx > 0)) failures.push('horizontal scroll did not move')
+      ok('vertical and horizontal scroll performance budgets', failures.length === 0, failures.join('; ') || 'within configured limits')
     }
     const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => new URLSearchParams(location.search).get('guideDay') === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
     note('next day with programmes (ms)', dayMs)
@@ -1051,8 +1063,20 @@ try {
     ok('the app window stays in Kinora', !/github\.com/.test(await wd('GET', `${S}/url`)))
   }
 
+  if (performanceBudget) {
+    recordProfileSample('profile:complete')
+    const memoryByProcess = rssSummary(profileSamples)
+    note('profile memory summary (per-process and combined RSS bytes)', JSON.stringify({ processes: memoryByProcess, combined: summarizeCombinedRss(profileSamples) }))
+    if (performanceBudget.memory) {
+      const failures = evaluateMemorySamples(profileSamples, performanceBudget.memory)
+      ok('profile per-process peak and growth budgets', failures.length === 0, failures.join('; ') || 'within configured limits')
+    }
+  }
   const csp = await js('return window.__csp'); ok('no CSP violations', csp.length === 0, csp.join(','))
-} catch (e) { ok('script completed', false, String(e)) } finally { await wd('DELETE', S).catch(() => {}) }
+} catch (e) { ok('script completed', false, String(e)) } finally {
+  if (profileSampleTimer) clearInterval(profileSampleTimer)
+  await wd('DELETE', S).catch(() => {})
+}
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1
 if (isProfiling && profileSamples.length) note('native process and resource trace', profileTrace)

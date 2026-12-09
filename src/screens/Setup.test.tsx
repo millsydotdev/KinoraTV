@@ -189,6 +189,35 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').theme).toBe('light')
   })
 
+  it('keeps the sample preview action inside the Welcome composition', async () => {
+    await mount('/setup')
+
+    expect(document.querySelector('.setup-welcome .setup-sample-preview')).not.toBeNull()
+  })
+
+  it('defers setup before opening sample content', async () => {
+    await mount('/setup')
+    await click('Sample preview')
+
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+  })
+
+  it('presents TV setup actions in reference order with Easy Setup first', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'tv' }))
+
+    await mount('/setup')
+
+    const actions = [...document.querySelectorAll<HTMLElement>('.setup-tv-actions > *')]
+    expect(actions.map((action) => action.querySelector('strong')?.textContent)).toEqual([
+      'Easy Setup', 'Advanced Setup', 'Restore a backup', 'Explore sample content', 'Set up later',
+    ])
+    expect(actions[0]?.classList.contains('is-primary')).toBe(true)
+    expect(document.querySelector('.setup-tv-hero .setup-sample-preview')).not.toBeNull()
+    expect(document.querySelector('.setup-tv-action-region')!.compareDocumentPosition(document.querySelector('.setup-tv-interests')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
     await mount('/setup')
     await click('TV')
@@ -486,6 +515,7 @@ describe('a new user', () => {
     expect(text()).toContain('SAMPLE CATALOGUE')
     expect(document.querySelectorAll('.setup-preview-sample')).toHaveLength(3)
     expect(document.querySelector('.setup-checklist--studio')).not.toBeNull()
+    expect(document.querySelector('.setup-checklist--studio h2')?.textContent).toBe('What happens next')
 
     const appearanceTask = [...document.querySelectorAll<HTMLButtonElement>('.setup-checklist-item')].find((button) => button.textContent?.includes('Appearance and accessibility'))
     expect(appearanceTask).toBeDefined()
@@ -494,6 +524,48 @@ describe('a new user', () => {
     expect(text()).toContain('Make Kinora yours')
     expect(text()).toContain('Open full Appearance Studio')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('appearance')
+  })
+
+  it('keeps Studio utility actions outside the horizontally scrolling section links', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    const nav = document.querySelector('.setup-studio-nav')
+    const scroll = nav?.querySelector('.setup-studio-nav-scroll')
+    const links = nav?.querySelector('.setup-studio-nav-links')
+    const footer = nav?.querySelector('.setup-studio-nav-footer')
+    expect(scroll?.parentElement).toBe(nav)
+    expect(footer?.parentElement).toBe(scroll)
+    expect(links?.contains(footer as Node)).toBe(false)
+    expect([...footer!.querySelectorAll('a, button')].map((action) => action.textContent?.trim())).toEqual([
+      'Settings', 'Save and leave', 'Cancel setup',
+    ])
+  })
+
+  it.each([
+    { label: 'left', scrollLeft: 150, left: -90, right: 46, expected: 248 },
+    { label: 'right', scrollLeft: 0, left: 153, right: 407, expected: 95 },
+  ])('scrolls a focused Studio section fully into view from the $label', async ({ scrollLeft, left, right, expected }) => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+
+    await mount('/setup')
+
+    const strip = document.querySelector<HTMLElement>('.setup-studio-nav-links')!
+    const appearance = strip.querySelector<HTMLAnchorElement>('a[href="/settings/appearance"]')!
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 320 } as DOMRect)
+    vi.spyOn(appearance, 'getBoundingClientRect').mockReturnValue({ left, right } as DOMRect)
+    strip.scrollLeft = scrollLeft
+
+    await act(async () => { appearance.focus() })
+
+    expect(strip.scrollLeft).toBe(expected)
   })
 
   it.each(['paused', 'deferred'] as const)('marks a reopened %s Studio checkpoint active without losing progress', async (status) => {

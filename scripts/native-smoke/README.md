@@ -64,9 +64,12 @@ xvfb-run -a bash scripts/native-smoke/run.sh soak-headless dev soak host
 
 Set `KINORA_SOAK_S=600` for a 10-minute playback sample. The native smoke wrapper preserves the
 display selected by `xvfb-run`, saves RSS samples during the run, and exits non-zero on failed checks.
-To enforce the checked-in reference limits during profiling, set
-`KINORA_PERFORMANCE_BUDGET_FILE=scripts/native-smoke/performance-budget.json`; scroll runs enforce
-vertical p95 and soak runs enforce each process peak and end-to-start RSS growth.
+`perf` and `release-perf` always enforce `scripts/native-smoke/performance-budget.json`; set
+`KINORA_PERFORMANCE_BUDGET_FILE` only to select a different explicit budget. Both phases enforce
+vertical and horizontal scroll p95 plus sampled per-process peak and end-to-start RSS growth.
+Process RSS is sampled once per second outside the two scroll measurements; the scroll windows
+pause sampling to avoid adding profiler work to frame timings. `soak` enforces each process peak and
+end-to-start RSS growth from its 30-second samples when a budget file is configured.
 
 Storage edge cases each need a prepared `env-<name>/data/io.github.millsydotdev.kinora/sources/sources.json`
 (`migration`: a schema 1 file with a file-origin source; `future`: `{"version":3,…}`; `corrupt`:

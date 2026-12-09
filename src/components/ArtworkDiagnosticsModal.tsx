@@ -14,6 +14,7 @@
 import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
+import { Art } from './ui'
 import { useToast } from './Toast'
 import { getArtworkFailure, getArtworkFailureForItem, inNativeShell, loadCachedArtwork, retryArtworkForItem, type ArtworkFailureReason } from '../lib/native'
 import { saveCustomArtwork, deleteCustomArtwork, getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
@@ -203,7 +204,7 @@ export function ArtworkDiagnosticsModal({
         <div className="art-diag-active-section">
           <div className="art-diag-preview-wrap">
             {resolution.src ? (
-              <img src={resolution.src} alt={title} className="art-diag-preview-img" />
+              <Art src={resolution.src} alt={title} contentId={customKey} artworkType={role as CustomArtworkType} fitMode="contain" eager className="art-diag-preview-img" fallbackIcon="film" />
             ) : (
               <div className="art-diag-missing-preview">
                 <Icon name="film" size={32} />
@@ -300,7 +301,7 @@ export function ArtworkDiagnosticsModal({
             <div className="art-diag-candidates-grid">
               {candidates.map((cand, idx) => (
                 <div key={idx} className="art-diag-candidate-card">
-                  <img src={cand.sourceUrl} alt={cand.title} className="art-diag-candidate-img" />
+                  <Art src={cand.sourceUrl} alt={cand.title} contentId={`diagnostics:${customKey}:${cand.sourceUrl}`} className="art-diag-candidate-img" fallbackIcon="film" />
                   <div className="art-diag-candidate-info">
                     <span className="art-diag-candidate-provider">{cand.sourceProvider.toUpperCase()}</span>
                     <span className="art-diag-candidate-confidence">{(cand.confidence * 100).toFixed(0)}% Match</span>

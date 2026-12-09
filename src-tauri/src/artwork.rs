@@ -602,30 +602,22 @@ impl ArtworkStore {
         channel_key: Option<&str>,
         tvg_id: Option<&str>,
     ) -> Result<Option<Artwork>, IngestError> {
-        if let Some(key) = channel_key {
-            let cache_key = format!("channel:{key}");
-            if let Some(cached) = self.read_cached(&cache_key) {
-                return Ok(Some(cached));
-            }
-        }
-
-        if let Some(id) = tvg_id {
-            let cache_key = format!("tvg:{id}");
-            if let Some(cached) = self.read_cached(&cache_key) {
-                return Ok(Some(cached));
-            }
-        }
-
         if let Some(u) = url {
             let cache_key = format!("url:{u}");
+            let channel_cache_key = channel_key.map(|key| format!("channel:{key}:url:{u}"));
             if let Some(cached) = self.read_cached(&cache_key) {
-                if let Some(key) = channel_key {
-                    self.write_cached(&format!("channel:{key}"), &cached.bytes);
+                if let Some(key) = channel_cache_key.as_deref() {
+                    self.write_cached(key, &cached.bytes);
                 }
                 if let Some(id) = tvg_id {
                     self.write_cached(&format!("tvg:{id}"), &cached.bytes);
                 }
                 return Ok(Some(cached));
+            }
+            if let Some(key) = channel_cache_key.as_deref() {
+                if let Some(cached) = self.read_cached(key) {
+                    return Ok(Some(cached));
+                }
             }
 
             if !self.is_failed(&cache_key) {
@@ -652,8 +644,8 @@ impl ArtworkStore {
 
                             if let Some((bytes, mime_type)) = decoded {
                                 self.write_cached(&cache_key, &bytes);
-                                if let Some(key) = channel_key {
-                                    self.write_cached(&format!("channel:{key}"), &bytes);
+                                if let Some(key) = channel_cache_key.as_deref() {
+                                    self.write_cached(key, &bytes);
                                 }
                                 if let Some(id) = tvg_id {
                                     self.write_cached(&format!("tvg:{id}"), &bytes);
@@ -664,6 +656,10 @@ impl ArtworkStore {
                     }
                 }
                 self.mark_failed(cache_key, ArtworkFailureReason::InvalidImage);
+            }
+        } else if let Some(key) = channel_key {
+            if let Some(cached) = self.read_cached(&format!("channel:{key}")) {
+                return Ok(Some(cached));
             }
         }
 
@@ -1051,6 +1047,72 @@ mod tests {
         big.resize(540 * 1024, b'x');
         big.extend_from_slice(b" --></svg>");
         assert!(sanitize_and_validate_svg(&big).is_err());
+    }
+
+    #[test]
+    fn explicit_logo_url_beats_shared_channel_and_tvg_caches() {
+        let tmp = TempDir::new("logo-url-precedence");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        let url = "https://images.example/source-b.png";
+        let source_b = b"GIF89aB";
+        store.write_cached("channel:source-b~channel", TEST_PNG);
+        store.write_cached("tvg:shared.channel", TEST_PNG);
+        store.write_cached(&format!("url:{url}"), source_b);
+
+        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+            Some(url),
+            Some("source-b~channel"),
+            Some("shared.channel"),
+        ))
+        .expect("cached logo should resolve");
+        let art = result.expect("explicit source art should win");
+
+        assert_eq!(art.mime_type, "image/gif");
+        assert_eq!(art.bytes, source_b);
+        assert_eq!(
+            store
+                .read_cached(&format!("channel:source-b~channel:url:{url}"))
+                .expect("URL-scoped channel cache should be populated")
+                .bytes,
+            source_b,
+        );
+    }
+
+    #[test]
+    fn explicit_logo_url_uses_its_channel_cache_before_tvg_fallback() {
+        let tmp = TempDir::new("logo-url-channel-cache");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        let url = "https://images.example/source-b.png";
+        let source_b = b"GIF89aB";
+        store.write_cached(&format!("channel:source-b~channel:url:{url}"), source_b);
+        store.write_cached("tvg:shared.channel", TEST_PNG);
+
+        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+            Some(url),
+            Some("source-b~channel"),
+            Some("shared.channel"),
+        ))
+        .expect("URL-scoped channel cache should resolve");
+        let art = result.expect("URL-scoped channel art should be returned");
+
+        assert_eq!(art.mime_type, "image/gif");
+        assert_eq!(art.bytes, source_b);
+    }
+
+    #[test]
+    fn changed_logo_url_does_not_reuse_unscoped_channel_cache() {
+        let tmp = TempDir::new("logo-url-change");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        store.write_cached("channel:source-a~channel", TEST_PNG);
+
+        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+            Some("http://127.0.0.1:9/changed.png"),
+            Some("source-a~channel"),
+            None,
+        ))
+        .expect("a blocked logo URL is a recoverable miss");
+
+        assert!(result.is_none());
     }
 
     #[test]

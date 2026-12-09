@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { evaluateMemoryBudget, evaluateMemorySamples, evaluateScrollBudget, evaluateScrollBudgets, readPerformanceBudget, summarizeCombinedRss, summarizeProcessSamples } from './performance-budget.mjs'
 
 test('scroll budget passes at the limit and fails above it', () => {
   assert.deepEqual(evaluateScrollBudget({ p95: 50 }, { maxP95Ms: 50 }), [])
   assert.deepEqual(evaluateScrollBudget({ p95: 51 }, { maxP95Ms: 50 }), ['scroll p95 51 ms exceeds 50 ms'])
+})
+
+test('both scroll axes are checked independently against the same limit', () => {
+  assert.deepEqual(evaluateScrollBudgets({ vertical: { p95: 21 }, horizontal: { p95: 136 } }, { maxP95Ms: 50 }), [
+    'horizontal scroll p95 136 ms exceeds 50 ms',
+  ])
 })
 
 test('memory budget checks peak, growth, and missing processes', () => {
@@ -41,6 +47,29 @@ test('process summary tracks RSS, file descriptors, and threads across samples',
     peakThreads: 5,
     finalThreads: 5,
   })
+})
+
+test('profile memory budget checks sampled per-process peak and growth', () => {
+  assert.deepEqual(evaluateMemorySamples([
+    { processes: [
+      { process: 'kinora', rssBytes: 250 * 1048576 },
+      { process: 'WebKitWebProcess', rssBytes: 500 * 1048576 },
+    ] },
+    { processes: [
+      { process: 'kinora', rssBytes: 303.9 * 1048576 },
+      { process: 'WebKitWebProcess', rssBytes: 525 * 1048576 },
+    ] },
+  ], {
+    kinora: { maxPeakMiB: 300, maxGrowthMiB: 100 },
+    WebKitWebProcess: { maxPeakMiB: 600, maxGrowthMiB: 100 },
+  }), ['kinora peak 303.9 MiB exceeds 300 MiB'])
+})
+
+test('combined RSS reports simultaneous process baseline, peak, final, and growth', () => {
+  assert.deepEqual(summarizeCombinedRss([
+    { processes: [{ rssBytes: 100 }, { rssBytes: 400 }] },
+    { processes: [{ rssBytes: 303 }, { rssBytes: 525 }] },
+  ]), { baselineBytes: 500, peakBytes: 828, finalBytes: 828, growthBytes: 328 })
 })
 
 test('invalid and empty budgets fail closed', () => {

@@ -177,6 +177,26 @@ describe('native boundary', () => {
     expect(cachedProg).toBe(progUrl)
   })
 
+  it('does not reuse a channel logo promise after its explicit URL changes', async () => {
+    shell.inside = true
+    const channelKey = `logo-url-change-${Math.random()}`
+    const tvgId = 'shared.channel'
+    const firstBytes = [137, 80, 78, 71, 13, 10, 26, 10, 1]
+    const secondBytes = [137, 80, 78, 71, 13, 10, 26, 10, 2]
+    shell.invoke
+      .mockResolvedValueOnce({ mimeType: 'image/png', bytes: firstBytes })
+      .mockResolvedValueOnce({ mimeType: 'image/png', bytes: secondBytes })
+
+    const first = await loadChannelLogo('https://images.example/source-a.png', channelKey, tvgId)
+    const second = await loadChannelLogo('https://images.example/source-b.png', channelKey, tvgId)
+
+    expect(shell.invoke).toHaveBeenCalledTimes(2)
+    expect(shell.invoke).toHaveBeenLastCalledWith('fetch_channel_logo', {
+      url: 'https://images.example/source-b.png', channelKey, tvgId,
+    })
+    expect(second).not.toBe(first)
+  })
+
   it('keeps a forced artwork refresh cached when an older request fails later', async () => {
     shell.inside = true
     let resolveOld!: (value: unknown) => void
