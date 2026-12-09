@@ -871,7 +871,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 <span className="sidebar-label">Customize navigation</span>
               </button>
               {customizeOpen && (
-                <div id="sidebar-customize-panel" className="sidebar-customize-panel" role="group" aria-label="Customize navigation">
+                <div
+                  id="sidebar-customize-panel"
+                  className="sidebar-customize-panel"
+                  role="group"
+                  aria-label="Customize navigation"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setCustomizeOpen(false)
+                      asideRef.current?.querySelector<HTMLButtonElement>('.sidebar-customize-trigger')?.focus()
+                    }
+                  }}
+                >
                   <label className="sidebar-density-control">
                     <span>Navigation density</span>
                     <select
