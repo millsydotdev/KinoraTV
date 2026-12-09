@@ -1,0 +1,264 @@
+#!/usr/bin/env node
+// Real Chromium check for the Player Control Hub drawer: keyboard focus containment,
+// focus return to the dock trigger, and collision with the playback dock and the viewport.
+// Drives Chrome over the DevTools protocol with no extra dependency.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const port = Number(process.env.KINORA_E2E_PORT ?? 4197)
+const origin = `http://127.0.0.1:${port}`
+const chromePort = Number(process.env.KINORA_CDP_PORT ?? 9333)
+const chromeBin = process.env.KINORA_CHROMIUM ?? '/usr/bin/google-chrome'
+const profileDir = process.env.KINORA_CDP_PROFILE ?? '/tmp/kinora-pch-cdp-profile'
+const evidenceDir = process.env.KINORA_E2E_EVIDENCE_DIR
+  ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
+  : path.join(root, '.local/v0.6.2-browser-evidence')
+
+assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build first')
+mkdirSync(evidenceDir, { recursive: true })
+
+const VIEWPORTS = [
+  { label: '1440x900', width: 1440, height: 900, dpr: 1 },
+  { label: '1024x768', width: 1024, height: 768, dpr: 1 },
+  { label: '720x450', width: 720, height: 450, dpr: 2 },
+  { label: '375x812', width: 375, height: 812, dpr: 2 },
+]
+
+const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+  cwd: root,
+  stdio: ['ignore', 'ignore', 'inherit'],
+})
+const chrome = spawn(chromeBin, [
+  '--headless=new',
+  `--remote-debugging-port=${chromePort}`,
+  `--user-data-dir=${profileDir}`,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-gpu',
+  '--hide-scrollbars',
+  '--window-size=1440,900',
+  'about:blank',
+], { stdio: 'ignore' })
+
+function connect(url) {
+  const ws = new WebSocket(url)
+  let nextId = 0
+  const pending = new Map()
+  const eventHandlers = new Map()
+  ws.onmessage = (message) => {
+    const data = JSON.parse(message.data)
+    if (typeof data.id === 'number' && pending.has(data.id)) {
+      const { resolve, reject } = pending.get(data.id)
+      pending.delete(data.id)
+      if (data.error) reject(new Error(`${data.error.message} (${data.error.code})`))
+      else resolve(data.result)
+      return
+    }
+    const handlers = eventHandlers.get(data.method) ?? []
+    for (const handler of handlers) handler(data.params)
+  }
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++nextId
+    pending.set(id, { resolve, reject })
+    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+  })
+  const on = (method, handler) => {
+    eventHandlers.set(method, [...(eventHandlers.get(method) ?? []), handler])
+  }
+  return { ws, send, on }
+}
+
+async function waitFor(check, label, timeoutMs = 20_000) {
+  const started = Date.now()
+  for (;;) {
+    const value = await check()
+    if (value) return value
+    if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for ${label}`)
+    await delay(120)
+  }
+}
+
+let cdp
+let session
+const errors = []
+
+try {
+  await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'production preview')
+  const version = await waitFor(async () => {
+    const response = await fetch(`http://127.0.0.1:${chromePort}/json/version`).catch(() => null)
+    return response?.ok ? response.json() : null
+  }, 'Chromium DevTools endpoint')
+
+  cdp = connect(version.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    if (cdp.ws.readyState === 1) return resolve()
+    cdp.ws.onopen = resolve
+    cdp.ws.onerror = () => reject(new Error('DevTools websocket failed'))
+  })
+
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
+  const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
+  session = attached.sessionId
+
+  cdp.on('Runtime.exceptionThrown', (params) => errors.push(`exception: ${params.exceptionDetails?.text ?? 'unknown'}`))
+  cdp.on('Runtime.consoleAPICalled', (params) => {
+    if (params.type === 'error') errors.push(`console.error: ${params.args.map((a) => a.value ?? a.description ?? '').join(' ')}`)
+  })
+
+  await cdp.send('Page.enable', {}, session)
+  await cdp.send('Runtime.enable', {}, session)
+
+  const evaluate = async (expression) => {
+    const result = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, session)
+    if (result.exceptionDetails) throw new Error(`Evaluate failed: ${result.exceptionDetails.text} ${JSON.stringify(result.exceptionDetails.exception?.description ?? '')}`)
+    return result.result.value
+  }
+
+  const navigate = async (url) => {
+    await cdp.send('Page.navigate', { url }, session)
+    await waitFor(() => evaluate('document.readyState === "complete"'), `load of ${url}`)
+  }
+
+  const key = async (name, code, virtualKeyCode, modifiers = 0) => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode: virtualKeyCode, nativeVirtualKeyCode: virtualKeyCode, modifiers }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: virtualKeyCode, nativeVirtualKeyCode: virtualKeyCode, modifiers }, session)
+    await delay(90)
+  }
+
+  const screenshot = async (name) => {
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }, session)
+    writeFileSync(path.join(evidenceDir, name), Buffer.from(data, 'base64'))
+  }
+
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, session)
+  await navigate(`${origin}/`)
+  await evaluate(`(() => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['tv', 'films'],
+      completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: [],
+      startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
+    }))
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: true }))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Robert', avatarColor: '#e50d24', avatarIcon: 'user', isKids: false, createdAt: 1 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    return true
+  })()`)
+  await navigate(`${origin}/watch/movie%3Aharbour-lights`)
+  await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub-btn"]\')'), 'Control Hub dock trigger')
+
+  for (const viewport of VIEWPORTS) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.dpr, mobile: viewport.width < 600,
+    }, session)
+    await delay(250)
+    await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').focus()')
+    await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').click()')
+    await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub"]\')'), `Control Hub open at ${viewport.label}`)
+    await delay(250)
+
+    const geometry = await evaluate(`(() => {
+      const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } }
+      const drawer = document.querySelector('.player-drawer')
+      const dock = document.querySelector('[data-testid="player-control-dock"]')
+      const hub = document.querySelector('[data-testid="player-control-hub"]')
+      const body = document.querySelector('.pch-body')
+      const active = document.activeElement
+      return {
+        drawer: rect(drawer),
+        dock: rect(dock),
+        hub: rect(hub),
+        body: { clientHeight: body.clientHeight, scrollHeight: body.scrollHeight },
+        viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth },
+        focusInsideDrawer: drawer.contains(active),
+        focusLabel: active.getAttribute('aria-label'),
+        drawerCount: document.querySelectorAll('.player-drawer').length,
+      }
+    })()`)
+
+    assert.ok(geometry.drawerCount === 1, `${viewport.label}: exactly one context drawer`)
+    assert.ok(geometry.focusInsideDrawer, `${viewport.label}: focus must move inside the open drawer`)
+    assert.equal(geometry.focusLabel, 'Close Playback Control Hub', `${viewport.label}: the Control Hub close control takes focus`)
+    assert.ok(geometry.drawer.left >= 0, `${viewport.label}: drawer left edge inside the viewport`)
+    assert.ok(geometry.drawer.right <= geometry.viewport.width + 0.5, `${viewport.label}: drawer right edge inside the viewport`)
+    assert.ok(geometry.drawer.bottom <= geometry.dock.top + 0.5, `${viewport.label}: drawer must not overlap the playback dock`)
+    assert.ok(geometry.drawer.height >= 150, `${viewport.label}: drawer keeps a usable height (${geometry.drawer.height})`)
+    assert.ok(geometry.viewport.scrollWidth <= geometry.viewport.width, `${viewport.label}: no horizontal page overflow`)
+    assert.ok(geometry.body.scrollHeight >= geometry.body.clientHeight, `${viewport.label}: hub body reports its scroll extent`)
+    console.log(`MEASURE ${viewport.label}: drawer ${Math.round(geometry.drawer.width)}x${Math.round(geometry.drawer.height)} at (${Math.round(geometry.drawer.left)}, ${Math.round(geometry.drawer.top)}); dock top ${Math.round(geometry.dock.top)}; clear gap ${(geometry.dock.top - geometry.drawer.bottom).toFixed(1)}px; hub body ${geometry.body.clientHeight}/${geometry.body.scrollHeight}px; page ${geometry.viewport.scrollWidth}/${geometry.viewport.width}px`)
+
+    // Real Tab from the last drawer control must wrap to the first drawer control
+    const tabProbe = await evaluate(`(() => {
+      const drawer = document.querySelector('.player-drawer')
+      const nodes = [...drawer.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      nodes[nodes.length - 1].focus()
+      return { count: nodes.length }
+    })()`)
+    assert.ok(tabProbe.count > 1, `${viewport.label}: drawer exposes several focus stops`)
+    await key('Tab', 'Tab', 9)
+    const afterTab = await evaluate(`(() => {
+      const drawer = document.querySelector('.player-drawer')
+      const nodes = [...drawer.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      return { inside: drawer.contains(document.activeElement), isFirst: document.activeElement === nodes[0] }
+    })()`)
+    assert.ok(afterTab.inside && afterTab.isFirst, `${viewport.label}: Tab wraps to the first drawer control`)
+
+    // Shift+Tab from the first control must wrap to the last
+    await key('Tab', 'Tab', 9, 8)
+    const afterShiftTab = await evaluate(`(() => {
+      const drawer = document.querySelector('.player-drawer')
+      const nodes = [...drawer.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      return { inside: drawer.contains(document.activeElement), isLast: document.activeElement === nodes[nodes.length - 1] }
+    })()`)
+    assert.ok(afterShiftTab.inside && afterShiftTab.isLast, `${viewport.label}: Shift+Tab wraps to the last drawer control`)
+
+    await screenshot(`player-control-hub-${viewport.label}.png`)
+
+    // First Escape unwinds to the dock trigger, closes the drawer and returns focus
+    await key('Escape', 'Escape', 27)
+    const afterEscape = await evaluate(`(() => ({
+      drawer: !!document.querySelector('.player-drawer'),
+      focusLabel: document.activeElement.getAttribute('aria-label'),
+      focusTestId: document.activeElement.getAttribute('data-testid'),
+    }))()`)
+    assert.equal(afterEscape.drawer, false, `${viewport.label}: Escape closes the Control Hub drawer`)
+    assert.equal(afterEscape.focusTestId, 'player-control-hub-btn', `${viewport.label}: Escape returns focus to the Controls trigger`)
+  }
+
+  // The busiest submenu keeps its inner scroll at the narrowest viewport
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }, session)
+  await delay(250)
+  await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').click()')
+  await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="pch-cat-audio"]\')'), 'Control Hub category grid')
+  await evaluate('document.querySelector(\'[data-testid="pch-cat-audio"]\').click()')
+  await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="pch-sub-audio"]\')'), 'Audio submenu')
+  const audioScroll = await evaluate(`(() => {
+    const body = document.querySelector('.pch-body')
+    const bodyRect = body.getBoundingClientRect()
+    const panelRect = document.querySelector('[data-testid="pch-sub-audio"]').getBoundingClientRect()
+    return {
+      scrolls: body.scrollHeight > body.clientHeight,
+      bodyBottom: bodyRect.bottom,
+      panelBottom: panelRect.bottom,
+      pageScrollWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+    }
+  })()`)
+  assert.ok(audioScroll.scrolls, 'Audio submenu scrolls inside the hub body')
+  assert.ok(audioScroll.panelBottom > audioScroll.bodyBottom, 'Audio submenu content extends past the visible body, so it scrolls')
+  assert.ok(audioScroll.pageScrollWidth <= audioScroll.viewportWidth, 'Audio submenu adds no page overflow')
+  await screenshot('player-control-hub-audio-375x812.png')
+
+  assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
+  console.log('PASS: Player Control Hub drawer keeps focus, wraps Tab and Shift+Tab, returns focus to the Controls trigger on Escape, and clears the playback dock and viewport at 1440x900, 1024x768, 720x450 (200 percent) and 375x812.')
+} finally {
+  try { cdp?.ws.close() } catch { /* ignore */ }
+  chrome.kill('SIGTERM')
+  preview.kill('SIGTERM')
+}

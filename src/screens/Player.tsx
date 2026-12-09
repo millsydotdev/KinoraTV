@@ -30,6 +30,7 @@ import { StreamTelemetry } from '../components/StreamTelemetry'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { BingeCountdownOverlay } from '../components/BingeCountdownOverlay'
 import { loadBingeSettings } from '../lib/bingeMode'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { getPreviousChannelId, recordChannelTune } from '../lib/channelRecall'
 import { type EqPreset } from '../lib/audioEnhancer'
@@ -440,6 +441,25 @@ export function Player() {
   // Imported channels and provider streams play for real (HLS through Rust, see lib/playback.ts)
   const channelItem = item?.kind === 'channel' ? item.item : null
   const programme = (item && item.kind === 'channel') ? store.programmeAt(item.item, now) : undefined
+
+  // The right-side context drawer holds the Control Hub, so it owns the keyboard focus while it is open.
+  const drawerTrapActive =
+    activeDrawer === 'controls' ||
+    activeDrawer === 'servers' ||
+    activeDrawer === 'diagnostics' ||
+    (activeDrawer === 'epg' && Boolean(channelItem))
+  useFocusTrap(playerDrawerRef, drawerTrapActive)
+
+  // Escape, the close control or a dock toggle can close the drawer from the body. Put focus back on a real trigger.
+  const previousDrawerRef = useRef<PlayerDrawerKind>('none')
+  useEffect(() => {
+    const previous = previousDrawerRef.current
+    previousDrawerRef.current = activeDrawer
+    if (previous === 'none' || activeDrawer !== 'none') return
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body) return
+    shell.current?.querySelector<HTMLElement>('[data-testid="player-control-hub-btn"]')?.focus()
+  }, [activeDrawer])
 
   // Show sleek L1 Compact Broadcast Hub banner when tuning a live channel (retires legacy ZappingOverlay)
   useEffect(() => {

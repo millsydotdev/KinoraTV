@@ -1,0 +1,14 @@
+# KinoraTV v0.6.2 Player Control Hub focus and collision: native Chromium run, 2026-12-09
+# Command: KINORA_E2E_EVIDENCE_DIR=/tmp/kinora-pch-evidence node scripts/e2e/player-control-hub.cdp.mjs
+# Build: npm run build at commit 04e0f74 plus the working tree change named in the release note
+# Browser: Google Chrome 156.0.8078.79 
+
+MEASURE 1440x900: drawer 392x667 at (1032, 134); dock top 813; clear gap 12.0px; hub body 555/555px; page 1440/1440px
+MEASURE 1024x768: drawer 392x535 at (616, 134); dock top 681; clear gap 12.0px; hub body 424/464px; page 1024/1024px
+MEASURE 720x450: drawer 392x252 at (312, 120); dock top 384; clear gap 12.0px; hub body 137/464px; page 720/720px
+MEASURE 375x812: drawer 343x519 at (16, 147); dock top 678; clear gap 12.0px; hub body 386/464px; page 375/375px
+PASS: Player Control Hub drawer keeps focus, wraps Tab and Shift+Tab, returns focus to the Controls trigger on Escape, and clears the playback dock and viewport at 1440x900, 1024x768, 720x450 (200 percent) and 375x812.
+EXIT=0
+
+# Negative control: the same check with the focus trap disabled
+# AssertionError [ERR_ASSERTION]: 1440x900: focus must move inside the open drawer

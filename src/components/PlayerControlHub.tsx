@@ -184,7 +184,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
           )}
           <h3 className="pch-title">{currentMeta ? currentMeta.label : 'Playback Control Hub (11)'}</h3>
         </div>
-        <button type="button" className="pch-icon-btn" onClick={onClose} aria-label="Close Playback Control Hub">
+        <button type="button" className="pch-icon-btn" onClick={onClose} aria-label="Close Playback Control Hub" data-autofocus="true">
           <Icon name="close" size={15} />
         </button>
       </div>

@@ -158,6 +158,43 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     expect(host.querySelector('[data-testid="player-control-hub"]')).toBeNull()
   })
 
+  it('keeps keyboard focus inside the Control Hub drawer and returns it to the Controls trigger on close', async () => {
+    await mountPlayer('/watch/movie%3Aharbour-lights')
+
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]')
+    expect(trigger).not.toBeNull()
+    await act(async () => {
+      trigger!.focus()
+      trigger!.click()
+    })
+
+    const drawer = host.querySelector<HTMLElement>('.player-drawer')
+    expect(drawer).not.toBeNull()
+    // The drawer owns focus on open, and the Control Hub close control takes it first
+    expect(drawer!.contains(document.activeElement)).toBe(true)
+    expect((document.activeElement as HTMLElement).getAttribute('aria-label')).toBe('Close Playback Control Hub')
+
+    // Tab from the last control wraps back to the first control inside the drawer
+    const focusables = [...drawer!.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    expect(focusables.length).toBeGreaterThan(1)
+    await act(async () => {
+      focusables[focusables.length - 1]!.focus()
+    })
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => {
+      document.dispatchEvent(tab)
+    })
+    expect(tab.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(focusables[0])
+
+    // Escape closes the drawer and returns focus to the Controls trigger
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="player-control-hub"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it('opens the progressive BroadcastHub on Live TV, previews without tuning, renders live dual-track timeline, and unwinds via Escape', async () => {
     await mountPlayer('/watch/channel%3Anorthlight-one')
 
