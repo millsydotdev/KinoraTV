@@ -3,6 +3,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { Icon } from './Icon'
+import { Art } from './ui'
 import { Dialog } from './Dialog'
 import {
   cancelDownload,
@@ -256,7 +257,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                   <div key={item.id} className="download-row">
                     <div className="download-row-media">
                       {item.artworkUrl ? (
-                        <img src={item.artworkUrl} alt="" className="download-artwork" />
+                        <Art src={item.artworkUrl} alt="" contentId={`download:${item.id}`} className="download-artwork" fallbackIcon={item.kind === 'audio' ? 'audio' : 'film'} />
                       ) : (
                         <div className="download-icon-fallback">
                           <Icon

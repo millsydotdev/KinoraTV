@@ -5,12 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
 import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
 
-const { fetchOpdsCatalogue, fetchMetadata, loadCachedArtwork, startDownload, toast } = vi.hoisted(() => ({
+const { fetchOpdsCatalogue, fetchMetadata, loadCachedArtwork, startDownload, toast, catalogs, markOpdsCatalogValidated } = vi.hoisted(() => ({
   fetchOpdsCatalogue: vi.fn(),
   fetchMetadata: vi.fn(),
   loadCachedArtwork: vi.fn(),
   startDownload: vi.fn(),
   toast: vi.fn(),
+  catalogs: [
+    { id: 'catalogue', name: 'Fixture catalogue', url: 'https://books.example.test/page-1', isDefault: true },
+    { id: 'custom-catalogue', name: 'Custom catalogue', url: 'https://books.example.test/custom', isDefault: false },
+  ],
+  markOpdsCatalogValidated: vi.fn(),
 }))
 
 vi.mock('../lib/opds', () => ({
@@ -27,14 +32,14 @@ vi.mock('../lib/opds', () => ({
   },
 }))
 vi.mock('../state/opdsCatalogs', () => ({
-  getOpdsCatalogs: () => [{ id: 'catalogue', name: 'Fixture catalogue', url: 'https://books.example.test/page-1', isDefault: true }],
-  markOpdsCatalogValidated: () => true,
+  getOpdsCatalogs: () => catalogs,
+  markOpdsCatalogValidated,
   saveOpdsCatalog: () => true,
 }))
 vi.mock('../lib/native', () => ({
   fetchMetadata,
-  loadCachedArtwork,
   inNativeShell: () => true,
+  loadCachedArtwork,
   startDownload,
 }))
 vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
@@ -72,7 +77,9 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchMetadata.mockReset()
     loadCachedArtwork.mockReset().mockResolvedValue(null)
     startDownload.mockReset()
+    loadCachedArtwork.mockReset().mockResolvedValue('data:image/jpeg;base64,fixture')
     toast.mockReset()
+    markOpdsCatalogValidated.mockReset().mockReturnValue(true)
   })
 
   afterEach(() => {
@@ -159,6 +166,110 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(host.textContent).not.toContain('Book stale-result')
   })
 
+  it('keeps the same back target when navigating back fails', async () => {
+    const rootUrl = 'https://books.example.test/root'
+    const sectionUrl = 'https://books.example.test/section'
+    const topicUrl = 'https://books.example.test/topic'
+    let sectionRequests = 0
+    fetchOpdsCatalogue.mockImplementation((url: string) => {
+      if (url === rootUrl) return Promise.resolve({ ...feed('root', []), navigation: [{ title: 'Section', href: sectionUrl, rel: 'subsection' }] })
+      if (url === sectionUrl) {
+        sectionRequests += 1
+        return sectionRequests === 1
+          ? Promise.resolve({ ...feed('section', []), navigation: [{ title: 'Topic', href: topicUrl, rel: 'subsection' }] })
+          : sectionRequests === 2
+            ? Promise.reject(new Error('Temporary catalogue failure'))
+            : Promise.resolve(feed('section-returned', [entry('section-returned')]))
+      }
+      return Promise.resolve(feed('topic', [entry('topic-entry')]))
+    })
+
+    await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl={rootUrl} />))
+    await vi.waitFor(() => expect(host.textContent).toContain('Section'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-nav-btn')).find((button) => button.textContent === 'Section')?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Topic'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-nav-btn')).find((button) => button.textContent === 'Topic')?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Book topic-entry'))
+
+    const back = () => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Back')
+    await act(async () => back()?.click())
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Retry'))
+    await act(async () => back()?.click())
+
+    await vi.waitFor(() => expect(fetchOpdsCatalogue).toHaveBeenLastCalledWith(sectionUrl))
+    await vi.waitFor(() => expect(host.textContent).toContain('Book section-returned'))
+  })
+
+  it('completes the pending back navigation when Retry succeeds', async () => {
+    const rootUrl = 'https://books.example.test/root'
+    const sectionUrl = 'https://books.example.test/section'
+    const topicUrl = 'https://books.example.test/topic'
+    let sectionRequests = 0
+    fetchOpdsCatalogue.mockImplementation((url: string) => {
+      if (url === rootUrl) return Promise.resolve({ ...feed('root', [entry('root-entry')]), navigation: [{ title: 'Section', href: sectionUrl, rel: 'subsection' }] })
+      if (url === sectionUrl) {
+        sectionRequests += 1
+        return sectionRequests === 1
+          ? Promise.resolve({ ...feed('section', []), navigation: [{ title: 'Topic', href: topicUrl, rel: 'subsection' }] })
+          : sectionRequests === 2
+            ? Promise.reject(new Error('Temporary catalogue failure'))
+            : Promise.resolve(feed('section-returned', [entry('section-returned')]))
+      }
+      return Promise.resolve(feed('topic', [entry('topic-entry')]))
+    })
+
+    await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl={rootUrl} />))
+    await vi.waitFor(() => expect(host.textContent).toContain('Section'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-nav-btn')).find((button) => button.textContent === 'Section')?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Topic'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-nav-btn')).find((button) => button.textContent === 'Topic')?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Book topic-entry'))
+    const clickBack = async () => act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Back')?.click()
+    })
+    await clickBack()
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Retry'))
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Retry')?.click()
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Book section-returned'))
+
+    await clickBack()
+    await vi.waitFor(() => expect(fetchOpdsCatalogue).toHaveBeenLastCalledWith(rootUrl))
+    await vi.waitFor(() => expect(host.textContent).toContain('Book root-entry'))
+  })
+
+  it('retries saving a custom catalogue validation after a storage failure', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('custom', [entry('custom-entry')]))
+    markOpdsCatalogValidated.mockReturnValueOnce(false).mockReturnValue(true)
+    const onCatalogConnected = vi.fn()
+
+    await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} onCatalogConnected={onCatalogConnected} initialCatalogUrl="https://books.example.test/page-1" />))
+    await vi.waitFor(() => expect(host.querySelector('.opds-chip')).not.toBeNull())
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-chip')).find((button) => button.textContent?.includes('Custom catalogue'))?.click()
+    })
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('could not save its verified status'))
+    expect(markOpdsCatalogValidated).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Retry')?.click()
+    })
+    await vi.waitFor(() => expect(markOpdsCatalogValidated).toHaveBeenCalledTimes(2))
+    expect(markOpdsCatalogValidated).toHaveBeenLastCalledWith('custom-catalogue')
+    expect(onCatalogConnected).toHaveBeenCalledOnce()
+    expect(host.textContent).toContain('Book custom-entry')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('shows one pending acquisition and prevents duplicate download starts', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('pending-download', [entry('pending', [
       { rel: 'acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },
@@ -181,6 +292,19 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(acquire.getAttribute('aria-busy')).toBe('false')
   })
 
+  it('loads remote book covers through the guarded artwork cache', async () => {
+    const coverUrl = 'https://books.example.test/cover.jpg'
+    fetchOpdsCatalogue.mockResolvedValue(feed('with-cover', [{ ...entry('cover'), coverUrl }]))
+    loadCachedArtwork.mockReturnValue(new Promise(() => {}))
+
+    await act(async () => {
+      root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/page-1" />)
+    })
+
+    await vi.waitFor(() => expect(loadCachedArtwork).toHaveBeenCalledWith('art:book:cover:' + coverUrl, coverUrl))
+    expect(host.querySelector(`img[src="${coverUrl}"]`)).toBeNull()
+  })
+
   it('explains unsupported acquisition formats without treating them as EPUB downloads', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('unsupported', [entry('kindle', [
       { rel: 'acquisition', href: 'https://books.example.test/book.mobi', type: 'application/x-mobipocket-ebook', title: 'Kindle edition' },
@@ -200,13 +324,14 @@ describe('OPDS catalogue browse and acquisition flow', () => {
   it('loads OPDS covers through guarded artwork and shows a labelled fallback when unavailable', async () => {
     const coverUrl = 'https://books.example.test/cover.jpg'
     fetchOpdsCatalogue.mockResolvedValue(feed('covers', [{ ...entry('cover'), coverUrl }]))
+    loadCachedArtwork.mockResolvedValueOnce(null)
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/covers" />)
     })
 
     await act(async () => {
-      await vi.waitFor(() => expect(loadCachedArtwork).toHaveBeenCalledWith(expect.stringContaining('opds-book:cover'), coverUrl))
+      await vi.waitFor(() => expect(loadCachedArtwork).toHaveBeenCalledWith(expect.stringContaining('book:cover'), coverUrl))
     })
     expect(host.querySelector('.opds-book-cover-wrap img')?.getAttribute('src')).not.toBe(coverUrl)
     expect(host.querySelector('[role="img"][aria-label="Artwork for Book cover"]')).not.toBeNull()

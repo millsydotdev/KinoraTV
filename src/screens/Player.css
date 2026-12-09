@@ -168,6 +168,8 @@
   height: 100%;
   object-fit: cover;
 }
+.scrub-hover-thumb > .art { width: 100%; height: 100%; }
+.scrub-hover-thumb > .art img:not(.art-ambient-blur) { object-fit: contain; }
 .scrub-hover-tip {
   color: #ffffff;
   font-size: 0.75rem;

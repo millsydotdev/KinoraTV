@@ -2399,7 +2399,7 @@ export function Player() {
                     <div className="scrub-hover-thumb scrub-hover-sprite" style={getSpriteStyle(hoverStoryboardCue)} />
                   ) : previewArt ? (
                     <div className="scrub-hover-thumb">
-                      <img src={previewArt} alt="" />
+                      <Art src={previewArt} alt="" contentId={`player-preview:${item?.ref ?? 'current'}`} fitMode="contain" />
                     </div>
                   ) : null}
                   <span className="scrub-hover-tip tnum">

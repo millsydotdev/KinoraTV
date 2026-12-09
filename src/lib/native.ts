@@ -1442,8 +1442,8 @@ export async function loadChannelLogo(
   tvgId?: string | null,
 ): Promise<string | null> {
   if (!isTauri()) return null
-  const cacheKey = channelKey ?? url ?? tvgId
-  if (!cacheKey) return null
+  if (!url && !channelKey && !tvgId) return null
+  const cacheKey = JSON.stringify([url ?? null, channelKey ?? null, tvgId ?? null])
   let pending = logoCache.get(cacheKey)
   if (!pending) {
     pending = invoke('fetch_channel_logo', {

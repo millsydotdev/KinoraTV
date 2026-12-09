@@ -69,13 +69,18 @@
   cursor: zoom-out;
 }
 
-.lightbox-img {
-  max-width: 100%;
-  max-height: 80vh;
-  object-fit: contain;
+.lightbox-art {
+  width: min(90vw, 1200px);
+  height: 80vh;
   border-radius: var(--r-s);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lightbox-art img:not(.art-ambient-blur) {
+  max-width: 100%;
+  max-height: 80vh;
+  object-fit: contain;
 }
 
 .lightbox-footer {

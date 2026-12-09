@@ -706,12 +706,15 @@
 }
 
 .home-hero-title-logo {
-  max-height: 84px;
-  max-width: 420px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+  width: min(420px, 90vw);
+  height: 84px;
+  overflow: visible;
+  background: transparent;
   filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.7));
+}
+
+.home-hero-title-logo img:not(.art-ambient-blur) {
+  object-fit: contain;
 }
 
 .home-hero-main-title {
@@ -1933,12 +1936,15 @@
 }
 
 .home-hero-title-logo {
-  max-height: 84px;
-  max-width: 420px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+  width: min(420px, 90vw);
+  height: 84px;
+  overflow: visible;
+  background: transparent;
   filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.7));
+}
+
+.home-hero-title-logo img:not(.art-ambient-blur) {
+  object-fit: contain;
 }
 
 .home-hero-main-title {
@@ -2113,11 +2119,8 @@
   }
 
   [data-mode="tv"] .home-hero-title-logo {
-    max-height: 120px;
-    max-width: 600px;
-    width: auto;
-    height: auto;
-    object-fit: contain;
+    width: min(600px, 90vw);
+    height: 120px;
     filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.8));
   }
 
