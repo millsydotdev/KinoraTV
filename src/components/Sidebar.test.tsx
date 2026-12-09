@@ -592,4 +592,49 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     const dividers = container.querySelectorAll('.sidebar-group-divider')
     expect(dividers.length).toBeGreaterThan(0)
   })
+
+  it('closes an open mobile drawer first on browser Back while keeping the current route', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    const Navigation = () => {
+      const [open, setOpen] = useState(false)
+      const close = useCallback(() => setOpen(false), [])
+      const { pathname } = useLocation()
+      return <>
+        <button data-testid="open-mobile-drawer" onClick={() => setOpen(true)}>Open menu</button>
+        <main id="main" tabIndex={-1} data-path={pathname} data-open={String(open)} />
+        <Sidebar open={open} onClose={close} />
+      </>
+    }
+
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/', '/live']} initialIndex={1}>
+            <Navigation />
+          </MemoryRouter>
+        </StoreProvider>,
+      )
+    })
+
+    const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="open-mobile-drawer"]')!
+    await act(async () => openBtn.click())
+    expect(container.querySelector('#main')?.getAttribute('data-open')).toBe('true')
+    expect(window.history.state?.kinoraMobileDrawer).toBe(true)
+
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+    expect(container.querySelector('#main')?.getAttribute('data-open')).toBe('false')
+    expect(container.querySelector('#main')?.getAttribute('data-path')).toBe('/live')
+  })
 })

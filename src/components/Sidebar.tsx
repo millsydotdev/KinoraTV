@@ -347,6 +347,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     }
   }, [isMobileViewport, open])
 
+  const mobileDrawerHistoryPushed = useRef(false)
+
   useEffect(() => {
     const mobileOpen = open && isMobileViewport
     if (mobileOpen && !wasMobileOpen.current) {
@@ -354,16 +356,47 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
         pathname,
       }
+      try {
+        const currentState = window.history.state && typeof window.history.state === 'object' ? window.history.state : {}
+        window.history.pushState({ ...currentState, kinoraMobileDrawer: true }, '')
+        mobileDrawerHistoryPushed.current = true
+      } catch {}
       asideRef.current?.querySelector<HTMLElement>('.sidebar-mobile-close')?.focus()
     } else if (!mobileOpen && wasMobileOpen.current) {
       const returnFocus = returnFocusRef.current
-      if (returnFocus?.pathname !== pathname) document.getElementById('main')?.focus()
+      const stayedOnRoute = returnFocus?.pathname === pathname
+      if (mobileDrawerHistoryPushed.current) {
+        mobileDrawerHistoryPushed.current = false
+        try {
+          if (window.history.state && typeof window.history.state === 'object' && window.history.state.kinoraMobileDrawer) {
+            if (stayedOnRoute) {
+              window.history.back()
+            } else {
+              const { kinoraMobileDrawer: _ignored, ...cleanState } = window.history.state as Record<string, unknown>
+              window.history.replaceState(cleanState, '')
+            }
+          }
+        } catch {}
+      }
+      if (!stayedOnRoute) document.getElementById('main')?.focus()
       else if (returnFocus?.element?.isConnected) returnFocus.element.focus()
       else document.getElementById('main')?.focus()
       returnFocusRef.current = null
     }
     wasMobileOpen.current = mobileOpen
   }, [open, isMobileViewport, pathname])
+
+  useEffect(() => {
+    if (!open || !isMobileViewport) return
+    const onPopState = () => {
+      if (mobileDrawerHistoryPushed.current) {
+        mobileDrawerHistoryPushed.current = false
+        onClose()
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [open, isMobileViewport, onClose])
 
   useEffect(() => {
     if (!open) return

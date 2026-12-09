@@ -1091,9 +1091,10 @@ export function AddSource() {
     }
   }
 
-  const checkUrl = () => {
+  const checkUrl = (candidate?: string) => {
+    const value = typeof candidate === 'string' ? candidate : url
     const playlistKind: SourceKind = kind === 'm3u8' || kind === 'url-list' ? kind : 'm3u'
-    const checked = isGuide ? checkGuideUrl(url, store.guides.map((g) => g.url)) : checkPlaylistUrl(url, playlistKind, store.playlists.map((s) => s.url))
+    const checked = isGuide ? checkGuideUrl(value, store.guides.map((g) => g.url)) : checkPlaylistUrl(value, playlistKind, store.playlists.map((s) => s.url))
     setErrors({ url: 'error' in checked ? checked.error : undefined })
     return 'url' in checked ? checked.url : null
   }
@@ -1579,7 +1580,7 @@ export function AddSource() {
             <label className="field">
               <span>{isGuide ? 'Paste a guide URL' : 'Paste a playlist URL'}</span>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={checkUrl} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
+                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={(e) => checkUrl(e.currentTarget.value)} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
                 <button type="button" className="btn btn-ghost btn-icon-only" onClick={() => setVkOpen(true)} aria-label="Open on-screen keyboard" title="On-screen keyboard" disabled={busy}>
                   <Icon name="keyboard" size={18} />
                 </button>

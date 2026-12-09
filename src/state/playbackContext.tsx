@@ -833,34 +833,41 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const seekTimeshift = useCallback((deltaSecs: number) => {
     const v = videoRef.current
-    if (v && (v.buffered.length > 0 || v.seekable.length > 0)) {
-      try {
-        const minBuffered = v.seekable.length > 0
-          ? v.seekable.start(0)
-          : (v.buffered.length > 0 ? v.buffered.start(0) : 0)
-        const liveEdge = v.seekable.length > 0
-          ? v.seekable.end(v.seekable.length - 1)
-          : v.buffered.end(v.buffered.length - 1)
-        const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
-        const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
-        v.currentTime = clampedTarget
-        const lag = Math.max(0, Math.round(liveEdge - clampedTarget))
-        setTimeshiftOffsetSecs(lag > 3 ? lag : 0)
-        return
-      } catch {
-        // Fallback to synthetic offset calculation if media element rejects seek
-      }
+    if (!v || (v.buffered.length === 0 && v.seekable.length === 0)) {
+      // Never fabricate a synthetic rewind offset when the media exposes no seekable or buffered range.
+      setTimeshiftOffsetSecs(0)
+      return
     }
-    setTimeshiftOffsetSecs((prev) => Math.max(0, Math.min(maxTimeshiftSecs, prev - deltaSecs)))
+    try {
+      const minBuffered = v.seekable.length > 0
+        ? v.seekable.start(0)
+        : v.buffered.start(0)
+      const liveEdge = v.seekable.length > 0
+        ? v.seekable.end(v.seekable.length - 1)
+        : v.buffered.end(v.buffered.length - 1)
+      if (!Number.isFinite(minBuffered) || !Number.isFinite(liveEdge) || liveEdge - minBuffered <= 1) {
+        setTimeshiftOffsetSecs(0)
+        return
+      }
+      const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
+      const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
+      v.currentTime = clampedTarget
+      const lag = Math.max(0, Math.round(liveEdge - clampedTarget))
+      setTimeshiftOffsetSecs(lag > 3 ? lag : 0)
+    } catch {
+      // Keep the truthful state if the media element refuses the seek.
+    }
   }, [maxTimeshiftSecs])
 
   const jumpToLiveEdge = useCallback(() => {
     setTimeshiftOffsetSecs(0)
     const v = videoRef.current
-    if (v && v.buffered.length > 0) {
+    if (v && (v.seekable.length > 0 || v.buffered.length > 0)) {
       try {
-        const end = v.buffered.end(v.buffered.length - 1)
-        v.currentTime = Math.max(0, end - 0.5)
+        const end = v.seekable.length > 0
+          ? v.seekable.end(v.seekable.length - 1)
+          : v.buffered.end(v.buffered.length - 1)
+        if (Number.isFinite(end)) v.currentTime = Math.max(0, end - 0.5)
       } catch {
         // Ignore
       }

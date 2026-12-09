@@ -1933,17 +1933,17 @@ function DvrSection() {
       </Group>
 
       <Group title="Live TV Timeshift">
-        <Row title="Timeshift buffer window" hint="Maximum rewind window when pausing or rewinding live television." htmlFor="dvr-timeshift">
+        <Row title="Timeshift buffer window" hint="Maximum rewind window when a live stream exposes a server DVR or catch-up window. Local in-memory HLS back-buffer is capped at 30 seconds to stay within memory budgets." htmlFor="dvr-timeshift">
           <select
             id="dvr-timeshift"
             className="select"
             value={String(cfg.timeshiftBufferMins)}
             onChange={(e) => update({ timeshiftBufferMins: Number(e.target.value) })}
           >
-            <option value="15">15 minutes</option>
-            <option value="30">30 minutes</option>
-            <option value="60">60 minutes</option>
-            <option value="120">120 minutes</option>
+            <option value="15">Up to 15 minutes (stream window)</option>
+            <option value="30">Up to 30 minutes (stream window)</option>
+            <option value="60">Up to 60 minutes (stream window)</option>
+            <option value="120">Up to 120 minutes (stream window)</option>
           </select>
         </Row>
       </Group>

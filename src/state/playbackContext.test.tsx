@@ -798,4 +798,78 @@ describe('Universal PlaybackContext', () => {
     expect(latestTime).toBe(13.0)
     expect(controlRenderCount).toBe(rendersBeforeTicks)
   })
+
+  it('never fabricates a synthetic timeshift rewind offset when media exposes no seekable or buffered range', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>,
+      )
+    })
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'channel:unseekable-live',
+        streamUrl: 'https://example.com/live.m3u8',
+        title: 'Live Unseekable',
+        isLive: true,
+      })
+    })
+
+    const videoEl = currentContext?.videoRef.current
+    expect(videoEl).not.toBeNull()
+    if (videoEl) {
+      Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 0, start: () => 0, end: () => 0 } })
+      Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 0, start: () => 0, end: () => 0 } })
+    }
+
+    await act(async () => {
+      currentContext?.seekTimeshift(-15)
+    })
+    expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+  })
+
+  it('supports >30s live rewind when the stream exposes a real seekable DVR window and jumps cleanly to live edge', async () => {
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <PlaybackProvider>
+            <TestConsumer />
+          </PlaybackProvider>
+        </StoreProvider>,
+      )
+    })
+
+    await act(async () => {
+      currentContext?.playStream({
+        ref: 'channel:dvr-window-live',
+        streamUrl: 'https://example.com/dvr-live.m3u8',
+        title: 'Live DVR Window',
+        isLive: true,
+      })
+    })
+
+    const videoEl = currentContext?.videoRef.current
+    expect(videoEl).not.toBeNull()
+    if (videoEl) {
+      Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 180 })
+      Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 180 } })
+      Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 150, end: () => 180 } })
+    }
+
+    await act(async () => {
+      currentContext?.seekTimeshift(-90)
+    })
+    expect(videoEl?.currentTime).toBe(90)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(90)
+
+    await act(async () => {
+      currentContext?.jumpToLiveEdge()
+    })
+    expect(videoEl?.currentTime).toBe(179.5)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+  })
 })

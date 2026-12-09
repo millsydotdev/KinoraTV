@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { catchupRef, channelRef, m3uCatchupRef, recordingRef, resolve } from '../data/refs'
 import { ProfileProvider } from '../state/profiles'
+import { PlaybackProvider } from '../state/playbackContext'
 import { StoreProvider } from '../state/store'
+import type { PlaylistSource } from '../state/playlists'
 import { LiveTV } from './LiveTV'
 import { Player } from './Player'
 import { Recordings } from './Recordings'
@@ -14,7 +16,7 @@ import { Settings } from './Settings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-function mount(initialEntry: string) {
+function mount(initialEntry: string, initialPlaylists?: PlaylistSource[]) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -24,13 +26,15 @@ function mount(initialEntry: string) {
       <MemoryRouter initialEntries={[initialEntry]}>
         <ToastProvider>
           <ProfileProvider>
-            <StoreProvider initialDemo={true}>
-              <Routes>
-                <Route path="/recordings" element={<Recordings />} />
-                <Route path="/live" element={<LiveTV />} />
-                <Route path="/watch/:ref" element={<Player />} />
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
+            <StoreProvider initialDemo={!initialPlaylists} initialPlaylists={initialPlaylists}>
+              <PlaybackProvider>
+                <Routes>
+                  <Route path="/recordings" element={<Recordings />} />
+                  <Route path="/live" element={<LiveTV />} />
+                  <Route path="/watch/:ref" element={<Player />} />
+                  <Route path="/settings/:section" element={<Settings />} />
+                </Routes>
+              </PlaybackProvider>
             </StoreProvider>
           </ProfileProvider>
         </ToastProvider>
@@ -123,18 +127,61 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
   })
 
   it('supports live TV timeshift rewind, delay indicator, and jump to live edge', async () => {
-    const { host, unmount } = mount(`/watch/${encodeURIComponent(channelRef('northlight-one'))}`)
+    const livePlaylist: PlaylistSource = {
+      id: 'pl-dvr-test',
+      name: 'Live DVR Source',
+      origin: 'url',
+      url: 'https://playlists.example/live.m3u',
+      label: 'playlists.example',
+      status: 'parsed',
+      op: 1,
+      addedAt: Date.now(),
+      lastAttempt: Date.now(),
+      lastSuccess: Date.now(),
+      error: null,
+      entries: [],
+      duplicates: 0,
+      skipped: 0,
+      warnings: [],
+      channels: [{
+        id: 'pl-dvr-test~ch-1',
+        number: 1,
+        name: 'Northlight Live HD',
+        group: 'News',
+        categories: ['News'],
+        logoUrl: null,
+        mark: { text: 'NL', tone: '#3d4650' },
+        streamUrl: 'https://streams.example/northlight.m3u8',
+        hd: true,
+        sourceId: 'pl-dvr-test',
+        tvgId: 'northlight.uk',
+      }],
+    }
+    const { host, unmount } = mount(`/watch/${encodeURIComponent(channelRef('pl-dvr-test~ch-1'))}`, [livePlaylist])
 
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50))
     })
 
     // Initially at live edge
-    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Sample Live')
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
 
+    // Without a seekable or buffered media window, rewind never fabricates a synthetic delay badge
     const rewindBtn = host.querySelector('[data-testid="timeshift-rewind-btn"]') as HTMLButtonElement | null
     expect(rewindBtn).not.toBeNull()
+    await act(async () => {
+      rewindBtn?.click()
+    })
+    expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
+
+    // With a real seekable live DVR window (0..120s), rewind seeks the video element and updates delay truthfully
+    const videoEl = document.querySelector('video')
+    expect(videoEl).not.toBeNull()
+    if (videoEl) {
+      Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 120 })
+      Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+      Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 90, end: () => 120 } })
+    }
 
     // Rewind 15s twice (-30s)
     await act(async () => {
@@ -145,6 +192,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     const delayBadge = host.querySelector('[data-testid="timeshift-delay-badge"]')
     expect(delayBadge).not.toBeNull()
     expect(delayBadge?.textContent).toContain('-0:30')
+    expect(videoEl?.currentTime).toBe(90)
 
     // Jump to Live
     const jumpLiveBtn = host.querySelector('[data-testid="jump-to-live-btn"]') as HTMLButtonElement | null
@@ -154,7 +202,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     })
 
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
-    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Sample Live')
+    expect(videoEl?.currentTime).toBe(119.5)
 
     unmount()
   })
