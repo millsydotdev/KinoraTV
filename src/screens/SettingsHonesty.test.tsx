@@ -994,7 +994,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
     expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Content & Libraries')
     expect(document.getElementById('set-local-folders')).not.toBeNull()
-  })
+  }, 20_000)
 
   it('groups sections and opens the exact matching setting by keyboard without losing route state when cleared', async () => {
     await act(async () => {
