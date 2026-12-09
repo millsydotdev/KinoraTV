@@ -50,8 +50,10 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [acquiringHref, setAcquiringHref] = useState<string | null>(null)
   const acquisitionInFlightRef = useRef(false)
   const feedRequestGenerationRef = useRef(0)
+  const failedHistoryActionRef = useRef<'push' | 'pop' | 'keep'>('keep')
+  const failedCatalogIdRef = useRef<string | undefined>(undefined)
 
-  const loadFeed = async (url: string, pushHistory = true, catalogId?: string): Promise<boolean> => {
+  const loadFeed = async (url: string, historyAction: 'push' | 'pop' | 'keep' = 'push', catalogId?: string): Promise<boolean> => {
     const generation = ++feedRequestGenerationRef.current
     setIsLoading(true)
     setFeedLoadError(null)
@@ -59,11 +61,6 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     try {
       const res = await fetchOpdsCatalogue(url)
       if (generation !== feedRequestGenerationRef.current) return false
-      if (pushHistory && currentUrl && currentUrl !== url) {
-        setHistory((prev) => [...prev, currentUrl])
-      }
-      setCurrentUrl(url)
-      setFeedResult(res)
       if (catalogId) {
         const catalog = getOpdsCatalogs().find((item) => item.id === catalogId)
         if (catalog && !catalog.isDefault) {
@@ -71,18 +68,33 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
           onCatalogConnected?.()
         }
       }
+      if (historyAction === 'push' && currentUrl && currentUrl !== url) {
+        setHistory((prev) => [...prev, currentUrl])
+      } else if (historyAction === 'pop') {
+        setHistory((prev) => prev.slice(0, -1))
+      }
+      failedHistoryActionRef.current = 'keep'
+      failedCatalogIdRef.current = undefined
+      setCurrentUrl(url)
+      setFeedResult(res)
       return true
     } catch (error) {
       if (generation !== feedRequestGenerationRef.current) return false
       const message = error instanceof Error ? error.message : ''
-      setFeedLoadError(message.includes('Authenticated OPDS catalogues are not supported')
-        ? 'Authenticated OPDS catalogues are not supported in this build. Use a public catalogue.'
-        : message.startsWith('Failed to parse OPDS catalogue:')
-          ? 'Kinora could not read this catalogue response. Check that the address points to an OPDS feed.'
-          : message.startsWith('Could not reach OPDS catalogue:')
-            ? 'Kinora could not reach this catalogue. Check the address or connection.'
-            : 'Could not load this catalogue page. Check the address or connection.')
+      setFeedLoadError(
+        message.includes('Authenticated OPDS catalogues are not supported')
+          ? 'Authenticated OPDS catalogues are not supported in this build. Use a public catalogue.'
+          : message.startsWith('Failed to parse OPDS catalogue:')
+            ? 'Kinora could not read this catalogue response. Check that the address points to an OPDS feed.'
+            : message.startsWith('Could not reach OPDS catalogue:')
+              ? 'Kinora could not reach this catalogue. Check the address or connection.'
+              : message.startsWith('Catalogue loaded, but Kinora could not save its verified status')
+                ? 'Catalogue loaded, but Kinora could not save its verified status. Check available storage and retry.'
+                : 'Could not load this catalogue page. Check the address or connection.',
+      )
       setFailedUrl(url)
+      failedHistoryActionRef.current = historyAction
+      failedCatalogIdRef.current = catalogId
       return false
     } finally {
       if (generation === feedRequestGenerationRef.current) setIsLoading(false)
@@ -92,7 +104,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   useEffect(() => {
     if (open) {
       const startUrl = initialCatalogUrl || currentUrl
-      void loadFeed(startUrl, false)
+      void loadFeed(startUrl, 'keep')
     }
   }, [open, initialCatalogUrl])
 
@@ -101,10 +113,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const handleBack = () => {
     if (history.length === 0) return
     const prevUrl = history[history.length - 1]
-    if (prevUrl) {
-      setHistory((prev) => prev.slice(0, -1))
-      loadFeed(prevUrl, false)
-    }
+    if (prevUrl) loadFeed(prevUrl, 'pop')
   }
 
   const handleSearch = (e: React.FormEvent) => {
@@ -142,7 +151,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     }
     setCatalogs(getOpdsCatalogs())
     setCustomUrlInput('')
-    if (await loadFeed(newCat.url, true, newCat.id)) {
+    if (await loadFeed(newCat.url, 'push', newCat.id)) {
       toast('Added and connected custom OPDS catalogue.')
     }
   }
@@ -275,7 +284,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
                   key={c.id}
                   type="button"
                   className={`opds-chip ${currentUrl === c.url ? 'active' : ''}`}
-                  onClick={() => loadFeed(c.url, true, c.id)}
+                  onClick={() => loadFeed(c.url, 'push', c.id)}
                 >
                   <Icon name="book" size={12} />
                   <span>{c.name}</span>
@@ -306,7 +315,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
         {feedLoadError && failedUrl && (
           <div className="opds-feed-error" role="alert">
             <span>{feedLoadError} Retry or keep browsing the last loaded page.</span>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading} onClick={() => void loadFeed(failedUrl, false)}>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading} onClick={() => void loadFeed(failedUrl, failedHistoryActionRef.current, failedCatalogIdRef.current)}>
               Retry
             </button>
           </div>
