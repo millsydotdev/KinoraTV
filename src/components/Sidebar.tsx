@@ -472,11 +472,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }, [collapsed, compactPinned, isCompactViewport, isMobileViewport])
 
   const isLeafActive = (leaf: NavLeaf) => {
+    const params = new URLSearchParams(search)
     if (leaf.to.includes('?')) {
       const [leafPath, leafQuery] = leaf.to.split('?')
-      return pathname === leafPath && search === `?${leafQuery}`
+      if (pathname !== leafPath) return false
+      const expected = new URLSearchParams(leafQuery)
+      for (const [key, value] of expected.entries()) {
+        if (params.get(key) !== value) return false
+      }
+      return true
     }
     if (leaf.exact) {
+      if (leaf.to === '/live') {
+        return pathname === '/live' && params.get('view') !== 'channels' && params.get('tab') !== 'catchup'
+      }
       return pathname === leaf.to && !search
     }
     if (leaf.to === '/series') {

@@ -118,7 +118,9 @@ describe('Kinora Premium Sidebar Component Suite', () => {
   it.each([
     ['/', '/'],
     ['/live', '/live'],
+    ['/live?channel=ch-1', '/live'],
     ['/live?view=channels', '/live?view=channels'],
+    ['/live?view=channels&group=News', '/live?view=channels'],
     ['/live?tab=catchup', '/live?tab=catchup'],
     ['/recordings', '/recordings'],
     ['/movies', '/movies'],
