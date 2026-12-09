@@ -163,4 +163,12 @@ describe('automatic channel matching', () => {
     const generic2 = channel('pl-world', 'g2', null, 'Same')
     expect(combineChannels([generic1, generic2], sources, new Map())).toHaveLength(2)
   })
+
+  it('reuses single-member channel objects directly without eager StreamVariant bloat at scale', () => {
+    const singleSource = [{ id: 'pl-big', name: 'Big' }] as PlaylistSource[]
+    const single = channel('pl-big', 'ch-1', 'ch1.uk', 'Channel One')
+    const [result] = combineChannels([single], singleSource, new Map())
+    expect(result).toBe(single)
+    expect(result?.streamOptions).toBeUndefined()
+  })
 })

@@ -188,7 +188,7 @@ export function BroadcastHub({
   const displayName = previewChannel.cleanName || cleanChannelTitle(previewChannel.name)
   const isFav = favouriteIds.includes(`channel:${previewChannel.id}`)
   const techBadges = deriveChannelBadges(previewChannel).slice(0, 3)
-  const serverCount = previewChannel.streamOptions?.length ?? 0
+  const serverCount = previewChannel.streamOptions?.length ?? (previewChannel.streamUrl ? 1 : 0)
   const isCompact = level === 'compact'
   const isExpanded = level === 'synopsis' || level === 'browse' || level === 'mini-grid' || level === 'context'
 

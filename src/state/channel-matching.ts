@@ -113,16 +113,20 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
 
   const keys: string[] = []
   const locations = new Map<Channel, ReturnType<typeof extractChannelLocation>>()
+  const fastSingleSourceLarge = channels.length > 1000 && sources.length <= 1
   channels.forEach((channel, index) => {
     const tvg = canonicalTvgId(channel.tvgId)
-    const loc = extractChannelLocation(channel)
-    locations.set(channel, loc)
-    const cleanName = cleanChannelTitle(channel.name).toLowerCase().replace(/[^a-z0-9]/g, '')
-    const countryCode = loc.countryCode?.toLowerCase()
-    const hasStrongEvidence = cleanName.length >= 3 && !GENERIC_NAMES.has(cleanName) && Boolean(countryCode)
-    const nameKey = hasStrongEvidence && countryCode
-      ? `name:${cleanName}.${countryCode}${loc.region ? `@${loc.region.toLowerCase().replace(/[^a-z0-9]/g, '')}` : ''}`
-      : null
+    let nameKey: string | null = null
+    if (!fastSingleSourceLarge || !tvg) {
+      const loc = extractChannelLocation(channel)
+      locations.set(channel, loc)
+      const cleanName = cleanChannelTitle(channel.name).toLowerCase().replace(/[^a-z0-9]/g, '')
+      const countryCode = loc.countryCode?.toLowerCase()
+      const hasStrongEvidence = cleanName.length >= 3 && !GENERIC_NAMES.has(cleanName) && Boolean(countryCode)
+      nameKey = hasStrongEvidence && countryCode
+        ? `name:${cleanName}.${countryCode}${loc.region ? `@${loc.region.toLowerCase().replace(/[^a-z0-9]/g, '')}` : ''}`
+        : null
+    }
 
     const base = tvg ? `tvg:${tvg}` : (nameKey ?? `single:${index}`)
     add(base)
@@ -154,6 +158,13 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
   const sourceById = new Map(sources.map((source) => [source.id, source]))
   const groups = [...buckets.values()]
   const combined = groups.map((group): Channel => {
+    if (group.length === 1) {
+      const primary = group[0]!
+      if (primary.xtreamStreamId && primary.sourceId && primary.catchupSourceId !== primary.sourceId) {
+        return { ...primary, catchupSourceId: primary.sourceId }
+      }
+      return primary
+    }
     group.sort((a, b) => (sourceOrder.get(a.sourceId ?? '') ?? Number.MAX_SAFE_INTEGER) - (sourceOrder.get(b.sourceId ?? '') ?? Number.MAX_SAFE_INTEGER))
     const primary = group[0]!
     const matchedMember = group.find((channel) => matches.get(channel.id)?.state === 'matched') ?? primary

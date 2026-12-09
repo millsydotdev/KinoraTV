@@ -301,6 +301,9 @@ export function LiveTV() {
     for (const s of store.playlists) {
       if (s.channels.length > 0) map.set(s.id, s.name)
     }
+    for (const x of store.xtreamSources) {
+      if (x.enabled !== false && !map.has(x.id)) map.set(x.id, x.name)
+    }
     for (const c of notHidden) {
       for (const opt of c.streamOptions ?? []) {
         if (opt.sourceId && opt.sourceName && !map.has(opt.sourceId)) {
@@ -309,7 +312,7 @@ export function LiveTV() {
       }
     }
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
-  }, [store.playlists, notHidden])
+  }, [store.playlists, store.xtreamSources, notHidden])
 
   const reminderChannelIds = useMemo(() => {
     const reminders = library.reminders ?? []

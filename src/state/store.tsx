@@ -898,10 +898,11 @@ function useStoreValue(
   }, [today])
   const queries = useMemo(() => guideQueries(allChannels, guides, mappings), [allChannels, guides, mappings])
   // Channel-to-guide associations and hand-map status can change without changing query IDs.
-  const epgKey = useMemo(() => JSON.stringify([
+  // Hash into a compact fingerprint instead of retaining a multi-megabyte JSON string in state/refs.
+  const epgKey = useMemo(() => fingerprintJson(JSON.stringify([
     queries, guides.map((g) => [g.id, g.summary?.fetchedAt ?? null, [...g.playlists].sort()]),
     mappings.map(({ channel, guide, xmltvId }) => [channel, guide, xmltvId]),
-  ]), [queries, guides, mappings])
+  ])), [queries, guides, mappings])
   const currentKey = useRef(epgKey)
   currentKey.current = epgKey
   const [requested] = useState(createGuideRequestTracker)
@@ -1064,7 +1065,16 @@ function useStoreValue(
     () => isKidsMode ? filterKidSafeChannels(rawChannels, true) : rawChannels,
     [rawChannels, isKidsMode],
   )
-  const channelIndex = useMemo(() => new Map(channels.flatMap((c) => [c.id, ...(c.memberIds ?? [])].map((id) => [id, c] as const))), [channels])
+  const channelIndex = useMemo(() => {
+    const index = new Map<string, Channel>()
+    for (const c of channels) {
+      index.set(c.id, c)
+      if (c.memberIds) {
+        for (const id of c.memberIds) index.set(id, c)
+      }
+    }
+    return index
+  }, [channels])
   const findChannel = useCallback((id: string): Channel | undefined => channelIndex.get(id), [channelIndex])
 
   useEffect(() => {
