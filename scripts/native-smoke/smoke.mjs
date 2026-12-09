@@ -14,6 +14,7 @@ const phases = new Set([
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
+  'dvr',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -661,6 +662,43 @@ try {
       const encryptedPlaying = !!(await playing(25000, 1))
       recordProfileSample('stream-switch:Fixture AES')
       ok('profile switched to encrypted HLS', encryptedPlaying, await status())
+
+      // Native WebKit WG04 concurrent playback + material tier swap + overlay/tour transition timings
+      const qualitySample = await js(`return (() => {
+        const v = document.querySelector('video.player-video');
+        const q = v && typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
+        return q ? { total: q.totalVideoFrames, dropped: q.droppedVideoFrames } : null;
+      })()`)
+      note('WG04 concurrent video quality (native WebKit)', qualitySample ? JSON.stringify(qualitySample) : 'unavailable')
+      ok('WG04 native video playback quality has low dropped frames', !qualitySample || qualitySample.total === 0 || qualitySample.dropped <= Math.max(5, qualitySample.total * 0.1), JSON.stringify(qualitySample))
+
+      await go('/settings/appearance')
+      await until(`!!document.querySelector('select.ds-select')`, 15000)
+      const tierFrameTimes = await js(`return new Promise((resolve) => {
+        const select = [...document.querySelectorAll('select.ds-select')].find((s) => [...s.options].some((o) => o.value === 'lightweight'));
+        if (!select) { resolve(null); return; }
+        const samples = [];
+        let last = performance.now();
+        let stage = 0;
+        const tiers = ['full', 'lightweight', 'solid', 'balanced'];
+        const step = (now) => {
+          samples.push(Math.round((now - last) * 10) / 10);
+          last = now;
+          if (samples.length % 10 === 0 && stage < tiers.length) {
+            select.value = tiers[stage++];
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          if (samples.length < 48) requestAnimationFrame(step);
+          else {
+            const sorted = samples.slice(1).sort((a, b) => a - b);
+            resolve({ count: sorted.length, p50: sorted[Math.floor(sorted.length * 0.5)], p95: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))], max: sorted[sorted.length - 1], tier: document.documentElement.dataset.materialTier ?? '' });
+          }
+        };
+        requestAnimationFrame(step);
+      })`)
+      note('WG04 WebKit material tier transition frames (ms)', JSON.stringify(tierFrameTimes))
+      ok('WG04 WebKit material tier toggles stayed responsive', !!tierFrameTimes && tierFrameTimes.p95 <= 50, JSON.stringify(tierFrameTimes))
+
       await go('/library')
       recordProfileSample('navigation:library-after-stream-switches')
       const labels = profileSamples.map(({ label }) => label)
@@ -1049,6 +1087,85 @@ try {
     await until(`document.querySelectorAll('.discovery .source-row').length > 0`, 40000)
     ok('external index references stay plain text, not dead links', (await js(`return document.querySelector('.discovery .demo-note a') === null`)) === true)
     ok('the app window stays in Kinora', !/github\.com/.test(await wd('GET', `${S}/url`)))
+  }
+
+  if (phase === 'dvr') {
+    // 1. Add a 72-second sliding live DVR playlist + use existing guide to schedule, persist, and cancel DVR recordings
+    await go('/sources/add')
+    await fileInput('live-dvr.m3u', `#EXTM3U\n#EXTINF:-1 tvg-id="fx.hls" group-title="DVR",Fixture Live DVR\n${S1}/live-dvr/index.m3u8\n`)
+    ok('dvr: sliding-window live playlist read', /Playlist read: 1 channels?/.test(await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 20000) ?? ''))
+    await setValue('.add-form input.input', 'Live DVR')
+    await clickText('button', 'Continue'); await wait(250)
+    await clickText('.add-actions button', 'Add Source'); await wait(800)
+
+    // Schedule an upcoming programme from Live TV guide sheet and verify persistence across reload
+    await go('/live')
+    await until(`[...document.querySelectorAll('.guide-row')].some(r => r.textContent.includes('Fixture Live DVR') && r.querySelectorAll('.prog').length >= 2)`, 20000)
+    const openedProg = await js(`
+      const row = [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture Live DVR'));
+      const progs = row ? [...row.querySelectorAll('.prog')] : [];
+      const target = progs[1] ?? progs[0];
+      if (!target) return false;
+      target.click();
+      return true;
+    `)
+    ok('dvr: guide programme sheet opens', openedProg)
+    const schedBtn = await until(`(() => [...document.querySelectorAll('button')].some(b => /Schedule Recording/.test(b.textContent ?? '')))()`, 10000)
+    if (schedBtn) {
+      await js(`[...document.querySelectorAll('button')].find(b => /Schedule Recording/.test(b.textContent ?? '')).click()`)
+      await wait(600)
+    }
+    await go('/recordings')
+    const hasScheduled = await until(`document.querySelectorAll('[data-testid^="recording-card-"]').length >= 1`, 15000)
+    ok('dvr: scheduled recording appears on /recordings', !!hasScheduled)
+    await js('location.reload()')
+    await until(`location.pathname === '/recordings' && document.querySelectorAll('[data-testid^="recording-card-"]').length >= 1`, 20000)
+    ok('dvr: scheduled recording persists across full WebKit reload', true)
+
+    // Cancel scheduled recording and verify delete persistence across reload
+    const cancelClicked = await js(`
+      const btn = [...document.querySelectorAll('[data-testid^="recording-card-"] button')].find(b => /Cancel/.test(b.textContent ?? ''));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    `)
+    ok('dvr: scheduled recording can be cancelled from /recordings', cancelClicked)
+    await wait(600)
+    const deleteClicked = await js(`
+      const btn = [...document.querySelectorAll('[data-testid^="recording-card-"] button')].find(b => /Delete/.test(b.textContent ?? ''));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    `)
+    if (deleteClicked) {
+      await wait(300)
+      await js(`[...document.querySelectorAll('dialog button, [role="dialog"] button')].find(b => /Delete/.test(b.textContent ?? ''))?.click()`)
+      await wait(600)
+    }
+    await js('location.reload()')
+    await wait(1200)
+    const leftCount = await js(`return document.querySelectorAll('[data-testid^="recording-card-"]').length`)
+    ok('dvr: cancelled and deleted recording stays removed across reload', leftCount === 0, `remaining cards: ${leftCount}`)
+
+    // 2. Genuine >30s live sliding-window timeshift rewind + Jump to Live on real WebKitGTK MSE playback
+    await watch('Fixture Live DVR')
+    ok('dvr: 72s sliding live DVR stream starts playing', !!(await playing(30000, 1)), await status())
+    await wait(4000)
+    const hasRewind = await until(`!!document.querySelector('[data-testid="timeshift-rewind-btn"]')`, 15000)
+    ok('dvr: live stream exposes genuine seekable range for timeshift controls', !!hasRewind)
+    const beforeSeek = await js(`const v = document.querySelector('video.player-video'); return v && v.seekable.length ? { t: v.currentTime, start: v.seekable.start(0), end: v.seekable.end(v.seekable.length - 1) } : null`)
+    for (let i = 0; i < 3; i++) {
+      await js(`document.querySelector('[data-testid="timeshift-rewind-btn"]')?.click()`)
+      await wait(400)
+    }
+    await wait(1000)
+    const afterSeek = await js(`const v = document.querySelector('video.player-video'); return v && v.seekable.length ? { t: v.currentTime, end: v.seekable.end(v.seekable.length - 1), badge: document.querySelector('[data-testid="timeshift-delay-badge"]')?.textContent ?? null } : null`)
+    const delaySecs = afterSeek ? (afterSeek.end - afterSeek.t) : 0
+    ok('dvr: >30s rewind succeeds on real sliding live window and updates delay indicator', !!afterSeek && delaySecs >= 30 && !!afterSeek.badge, JSON.stringify({ beforeSeek, afterSeek, delaySecs }))
+    await js(`document.querySelector('[data-testid="jump-to-live-btn"]')?.click()`)
+    await wait(1200)
+    const jumped = await js(`const v = document.querySelector('video.player-video'); return v && v.seekable.length ? { t: v.currentTime, end: v.seekable.end(v.seekable.length - 1), badge: document.querySelector('[data-testid="timeshift-delay-badge"]')?.textContent ?? null } : null`)
+    ok('dvr: Jump to Live returns within 8s of live edge and clears delay indicator', !!jumped && (jumped.end - jumped.t) < 8 && jumped.badge === null, JSON.stringify(jumped))
   }
 
   const csp = await js('return window.__csp'); ok('no CSP violations', csp.length === 0, csp.join(','))

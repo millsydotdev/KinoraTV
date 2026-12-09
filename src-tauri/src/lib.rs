@@ -1378,6 +1378,20 @@ mod desktop {
             let keep: Vec<&str> = loaded.saved.guides.iter().map(|g| g.id.as_str()).collect();
             guides.prune(&keep);
         }
+        if loaded
+            .saved
+            .sources
+            .iter()
+            .map(|s| s.channels.len())
+            .sum::<usize>()
+            > 1000
+        {
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            // SAFETY: `malloc_trim(0)` is a thread-safe glibc hint that releases temporary load buffers.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        }
         Ok(loaded)
     }
 
@@ -1387,7 +1401,7 @@ mod desktop {
         saved: sources::Saved,
         store: tauri::State<'_, sources::Store>,
     ) -> Result<(), ingest::IngestError> {
-        store.save(&saved)
+        store.save_owned(saved)
     }
 
     fn now_ms() -> i64 {

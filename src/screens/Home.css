@@ -512,6 +512,7 @@
 
 .home-setup-banner-content {
   flex: 1;
+  min-width: 0;
   max-width: 680px;
 }
 
@@ -2207,6 +2208,14 @@
 .home-hero-nav-arrow.next { right: 22px; }
 @media (max-width: 600px) {
   .home-hero-cinematic { padding-bottom: 62px; }
+  .home-setup-banner-card > .ds-card-body { padding: 20px; }
+  .home-hero-dots {
+    left: 18px;
+    right: 96px;
+    width: auto;
+    justify-content: flex-start;
+    bottom: 23px;
+  }
   .home-hero-nav-arrow { bottom: 10px; }
   .home-hero-nav-arrow.prev { right: 52px; }
   .home-hero-nav-arrow.next { right: 10px; }

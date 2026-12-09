@@ -19,7 +19,7 @@
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -556,16 +556,20 @@ impl Store {
             Ok(m) if m.len() > MAX_FILE_BYTES => return self.set_aside(&path),
             Ok(_) => {}
         }
-        let bytes = match fs::read(&path) {
-            Ok(b) => b,
+        let version_file = match File::open(&path) {
+            Ok(f) => f,
             Err(_) => {
                 self.mark_read_only();
                 return empty(Some(Notice::Unreadable));
             }
         };
-        let version = serde_json::from_slice::<serde_json::Value>(&bytes)
+        #[derive(Deserialize)]
+        struct VersionHeader {
+            version: Option<u64>,
+        }
+        let version = serde_json::from_reader::<_, VersionHeader>(BufReader::new(version_file))
             .ok()
-            .and_then(|v| v.get("version").and_then(serde_json::Value::as_u64));
+            .and_then(|v| v.version);
         match version {
             Some(v) if v > u64::from(SCHEMA_VERSION) => {
                 self.mark_read_only();
@@ -573,7 +577,15 @@ impl Store {
             }
             // Schemas 1 and 2 have no Xtream sources. Their missing fields default to empty.
             Some(v @ 1..=4) => {
-                let parsed = serde_json::from_slice::<SavedFile>(&bytes).map(SavedFile::into_saved);
+                let data_file = match File::open(&path) {
+                    Ok(f) => f,
+                    Err(_) => {
+                        self.mark_read_only();
+                        return empty(Some(Notice::Unreadable));
+                    }
+                };
+                let parsed = serde_json::from_reader::<_, SavedFile>(BufReader::new(data_file))
+                    .map(SavedFile::into_saved);
                 let Ok(mut saved) = parsed else {
                     return self.set_aside(&path);
                 };
@@ -632,6 +644,11 @@ impl Store {
 
     /// Replaces source metadata atomically. Provider credentials are intentionally never saved.
     pub fn save(&self, saved: &Saved) -> Result<(), IngestError> {
+        self.save_owned(saved.clone())
+    }
+
+    /// Consuming variant of [`Self::save`] that avoids cloning large channel lists in IPC callers.
+    pub fn save_owned(&self, mut saved: Saved) -> Result<(), IngestError> {
         if *self.read_only.lock().unwrap_or_else(|p| p.into_inner()) {
             return Err(storage_error(
                 "Saved sources are read-only this session, so changes were not saved.",
@@ -640,8 +657,8 @@ impl Store {
         let Some(dir) = &self.dir else {
             return Err(storage_error("There is nowhere to save sources."));
         };
-        let mut cleaned = saved.clone();
-        for s in &mut cleaned.sources {
+        let channel_count: usize = saved.sources.iter().map(|s| s.channels.len()).sum();
+        for s in &mut saved.sources {
             for c in &mut s.channels {
                 if let Some(ref l) = c.logo {
                     if !is_credential_safe_logo_url(l) {
@@ -650,17 +667,25 @@ impl Store {
                 }
             }
         }
-        validate(&cleaned)
+        validate(&saved)
             .map_err(|_| storage_error("Kinora refused to save sources in an unexpected shape."))?;
-        let mut stored = cleaned;
-        seal_saved_urls(dir, &mut stored)?;
-        let saved_file = SavedFile::new(SCHEMA_VERSION, stored);
+        seal_saved_urls(dir, &mut saved)?;
+        let saved_file = SavedFile::new(SCHEMA_VERSION, saved);
         let failed = || storage_error("Kinora could not save your sources.");
         let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
         write_atomically_with(dir, FILE_NAME, |writer| {
             serde_json::to_writer(writer, &saved_file).map_err(std::io::Error::other)
         })
-        .map_err(|_| failed())
+        .map_err(|_| failed())?;
+        drop(saved_file);
+        if channel_count > 1000 {
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            // SAFETY: `malloc_trim(0)` is a thread-safe glibc hint that releases unused freed arenas.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        }
+        Ok(())
     }
 }
 

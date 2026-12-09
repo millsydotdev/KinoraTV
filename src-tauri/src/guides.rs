@@ -67,7 +67,7 @@ impl Held {
             .map(|(i, c)| (xmltv::normalize_id(&c.id), i))
             .collect();
         index.shrink_to_fit();
-        let mut loose = HashMap::new();
+        let mut loose = HashMap::with_capacity(guide.channels.len());
         for (i, c) in guide.channels.iter().enumerate() {
             if !guide.schedules[i].is_empty() {
                 for key in xmltv::loose_keys(&c.id).into_iter().take(1) {
@@ -85,7 +85,8 @@ impl Held {
         }
         loose.shrink_to_fit();
         // Tier 3: unambiguous normalized display-name within the same 2-letter country suffix.
-        let mut name_candidates: HashMap<String, Option<usize>> = HashMap::new();
+        let mut name_candidates: HashMap<String, Option<usize>> =
+            HashMap::with_capacity(guide.channels.len());
         for (i, c) in guide.channels.iter().enumerate() {
             if !guide.schedules[i].is_empty() {
                 if let Some(nk) = xmltv::display_name_key(&c.name, &c.id) {
@@ -318,8 +319,17 @@ impl GuideStore {
         if inner.generation.get(id).copied() != generation || inner.held.contains_key(id) {
             return Ok(inner.held.get(id).map(|h| h.summary()));
         }
+        let channel_count = held.guide.channels.len();
         let summary = held.summary();
         inner.held.insert(id.to_owned(), Arc::new(held));
+        drop(inner);
+        if channel_count > 1000 {
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            // SAFETY: `malloc_trim(0)` is a thread-safe glibc hint releasing transient cache-load heap.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        }
         Ok(Some(summary))
     }
 
