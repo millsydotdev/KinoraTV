@@ -1,0 +1,22 @@
+# KinoraTV v0.6.2 setup responsive matrix: Chromium run, 2026-12-09
+# Command: KINORA_E2E_EVIDENCE_DIR=/tmp/kinora-setup-evidence node scripts/e2e/setup-matrix.cdp.mjs
+# Build: npm run build at commit 74a667d plus the Setup.css footer fit in this batch
+# Browser: Google Chrome 156.0.8078.79 
+
+WELCOME 375x812 desktop: h1 321x39 at (18, 123); 2 actions, heights 62/62; page 375x993 in 375x812
+STUDIO 375x812 desktop: nav 375px, workspace 375px, preview hidden, compact preview visible, primary action 339x44, nav links 811/375px, page 375/375px
+WELCOME 768x1024 desktop: h1 398x43 at (44, 152); 2 actions, heights 62/62; page 768x1024 in 768x1024
+STUDIO 768x1024 desktop: nav 190px, workspace 578px, preview hidden, compact preview visible, primary action 281x44, nav links 167/167px, page 768/768px
+WELCOME 1024x768 desktop: h1 398x43 at (48, 152); 2 actions, heights 62/62; page 1024x901 in 1024x768
+STUDIO 1024x768 desktop: nav 220px, workspace 444px, preview 360px, compact preview hidden, primary action 210x44, nav links 197/197px, page 1024/1024px
+WELCOME 1440x900 desktop: h1 554x60 at (68, 163); 2 actions, heights 62/62; page 1440x900 in 1440x900
+STUDIO 1440x900 desktop: nav 235px, workspace 816px, preview 389px, compact preview hidden, primary action 281x44, nav links 212/212px, page 1440/1440px
+WELCOME 1920x1080-tv tv: h1 760x147 at (63, 169); 5 actions, heights 119/119/119/121/119; page 1920x1431 in 1920x1080
+STUDIO 1920x1080-tv tv: nav 314px, workspace 1088px, preview 518px, compact preview hidden, primary action 281x44, nav links 291/291px, page 1920/1920px
+WELCOME 3840x2160-tv tv: h1 760x147 at (63, 169); 5 actions, heights 220/220/220/220/220; page 3840x2160 in 3840x2160
+STUDIO 3840x2160-tv tv: nav 628px, workspace 2175px, preview 1037px, compact preview hidden, primary action 281x44, nav links 605/605px, page 3840/3840px
+PASS: setup Welcome and Studio keep their actions, headings, preview columns and footer inside the viewport with no horizontal overflow at 375x812, 768x1024, 1024x768, 1440x900, 1920x1080 TV and 3840x2160 TV.
+EXIT=0
+
+# Before the footer fit, the same check failed at 1024x768:
+# AssertionError [ERR_ASSERTION]: 1024x768: every Studio footer action starts inside the workspace (179 >= 220)

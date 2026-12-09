@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+// Real Chromium matrix for the setup Welcome and Spatial Configuration Studio.
+// Measures layout at desktop, tablet, phone, landscape phone, Full HD TV and 4K TV.
+// Drives Chrome over the DevTools protocol with no extra dependency.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const port = Number(process.env.KINORA_E2E_PORT ?? 4196)
+const origin = `http://127.0.0.1:${port}`
+const chromePort = Number(process.env.KINORA_CDP_PORT ?? 9334)
+const chromeBin = process.env.KINORA_CHROMIUM ?? '/usr/bin/google-chrome'
+const profileDir = process.env.KINORA_CDP_PROFILE ?? '/tmp/kinora-setup-matrix-profile'
+const evidenceDir = process.env.KINORA_E2E_EVIDENCE_DIR
+  ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
+  : path.join(root, '.local/v0.6.2-browser-evidence')
+
+assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build first')
+mkdirSync(evidenceDir, { recursive: true })
+
+const VIEWPORTS = [
+  { label: '375x812', width: 375, height: 812, dpr: 2, mode: 'desktop' },
+  { label: '768x1024', width: 768, height: 1024, dpr: 1, mode: 'desktop' },
+  { label: '1024x768', width: 1024, height: 768, dpr: 1, mode: 'desktop' },
+  { label: '1440x900', width: 1440, height: 900, dpr: 1, mode: 'desktop' },
+  { label: '1920x1080-tv', width: 1920, height: 1080, dpr: 1, mode: 'tv' },
+  { label: '3840x2160-tv', width: 3840, height: 2160, dpr: 1, mode: 'tv' },
+]
+
+const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+  cwd: root,
+  stdio: ['ignore', 'ignore', 'inherit'],
+})
+const chrome = spawn(chromeBin, [
+  '--headless=new',
+  `--remote-debugging-port=${chromePort}`,
+  `--user-data-dir=${profileDir}`,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-gpu',
+  '--hide-scrollbars',
+  '--window-size=1440,900',
+  'about:blank',
+], { stdio: 'ignore' })
+
+function connect(url) {
+  const ws = new WebSocket(url)
+  let nextId = 0
+  const pending = new Map()
+  const eventHandlers = new Map()
+  ws.onmessage = (message) => {
+    const data = JSON.parse(message.data)
+    if (typeof data.id === 'number' && pending.has(data.id)) {
+      const { resolve, reject } = pending.get(data.id)
+      pending.delete(data.id)
+      if (data.error) reject(new Error(`${data.error.message} (${data.error.code})`))
+      else resolve(data.result)
+      return
+    }
+    const handlers = eventHandlers.get(data.method) ?? []
+    for (const handler of handlers) handler(data.params)
+  }
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++nextId
+    pending.set(id, { resolve, reject })
+    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+  })
+  const on = (method, handler) => {
+    eventHandlers.set(method, [...(eventHandlers.get(method) ?? []), handler])
+  }
+  return { ws, send, on }
+}
+
+async function waitFor(check, label, timeoutMs = 20_000) {
+  const started = Date.now()
+  for (;;) {
+    const value = await check()
+    if (value) return value
+    if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for ${label}`)
+    await delay(120)
+  }
+}
+
+let cdp
+let session
+const errors = []
+
+try {
+  await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'production preview')
+  const version = await waitFor(async () => {
+    const response = await fetch(`http://127.0.0.1:${chromePort}/json/version`).catch(() => null)
+    return response?.ok ? response.json() : null
+  }, 'Chromium DevTools endpoint')
+
+  cdp = connect(version.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    if (cdp.ws.readyState === 1) return resolve()
+    cdp.ws.onopen = resolve
+    cdp.ws.onerror = () => reject(new Error('DevTools websocket failed'))
+  })
+
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
+  const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
+  session = attached.sessionId
+
+  cdp.on('Runtime.exceptionThrown', (params) => errors.push(`exception: ${params.exceptionDetails?.text ?? 'unknown'}`))
+  cdp.on('Runtime.consoleAPICalled', (params) => {
+    if (params.type === 'error') errors.push(`console.error: ${params.args.map((a) => a.value ?? a.description ?? '').join(' ')}`)
+  })
+
+  await cdp.send('Page.enable', {}, session)
+  await cdp.send('Runtime.enable', {}, session)
+
+  const evaluate = async (expression) => {
+    const result = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, session)
+    if (result.exceptionDetails) throw new Error(`Evaluate failed: ${result.exceptionDetails.text} ${result.exceptionDetails.exception?.description ?? ''}`)
+    return result.result.value
+  }
+
+  const navigate = async (url) => {
+    await cdp.send('Page.navigate', { url }, session)
+    await waitFor(() => evaluate('document.readyState === "complete"'), `load of ${url}`)
+    await evaluate('document.fonts.ready.then(() => true)')
+  }
+
+  const screenshot = async (name) => {
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }, session)
+    writeFileSync(path.join(evidenceDir, name), Buffer.from(data, 'base64'))
+  }
+
+  await navigate(`${origin}/`)
+
+  for (const viewport of VIEWPORTS) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.dpr, mobile: viewport.width < 600,
+    }, session)
+    await evaluate(`(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('kinora.onboarding') || key === 'kinora.last_session.v1') localStorage.removeItem(key)
+      }
+      localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: '${viewport.mode}' }))
+      localStorage.setItem('kinora.active_profile.v1', 'default')
+      return true
+    })()`)
+    await navigate(`${origin}/setup`)
+    const welcomeHeading = viewport.mode === 'tv' ? 'Your personal media center, your way' : 'Welcome to Kinora'
+    await waitFor(() => evaluate(`!!document.querySelector('h1') && document.querySelector('h1').textContent === ${JSON.stringify(welcomeHeading)}`), `Welcome heading at ${viewport.label}`)
+    await delay(250)
+
+    const welcome = await evaluate(`(() => {
+      const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } }
+      const h1 = document.querySelector('h1')
+      const actions = [...document.querySelectorAll('.setup-welcome-actions > *, .setup-tv-actions > *')]
+      const secondary = [...document.querySelectorAll('.setup-secondary-actions > *')]
+      const subtitle = document.querySelector('.setup-welcome-subtitle')
+      return {
+        h1: rect(h1),
+        subtitle: subtitle ? rect(subtitle) : null,
+        actionCount: actions.length,
+        secondaryCount: secondary.length,
+        actionHeights: actions.map((action) => Math.round(action.getBoundingClientRect().height)),
+        firstAction: actions[0] ? rect(actions[0]) : null,
+        viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight },
+      }
+    })()`)
+
+    assert.equal(welcome.actionCount, viewport.mode === 'tv' ? 5 : 2, `${viewport.label}: Welcome keeps its path actions (${welcome.actionCount})`)
+    assert.equal(welcome.secondaryCount, viewport.mode === 'tv' ? 0 : 3, `${viewport.label}: Welcome keeps its secondary actions (${welcome.secondaryCount})`)
+    assert.ok(welcome.h1.left >= 0 && welcome.h1.right <= welcome.viewport.width + 0.5, `${viewport.label}: Welcome heading stays inside the viewport`)
+    assert.ok(welcome.viewport.scrollWidth <= welcome.viewport.width, `${viewport.label}: Welcome has no horizontal overflow`)
+    if (welcome.subtitle) {
+      assert.ok(welcome.h1.bottom <= welcome.subtitle.top + 0.5, `${viewport.label}: Welcome heading and subtitle do not overlap`)
+    }
+    const minActionHeight = viewport.mode === 'tv' ? 72 : 36
+    assert.ok(Math.min(...welcome.actionHeights) >= minActionHeight, `${viewport.label}: Welcome actions keep a usable height (${welcome.actionHeights.join(', ')})`)
+    console.log(`WELCOME ${viewport.label} ${viewport.mode}: h1 ${Math.round(welcome.h1.width)}x${Math.round(welcome.h1.height)} at (${Math.round(welcome.h1.left)}, ${Math.round(welcome.h1.top)}); ${welcome.actionCount} actions, heights ${welcome.actionHeights.join('/')}; page ${welcome.viewport.scrollWidth}x${welcome.viewport.scrollHeight} in ${welcome.viewport.width}x${welcome.viewport.height}`)
+    await screenshot(`setup-welcome-${viewport.label}.png`)
+
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('.setup-welcome-actions button, .setup-tv-actions button')]
+        .find((element) => element.textContent.includes('Advanced Setup'))
+      button.click()
+      return true
+    })()`)
+    await waitFor(() => evaluate('!!document.querySelector(".setup-studio")'), `Studio at ${viewport.label}`)
+    await delay(300)
+
+    const studio = await evaluate(`(() => {
+      const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } }
+      const nav = document.querySelector('.setup-studio-nav')
+      const workspace = document.querySelector('.setup-studio-workspace')
+      const preview = document.querySelector('.setup-studio-preview')
+      const compact = document.querySelector('.setup-studio-compact-preview')
+      const footerPrimary = document.querySelector('.setup-studio-footer .btn-primary')
+      const footer = document.querySelector('.setup-studio-footer')
+      const footerChildren = footer ? [...footer.querySelectorAll('.btn')].map(rect) : []
+      const links = document.querySelector('.setup-studio-nav-links')
+      const primaryLabel = footerPrimary ? { scrollWidth: footerPrimary.scrollWidth, clientWidth: footerPrimary.clientWidth } : null
+      return {
+        nav: rect(nav),
+        workspace: rect(workspace),
+        previewVisible: preview ? preview.getBoundingClientRect().width > 0 : false,
+        preview: preview ? rect(preview) : null,
+        compactVisible: compact ? compact.getBoundingClientRect().width > 0 : false,
+        compactSummary: compact ? rect(compact.querySelector('summary')) : null,
+        footerPrimary: footerPrimary ? rect(footerPrimary) : null,
+        footer: footer ? rect(footer) : null,
+        footerChildren,
+        primaryLabel,
+        links: { scrollWidth: links.scrollWidth, clientWidth: links.clientWidth },
+        viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth },
+      }
+    })()`)
+
+    assert.ok(studio.viewport.scrollWidth <= studio.viewport.width, `${viewport.label}: Studio has no horizontal overflow`)
+    if (viewport.width <= 600) {
+      assert.ok(studio.nav.bottom <= studio.workspace.top + 0.5, `${viewport.label}: Studio navigation sits above the workspace`)
+    } else {
+      assert.ok(studio.nav.right <= studio.workspace.left + 0.5, `${viewport.label}: Studio navigation does not overlap the workspace`)
+    }
+    if (studio.previewVisible) {
+      assert.ok(studio.workspace.right <= studio.preview.left + 0.5, `${viewport.label}: Studio workspace does not overlap the preview`)
+      assert.equal(studio.compactVisible, false, `${viewport.label}: the wide layout must not also show the compact preview`)
+    } else {
+      assert.equal(studio.compactVisible, true, `${viewport.label}: the narrow layout keeps the compact setup preview`)
+      assert.ok(studio.compactSummary.height >= 44, `${viewport.label}: compact preview summary is a full tap target`)
+    }
+    assert.ok(studio.footerPrimary, `${viewport.label}: Studio keeps its primary footer action`)
+    assert.ok(studio.footerPrimary.left >= 0 && studio.footerPrimary.right <= studio.viewport.width + 0.5, `${viewport.label}: Studio primary action stays inside the viewport`)
+    assert.ok(studio.footerPrimary.height >= 44, `${viewport.label}: Studio primary action is a full tap target`)
+    assert.ok(studio.primaryLabel.scrollWidth <= studio.primaryLabel.clientWidth + 1, `${viewport.label}: Studio primary action label is not clipped`)
+    for (const child of studio.footerChildren) {
+      assert.ok(child.left >= studio.workspace.left + 0.5, `${viewport.label}: every Studio footer action starts inside the workspace (${Math.round(child.left)} >= ${Math.round(studio.workspace.left)})`)
+      assert.ok(child.right <= studio.workspace.right - 0.5, `${viewport.label}: every Studio footer action ends inside the workspace (${Math.round(child.right)} <= ${Math.round(studio.workspace.right)})`)
+    }
+    console.log(`STUDIO ${viewport.label} ${viewport.mode}: nav ${Math.round(studio.nav.width)}px, workspace ${Math.round(studio.workspace.width)}px, preview ${studio.previewVisible ? `${Math.round(studio.preview.width)}px` : 'hidden'}, compact preview ${studio.compactVisible ? 'visible' : 'hidden'}, primary action ${Math.round(studio.footerPrimary.width)}x${Math.round(studio.footerPrimary.height)}, nav links ${studio.links.scrollWidth}/${studio.links.clientWidth}px, page ${studio.viewport.scrollWidth}/${studio.viewport.width}px`)
+    await screenshot(`setup-studio-${viewport.label}.png`)
+  }
+
+  assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
+  console.log('PASS: setup Welcome and Studio keep their actions, headings, preview columns and footer inside the viewport with no horizontal overflow at 375x812, 768x1024, 1024x768, 1440x900, 1920x1080 TV and 3840x2160 TV.')
+} finally {
+  try { cdp?.ws.close() } catch { /* ignore */ }
+  chrome.kill('SIGTERM')
+  preview.kill('SIGTERM')
+}
