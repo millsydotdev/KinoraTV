@@ -1,8 +1,8 @@
 # Kinora TV App Master Blueprint
 
-**Current source baseline:** `eea3e571ef0d3127e98f2e5af9484f47fbebea6c`  
+**Current source baseline:** `c878176bae44658aceedd9fa7ed133f1e91264a2` (built on `origin/v0.6.2` base `eeff957d8de54267409ddbdc0c44daeef49cf10a`)  
 **Application version:** `0.6.2`  
-**Prepared:** 2026-12-07  
+**Prepared:** 2026-12-09  
 **Evidence type:** source reconstruction and local artifact inspection. This document does not claim owner approval, independent acceptance, live-provider availability, native runtime acceptance, or physical-device support.
 
 ## Purpose and authority
@@ -77,7 +77,7 @@ This ownership map is descriptive. A specialized store or provider remains autho
 
 ## Native boundary, network and playback
 
-`src/lib/native.ts` is the only supported React-to-Rust bridge. It validates command responses and returns browser-safe fallbacks when Tauri is absent. Rust command declarations are maintained in `src-tauri/build.rs`; permission grants are explicit in `src-tauri/capabilities/default.json`. Current read-only comparison finds 131 declared commands, 131 invoke handlers and 131 explicit allow permissions with no name differences across those lists.
+`src/lib/native.ts` is the only supported React-to-Rust bridge. It validates command responses and returns browser-safe fallbacks when Tauri is absent. Rust command declarations are maintained in `src-tauri/build.rs`; permission grants are explicit in `src-tauri/capabilities/default.json`. Current read-only comparison finds 133 declared commands, 133 invoke handlers and 133 explicit allow permissions with no name differences across those lists.
 
 All outbound provider/source requests go through `src-tauri/src/fetch.rs`. It disables proxies, checks destinations and redirects, applies per-policy bounds, and avoids surfacing full URLs in errors. Parsers own format-specific validation: `m3u.rs`, `xmltv.rs`, `source_index.rs`, `xtream.rs`, `stalker.rs`, `opds` and podcast parser code. Source addresses and credentials are sensitive and must not move into generic exports, logs or webview-readable state.
 
@@ -89,14 +89,14 @@ The webview does not receive upstream video stream addresses. Rust opens a bound
 
 | Service area | Current Rust modules |
 |---|---|
-| Parsing and guarded fetch | `fetch.rs`, `ingest.rs`, `m3u.rs`, `xmltv.rs`, `source_index.rs`, `source_index_store.rs`, `xtream.rs`, `stalker.rs`, `opds` client in TypeScript |
+| Parsing and guarded fetch | `fetch.rs`, `ingest.rs`, `m3u.rs`, `xmltv.rs`, `source_index.rs`, `source_index_store.rs`, `setup_fetch.rs`, `xtream.rs`, `stalker.rs`, `opds` client in TypeScript |
 | Persistence and credentials | `sources.rs`, `guides.rs`, `metadata_vault.rs`, `pin.rs`, `updater.rs` |
 | Playback, recording and downloads | `stream.rs`, `hls.rs`, `dash.rs`, `dvr.rs`, `downloader.rs`, `local_media.rs` |
 | Server, client sync and device bridges | `headless.rs`, `remote_server.rs`, `lan_proxy.rs`, `receiver_relay.rs`, `google_cast.rs`, `dlna.rs`, `parking.rs` |
 | Optional platform speech | `linux_speech.rs` |
 | Desktop registration | `lib.rs`, `main.rs`, `build.rs` |
 
-The 131-command index and exact explicit grant names are generated from the current command list and appended below. The three source declarations agree at this SHA; this is a read-only inventory, not a substitute for `npm run guard` or hosted CI.
+The 133-command index and exact explicit grant names are generated from the current command list and appended below. The three source declarations agree at this SHA; this is a read-only inventory, not a substitute for `npm run guard` or hosted CI.
 
 ## Persistent data and privacy boundaries
 
@@ -133,7 +133,7 @@ The full current command list is available in the generated appendix. The comple
 
 - The 45 requirement records remain in `MASTER-REQUIREMENTS-REGISTER.json`; implementation status and acceptance status are distinct.
 - The original 66 visual findings remain unavailable, unreconstructed, blocked and unaccepted. Do not substitute the 30 open local visual findings, 22 source observations or 114 KIN release issues.
-- Workgroup 04 remains open. The release profile exceeded the 600 MiB WebKit budget and its readiness checks did not complete within the defined bars. A separate debug synthetic run is diagnostic only. Do not start Workgroup 05.
+- Workgroup 04 remains open pending owner and native acceptance. Release-profile measurements and any separate packaged-RPM profiles must always be tracked against their exact binary hashes without relaxing `scripts/native-smoke/performance-budget.json`. Do not start Workgroup 05 until Workgroup 04 is accepted.
 - Native, browser and visual windows remain ordered Guide, QA, Visual, Media. Do not run concurrent heavy work; confirm the prior process is stopped before the next slot.
 - The saved issue worksheet is dated 2026-12-02, not a live issue tracker read. The original-chat file notes that oldest pages from three conversations were not verified.
 - Current code review, test output, generated screenshots, browser evidence, native evidence, owner approval and independent acceptance are separate evidence classes.
@@ -194,7 +194,7 @@ Count: 43 route elements, including one redirect, one development-only route and
 
 ### Rust command and permission index
 
-Registered command count: 131. The command declaration, invoke handler and explicit grant names were compared from source.
+Registered command count: 133. The command declaration, invoke handler and explicit grant names were compared from source.
 
 | Rust command | Capability grant | Present |
 |---|---|---|
@@ -283,6 +283,7 @@ Registered command count: 131. The command declaration, invoke handler and expli
 | `get_local_media_catalogue` | `allow-get-local-media-catalogue` | present |
 | `get_storage_volumes_info` | `allow-get-storage-volumes-info` | present |
 | `select_local_media_folder` | `allow-select-local-media-folder` | present |
+| `open_local_media_folder` | `allow-open-local-media-folder` | present |
 | `open_local_media_stream` | `allow-open-local-media-stream` | present |
 | `start_remote_server` | `allow-start-remote-server` | present |
 | `stop_remote_server` | `allow-stop-remote-server` | present |
@@ -329,10 +330,11 @@ Registered command count: 131. The command declaration, invoke handler and expli
 | `client_server_sse_disconnect` | `allow-client-server-sse-disconnect` | present |
 | `check_local_paths_exist` | `allow-check-local-paths-exist` | present |
 | `discover_kinora_servers` | `allow-discover-kinora-servers` | present |
+| `cancel_setup_fetch` | `allow-cancel-setup-fetch` | present |
 
 ### Tracked application code, build, workflow and test file index
 
-Tracked indexed file count: 681 (source, native services, scripts, tests, and workflows).
+Tracked indexed file count: 717 (source, native services, scripts, tests, and workflows).
 
 | Current tracked path |
 |---|
@@ -1017,3 +1019,39 @@ Tracked indexed file count: 681 (source, native services, scripts, tests, and wo
 | `src/styles/global.css` |
 | `src/styles/presentation.css` |
 | `src/vite-env.d.ts` |
+| `scripts/e2e/appearance-studio.browser.mjs` |
+| `scripts/e2e/first-css-background-layer.mjs` |
+| `scripts/e2e/first-css-background-layer.test.mjs` |
+| `scripts/e2e/guide-media-books.browser.mjs` |
+| `scripts/e2e/ui-widget-system.browser.mjs` |
+| `scripts/native-smoke/profile-fixture.test.mjs` |
+| `src-tauri/src/setup_fetch.rs` |
+| `src/components/ArtworkDiagnosticsModalEnrichment.test.tsx` |
+| `src/components/AudioNowPlayingModal.test.tsx` |
+| `src/components/EpisodeCardArtwork.test.tsx` |
+| `src/components/HomeCustomizeModal.test.tsx` |
+| `src/components/OpdsCatalogModal.test.tsx` |
+| `src/components/PdfCanvasViewer.test.tsx` |
+| `src/components/RatingControls.test.tsx` |
+| `src/lib/appearanceLooks.test.ts` |
+| `src/lib/appearanceLooks.ts` |
+| `src/lib/bookLimits.ts` |
+| `src/screens/ArtworkLibraryScreen.test.tsx` |
+| `src/screens/BooksOpdsFlow.test.tsx` |
+| `src/screens/BooksScreen.test.tsx` |
+| `src/screens/HelpCentre.test.tsx` |
+| `src/screens/LibraryXtreamProgress.test.tsx` |
+| `src/screens/RecordingsActions.test.tsx` |
+| `src/screens/SearchAudiobooks.test.tsx` |
+| `src/screens/SearchBookshelf.test.tsx` |
+| `src/screens/SearchLocalEpisodes.test.tsx` |
+| `src/screens/SearchMusicQueue.test.tsx` |
+| `src/screens/SearchPersistence.test.tsx` |
+| `src/screens/SearchPodcastEpisodes.test.tsx` |
+| `src/screens/SeriesDetailLoading.test.tsx` |
+| `src/screens/SourcesPersonalTab.test.tsx` |
+| `src/screens/settings/SettingsCastingSection.tsx` |
+| `src/screens/settings/SettingsPrimitives.tsx` |
+| `src/screens/settings/SettingsSystemSections.tsx` |
+| `src/state/uiState.test.tsx` |
+| `src/state/uiState.tsx` |
