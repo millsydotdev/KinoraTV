@@ -32,6 +32,9 @@ npm run dev &                                                  # dev phases load
 S=scripts/native-smoke/run.sh
 # Environment A: one profile used start to finish (each phase builds on the previous ones).
 for p in fresh playback formats recovery fullscreen guide associate perf discovery discovery-more restart perms external-link; do bash $S A dev $p; done
+# Self-contained: imports its own DVR playlist and guide, plays a 70 s sliding window,
+# checks a rewind beyond 30 s plus Jump to Live, and checks recording schedule persistence.
+bash $S A dev dvr
 for p in offline offline-all discovery-stale-offline; do bash $S A dev $p ns; done   # no internet; offline-all: no fixtures either
 bash $S A dev removeguide; bash $S A dev removal
 # Clock changes: a zone with a change within the guide's 7 days (KINORA_DST_DAY / KINORA_DST_TICKS for others).

@@ -1,0 +1,19 @@
+running before: 0
+PASS  [dev:dvr] app starts
+PASS  [dev:dvr] dvr: sliding-window live playlist read  Playlist read: 1 channels
+PASS  [dev:dvr] dvr: fixture guide is read
+PASS  [dev:dvr] dvr: guide programme sheet opens
+PASS  [dev:dvr] dvr: a future programme offers Schedule Recording
+PASS  [dev:dvr] dvr: scheduled recording appears on /recordings
+PASS  [dev:dvr] dvr: scheduled recording persists across full WebKit reload
+PASS  [dev:dvr] dvr: scheduled recording can be cancelled from /recordings
+PASS  [dev:dvr] dvr: cancelled and deleted recording stays removed across reload  remaining cards: 0
+PASS  [dev:dvr] dvr: 72s sliding live DVR stream starts playing  Buffering…
+PASS  [dev:dvr] dvr: live stream exposes genuine seekable range for timeshift controls
+NOTE  [dev:dvr] dvr: seekable window before rewind: {"t":70.055303,"start":0,"end":76.010666,"ranges":1}
+NOTE  [dev:dvr] dvr: seekable window after three 15s rewinds: {"t":27.160736,"badge":"-0:51","end":78.01066666666667}
+PASS  [dev:dvr] dvr: >30s rewind succeeds on real sliding live window and updates delay indicator  {"beforeSeek":{"t":70.055303,"start":0,"end":76.010666,"ranges":1},"afterSeek":{"t":27.160736,"badge":"-0:51","end":78.01066666666667},"delaySecs":50.849930666666666}
+PASS  [dev:dvr] dvr: Jump to Live returns within 8s of live edge and clears delay indicator  {"t":78.016000333,"badge":null,"end":78.016}
+PASS  [dev:dvr] no CSP violations
+14/14 checks passed
+process check done

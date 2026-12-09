@@ -32,6 +32,7 @@ $S/missing/index.m3u8?token=STREAMTOKEN
 #EXTINF:-1 tvg-id="fx.slow" group-title="Fixtures",Fixture Slow
 $S/slow/hls/index.m3u8?token=STREAMTOKEN
 EOF
+printf '#EXTM3U\n#EXTINF:-1 tvg-id="fx.hls" group-title="DVR",Fixture Live DVR\n%s/live-dvr/index.m3u8?token=STREAMTOKEN\n' "$S" > "$F/dvr.m3u"
 cat > "$F/long.m3u" <<EOF
 #EXTM3U
 #EXTINF:-1 group-title="Endurance",Long Fixture Stream

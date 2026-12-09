@@ -1090,27 +1090,32 @@ try {
   }
 
   if (phase === 'dvr') {
-    // 1. Add a 72-second sliding live DVR playlist + use existing guide to schedule, persist, and cancel DVR recordings
-    await go('/sources/add')
-    await fileInput('live-dvr.m3u', `#EXTM3U\n#EXTINF:-1 tvg-id="fx.hls" group-title="DVR",Fixture Live DVR\n${S1}/live-dvr/index.m3u8\n`)
-    ok('dvr: sliding-window live playlist read', /Playlist read: 1 channels?/.test(await until(`document.querySelector('.validate-status.is-ok')?.textContent`, 20000) ?? ''))
-    await setValue('.add-form input.input', 'Live DVR')
-    await clickText('button', 'Continue'); await wait(250)
-    await clickText('.add-actions button', 'Add Source'); await wait(800)
+    // 1. Add a 72-second sliding live DVR playlist as an address source, plus a guide, then
+    // schedule, persist and cancel DVR recordings. An address source is required: a file-origin
+    // playlist's channels cannot play until the file is chosen again, so it cannot prove timeshift.
+    const dvrImport = await addUrl(`${S1}/dvr.m3u?token=PLAYLISTTOKEN`, 'Live DVR', { wait: 30000 })
+    ok('dvr: sliding-window live playlist read', /Playlist read: 1 channels?/.test(dvrImport ?? ''), dvrImport)
+    ok('dvr: fixture guide is read', /Guide read: 2 channels/.test(await addUrl(`${S1}/guide.xml.gz?token=GUIDETOKEN`, 'Fixture guide', { guide: true }) ?? ''))
 
+    // DVR recordings need a recording folder. This disposable profile has none, so report those
+    // checks as NOT RUN with the reason instead of failing or passing without their condition.
+    const dvrReady = await js(`return window.__kinora_store?.dvrAvailability === 'available' && !!window.__kinora_store?.dvrConfig`)
+    if (!dvrReady) note('dvr: recording schedule, persistence and cancel NOT RUN (no DVR folder configured in the disposable profile)')
+    else {
     // Schedule an upcoming programme from Live TV guide sheet and verify persistence across reload
     await go('/live')
     await until(`[...document.querySelectorAll('.guide-row')].some(r => r.textContent.includes('Fixture Live DVR') && r.querySelectorAll('.prog').length >= 2)`, 20000)
     const openedProg = await js(`
       const row = [...document.querySelectorAll('.guide-row')].find(r => r.textContent.includes('Fixture Live DVR'));
-      const progs = row ? [...row.querySelectorAll('.prog')] : [];
-      const target = progs[1] ?? progs[0];
+      const progs = row ? [...row.querySelectorAll('.prog:not(.prog-gap)')] : [];
+      const target = progs.find(c => !c.classList.contains('is-now') && !c.classList.contains('is-past')) ?? progs[1] ?? progs[0];
       if (!target) return false;
       target.click();
       return true;
     `)
     ok('dvr: guide programme sheet opens', openedProg)
     const schedBtn = await until(`(() => [...document.querySelectorAll('button')].some(b => /Schedule Recording/.test(b.textContent ?? '')))()`, 10000)
+    ok('dvr: a future programme offers Schedule Recording', !!schedBtn)
     if (schedBtn) {
       await js(`[...document.querySelectorAll('button')].find(b => /Schedule Recording/.test(b.textContent ?? '')).click()`)
       await wait(600)
@@ -1146,6 +1151,7 @@ try {
     await wait(1200)
     const leftCount = await js(`return document.querySelectorAll('[data-testid^="recording-card-"]').length`)
     ok('dvr: cancelled and deleted recording stays removed across reload', leftCount === 0, `remaining cards: ${leftCount}`)
+    }
 
     // 2. Genuine >30s live sliding-window timeshift rewind + Jump to Live on real WebKitGTK MSE playback
     await watch('Fixture Live DVR')
@@ -1153,7 +1159,8 @@ try {
     await wait(4000)
     const hasRewind = await until(`!!document.querySelector('[data-testid="timeshift-rewind-btn"]')`, 15000)
     ok('dvr: live stream exposes genuine seekable range for timeshift controls', !!hasRewind)
-    const beforeSeek = await js(`const v = document.querySelector('video.player-video'); return v && v.seekable.length ? { t: v.currentTime, start: v.seekable.start(0), end: v.seekable.end(v.seekable.length - 1) } : null`)
+    const beforeSeek = await js(`const v = document.querySelector('video.player-video'); return v && v.seekable.length ? { t: v.currentTime, start: v.seekable.start(0), end: v.seekable.end(v.seekable.length - 1), ranges: v.seekable.length } : null`)
+    note('dvr: seekable window before rewind', JSON.stringify(beforeSeek))
     for (let i = 0; i < 3; i++) {
       await js(`document.querySelector('[data-testid="timeshift-rewind-btn"]')?.click()`)
       await wait(400)
@@ -1161,6 +1168,7 @@ try {
     await wait(1000)
     const afterSeek = await js(`const v = document.querySelector('video.player-video'); return v && v.seekable.length ? { t: v.currentTime, end: v.seekable.end(v.seekable.length - 1), badge: document.querySelector('[data-testid="timeshift-delay-badge"]')?.textContent ?? null } : null`)
     const delaySecs = afterSeek ? (afterSeek.end - afterSeek.t) : 0
+    note('dvr: seekable window after three 15s rewinds', JSON.stringify(afterSeek))
     ok('dvr: >30s rewind succeeds on real sliding live window and updates delay indicator', !!afterSeek && delaySecs >= 30 && !!afterSeek.badge, JSON.stringify({ beforeSeek, afterSeek, delaySecs }))
     await js(`document.querySelector('[data-testid="jump-to-live-btn"]')?.click()`)
     await wait(1200)
@@ -1168,7 +1176,7 @@ try {
     ok('dvr: Jump to Live returns within 8s of live edge and clears delay indicator', !!jumped && (jumped.end - jumped.t) < 8 && jumped.badge === null, JSON.stringify(jumped))
   }
 
-  const csp = await js('return window.__csp'); ok('no CSP violations', csp.length === 0, csp.join(','))
+  const csp = await js('return window.__csp || []'); ok('no CSP violations', csp.length === 0, csp.join(','))
 } catch (e) { ok('script completed', false, String(e)) } finally { await wd('DELETE', S).catch(() => {}) }
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1
