@@ -27,13 +27,24 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-09-player-control-hub-720x450-dpr2.png` | `/watch/movie:harbour-lights` | 720 x 450, DPR 2 | 200 percent of 1440 x 900. 252 px tall drawer, 137 of 464 px of hub body visible, 12 px clear of the dock. |
 | `2026-12-09-player-control-hub-375x812.png` | `/watch/movie:harbour-lights` | 375 x 812, DPR 2 | Mobile. 343 px wide drawer, no horizontal overflow, 12 px clear of the dock. |
 | `2026-12-09-player-control-hub-audio-375x812.png` | `/watch/movie:harbour-lights` | 375 x 812, DPR 2 | Audio and 5-band EQ submenu at mobile width. The panel scrolls inside the hub body and adds no page overflow. |
+| `2026-12-09-setup-welcome-375x812.png` | `/setup` | 375 x 812, DPR 2 | Phone Welcome. Two path actions, three secondary actions, page 993 px tall and scrollable. |
+| `2026-12-09-setup-welcome-768x1024.png` | `/setup` | 768 x 1024, DPR 1 | Tablet portrait Welcome, page fits the viewport. |
+| `2026-12-09-setup-welcome-1440x900.png` | `/setup` | 1440 x 900, DPR 1 | Desktop Welcome, page fits the viewport. |
+| `2026-12-09-setup-welcome-1920x1080-tv.png` | `/setup` | 1920 x 1080, DPR 1, TV mode | Five large actions. Page is 1431 px tall, so the last action needs a scroll. Recorded as a finding, not changed. |
+| `2026-12-09-setup-welcome-3840x2160-tv.png` | `/setup` | 3840 x 2160, DPR 1, TV mode | Five large actions fit one screen. |
+| `2026-12-09-setup-studio-375x812.png` | `/setup` Advanced | 375 x 812, DPR 2 | Studio in one column. Navigation strip scrolls sideways, compact preview shown. |
+| `2026-12-09-setup-studio-1024x768.png` | `/setup` Advanced | 1024 x 768, DPR 1 | Studio with 220 px navigation, 444 px workspace and 360 px preview. Both footer actions fit on one row after the fix. |
+| `2026-12-09-setup-studio-1440x900.png` | `/setup` Advanced | 1440 x 900, DPR 1 | Studio desktop layout, unchanged 281 px primary action. |
+| `2026-12-09-setup-studio-3840x2160-tv.png` | `/setup` Advanced | 3840 x 2160, DPR 1, TV mode | Three columns fill the viewport, no overflow. |
+| `2026-12-09-setup-responsive-matrix.txt` | `/setup` and `/setup` Advanced | Chromium over DevTools, six viewports | Measurements per viewport, the pass line and the before-fix assertion. Note: `docs/release/v0.6.2-setup-responsive-matrix.md`. |
 | `2026-12-09-player-control-hub-focus.txt` | `/watch/movie:harbour-lights` | Chromium over DevTools, four viewports | Focus containment, Tab and Shift+Tab wrap, Escape focus return and dock clearance measurements. Includes the negative control line. Note: `docs/release/v0.6.2-player-control-hub-focus.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.
 
-The Control Hub captures and the focus trace come from Google Chrome 156
-driven over the DevTools protocol by `scripts/e2e/player-control-hub.cdp.mjs`,
+The Control Hub captures, the setup matrix captures and their traces come from
+Google Chrome 156 driven over the DevTools protocol by
+`scripts/e2e/player-control-hub.cdp.mjs` and `scripts/e2e/setup-matrix.cdp.mjs`,
 not from Playwright.
 
 ## Limits
