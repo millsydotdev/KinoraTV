@@ -19,7 +19,7 @@
 import { getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
 import { artworkEngine, type ArtworkType } from '../data/artworkEngine'
 import { curatedMovies, curatedSeries } from '../data/catalog'
-import { loadMetadataConfig } from '../data/metadataProviders'
+import { METADATA_ATTRIBUTIONS, loadMetadataConfig } from '../data/metadataProviders'
 import { validateArtworkSuitability } from './artworkSuitability'
 import type { MediaKind, SourceType, ArtworkRole } from '../data/sourceCompatibility'
 
@@ -58,6 +58,12 @@ export interface ResolveArtworkOptions {
   year?: number | null
   seasonNumber?: number | null
   episodeNumber?: number | null
+}
+
+function metadataAttribution(provider: string): string {
+  return provider in METADATA_ATTRIBUTIONS
+    ? METADATA_ATTRIBUTIONS[provider as keyof typeof METADATA_ATTRIBUTIONS].attributionText
+    : 'Verified Metadata Service'
 }
 
 const BUNDLED_MOVIE_POSTERS = new Map(curatedMovies.filter((m) => m.art).map((m) => [m.id, m.posterUrl || m.art]))
@@ -192,7 +198,7 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
         provider: 'metadata',
         isGenuine: true,
         aspectRatio,
-        attribution: byId.attribution || 'Verified Metadata Service',
+        attribution: byId.attribution || metadataAttribution(byId.sourceProvider),
         diagnostics: {
           mediaId: contentId,
           title,
@@ -218,7 +224,7 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
           provider: 'metadata',
           isGenuine: true,
           aspectRatio,
-          attribution: enriched.attribution || (year ? `Metadata Match (${year})` : 'Verified Metadata Service'),
+          attribution: enriched.attribution || metadataAttribution(enriched.sourceProvider),
           diagnostics: {
             mediaId: contentId,
             title,

@@ -14,7 +14,7 @@ import {
 } from '../data/mediaAssetModel'
 import { validateArtworkSuitability } from './artworkSuitability'
 import { resolveArtwork } from './artworkResolver'
-import { scoreArtworkMatch, isGenericOrPromoGraphic, artworkEngine } from '../data/artworkEngine'
+import { scoreArtworkMatch, isGenericOrPromoGraphic, artworkEngine, type ArtworkRecord } from '../data/artworkEngine'
 import { saveCustomArtwork, deleteCustomArtwork } from '../state/customArtwork'
 
 describe('Source and Media Compatibility Matrix', () => {
@@ -402,6 +402,36 @@ describe('Universal Artwork Pipeline and Priority Hierarchy', () => {
     expect(res.diagnostics?.selectedProvider).toBe('custom')
 
     deleteCustomArtwork('movie:test-custom')
+  })
+
+  it('uses the metadata provider attribution when artwork records omit it', () => {
+    const record: ArtworkRecord = {
+      id: 'movie-poster:attribution-test',
+      contentId: 'movie:attribution-test',
+      artworkType: 'movie-poster',
+      title: 'Attribution Test',
+      sourceUrl: 'https://image.tmdb.org/t/p/w500/test-poster.jpg',
+      sourceProvider: 'tmdb',
+      aspectRatio: '2:3',
+      orientation: 'portrait',
+      retrievalTime: Date.now(),
+      verificationStatus: 'verified',
+      confidence: 0.9,
+      cacheKey: 'attribution-test',
+    }
+    const findArtwork = vi.spyOn(artworkEngine, 'findArtwork').mockReturnValue(record)
+
+    try {
+      const result = resolveArtwork({
+        contentId: 'movie:attribution-test',
+        title: 'Attribution Test',
+        type: 'movie-poster',
+        year: 2025,
+      })
+      expect(result.attribution).toContain('This product uses the TMDB API')
+    } finally {
+      findArtwork.mockRestore()
+    }
   })
 
   it('normalises Sky metadata /cover URLs to /16-9 for landscape roles', () => {

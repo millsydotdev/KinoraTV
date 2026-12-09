@@ -3,7 +3,7 @@ import { act, useCallback, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import { Sidebar } from './Sidebar'
+import { Sidebar, SidebarCustomizationSettings } from './Sidebar'
 import { StoreProvider } from '../state/store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -200,6 +200,29 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.activeElement).toBe(liveButton)
   })
 
+  it('does not duplicate inline routes when a compact overlay flyout is open', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/live')
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+
+    await act(async () => liveButton.focus())
+    await act(async () => liveButton.click())
+
+    expect(document.querySelector('#sidebar-flyout-live')).not.toBeNull()
+    expect(container.querySelector('#sidebar-children-live')).toBeNull()
+    expect(document.querySelectorAll('#sidebar-flyout-live a[href="/live"]')).toHaveLength(1)
+    expect(document.querySelectorAll('.sidebar a[href="/live"]')).toHaveLength(0)
+  })
+
   it('returns focus to the dock trigger when its active flyout route is selected', async () => {
     await mount('/live')
     await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
@@ -329,29 +352,45 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.documentElement.style.getPropertyValue('--side-w')).toBe('360px')
   })
 
-  it('customizes navigation per profile while keeping Home, Sources and Help available', async () => {
-    await mount('/')
-    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-customize-trigger')!.click())
-    const panel = container.querySelector<HTMLElement>('#sidebar-customize-panel')!
+  it('customizes navigation in Settings while omitting customize controls from Sidebar and preserving saved state', async () => {
+    const savedBeforeMove = {
+      order: ['movies-series', 'library'],
+      favorites: ['help'],
+      hidden: ['live:/live?view=channels'],
+      density: 'compact',
+    }
+    localStorage.setItem('kinora.sidebar.customization.v1.default', JSON.stringify(savedBeforeMove))
+    await act(async () => {
+      root.render(
+        <StoreProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <Sidebar open={false} onClose={() => {}} />
+            <SidebarCustomizationSettings />
+          </MemoryRouter>
+        </StoreProvider>
+      )
+    })
+    const panel = container.querySelector<HTMLElement>('.settings-navigation-customization')!
+    expect(container.querySelector('.sidebar-customize-trigger')).toBeNull()
+    expect(container.querySelector('#sidebar-customize-panel')).toBeNull()
     expect(panel).not.toBeNull()
     expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Home"]')?.disabled).toBe(true)
     expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Sources"]')?.disabled).toBe(true)
     expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Help & Learning"]')?.disabled).toBe(true)
+    expect(panel.querySelector<HTMLSelectElement>('select')?.value).toBe('compact')
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Remove Help & Learning from favourites"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(panel.querySelector<HTMLButtonElement>('[aria-label="Show Channels"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
+    expect(JSON.parse(localStorage.getItem('kinora.sidebar.customization.v1.default')!)).toEqual(savedBeforeMove)
 
-    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add Help & Learning to favourites"]')!.click())
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')!.click())
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Add TV Guide to favourites"]')!.click())
-    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Channels"]')!.click())
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Move Media Library up"]')!.click())
-    const density = panel.querySelector<HTMLSelectElement>('select')!
-    await act(async () => {
-      density.value = 'compact'
-      density.dispatchEvent(new Event('change', { bubbles: true }))
-    })
 
     const saved = JSON.parse(localStorage.getItem('kinora.sidebar.customization.v1.default')!)
     expect(saved.favorites).toContain('help')
     expect(saved.favorites).toContain('live:/live')
+    expect(saved.hidden).toContain('discover')
     expect(saved.hidden).toContain('live:/live?view=channels')
     expect(saved.order.indexOf('library')).toBeLessThan(saved.order.indexOf('movies-series'))
     expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
@@ -359,6 +398,13 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(container.querySelector('a[title^="Sources"]')).not.toBeNull()
     expect(container.querySelector('a[href="/live?view=channels"]')).toBeNull()
     expect(container.querySelector('a[href="/live"] .sidebar-favorite-mark')).not.toBeNull()
+
+    await act(async () => {
+      const resetBtn = [...panel.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Reset navigation'))!
+      resetBtn.click()
+    })
+    expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('comfortable')
+    expect(container.querySelector('button[title="Discover"]')).not.toBeNull()
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {

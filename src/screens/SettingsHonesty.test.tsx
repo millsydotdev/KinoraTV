@@ -185,7 +185,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('.settings-media-volume-path')?.textContent).toBe('/mnt/Films')
     expect(document.querySelector('.settings-media-volume-label')?.textContent).toBe('Media Storage')
     expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/media/films')
-    expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
+    expect(document.querySelector('[data-testid="settings-add-media-folder"]')?.textContent).toContain('Add folder')
   })
 
   it('keeps Storage honest for a clean profile with no local media folders', async () => {
@@ -211,7 +211,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Available in the desktop app')
     expect(document.body.textContent).toContain('No media folders configured yet.')
     expect(document.querySelector('.settings-media-volumes')).toBeNull()
-    expect(document.querySelector('a[href="/library?tab=local&addFolder=1"]')?.textContent).toContain('Add folder')
+    expect(document.querySelector('[data-testid="settings-add-media-folder"]')?.textContent).toContain('Add folder')
     expect(document.body.textContent).not.toMatch(/\/mnt\/storage\/(Movies|TV)|\/home\/millsy/)
   })
 
@@ -235,11 +235,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     vi.mocked(native.selectLocalMediaFolder)
       .mockResolvedValueOnce({ status: 'cancelled' })
+      .mockRejectedValueOnce(new Error('picker failed'))
       .mockResolvedValueOnce({ status: 'selected', path: '/disposable/media/films' })
 
     await renderSettingsLocalMediaFlow('/settings/appearance')
     expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent))
       .toContain('Content & Libraries')
+    expect(document.querySelector('#set-navigation-customization .settings-navigation-customization')).not.toBeNull()
     const search = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'local media folders')
@@ -260,26 +262,29 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => openVolume!.click())
     expect(native.openLocalMediaFolder).toHaveBeenCalledWith('/mnt/Films')
 
-    const addFolder = document.querySelector<HTMLAnchorElement>('a[href="/library?tab=local&addFolder=1"]')
+    const addFolder = document.querySelector<HTMLButtonElement>('[data-testid="settings-add-media-folder"]')
     expect(addFolder).not.toBeNull()
     await act(async () => addFolder!.click())
     await settle()
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(1, undefined)
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent)
+      .toBe('/settings/storage?highlight=set-local-folders')
+    expect(localStorage.getItem('kinora.local_libraries.v1')).toBeNull()
+    await act(async () => addFolder!.click())
+    await settle()
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(2, undefined)
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent)
+      .toBe('/settings/storage?highlight=set-local-folders')
+    expect(document.body.textContent).toContain('Could not open the folder picker.')
+    expect(localStorage.getItem('kinora.local_libraries.v1')).toBeNull()
+    await act(async () => addFolder!.click())
+    await settle()
+    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(3, undefined)
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/library?tab=local')
     expect(document.body.textContent).toContain('Connect Local Media Folder')
 
     const folderInput = document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(folderInput, '/disposable/media/films')
-      folderInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const browse = [...document.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('Browse'))!
-    await act(async () => browse.click())
     expect(folderInput.value).toBe('/disposable/media/films')
-    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(1, '/disposable/media/films')
-    await act(async () => browse.click())
-    expect(folderInput.value).toBe('/disposable/media/films')
-    expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(2, '/disposable/media/films')
 
     const submit = [...document.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('Connect & Scan'))!

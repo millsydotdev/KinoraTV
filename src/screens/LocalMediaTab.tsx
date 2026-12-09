@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useId } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLocalMedia } from '../state/localMedia'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
@@ -28,8 +28,15 @@ function timeAgo(timestamp: number | null): string {
   return new Date(timestamp).toLocaleDateString()
 }
 
+function folderName(path: string): string {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
+  return parts[parts.length - 1] ?? ''
+}
+
 export function LocalMediaTab() {
   const store = useStore()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'films'
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
@@ -70,14 +77,24 @@ export function LocalMediaTab() {
   }, [])
 
   useEffect(() => {
-    if (searchParams.get('addFolder') !== '1') return
+    const routeState = location.state as { selectedFolder?: unknown } | null
+    const selectedFolder = typeof routeState?.selectedFolder === 'string' ? routeState.selectedFolder : ''
+    if (searchParams.get('addFolder') !== '1' && !selectedFolder) return
     setAddModalOpen(true)
-    setSearchParams((current) => {
-      const next = new URLSearchParams(current)
-      next.delete('addFolder')
-      return next
-    }, { replace: true })
-  }, [searchParams, setSearchParams])
+    if (selectedFolder) {
+      setAddPath(selectedFolder)
+      const name = folderName(selectedFolder)
+      if (name) setAddName((current) => current || name)
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete('addFolder')
+    if (selectedFolder) {
+      const query = next.toString()
+      navigate(`${location.pathname}${query ? `?${query}` : ''}`, { replace: true, state: null })
+    } else {
+      setSearchParams(next, { replace: true })
+    }
+  }, [location, navigate, searchParams, setSearchParams])
 
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
@@ -91,11 +108,8 @@ export function LocalMediaTab() {
       const result = await chooseFolder(addPath || undefined)
       if (result.status === 'selected') {
         setAddPath(result.path)
-        if (!addName) {
-          const parts = result.path.replace(/[\\/]+$/, '').split(/[\\/]/)
-          const leaf = parts[parts.length - 1]
-          if (leaf) setAddName(leaf)
-        }
+        const name = folderName(result.path)
+        if (!addName && name) setAddName(name)
       } else if (result.status === 'unsupported') {
         toast('Choose local media folders in the Kinora desktop app. Browsers cannot grant Kinora access to arbitrary folders.')
       }

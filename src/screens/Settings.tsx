@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
+import { SidebarCustomizationSettings } from '../components/Sidebar'
 import { useToast } from '../components/Toast'
 import { NotificationContext } from '../components/Notifications'
 import { PageHeader } from '../components/PageHeader'
@@ -120,6 +121,7 @@ const SETTING_DIRECT_LINKS = [
   { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'geometry corner radius typography font text scale line height density motion reduced' },
   { label: 'Accent colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary' },
   { label: 'Layout mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar' },
+  { label: 'Navigation', section: 'appearance', rowId: 'set-navigation-customization', keywords: 'sidebar navigation order reorder favourite favorite hide show density compact comfortable destinations' },
   { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
   { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
   { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
@@ -1398,6 +1400,11 @@ function AppearanceSection({
       </div>
         </div>
       </details>
+      <Group title="Navigation">
+        <div id="set-navigation-customization">
+          <SidebarCustomizationSettings />
+        </div>
+      </Group>
     </>
   )
 }
@@ -1960,13 +1967,26 @@ function formatBytesHelper(bytes: number | null | undefined): string {
 }
 
 function StorageSettingsSection() {
-  const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage } = useLocalMedia()
+  const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
   const toast = useToast()
+  const navigate = useNavigate()
   const isScanningAny = Object.values(scanning).some(Boolean)
   const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
   const totalFree = hasSummary && storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : null
   const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
   const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
+  const handleAddFolder = async () => {
+    try {
+      const result = await chooseFolder(libraries[0]?.folders[0])
+      if (result.status === 'selected') {
+        navigate('/library?tab=local&addFolder=1', { state: { selectedFolder: result.path } })
+      } else if (result.status === 'unsupported') {
+        navigate('/library?tab=local&addFolder=1')
+      }
+    } catch {
+      toast('Could not open the folder picker. Enter a folder path manually or check that a desktop folder picker is available.')
+    }
+  }
 
   return (
     <>
@@ -2038,9 +2058,9 @@ function StorageSettingsSection() {
               <p className="muted settings-local-folders-empty">No media folders configured yet.</p>
             )}
             <div className="settings-local-folder-actions">
-              <Link to="/library?tab=local&addFolder=1" className="btn btn-secondary btn-sm">
+              <button type="button" className="btn btn-secondary btn-sm" data-testid="settings-add-media-folder" onClick={() => void handleAddFolder()}>
                 <Icon name="folder" size={14} /> Add folder
-              </Link>
+              </button>
               <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
                 Manage folders ({libraries.length})
               </Link>
