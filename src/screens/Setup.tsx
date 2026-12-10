@@ -203,7 +203,7 @@ export function Setup() {
                 <button type="button" className="is-primary" onClick={() => beginSetup('easy')}><Icon name="rocket" size={34} /><strong>Easy Setup</strong><span>Get started quickly with recommended settings.</span><Icon name="right" size={20} /></button>
                 <button type="button" onClick={() => beginSetup('advanced', 'advanced')}><Icon name="adjustments" size={34} /><strong>Advanced Setup</strong><span>Choose your sources, libraries and options.</span><Icon name="right" size={20} /></button>
                 <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={34} /><strong>Restore a backup</strong><span>Inspect and restore an encrypted Kinora backup.</span><Icon name="right" size={20} /></Link>
-                <button type="button" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/', { replace: true }) }}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
+                <button type="button" onClick={exploreSample}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
                 <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={34} /><strong>Set up later</strong><span>Skip setup for now and explore Kinora.</span><Icon name="right" size={20} /></button>
                 </div>
               </div>
@@ -227,7 +227,7 @@ export function Setup() {
               </div>
               <div className="setup-secondary-actions">
                 <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={17} />Restore a backup</Link>
-                <button type="button" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/', { replace: true }) }}><Icon name="playOutline" size={17} />Explore sample content</button>
+                <button type="button" onClick={exploreSample}><Icon name="playOutline" size={17} />Explore sample content</button>
                 <button type="button" className="setup-defer" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}>Set up later</button>
               </div>
             </div>}

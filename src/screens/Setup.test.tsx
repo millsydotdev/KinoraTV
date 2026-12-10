@@ -105,6 +105,7 @@ async function mount(path: string, withProfiles = false) {
       <Route path="/setup" element={<Setup />} />
       <Route path="/" element={<Home />} />
       <Route path="/live" element={<LiveTV />} />
+      <Route path="/movies/:ref" element={<div>Sample title route</div>} />
       <Route path="/podcasts" element={<PodcastsScreen />} />
       <Route path="/books" element={<BooksScreen />} />
       <Route path="/music" element={<MusicScreen />} />
@@ -952,11 +953,13 @@ describe('a new user', () => {
     expect(localStorage.getItem('kinora.onboarding.v2')).toBe('{damaged')
   })
 
-  it('sample data is a choice, labelled, and goes away with the first real source', async () => {
+  it('sample data is a choice, labelled, and opens a sample title', async () => {
     await mount('/setup')
     await click('Explore sample content')
-    expect(text()).toContain('Harbour Lights')
-    expect(text()).toContain('Sample mode')
+    expect(text()).toContain('Sample title route')
+    expect(text()).not.toContain('Welcome to Kinora')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])
   })
 

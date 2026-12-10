@@ -63,6 +63,18 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-material-settings-controls-1440x900.png` | `/settings/appearance` | 1440 x 900, slate | The Material preset select with 11 presets and the Performance tier select with four tiers, showing the saved spatial and full values. |
 | `2026-12-10-material-lab-comparison-1440x900.png` | `/dev/material-lab` | 1440 x 900, slate | Baseline and candidate cards side by side, plus 14 preset samples. Dev server only. |
 | `2026-12-10-material-lab-overlap-1440x900.png` | `/dev/material-lab` | 1440 x 900, slate | The overlap environment with two nested material surfaces and no overflow. Dev server only. |
+| `2026-12-10-setup-welcome-1440x900.png` | `/setup` | 1440 x 900, slate | Welcome: five interests, Easy Setup first, both exits present. Heading focused. |
+| `2026-12-10-setup-welcome-375x812.png` | `/setup` | 375 x 812 at DPR 2 | Phone Welcome with no horizontal overflow. |
+| `2026-12-10-setup-channels-1440x900.png` | `/setup`, channel step | 1440 x 900, slate | The channel source step with the checklist and the skip action. |
+| `2026-12-10-setup-channels-375x812.png` | `/setup`, channel step | 375 x 812 at DPR 2 | Phone channel step. The checklist sits above the step content. |
+| `2026-12-10-setup-guide-1440x900.png` | `/setup`, guide step | 1440 x 900, slate | The XMLTV guide step with Skip guide. |
+| `2026-12-10-setup-artwork-1440x900.png` | `/setup`, artwork step | 1440 x 900, slate | The artwork and privacy step with Finish setup. |
+| `2026-12-10-setup-review-1440x900.png` | `/setup`, review | 1440 x 900, slate | Setup review with the optional steps named and Go to Home. |
+| `2026-12-10-setup-advanced-studio-1440x900.png` | `/setup`, Advanced | 1440 x 900, slate | Spatial Configuration Studio with the path preview, the actions and the sample catalogue. The footer covers the lower centre column. |
+| `2026-12-10-setup-home-after-easy-1440x900.png` | `/` | 1440 x 900, slate | Home after finishing the Easy path. |
+| `2026-12-10-setup-home-deferred-1440x900.png` | `/` | 1440 x 900, slate | Home after Set up later, with the connect sources banner. |
+| `2026-12-10-setup-resumed-channels-1440x900.png` | `/setup` | 1440 x 900, slate | The channel step restored after Save and leave. |
+| `2026-12-10-setup-flow.txt` | `/setup`, `/` | Chromium over DevTools, nine measurements | Easy and Advanced paths, the exits, pause and resume, the phone layout and the light-theme contrast. Note: `docs/release/v0.6.2-setup-workflow.md`. |
 | `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the three before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus

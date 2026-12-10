@@ -1,0 +1,46 @@
+KinoraTV v0.6.2 setup workflow browser evidence
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209 plus the fix below. Application version 0.6.2.
+Browser: Google Chrome 156.0.8078.79, headless, driven over the DevTools protocol.
+Server: Vite dev server on 127.0.0.1:4195.
+Command: KINORA_CDP_PROFILE=/tmp/setup-flow-profile KINORA_E2E_EVIDENCE_DIR=/tmp/setup-flow-evidence node scripts/e2e/setup-flow.cdp.mjs
+Fixture: a fresh profile per scenario. localStorage is cleared, one default profile is seeded, and the saved onboarding record is left empty.
+No network access. No real source, account or media file.
+
+Run output:
+
+MEASURE welcome: 5 interests, 5 actions, focus setup-title, page 1440/1440px
+MEASURE easy: review "Setup review", end route /, status completed, path easy, step done, completed ["artwork"], optional ["channels","guide"]
+MEASURE advanced: studio "Spatial Configuration Studio", end route /, status completed, path advanced, completed []
+MEASURE deferred: route /, status deferred, demoMode undefined, banner present
+MEASURE sample: route /movies/low-orbit, status deferred, demoMode true
+MEASURE cancel: route /, status cancelled
+MEASURE pause and resume: status in_progress, step channels, route /setup
+MEASURE phone: welcome 375/375px, channels 375/375px
+MEASURE light welcome: theme light, force-dark true, heading 18.05:1, subtitle 9.79:1
+PASS: setup runs end to end from Welcome through Easy and Advanced to the review screen; cancel, pause, resume, set up later and sample content record the right state; the phone layout and the light theme keep their contrast and width.
+
+Assertions in the run:
+- Welcome lists five interest groups and five actions. Easy Setup comes before Advanced Setup. Set up later and Explore sample content are both present. The heading takes focus. No horizontal overflow at 1440x900.
+- The Live TV interest can be selected and the Easy Setup path opens the channel source step.
+- Skip this step on the channel step moves to the guide step without adding a source. Skip guide moves to the artwork step.
+- Finish setup opens the Setup review. The review names Go to Home when no playlist exists and offers the guided tour.
+- Finishing records status completed, path easy, step done, interests ["tv"] and completedSteps ["artwork"]. The skipped channel and guide steps stay in unresolvedRequirements.
+- The Advanced path opens the Spatial Configuration Studio. Finish from the Studio opens the review and records status completed and path advanced with no completed step.
+- Set up later records status deferred, keeps demo mode off and shows the connect sources banner on Home.
+- Explore sample content records status deferred, turns demo mode on and opens /movies/low-orbit.
+- Cancel setup records status cancelled, leaves no pending operation and returns Home.
+- Save and leave records status paused and opens Home. Opening setup again resumes the record to in_progress on the same channel step.
+- The Welcome and the channel step have no horizontal overflow at 375x812.
+- The Welcome keeps the dark artwork text tokens in the light theme without changing the saved theme. The heading measures 18.05:1 and the subtitle 9.79:1 against the cinema backdrop.
+
+Defect found and fixed:
+- The visible Explore sample content action turned demo mode on but sent the user to Home, not to sample content. The Sample preview button beside it opened the sample title. Both visible actions now run the same sample entry, which defers setup, turns demo mode on and opens /movies/low-orbit. The run asserts the route and demo mode. src/screens/Setup.test.tsx now asserts the same route through a stub route and 55 tests pass.
+
+Limits:
+- Chromium only. Native WebKitGTK, a physical TV, a TV remote, a gamepad and touch input are not covered.
+- No source is imported in this run. The channel and guide steps are skipped, because the browser has no native fetch path. Import, preview and failure branches of those steps are covered by src/screens/Setup.test.tsx with native mocks, not by this run.
+- The run does not cover the recovery screen for damaged or unreadable setup records.
+- The Studio footer covers the lower part of the centre column at 1440x900 in the capture. The run does not measure whether the workspace scrolls the covered items into view, so this is recorded as an open visual question, not as a pass.
+- One default profile. Per-profile setup isolation is covered by the store tests, not by this run.
+- Physical zoom and TV viewing distance are not covered.
