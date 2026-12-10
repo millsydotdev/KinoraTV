@@ -93,6 +93,7 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-shell-settings-zoom200-720x450.png` | `/settings/appearance` | 720 x 450 at scale 2 (200%) | The grouped select replaces the flat list. |
 | `2026-12-10-shell-compact-flyout-1024x768.png` | `/` | 1024 x 768, slate | The Live TV flyout from the icon dock, 4 destinations. The Settings column behind it shows through the glass. |
 | `2026-12-10-shell-phone-drawer-375x812.png` | `/` | 375 x 812 at DPR 2 | The phone drawer with 14 destinations and the close control. |
+| `2026-12-10-native-guide.txt` | Native app, `/live`, `/sources` | Linux WebKitGTK 2.54.2 through tauri-driver, six phases, 84 checks | The native guide, playback, format, recovery and full screen runs, the harness fix and the data isolation hash. Note: `docs/release/v0.6.2-native-guide.md`. |
 | `2026-12-10-sound-opt-out-setting-on-1440x900.png` | `/settings/audio` | 1440 x 900, slate | Audio & Sound with Interface sounds on. |
 | `2026-12-10-sound-opt-out-setting-off-1440x900.png` | `/settings/audio` | 1440 x 900, slate | The same section with Interface sounds off. |
 | `2026-12-10-sound-default-on-live-1440x900.png` | `/live` | 1440 x 900, slate | Live TV with the default sound setting before the opt-out. |

@@ -459,7 +459,7 @@ try {
     await clickText('.match-picker li button', 'Fixture Other'); await wait(500)
     ok('hand match saved', (await text()).includes('Matched by hand to fx.other'))
     await js(`document.querySelector('dialog[open] [aria-label="Close"]')?.click()`); await wait(300)
-    for (const [file, re, label] of [['guide-over.xml.gz', /more than 250000 programmes/, 'a guide over the programme cap'], ['guide-bomb.xml.gz', /larger than 128 MB once uncompressed/, 'a gzip bomb']]) {
+    for (const [file, re, label] of [['guide-over.xml.gz', /more than 150000 programmes/, 'a guide over the programme cap'], ['guide-bomb.xml.gz', /larger than 128 MB once uncompressed/, 'a gzip bomb']]) {
       const r = await addUrl(`${S1}/${file}`, null, { guide: true, wait: 60000 })
       ok(`${label} is refused`, re.test(r ?? ''), r)
     }

@@ -1,0 +1,170 @@
+KinoraTV v0.6.2 native guide and playback smoke
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209. Application version 0.6.2.
+Host: Linux, WebKitGTK 2.54.2, tauri-driver and WebKitWebDriver, headless through xvfb-run.
+Fixtures: scripts/native-smoke/make-fixtures.sh, served on 127.0.0.1:18765. UI from the Vite dev server on localhost:5199.
+Build: cargo build --features loopback-fixtures in src-tauri.
+Commands:
+  KINORA_SMOKE_DIR=/tmp/kinora-smoke KINORA_SMOKE_TIMEOUT_S=900
+  for p in fresh playback formats recovery fullscreen guide; do xvfb-run -a bash scripts/native-smoke/run.sh G dev "$p" host; done
+  for p in fresh guide; do xvfb-run -a bash scripts/native-smoke/run.sh H dev "$p" host; done
+The second pair repeats the guide phase in a new profile after the harness fix below.
+
+Data isolation: the real sources file hash was 1c7740ef25d5f704b07cd5ae25a0786b before and after every run. Each launch used its own XDG_DATA_HOME, XDG_CACHE_HOME and XDG_CONFIG_HOME under /tmp/kinora-smoke/env-<name>.
+
+Harness fix: the guide phase expected the refusal text "more than 250000 programmes", but the Rust cap is 150,000 (src-tauri/src/xmltv.rs, Limits::default().max_programmes). The check now expects 150000. The first guide run failed that one check; the repeat passed 10/10.
+
+Phase results:
+- fresh 27/27
+- playback 18/18
+- formats 18/18
+- recovery 6/6
+- fullscreen 5/5
+- guide 10/10 after the fix
+
+Output:
+=== fresh ===
+PASS  [dev:fresh] app starts
+PASS  [dev:fresh] global keyboard handler accepts window targets
+PASS  [dev:fresh] first run shows nothing fictional
+PASS  [dev:fresh] theme set to Light
+PASS  [dev:fresh] credentials in an address are refused
+PASS  [dev:fresh] a private address is refused
+PASS  [dev:fresh] a malformed playlist is refused with a reason  No #EXTM3U header or channel entries were found. Only M3U channel playlists are supported.
+PASS  [dev:fresh] a web page is refused with a reason  The address returned a web page, not a playlist.
+PASS  [dev:fresh] a playlist address is read and added
+PASS  [dev:fresh] adding the same address again is refused
+PASS  [dev:fresh] a local M3U file is read
+PASS  [dev:fresh] Live TV shows only playlist channels (no demo mixed in)  Fixture HLS, Fixture AES, Fixture DRM, Fixture MP4, Fixture Missing, Fixture Slow, Local File Channel
+PASS  [dev:fresh] favourite set
+PASS  [dev:fresh] Now works with the Time menu closed and does not open it
+PASS  [dev:fresh] Time panel opens clear of the sidebar and inside the viewport  {"sidebarRight":266,"viewport":1600,"top":118,"left":387.234375,"right":707.234375,"bottom":481.734375}
+PASS  [dev:fresh] Now closes an already-open Time panel without moving pointer focus to Time  {"focused":"Jump to current time","open":false}
+PASS  [dev:fresh] the Guide sidebar collapses
+PASS  [dev:fresh] Time stays anchored and clear of the collapsed sidebar  {"right":511.234375,"sidebarRight":72,"viewport":1600,"left":191.234375}
+PASS  [dev:fresh] the Time panel reflows inside a narrow window  {"right":500.046875,"width":320,"viewport":908,"left":180.046875}
+PASS  [dev:fresh] a quick jump changes the guide day and closes Time
+PASS  [dev:fresh] choosing a timeline window applies the selection and keeps the menu available
+PASS  [dev:fresh] Escape closes Time and returns focus to its trigger  {"aria":"Time jump and timeline zoom","tag":"BUTTON","open":false}
+PASS  [dev:fresh] the custom hour can be selected and jumped to
+PASS  [dev:fresh] history back reaches the previous Live TV view
+PASS  [dev:fresh] history forward restores the Guide view
+PASS  [dev:fresh] no tokens or upstream addresses in the page
+PASS  [dev:fresh] no CSP violations
+27/27 checks passed
+PHASE_EXIT:fresh:0
+=== playback ===
+PASS  [dev:playback] app starts
+PASS  [dev:playback] selecting a channel in Live TV docks the player
+PASS  [dev:playback] HLS master playlist plays (variant chosen, TS segments)
+PASS  [dev:playback] pause pauses the video
+PASS  [dev:playback] play resumes
+PASS  [dev:playback] mute mutes the video
+PASS  [dev:playback] volume control sets the video volume  0.3000008761882782
+NOTE  [dev:playback] full screen entered: true
+PASS  [dev:playback] full screen leaves cleanly
+PASS  [dev:playback] AES-128 encrypted HLS plays (key fetched through kstream)
+PASS  [dev:playback] DRM-protected HLS is refused with a reason  This stream uses features Kinora does not support, such as DRM.
+PASS  [dev:playback] direct MP4 playback works
+PASS  [dev:playback] missing segments reach a visible recovery state instead of hanging  reconnecting
+PASS  [dev:playback] a slow (5 s) playlist still plays  11 s
+PASS  [dev:playback] switching back plays again
+PASS  [dev:playback] Escape unwinds the player and leaves it  /live
+PASS  [dev:playback] watch history records the channel
+PASS  [dev:playback] no tokens or upstream addresses in the page
+PASS  [dev:playback] no CSP violations
+18/18 checks passed
+PHASE_EXIT:playback:0
+=== formats ===
+PASS  [dev:formats] app starts
+PASS  [dev:formats] formats playlist added
+PASS  [dev:formats] fMP4/CMAF plays
+NOTE  [dev:formats] HEVC on this system: plays
+PASS  [dev:formats] HEVC result agrees with what the system reports, or says why  reported true
+PASS  [dev:formats] separate audio and subtitle renditions play
+PASS  [dev:formats] audio menu lists the stream's tracks  English,Francais
+PASS  [dev:formats] switching audio keeps playing
+PASS  [dev:formats] a subtitle track can be shown
+PASS  [dev:formats] a sliding live window plays
+PASS  [dev:formats] live keeps advancing across playlist reloads  10.467578 -> 35.527879; status: 
+PASS  [dev:formats] a discontinuity (ad break) is crossed
+PASS  [dev:formats] direct MP4 playback works
+PASS  [dev:formats] direct MPEG-TS playback works
+PASS  [dev:formats] Live TV keeps the active channel marked as Watching on return
+PASS  [dev:formats] the docked player really plays
+PASS  [dev:formats] Live TV marks the newly tuned channel as Watching
+PASS  [dev:formats] closing it clears Watching
+PASS  [dev:formats] no CSP violations
+18/18 checks passed
+PHASE_EXIT:formats:0
+=== recovery ===
+PASS  [dev:recovery] app starts
+PASS  [dev:recovery] missing segments enter buffering before automatic recovery  {"events":[{"p":false,"t":0,"n":"waiting","e":null,"r":0}],"status":null}
+PASS  [dev:recovery] automatic recovery resumes after segments return
+PASS  [dev:recovery] the next channel plays
+PASS  [dev:recovery] no slow-stream requests after switching away
+PASS  [dev:recovery] no CSP violations
+6/6 checks passed
+PHASE_EXIT:recovery:0
+=== fullscreen ===
+PASS  [dev:fullscreen] app starts
+NOTE  [dev:fullscreen] full screen after a real click: true; 
+PASS  [dev:fullscreen] full screen engages from a real click
+PASS  [dev:fullscreen] and leaves it
+PASS  [dev:fullscreen] Escape unwinds the player and leaves it  /live
+PASS  [dev:fullscreen] no CSP violations
+5/5 checks passed
+PHASE_EXIT:fullscreen:0
+=== fresh ===
+PASS  [dev:fresh] app starts
+PASS  [dev:fresh] global keyboard handler accepts window targets
+PASS  [dev:fresh] first run shows nothing fictional
+PASS  [dev:fresh] theme set to Light
+PASS  [dev:fresh] credentials in an address are refused
+PASS  [dev:fresh] a private address is refused
+PASS  [dev:fresh] a malformed playlist is refused with a reason  No #EXTM3U header or channel entries were found. Only M3U channel playlists are supported.
+PASS  [dev:fresh] a web page is refused with a reason  The address returned a web page, not a playlist.
+PASS  [dev:fresh] a playlist address is read and added
+PASS  [dev:fresh] adding the same address again is refused
+PASS  [dev:fresh] a local M3U file is read
+PASS  [dev:fresh] Live TV shows only playlist channels (no demo mixed in)  Fixture HLS, Fixture AES, Fixture DRM, Fixture MP4, Fixture Missing, Fixture Slow, Local File Channel
+PASS  [dev:fresh] favourite set
+PASS  [dev:fresh] Now works with the Time menu closed and does not open it
+PASS  [dev:fresh] Time panel opens clear of the sidebar and inside the viewport  {"sidebarRight":266,"viewport":1600,"top":118,"left":387.234375,"right":707.234375,"bottom":481.734375}
+PASS  [dev:fresh] Now closes an already-open Time panel without moving pointer focus to Time  {"focused":"Jump to current time","open":false}
+PASS  [dev:fresh] the Guide sidebar collapses
+PASS  [dev:fresh] Time stays anchored and clear of the collapsed sidebar  {"right":511.234375,"sidebarRight":72,"viewport":1600,"left":191.234375}
+PASS  [dev:fresh] the Time panel reflows inside a narrow window  {"right":500.046875,"width":320,"viewport":908,"left":180.046875}
+PASS  [dev:fresh] a quick jump changes the guide day and closes Time
+PASS  [dev:fresh] choosing a timeline window applies the selection and keeps the menu available
+PASS  [dev:fresh] Escape closes Time and returns focus to its trigger  {"aria":"Time jump and timeline zoom","tag":"BUTTON","open":false}
+PASS  [dev:fresh] the custom hour can be selected and jumped to
+PASS  [dev:fresh] history back reaches the previous Live TV view
+PASS  [dev:fresh] history forward restores the Guide view
+PASS  [dev:fresh] no tokens or upstream addresses in the page
+PASS  [dev:fresh] no CSP violations
+27/27 checks passed
+PHASE_EXIT:fresh:0
+=== guide ===
+PASS  [dev:guide] app starts
+PASS  [dev:guide] a guide address is read
+PASS  [dev:guide] guide programmes shown for a matched channel
+PASS  [dev:guide] hand match saved
+PASS  [dev:guide] a guide over the programme cap is refused  The guide lists more than 150000 programmes for the next week.
+PASS  [dev:guide] a gzip bomb is refused  The guide is larger than 128 MB once uncompressed.
+PASS  [dev:guide] an entity-expansion guide is refused
+PASS  [dev:guide] a 10,000-channel playlist is read
+NOTE  [dev:guide] 10k playlist read + add (s): 3.6
+PASS  [dev:guide] a 136,000-programme guide is read  Guide read: 1000 channels, 136000 programmes
+NOTE  [dev:guide] big guide read + add (s): 7.2
+NOTE  [dev:guide] memory after big inputs: kinora 271 MB, bwrap 2 MB, bwrap 1 MB, glycin-svg 16 MB, WebKitNetworkProcess 67 MB, WebKitWebProcess 451 MB
+PASS  [dev:guide] no CSP violations
+10/10 checks passed
+PHASE_EXIT:guide:0
+
+Limits:
+- Linux WebKitGTK 2.54.2 only. Windows WebView2, macOS, Android and a physical TV are not covered.
+- The fixtures are local files and a local HLS server. No provider, broadcast or DRM service was used.
+- The window ran under Xvfb. No physical remote, gamepad or touch input was used.
+- The guide fixtures are synthetic. Real-world guide variety is not covered.
+- The 136,000-programme guide and the 10,000-channel playlist are fixture sizes, not a provider's catalogue.
