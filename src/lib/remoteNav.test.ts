@@ -374,6 +374,25 @@ describe('Kinora Universal Spatial Navigation', () => {
     expect(back.hasAttribute('data-tv-focused')).toBe(false)
   })
 
+  it('leaves focus to an open guided tour after a route change', () => {
+    const fallback = document.createElement('button')
+    fallback.setAttribute('data-nav-default', 'true')
+    const target = document.createElement('a')
+    target.href = '/sources'
+    container.append(fallback, target)
+    vi.spyOn(fallback, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ width: 20, height: 20 } as DOMRect)
+    reportInputActivity({ action: null, source: 'keyboard', profile: 'keyboard', deviceLabel: 'Keyboard', rawInput: 'Tab' })
+    const tour = document.createElement('aside')
+    tour.setAttribute('data-material-surface', 'tourGuidance')
+    document.body.appendChild(tour)
+    target.focus()
+
+    expect(restoreRouteFocus('/route-guided-tour')).toBe(false)
+    expect(document.activeElement).toBe(target)
+    expect(fallback.hasAttribute('data-tv-focused')).toBe(false)
+  })
+
   it('skips invalid default and stale restored focus targets', () => {
     const stale = document.createElement('button')
     stale.id = 'stale-target'

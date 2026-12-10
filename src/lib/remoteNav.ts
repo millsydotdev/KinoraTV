@@ -303,6 +303,8 @@ export function saveRouteFocus(pathname: string) {
 export function restoreRouteFocus(pathname: string, options: { revealFallback?: boolean } = {}): boolean {
   const revealFallback = options.revealFallback ?? true
   if (typeof document === 'undefined') return false
+  // An open guided tour owns focus: its spotlight target must keep it after a route change.
+  if (document.querySelector('[data-material-surface="tourGuidance"]')) return false
   const source = getLastInputSource()
   if (source === 'pointer' || source === 'touch') return false
   const selector = routeFocusMemory.get(pathname)
