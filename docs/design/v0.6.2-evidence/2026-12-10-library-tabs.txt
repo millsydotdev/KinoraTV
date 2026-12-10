@@ -1,0 +1,10 @@
+MEASURE rate: love recorded, star group not rendered on this page
+MEASURE ratings tab: filters [{"label":"All ratings","count":"1","pressed":"true"},{"label":"Loved","count":"1","pressed":"false"},{"label":"Liked","count":"0","pressed":"false"},{"label":"Disliked","count":"0","pressed":"false"}], row {"title":"Low Orbit","badge":"Loved"}
+MEASURE clear rating: ["All ratings 0","Loved 0","Liked 0","Disliked 0"]
+MEASURE history: [{"title":"Low Orbit","when":"30 min ago"},{"title":"Glasshouse","when":"3 h ago"}]
+MEASURE history remove: [{"title":"Glasshouse","when":"3 h ago"}]
+MEASURE viewing habits: "Viewing Habits & Analytics", stats [{"label":"Total Watch Time","value":"45m"},{"label":"7-Day Daily Average","value":"6m"},{"label":"Active Streak","value":"1 day"},{"label":"Prime Viewing Window","value":"20:00 - 21:00"},{"label":"Estimated Bandwidth","value":"1.9 GB"},{"label":"Titles Watched","value":"0"}]
+MEASURE clear history: dialog ["Clear viewing history?This removes recently watched items and resume points for every film and episode. Favourites, watc"], empty state "Nothing watched yet"
+MEASURE saved sources: "Your personal media library is empty", text "null"
+MEASURE phone 375x812: horizontal overflow 0 px, 4 rating filters
+PASS: a love rating saves from the title page, the Ratings tab counts and filters it and clears cleanly, the seeded history lists and removes entries and clears to its empty state, viewing habits renders its stats, and the Saved Sources tab reports its empty personal library.

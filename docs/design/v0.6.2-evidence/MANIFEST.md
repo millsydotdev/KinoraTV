@@ -122,6 +122,15 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-library-rating-title-1440x900.png` | `/movies/low-orbit` | 1440 x 900, DPR 1 | The title page after Love this, with the control reading Remove love. |
+| `2026-12-10-library-ratings-1440x900.png` | `/library?tab=ratings` | 1440 x 900, DPR 1 | All ratings 1, Loved 1, and the Low Orbit row with the Loved badge. |
+| `2026-12-10-library-ratings-empty-1440x900.png` | `/library?tab=ratings` | 1440 x 900, DPR 1 | Every rating count at 0 after Clear rating. |
+| `2026-12-10-library-history-1440x900.png` | `/library?tab=history` | 1440 x 900, DPR 1 | The two seeded history rows, newest first. |
+| `2026-12-10-library-history-empty-1440x900.png` | `/library?tab=history` | 1440 x 900, DPR 1 | The Nothing watched yet state after Clear history. |
+| `2026-12-10-library-viewing-habits-1440x900.png` | `/library?tab=insights` | 1440 x 900, DPR 1 | The Viewing Habits dashboard with its six stat cards and the weekly chart. |
+| `2026-12-10-library-saved-sources-1440x900.png` | `/library?tab=sources` | 1440 x 900, DPR 1 | The Saved Sources tab with the empty personal media library state. |
+| `2026-12-10-library-ratings-phone-375x812.png` | `/library?tab=ratings` | 375 x 812, DPR 1 | The Ratings tab at phone width, no horizontal page overflow. |
+| `2026-12-10-library-tabs.txt` | `/movies/low-orbit`, `/library` tabs | Chromium over DevTools, eight measurements | The love rating, the ratings counts and filters, the clear, the seeded history and its removal and clear, viewing habits, saved sources and phone width. Note: `docs/release/v0.6.2-library-tabs.md`. |
 | `2026-12-10-discover-genres-1440x900.png` | `/discover` | 1440 x 900, DPR 1 | The category tabs, the genre filter and 32 genre cards. |
 | `2026-12-10-discover-genre-filter-1440x900.png` | `/discover` | 1440 x 900, DPR 1 | The sci filter with one Science Fiction card. |
 | `2026-12-10-discover-genre-page-1440x900.png` | `/genres/science-fiction` | 1440 x 900, DPR 1 | The hero count, subgenre pills, format filters, sort and the grid. |
