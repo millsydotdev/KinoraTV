@@ -84,6 +84,16 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-visual-studio-375x812.png` | `/setup` Advanced | 375 x 812 at DPR 2 | Studio on a phone viewport, page 1833 px tall. |
 | `2026-12-10-visual-home-3840x2160.png` | `/` | 3840 x 2160, slate | A real Home capture at 4K: hero, sample rails, Live TV rail and catalogue. Not Settings. |
 | `2026-12-10-visual-motion-reduced-system-1440x900.png` | `/` | 1440 x 900, system reduce motion | Home with transitions at 0 s and the system as the motion source. |
+| `2026-12-10-shell-settings-desktop-1440x900.png` | `/settings/appearance` | 1440 x 900, slate | Grouped Settings categories and the Navigation group. The sidebar has no customise control. |
+| `2026-12-10-shell-settings-hidden-movies-1440x900.png` | `/settings/appearance` | 1440 x 900, slate | Movies & Series hidden in Settings. The sidebar no longer shows `/movies`. |
+| `2026-12-10-shell-settings-tablet-1024x768.png` | `/settings/appearance` | 1024 x 768, slate | Grouped list on a tablet viewport. |
+| `2026-12-10-shell-settings-phone-375x812.png` | `/settings/appearance` | 375 x 812 at DPR 2 | Grouped category select on a phone viewport. |
+| `2026-12-10-shell-settings-tv-1920x1080.png` | `/settings/appearance` | 1920 x 1080, slate | Grouped list and the Navigation group at 10 feet. |
+| `2026-12-10-shell-settings-4k-3840x2160.png` | `/settings/appearance` | 3840 x 2160, slate | Grouped list at 4K, no horizontal overflow. |
+| `2026-12-10-shell-settings-zoom200-720x450.png` | `/settings/appearance` | 720 x 450 at scale 2 (200%) | The grouped select replaces the flat list. |
+| `2026-12-10-shell-compact-flyout-1024x768.png` | `/` | 1024 x 768, slate | The Live TV flyout from the icon dock, 4 destinations. The Settings column behind it shows through the glass. |
+| `2026-12-10-shell-phone-drawer-375x812.png` | `/` | 375 x 812 at DPR 2 | The phone drawer with 14 destinations and the close control. |
+| `2026-12-10-shell-settings.txt` | `/`, `/settings/appearance` | Chromium over DevTools, nine measurements | Navigation placement, the saved customisation, flyout and drawer Escape and focus, the Settings map, the line counts and the limits. Note: `docs/release/v0.6.2-shell-settings.md`. |
 | `2026-12-10-visual-acceptance.txt` | `/setup`, `/` | Chromium over DevTools, eleven measurements | Welcome and Studio matrix, Home at 4K, the motion trace, the missing feedback-sound opt-out and the limits. Note: `docs/release/v0.6.2-visual-acceptance.md`. |
 | `2026-12-10-setup-flow.txt` | `/setup`, `/` | Chromium over DevTools, nine measurements | Easy and Advanced paths, the exits, pause and resume, the phone layout and the light-theme contrast. Note: `docs/release/v0.6.2-setup-workflow.md`. |
 | `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the three before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |

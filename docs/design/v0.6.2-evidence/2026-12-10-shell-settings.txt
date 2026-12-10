@@ -1,0 +1,44 @@
+KinoraTV v0.6.2 shell and Settings architecture browser evidence
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209. Application version 0.6.2.
+Browser: Google Chrome 156.0.8078.79, headless, driven over the DevTools protocol. The target is brought to the front, and key presses use Input.dispatchKeyEvent.
+Server: Vite dev server on 127.0.0.1:4198.
+Command: KINORA_CDP_PROFILE=/tmp/shell-settings-profile KINORA_E2E_EVIDENCE_DIR=/tmp/shell-settings-evidence node scripts/e2e/shell-settings.cdp.mjs
+Fixture: one default profile, demo mode on, and a completed setup record. No network access and no real source.
+
+Run output:
+
+MEASURE navigation placement: sidebar customize controls 0, Settings rows 29, groups 4
+MEASURE customization: hidden saved ["movies-series"], sidebar /movies after hide false, after show true
+MEASURE compact flyout hit test: spill "DIV.settings-search|", inside "A.sidebar-flyout-link|TV Guide"
+MEASURE compact flyout rows: panel [69,301], active null, style null
+MEASURE compact flyout: 4 destinations, unique 4, Escape focus "Live TV"
+MEASURE phone focus trace: []
+MEASURE phone drawer: 14 destinations, same as desktop true, Escape focus "Open menu"
+MEASURE settings map: desktop 1440px list [Experience & Controls, Content & Libraries, Recording & Household, System] 1440/1440px; tablet 1024px list [Experience & Controls, Content & Libraries, Recording & Household, System] 1024/1024px; phone 375px select [Experience & Controls 8, Content & Libraries 5, Recording & Household 3, System 3] 375/375px; tv 1920px list [Experience & Controls, Content & Libraries, Recording & Household, System] 1920/1920px; 4k 3840px list [Experience & Controls, Content & Libraries, Recording & Household, System] 3840/3840px; zoom200 720px select [Experience & Controls 8, Content & Libraries 5, Recording & Household 3, System 3] 720/720px
+MEASURE TV settings: groups 4, list true, select false, customize true
+PASS: navigation customization lives in Settings and drives the sidebar; the sidebar, compact flyout and phone drawer carry no duplicate customization and keep focus on Escape; Settings keeps a grouped category navigation from phone to 4K and at 200%.
+
+Measurements:
+
+- Navigation placement: the sidebar and the phone drawer contain no control that customises navigation (0 matches for customize, reorder or navigation density). Settings > Appearance shows the Navigation group with 29 destination rows and a Reset navigation action.
+- Navigation customisation: hiding Movies & Series saves `movies-series` in `kinora.sidebar.customization.v1.default`, removes `/movies` from the sidebar, and showing it again returns the destination.
+- Compact flyout at 1024x768: the icon dock opens the Live TV group with 4 destinations and no duplicate route. Escape closes it and focus returns to the group trigger.
+- Phone drawer at 375x812: the menu button opens the drawer with 14 destinations, the same set as the desktop sidebar. Escape closes it and focus returns to the Open menu button.
+- Settings map: the desktop, tablet, TV and 4K viewports show the grouped list with the same 4 groups. The phone and the 200% viewport (720x450 CSS pixels at device scale 2) show the grouped select with the same 4 groups and all 19 categories. No viewport has horizontal overflow.
+
+Recorded observation:
+
+- In compact mode the flyout overlays the Settings category column. Its translucent surface lets the teal selected category show through behind the Channels row, and the category strip is 20 px wider than the flyout, so a teal edge is visible outside the flyout. A hit test at that point returns the Settings search field, not a flyout element. This is overlap and transparency, not a flyout size defect. The owner can decide if the overlay needs more opacity.
+
+Line counts at this commit (row 210 census correction):
+- src/screens/Settings.tsx: 3968 lines.
+- src/screens/Settings.css: 1258 lines.
+- src/components/Sidebar.tsx: 1064 lines, and it contains SidebarCustomizationSettings.
+
+Limits:
+- Chromium only. Native WebKitGTK, a physical TV, a TV remote, a gamepad and touch input are not covered.
+- The TV, 4K and 200% states are emulated viewports.
+- History behaviour on Escape (a back entry) was not measured beyond the focus result.
+- No screen reader was run. Focus order is measured, not announced order.
+- One profile. Per-profile customisation storage is covered by the store tests.
