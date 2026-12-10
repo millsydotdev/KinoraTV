@@ -116,6 +116,13 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-library-watchlist-empty-1440x900.png` | `/library?tab=watchlist` | 1440 x 900, DPR 1 | The empty state after the film was removed. |
 | `2026-12-10-library-watchlist-empty-375x812.png` | `/library?tab=watchlist` | 375 x 812, DPR 1 | Phone width, no horizontal page overflow. |
 | `2026-12-10-library-surface.txt` | `/movies/low-orbit`, `/movies/harbour-lights`, `/library` | Chromium over DevTools, nine measurements | Watchlist and favourites add, the tabs and counts, a reload, hidden items and unhide, removal and phone width. Note: `docs/release/v0.6.2-library-surface.md`. |
+| `2026-12-10-artwork-series-stills-1440x900.png` | `/series/ninth-ward` | 1440 x 900, DPR 1 | Three season 2 episode cards with three different stills and no fallback tag. |
+| `2026-12-10-artwork-episode-detail-1440x900.png` | `/series/ninth-ward` | 1440 x 900, DPR 1 | The S02 E01 detail dialog with the same still as its card. |
+| `2026-12-10-artwork-custom-assigned-1440x900.png` | `/library?tab=artwork` | 1440 x 900, DPR 1 | One custom artwork, the red 2:3 poster record for `movie:low-orbit` and the saved toast. |
+| `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
+| `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
+| `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-artwork-identity.txt` | `/series/ninth-ward`, `/movies`, `/library?tab=artwork` | Chromium over DevTools, eight measurements | Episode still identity, the episode detail still, the baseline poster, the upload and its record, the custom poster on the grid, the restore and the phone width. Note: `docs/release/v0.6.2-artwork-identity.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.

@@ -1,0 +1,9 @@
+MEASURE episode stills: [{"code":"S02 E01","src":"/art/ninth-ward-2.jpg","fallback":false},{"code":"S02 E02","src":"/art/ninth-ward-3.jpg","fallback":false},{"code":"S02 E03","src":"/art/ninth-ward.jpg","fallback":false}]
+MEASURE episode detail: "S02 E01: Return Fare", still matches the card, source badge absent (the demo still is bundled with the episode)
+MEASURE baseline poster: /art/low-orbit.jpg
+MEASURE custom assignment: suggested Movie Poster2:3 for Movie, record {"title":"movie:low-orbit","type":"MOVIE POSTER","target":"movie:low-orbit","image":"data:image/png;base6"}
+MEASURE custom poster on the grid: data:image/png;base64,iVBORw0KGgoAAAANSU (1794 characters)
+MEASURE restore: custom artwork count ["0","0","0","0 KB"]
+MEASURE restore on the grid: /art/low-orbit.jpg
+MEASURE phone 375x812: heading "Personal Artwork Library", horizontal overflow 141 px, widest [{"tag":"button","cls":"tab","right":1241},{"tag":"button","cls":"tab","right":1128},{"tag":"button","cls":"tab","right":1005}]
+PASS: three episodes show three different stills that their detail views repeat with a named source, a user poster assigned through the Artwork Library replaces the curated poster on the Movies grid, and restore automatic artwork brings the curated poster back.
