@@ -38,14 +38,24 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-09-setup-studio-3840x2160-tv.png` | `/setup` Advanced | 3840 x 2160, DPR 1, TV mode | Three columns fill the viewport, no overflow. |
 | `2026-12-09-setup-responsive-matrix.txt` | `/setup` and `/setup` Advanced | Chromium over DevTools, six viewports | Measurements per viewport, the pass line and the before-fix assertion. Note: `docs/release/v0.6.2-setup-responsive-matrix.md`. |
 | `2026-12-09-player-control-hub-focus.txt` | `/watch/movie:harbour-lights` | Chromium over DevTools, four viewports | Focus containment, Tab and Shift+Tab wrap, Escape focus return and dock clearance measurements. Includes the negative control line. Note: `docs/release/v0.6.2-player-control-hub-focus.md`. |
+| `2026-12-10-help-centre-1440x900.png` | `/help` | 1440 x 900, DPR 1 | Full Help Centre: search, 23 guides found, Basics and Media groups. |
+| `2026-12-10-help-centre-1024x768.png` | `/help` | 1024 x 768, DPR 1 | Compact sidebar, two-column cards, no clipping. |
+| `2026-12-10-help-centre-720x450-dpr2.png` | `/help` | 720 x 450, DPR 2 | 200 percent of 1440x900. One-column cards, no horizontal overflow. |
+| `2026-12-10-help-centre-375x812.png` | `/help` | 375 x 812, DPR 2 | Phone layout with the menu button and stacked guidance cards. |
+| `2026-12-10-help-tour-prerequisite-1440x900.png` | `/help`, Discover and Data and privacy | 1440 x 900, DPR 1 | Without completed setup, the four tour cards show the setup prerequisite instead of a tour action. |
+| `2026-12-10-guided-tour-1024x768.png` | `/`, getting started step 1 | 1024 x 768, DPR 1 | Callout beside the highlighted Sources control, spotlight visible. |
+| `2026-12-10-guided-tour-720x450-dpr2.png` | `/`, getting started step 1 | 720 x 450, DPR 2 | 200 percent of 1440x900. Callout inside the viewport, target visible. |
+| `2026-12-10-guided-tour-375x812.png` | `/`, getting started step 1 | 375 x 812, DPR 2 | Phone layout with the menu control focused and the callout above it. |
+| `2026-12-10-help-tour-flow.txt` | `/help`, `/`, `/sources`, `/settings/data` | Chromium over DevTools, four viewports | Search, empty state, tour pause, resume and end, setup prerequisite, diagnostic report payload and the before-fix focus failure. Note: `docs/release/v0.6.2-help-tour-flow.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.
 
-The Control Hub captures, the setup matrix captures and their traces come from
-Google Chrome 156 driven over the DevTools protocol by
-`scripts/e2e/player-control-hub.cdp.mjs` and `scripts/e2e/setup-matrix.cdp.mjs`,
-not from Playwright.
+The Control Hub captures, the setup matrix captures, the Help and tour
+captures and their traces come from Google Chrome 156 driven over the DevTools
+protocol by `scripts/e2e/player-control-hub.cdp.mjs`,
+`scripts/e2e/setup-matrix.cdp.mjs` and `scripts/e2e/help-tour.cdp.mjs`, not
+from Playwright.
 
 ## Limits
 
@@ -59,3 +69,8 @@ not from Playwright.
 - The Settings folder picker flow (open, cancel, select, save, reopen) is
   covered by `src/screens/SettingsHonesty.test.tsx` with native mocks. The real
   native picker was not opened in this pass.
+- The Help and guided tour captures use Chrome key events, not a physical
+  keyboard, TV remote or touch input. The tour is not a modal and does not lock
+  the page behind it.
+- The diagnostic report is read from the generated Blob. The downloaded file
+  was not opened.

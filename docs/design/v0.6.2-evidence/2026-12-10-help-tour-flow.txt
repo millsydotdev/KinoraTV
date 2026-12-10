@@ -1,0 +1,46 @@
+KinoraTV v0.6.2 Help Centre and guided tour browser evidence
+Date: 2026-12-10
+Code under test: 3ab8cc6 (fix and new check). Application version 0.6.2.
+Browser: Google Chrome 156.0.8078.79, headless, driven over the DevTools protocol.
+Preview: production build served by vite preview on 127.0.0.1:4195.
+Command: KINORA_CDP_PROFILE=/tmp/help-cdp-profile KINORA_E2E_EVIDENCE_DIR=/tmp/help-evidence node scripts/e2e/help-tour.cdp.mjs
+Fixture: a fresh profile with completed onboarding, demo prefs and one default profile.
+No network access. No real source, account or media file.
+
+Run output:
+
+MEASURE 1440x900 Help: 23 articles, 5 groups, status "23 guides found", page 1440/1440px
+MEASURE tour: step 1 at Home focus nav-sources, step 2 at Sources focus source-add, callout inside true, page 1440/1440px
+MEASURE 1024x768: Help 23 articles, page 1024/1024px, clipped 0; tour callout inside true, target visible true
+MEASURE 720x450: Help 23 articles, page 720/720px, clipped 0; tour callout inside true, target visible true
+MEASURE 375x812: Help 23 articles, page 375/375px, clipped 0; tour callout inside true, target visible true
+MEASURE diagnostic report: generatedAt, app, system, sourcesSummary, librarySummary; 867 bytes; no credential fields
+PASS: Help searches, clears and explains its empty state; the guided tour starts from Help, pauses with Escape, resumes after reload, ends with focus return, stays inside 1440x900, 1024x768, 720x450 at 200 percent and 375x812; the troubleshooting guide opens the diagnostic report with no credential fields.
+
+Assertions in the run:
+- Help lists 23 articles in 5 groups and announces "23 guides found" in a polite live region.
+- The search field has the visible label "Search Help and Learning".
+- Typing "xmltv guide" leaves one article, "Live TV and guides", and "1 guide found".
+- Clear search appears with a query and takes Tab focus after the field.
+- An unmatched query shows "0 guides found" and the empty-state text.
+- Clear search restores 23 articles and empties the field.
+- The getting started tour starts from Help, routes to Home, and focuses the Sources link with a spotlight and a callout inside the viewport.
+- Enter on the highlighted Sources link advances to step 2 at /sources and focuses Add Source.
+- Escape saves status paused at step id add-source and returns focus to the main region.
+- Starting again from Help after a reload resumes step 2 at /sources.
+- End tour saves status dismissed and returns focus to the main region.
+- Without completed setup, the four tour cards show "Complete or defer setup before starting this tour" and offer no tour action.
+- At 1024x768, 720x450 at DPR 2 and 375x812 Help keeps 23 articles, no clipped card and no horizontal overflow, and the tour callout stays inside the viewport with a visible target.
+- The Troubleshooting article opens /settings/data. Export report writes a 867 byte report with generatedAt, app, system, sourcesSummary and librarySummary, and no password, token, streamUrl or credential field, then shows the "Diagnostic report downloaded" toast.
+
+Before the focus fix (same harness, guard absent), the tour focus assertion failed:
+AssertionError [ERR_ASSERTION]: Timed out waiting for tour focus on a navigation control
+document.activeElement was <button type="button" class="header-history-btn" aria-label="Go back">, so the route focus restore in restoreRouteFocus replaced the tour target 80 ms after the route change.
+After the fix (if a guided tour callout is open, restoreRouteFocus returns false), the same step passes with focus on the Sources link.
+
+Limits:
+- Chromium only. Native WebKitGTK, a physical TV, a TV remote and touch input are not covered.
+- Key events are real browser key events, not a physical keyboard or remote.
+- The runs use reduced motion off and a single default profile.
+- The diagnostic report is read from the generated Blob before download; the downloaded file on disk was not opened.
+- Help and the tour are checked without a populated guide, a source or account data.
