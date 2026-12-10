@@ -296,13 +296,13 @@
   background: var(--surface);
   border: 1px dashed var(--line-strong);
   border-radius: 16px;
-  padding: 64px 32px;
+  padding: clamp(32px, 6vw, 64px) clamp(16px, 4vw, 32px);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  max-width: 680px;
+  max-inline-size: min(100%, 680px);
   margin: 40px auto;
 }
 
@@ -334,8 +334,16 @@
 
 .artwork-empty-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 12px;
   margin-top: 8px;
+  max-inline-size: 100%;
+}
+
+.artwork-empty-actions .btn {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 
 /* Modal */

@@ -316,6 +316,55 @@ try {
   console.log(`MEASURE custom assignment: suggested ${suggested.type} for ${suggested.target}, record ${JSON.stringify(record)}`)
   await screenshot('artwork-custom-assigned-1440x900.png')
 
+  const setPhoneViewport = () => cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 375, height: 812, deviceScaleFactor: 1, mobile: true,
+  }, session)
+  const horizontalLayout = () => evaluate(`(() => {
+    const root = document.documentElement
+    const tabs = document.querySelector('[aria-label="Library sections"]')
+    const current = tabs.querySelector('[aria-selected="true"]')
+    const rect = tabs.getBoundingClientRect()
+    const activeRect = current.getBoundingClientRect()
+    return {
+      overflow: root.scrollWidth - root.clientWidth,
+      internalScroll: tabs.scrollWidth - tabs.clientWidth,
+      selected: current.id,
+      visible: activeRect.left >= rect.left - 1 && activeRect.right <= rect.right + 1,
+      focused: document.activeElement?.id,
+    }
+  })()`)
+  const expectLibraryTab = (id, focused = false) => waitFor(async () => {
+    const state = await horizontalLayout()
+    return state.selected === id && state.visible && (!focused || state.focused === id) ? state : null
+  }, `visible Library tab ${id}`)
+  const press = async (key) => {
+    const windowsVirtualKeyCode = { ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35 }[key]
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode }, session)
+  }
+
+  // The populated Artwork tab fits at phone size and internal tab scrolling stays usable.
+  assert.equal((await horizontalLayout()).overflow, 0, 'artwork: assigned poster fits on desktop')
+  await setPhoneViewport()
+  const populatedPhone = await expectLibraryTab('lib-tab-artwork')
+  assert.equal(populatedPhone.overflow, 0, 'artwork: assigned poster fits at 375 px')
+  assert.ok(populatedPhone.internalScroll > 0, 'library: overflow stays inside the tabs')
+  await screenshot('artwork-assigned-phone-375x812.png')
+  await evaluate(`document.getElementById('lib-tab-artwork').focus()`)
+  for (const [key, id] of [
+    ['End', 'lib-tab-hidden'],
+    ['Home', 'lib-tab-overview'],
+    ['ArrowLeft', 'lib-tab-hidden'],
+    ['ArrowRight', 'lib-tab-overview'],
+    ['ArrowRight', 'lib-tab-local'],
+    ['ArrowRight', 'lib-tab-artwork'],
+  ]) {
+    await press(key)
+    await expectLibraryTab(id, true)
+  }
+  assert.equal((await artworkStats()).values[0], '1', 'artwork: assigned poster survives keyboard navigation')
+  await cdp.send('Emulation.clearDeviceMetricsOverride', {}, session)
+
   // 4. The custom poster wins on the Movies grid.
   await navigate(`${origin}/movies`)
   const custom = await waitFor(async () => {
@@ -346,18 +395,12 @@ try {
 
   // 6. The artwork library fits a phone viewport without horizontal overflow.
   await navigate(`${origin}/library?tab=artwork`)
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true }, session)
-  await delay(600)
-  const phone = await evaluate(`(() => ({
-    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    heading: document.querySelector('.artwork-lib-title')?.textContent?.trim() ?? null,
-    widest: [...document.querySelectorAll('body *')]
-      .map((element) => ({ tag: element.tagName.toLowerCase(), cls: element.className?.toString?.().slice(0, 48) ?? '', right: Math.round(element.getBoundingClientRect().right) }))
-      .filter((entry) => entry.right > window.innerWidth)
-      .sort((a, b) => b.right - a.right)
-      .slice(0, 3),
-  }))()`)
-  console.log(`MEASURE phone 375x812: heading "${phone.heading}", horizontal overflow ${phone.overflow} px, widest ${JSON.stringify(phone.widest)}`)
+  await setPhoneViewport()
+  await waitFor(() => evaluate('!!document.querySelector(".artwork-empty-state")'), 'empty Artwork Library')
+  const phone = await expectLibraryTab('lib-tab-artwork')
+  assert.equal(phone.overflow, 0, 'artwork: empty state fits at 375 px')
+  assert.ok(phone.internalScroll > 0, 'library: empty artwork still has an internally scrollable tab strip')
+  console.log(`MEASURE phone 375x812: populated and empty Artwork Library have 0 px page overflow, with ${phone.internalScroll} px of internal tab scroll; Home, End and arrow keys keep the selected tab visible and focused`)
   await screenshot('artwork-phone-375x812.png')
   await cdp.send('Emulation.clearDeviceMetricsOverride', {}, session)
 
