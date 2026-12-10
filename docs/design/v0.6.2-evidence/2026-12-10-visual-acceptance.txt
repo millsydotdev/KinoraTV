@@ -1,0 +1,48 @@
+KinoraTV v0.6.2 visual acceptance and motion browser evidence
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209. Application version 0.6.2.
+Browser: Google Chrome 156.0.8078.79, headless, driven over the DevTools protocol.
+Server: Vite dev server on 127.0.0.1:4197.
+Command: KINORA_CDP_PROFILE=/tmp/visual-acceptance-profile KINORA_E2E_EVIDENCE_DIR=/tmp/visual-acceptance-evidence node scripts/e2e/visual-acceptance.cdp.mjs
+Fixture: a fresh profile with one default profile. The Welcome and Studio states leave the onboarding record empty. The Home and motion states seed a completed setup with demo content.
+No network access. No real source, account or media file.
+
+Run output:
+
+MEASURE welcome desktop: mode desktop, theme slate, heading "Welcome to Kinora", page 1440/1440px, height 900/900px, overflow false
+MEASURE welcome light: mode desktop, theme light, heading "Welcome to Kinora", page 1440/1440px, height 900/900px, overflow false
+MEASURE welcome phone: mode desktop, theme slate, heading "Welcome to Kinora", page 375/375px, height 993/812px, overflow false
+MEASURE welcome TV 1080p: mode tv, theme slate, heading "Your personal media center, your way", page 1920/1920px, height 1431/1080px, overflow false
+MEASURE welcome TV 4K: mode tv, theme slate, heading "Your personal media center, your way", page 3840/3840px, height 2160/2160px, overflow false
+MEASURE TV welcome heights: 1080p 1431px, 4K 2160px
+MEASURE studio desktop: mode desktop, theme slate, heading "Welcome to Kinora", page 1440/1440px, height 900/900px, overflow false
+MEASURE studio tablet: mode desktop, theme slate, heading "Welcome to Kinora", page 1024/1024px, height 768/768px, overflow false
+MEASURE studio phone: mode desktop, theme slate, heading "Welcome to Kinora", page 375/375px, height 1833/812px, overflow false
+MEASURE home 4K: mode desktop, theme slate, heading "Low Orbit", page 3840/3840px, height 5471/2160px, overflow false
+MEASURE motion: default refined/preference 0.14s, 0.14s, 0.14s, 0.14s, minimal minimal 0.046s, app reduce reduce/application 0s, system reduce reduce/system 0s
+PASS: Welcome and Studio stay inside desktop, tablet, phone, 1080p TV and 4K TV; the light theme keeps its contrast; Home at 4K shows the Home hero and rails; the motion preference, the application opt-out and the system reduce preference all change the transition trace.
+
+Assertions in the run:
+- The desktop Welcome fits 1440x900 with no horizontal overflow. Easy Setup comes first and both exits are present.
+- The light theme Welcome keeps the dark artwork text tokens and the saved light theme. The heading contrast is at least 4.5:1.
+- The phone Welcome fits 375 wide with no horizontal overflow, and the page scrolls to 993 px.
+- The 1080p TV Welcome uses TV mode. The five actions keep the reference order: Easy Setup, Advanced Setup, Restore a backup, Explore sample content, Set up later.
+- The 4K TV Welcome fits one 3840x2160 screen. The 1080p TV Welcome is 1431 px tall, so it scrolls.
+- The Studio opens at 1440x900, 1024x768 and 375x812 with the Spatial Configuration Studio subtitle, no horizontal overflow and the same content.
+- Home at 3840x2160 is the Home route. It shows the Home hero and at least three rails, and it is not the Settings page. The page scrolls to 5471 px, which is expected for the rail feed.
+- Motion default: the saved refined intensity is applied, the source is the preference, and a transition runs at 0.14 s.
+- Motion minimal: the minimal intensity is applied and the same transition measures 0.046 s, shorter than the default.
+- Application opt-out: the reduce mode is applied, the source is the application and the transition measures 0 s.
+- System reduce preference: the reduce mode is applied, the source is the system and the transition measures 0 s.
+
+Gap found and recorded:
+- The feedback sound module exposes setSoundFeedbackEnabled, but no application code calls it. Only src/lib/soundEffects.test.ts exercises it, and LiveTV calls playChannelSwitchSound on a channel switch. A user has no control that turns feedback sound off. This run cannot hear audio, so the sound itself is not verified. The row stays open.
+
+Limits:
+- Chromium only. Native WebKitGTK, a real 4K TV panel, a physical TV, a TV remote, a gamepad and touch input are not covered.
+- The 4K and TV captures are emulated viewports in a desktop browser, not a native 4K display.
+- The motion trace measures computed transition durations on one Home control. It does not trace every animation, and it does not measure frame pacing or dropped frames.
+- Audio feedback is not audible in a headless run. The gap above records the missing opt-out, not a sound quality result.
+- One default profile. Per-profile visual state is covered by the store tests, not by this run.
+- The 1080p TV Welcome scrolls. The owner still has to decide whether a 1080p TV should fit on one screen.
+- Physical zoom and TV viewing distance are not covered.

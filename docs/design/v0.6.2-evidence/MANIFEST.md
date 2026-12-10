@@ -74,6 +74,17 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-setup-home-after-easy-1440x900.png` | `/` | 1440 x 900, slate | Home after finishing the Easy path. |
 | `2026-12-10-setup-home-deferred-1440x900.png` | `/` | 1440 x 900, slate | Home after Set up later, with the connect sources banner. |
 | `2026-12-10-setup-resumed-channels-1440x900.png` | `/setup` | 1440 x 900, slate | The channel step restored after Save and leave. |
+| `2026-12-10-visual-welcome-1440x900.png` | `/setup` | 1440 x 900, slate | Desktop Welcome, Easy Setup first, both exits. |
+| `2026-12-10-visual-welcome-light-1440x900.png` | `/setup` | 1440 x 900, light | The light theme keeps the dark artwork text tokens. |
+| `2026-12-10-visual-welcome-375x812.png` | `/setup` | 375 x 812 at DPR 2 | Phone Welcome, page 993 px tall, no horizontal overflow. |
+| `2026-12-10-visual-welcome-tv-1920x1080.png` | `/setup` | 1920 x 1080, TV mode | Five actions in reference order. Page 1431 px tall, so it scrolls. |
+| `2026-12-10-visual-welcome-tv-3840x2160.png` | `/setup` | 3840 x 2160, TV mode | The Welcome fits one 4K screen. |
+| `2026-12-10-visual-studio-1440x900.png` | `/setup` Advanced | 1440 x 900, slate | Spatial Configuration Studio on desktop. |
+| `2026-12-10-visual-studio-1024x768.png` | `/setup` Advanced | 1024 x 768, slate | Studio on a tablet viewport. |
+| `2026-12-10-visual-studio-375x812.png` | `/setup` Advanced | 375 x 812 at DPR 2 | Studio on a phone viewport, page 1833 px tall. |
+| `2026-12-10-visual-home-3840x2160.png` | `/` | 3840 x 2160, slate | A real Home capture at 4K: hero, sample rails, Live TV rail and catalogue. Not Settings. |
+| `2026-12-10-visual-motion-reduced-system-1440x900.png` | `/` | 1440 x 900, system reduce motion | Home with transitions at 0 s and the system as the motion source. |
+| `2026-12-10-visual-acceptance.txt` | `/setup`, `/` | Chromium over DevTools, eleven measurements | Welcome and Studio matrix, Home at 4K, the motion trace, the missing feedback-sound opt-out and the limits. Note: `docs/release/v0.6.2-visual-acceptance.md`. |
 | `2026-12-10-setup-flow.txt` | `/setup`, `/` | Chromium over DevTools, nine measurements | Easy and Advanced paths, the exits, pause and resume, the phone layout and the light-theme contrast. Note: `docs/release/v0.6.2-setup-workflow.md`. |
 | `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the three before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |
 
