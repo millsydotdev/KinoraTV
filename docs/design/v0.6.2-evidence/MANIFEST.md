@@ -103,6 +103,13 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-visual-acceptance.txt` | `/setup`, `/` | Chromium over DevTools, eleven measurements | Welcome and Studio matrix, Home at 4K, the motion trace, the missing feedback-sound opt-out and the limits. Note: `docs/release/v0.6.2-visual-acceptance.md`. |
 | `2026-12-10-setup-flow.txt` | `/setup`, `/` | Chromium over DevTools, nine measurements | Easy and Advanced paths, the exits, pause and resume, the phone layout and the light-theme contrast. Note: `docs/release/v0.6.2-setup-workflow.md`. |
 | `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the three before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |
+| `2026-12-10-reader-open-1440x900.png` | `/books`, Reader open | 1440 x 900, DPR 1 | A local text book with three chapters, chapter one open, 12 paragraphs and the Contents (3) control. |
+| `2026-12-10-reader-appearance-wide-1440x900.png` | `/books`, Reader appearance | 1440 x 900, DPR 1 | Wide measure, wide margins and continuous flow selected, 840 px reading column. |
+| `2026-12-10-reader-bookmark-return-1440x900.png` | `/books`, Reader bookmark | 1440 x 900, DPR 1 | The bookmark chip returned the reader to chapter three, paragraph five. |
+| `2026-12-10-reader-resume-1440x900.png` | `/books`, Reader reopened after a reload | 1440 x 900, DPR 1 | The bookshelf entry reopened at chapter three with the saved paragraph and the saved appearance. |
+| `2026-12-10-reader-hostile-html-1440x900.png` | `/books`, hostile HTML book | 1440 x 900, DPR 1 | The visible prose is kept and the iframe, SVG and canvas fallback text is absent. |
+| `2026-12-10-reader-hostile-html-375x812.png` | `/books`, hostile HTML book | 375 x 812, DPR 1 | Phone width, no horizontal page overflow, reader width 375 px. |
+| `2026-12-10-reader-surface.txt` | `/books` | Chromium over DevTools, nine measurements | Open, appearance, contents, search, bookmark, bookshelf, resume, hostile HTML and phone width. Note: `docs/release/v0.6.2-reader-surface.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.

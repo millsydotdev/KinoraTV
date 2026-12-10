@@ -90,6 +90,9 @@ export function BookReaderModal({
   const [showSettings, setShowSettings] = useState(false)
   const [showToc, setShowToc] = useState(false)
   const [bookSearch, setBookSearch] = useState('')
+  // The saved position must be applied before the first save, or the mount
+  // render writes its zero position over this profile's saved progress.
+  const [restoredBookKey, setRestoredBookKey] = useState<string | null>(null)
 
   useEffect(() => {
     if (readerPreferencesProfile === profileId) return
@@ -120,6 +123,7 @@ export function BookReaderModal({
   }, [])
 
   useEffect(() => {
+    if (!isOpen) setRestoredBookKey(null)
     if (!isOpen && document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {})
   }, [isOpen])
 
@@ -177,6 +181,7 @@ export function BookReaderModal({
       setParagraphIndex(0)
       setBookmarks([])
     }
+    setRestoredBookKey(bookKey)
   }, [isOpen, bookKey, profileId, effectiveChapters.length, isPdfMode, readingMode])
 
   useEffect(() => {
@@ -192,7 +197,7 @@ export function BookReaderModal({
 
   // Persist reading progress automatically whenever chapter changes
   useEffect(() => {
-    if (!isOpen || progressPageCount === 0 || useSamplePreview) return
+    if (!isOpen || progressPageCount === 0 || useSamplePreview || restoredBookKey !== bookKey) return
     saveBookProgress(
       {
         bookKey,
@@ -208,7 +213,7 @@ export function BookReaderModal({
       },
       profileId,
     )
-  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex, progressPageCount, readingPercent, bookmarks, profileId, useSamplePreview, isPdfMode])
+  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex, progressPageCount, readingPercent, bookmarks, profileId, useSamplePreview, isPdfMode, restoredBookKey])
 
   // Text zoom belongs to the reading surface, not the toolbar or PDF viewer.
   useEffect(() => {

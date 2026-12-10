@@ -1,0 +1,10 @@
+MEASURE open: title "Reader Proof Book", chapter "Chapter 1", 12 paragraphs, "Contents (3)"
+MEASURE appearance: wrap "book-reader-content-wrap margins-wide is-continuous", column 840px, saved wide/wide/continuous
+MEASURE contents: chapter "Chapter 2" after a contents jump
+MEASURE search: 1 result(s) ["3. Chapter 3"], chapter "Chapter 3", sentinel 0 px below the content top
+MEASURE bookmark: "Remove bookmark Section 3, paragraph 5: Chapter 3", returned chapter "Chapter 3", paragraph 0 px below the content top
+MEASURE bookshelf: "Reader Proof Book (81%)"
+MEASURE resume: chapter "Chapter 3", paragraph 0 px below the content top, flow Continuous, measure Wide
+MEASURE hostile html: 82 characters of prose, 0 embedded elements, injected dataset null
+MEASURE phone 375x812: horizontal overflow 0 px, reader width 375 px
+PASS: a local text book opens with three chapters, appearance settings and continuous flow are saved, contents and in-book search reach a paragraph, a bookmark returns to it, progress and appearance survive a reload, and hostile HTML keeps its prose without its embedded text.

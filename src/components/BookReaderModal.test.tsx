@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useState } from 'react'
+import { act, StrictMode, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BookReaderModal } from './BookReaderModal'
@@ -188,6 +188,39 @@ describe('Book reader keyboard and modal behavior', () => {
 
     await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')?.click())
     expect(reader.querySelector('[aria-label="Table of contents and bookmarks"]')?.textContent).toContain('Saved section')
+  })
+
+  it('keeps the saved progress and bookmarks when a book reopens with its file loaded', async () => {
+    localStorage.setItem('kinora.reading_progress.v1', JSON.stringify({
+      'txt:saved-book': {
+        bookKey: 'txt:saved-book',
+        title: 'Saved book',
+        chapterIndex: 1,
+        paragraphIndex: 0,
+        totalChapters: 2,
+        percent: 50,
+        bookmarks: [{ id: 'bm-1', chapterIndex: 1, label: 'Saved section', createdAt: '2026-12-09T00:00:00Z' }],
+        updatedAt: '2026-12-09T00:00:00Z',
+      },
+    }))
+    const initialBook = {
+      id: 'txt:saved-book',
+      title: 'Saved book',
+      author: 'Reader',
+      format: 'txt' as const,
+      chapters: [
+        { title: 'First chapter', content: ['First chapter text.'] },
+        { title: 'Second chapter', content: ['Second chapter text.'] },
+      ],
+    }
+    await act(async () => root.render(
+      <StrictMode>
+        <BookReaderModal isOpen onClose={() => {}} title="Saved book" initialBook={initialBook} />
+      </StrictMode>,
+    ))
+    const stored = JSON.parse(localStorage.getItem('kinora.reading_progress.v1') ?? '{}')['txt:saved-book']
+    expect(stored).toMatchObject({ chapterIndex: 1 })
+    expect(stored.bookmarks).toHaveLength(1)
   })
 
   it('restores and persists the paragraph position inside a long chapter', async () => {
