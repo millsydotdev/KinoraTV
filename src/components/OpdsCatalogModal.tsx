@@ -48,6 +48,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [searchQuery, setSearchQuery] = useState('')
   const [customUrlInput, setCustomUrlInput] = useState('')
   const [acquiringHref, setAcquiringHref] = useState<string | null>(null)
+  const [acquisitionError, setAcquisitionError] = useState<{ message: string; retry: () => void } | null>(null)
   const acquisitionInFlightRef = useRef(false)
   const feedRequestGenerationRef = useRef(0)
   const failedHistoryActionRef = useRef<'push' | 'pop' | 'keep'>('keep')
@@ -57,6 +58,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     const generation = ++feedRequestGenerationRef.current
     setIsLoading(true)
     setFeedLoadError(null)
+    setAcquisitionError(null)
     setFailedUrl(null)
     try {
       const res = await fetchOpdsCatalogue(url)
@@ -160,11 +162,12 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     if (acquisitionInFlightRef.current) return
     acquisitionInFlightRef.current = true
     setAcquiringHref(href)
+    setAcquisitionError(null)
     try {
       const format = classifyEbookFormat(type, href)
       const isHtml = format === 'html'
       const isPlain = format === 'txt'
-      const isMarkdown = href.split('?')[0]?.toLowerCase().endsWith('.md') ?? false
+      const isMarkdown = type?.toLowerCase().includes('text/markdown') || (href.split('?')[0]?.toLowerCase().endsWith('.md') ?? false)
       const retryDownload = { label: 'Retry', run: () => { void handleAcquisitionClick(entry, href, type) } }
 
       if (format === 'other') {
@@ -181,7 +184,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
                   const parsed = extractParagraphsFromHtml(raw)
                   return parsed.paragraphs.length > 0
                     ? [{ title: parsed.title || entry.title, content: parsed.paragraphs }]
-                    : parsePlainTextToChapters(raw, entry.title)
+                    : []
                 })()
               : parsePlainTextToChapters(raw, entry.title)
             if (chapters.length > 0) {
@@ -198,18 +201,21 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
             }
           }
         } catch {
-          // Fall back to external reader link
+          // Keep the catalogue open and offer a retry below.
         }
       }
 
-      if (isPlain) {
-        toast(`Could not open the text edition of ${entry.title} in Kinora Reader.`, retryDownload)
+      if (isHtml && !onOpenBook) {
+        window.open(href, '_blank', 'noopener,noreferrer')
+        toast(`Opening web edition of ${entry.title}`)
         return
       }
 
-      if (isHtml) {
-        window.open(href, '_blank', 'noopener,noreferrer')
-        toast(`Opening web edition of ${entry.title}`)
+      if (isPlain || isHtml) {
+        setAcquisitionError({
+          message: `Could not open the ${isHtml ? 'HTML' : 'text'} edition of ${entry.title} in Kinora Reader.`,
+          retry: retryDownload.run,
+        })
         return
       }
 
@@ -317,6 +323,15 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
             <span>{feedLoadError} Retry or keep browsing the last loaded page.</span>
             <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading} onClick={() => void loadFeed(failedUrl, failedHistoryActionRef.current, failedCatalogIdRef.current)}>
               Retry
+            </button>
+          </div>
+        )}
+
+        {acquisitionError && (
+          <div className="opds-feed-error" role="alert">
+            <span>{acquisitionError.message}</span>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={acquiringHref !== null} onClick={acquisitionError.retry}>
+              Retry edition
             </button>
           </div>
         )}

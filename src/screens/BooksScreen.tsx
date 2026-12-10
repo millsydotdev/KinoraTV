@@ -183,7 +183,7 @@ export function BooksScreen() {
         const saved = saveBookshelfEntry({ ...entry, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
         if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
         setBookshelf(saved)
-        openReader({ ...parsed, id: entry.id })
+        openReader({ ...parsed, id: entry.id, title: entry.title, author: entry.author })
         setUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
         setUnreadableBookIds((ids) => ids.filter((id) => id !== entry.id))
         return

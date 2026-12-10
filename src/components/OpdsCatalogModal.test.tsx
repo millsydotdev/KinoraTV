@@ -353,14 +353,38 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     })
 
     expect(startDownload).not.toHaveBeenCalled()
-    expect(toast).toHaveBeenCalledWith(
-      'Could not open the text edition of Book text in Kinora Reader.',
-      expect.objectContaining({ label: 'Retry', run: expect.any(Function) }),
-    )
-    const retry = toast.mock.calls.at(-1)?.[1]?.run
-    await act(async () => retry?.())
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open the text edition of Book text in Kinora Reader.')
+    const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry edition')
+    expect(retry).not.toBeUndefined()
+    await act(async () => retry?.click())
     expect(startDownload).not.toHaveBeenCalled()
     expect(onOpenBook).toHaveBeenCalledOnce()
+  })
+
+  it('keeps an unreadable XHTML acquisition in the catalogue and retries it without opening an external page', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('html-retry', [entry('xhtml', [
+      { rel: 'acquisition', href: 'https://books.example.test/book.xhtml', type: 'application/xhtml+xml', title: 'XHTML edition' },
+    ])]))
+    fetchMetadata.mockResolvedValueOnce('<script>not book text</script>').mockResolvedValueOnce('<p>Readable catalogue prose.</p>')
+    const onOpenBook = vi.fn()
+    const openWindow = vi.spyOn(window, 'open')
+    try {
+      await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} onOpenBook={onOpenBook} />))
+      await vi.waitFor(() => expect(host.textContent).toContain('XHTML edition'))
+      await act(async () => host.querySelector<HTMLButtonElement>('.opds-acq-btn')?.click())
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open the HTML edition')
+      expect(openWindow).not.toHaveBeenCalled()
+      expect(startDownload).not.toHaveBeenCalled()
+      expect(onOpenBook).not.toHaveBeenCalled()
+      const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry edition')
+      await act(async () => retry?.click())
+      expect(onOpenBook).toHaveBeenCalledWith(
+        expect.objectContaining({ format: 'html', chapters: [expect.objectContaining({ content: ['Readable catalogue prose.'] })] }),
+        expect.any(File),
+      )
+    } finally {
+      openWindow.mockRestore()
+    }
   })
 
   it('offers retry when the native OPDS download is not queued', async () => {

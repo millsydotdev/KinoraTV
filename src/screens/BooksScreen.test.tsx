@@ -141,6 +141,14 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(shelf.get('profile-reader')?.[0]).toMatchObject({ id: 'opds-entry-42', hasCachedFile: true, format: 'html' })
     expect(cacheBookFile).toHaveBeenCalledWith('opds-entry-42', expect.any(File), 'profile-reader')
 
+    parseLocalBookFile.mockResolvedValueOnce({
+      id: 'html:cached-edition',
+      title: 'Different embedded title',
+      author: 'Local Resource',
+      format: 'html',
+      chapters: [{ title: 'First Chapter', content: ['Saved text.'] }],
+    })
+
     act(() => root.unmount())
     await mount()
     await act(async () => {
@@ -150,6 +158,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(loadCachedBookFile).toHaveBeenCalledWith('opds-entry-42', 'profile-reader')
     expect(parseLocalBookFile).toHaveBeenCalledWith(expect.any(File))
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('opds-entry-42')
+    expect(host.querySelector('[data-testid="reader"]')?.textContent).toBe('Fixture OPDS Essay')
   })
 
   it('keeps OPDS book metadata on the shelf when the local file cache fails', async () => {
