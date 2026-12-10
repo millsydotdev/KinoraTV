@@ -1016,6 +1016,7 @@ export function Search() {
     <div className="page search">
       <div
         className="search-field-wrapper"
+        data-preserve-route-focus
         onBlur={(event) => {
           const next = event.relatedTarget
           if (next === input.current || (next instanceof Node && suggestionsPanel.current?.contains(next))) return

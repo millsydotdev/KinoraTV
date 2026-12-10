@@ -578,6 +578,8 @@ function Shell() {
     }
     restoreScroll()
     const timer = setTimeout(() => {
+      // An active control can own focus during a query-string update or delayed route restore.
+      if (document.activeElement?.closest('[data-preserve-route-focus]')) return
       // When a scroll position is being restored, a fallback focus must not jump the page.
       restoreRouteFocus(pathname, { revealFallback: saved === undefined || saved <= 0 })
     }, 80)
