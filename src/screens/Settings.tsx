@@ -1682,6 +1682,7 @@ function Section({ id }: { id: string }) {
               {['English', 'French', 'German', 'Spanish', 'Welsh', 'Original language'].map((l) => <option key={l}>{l}</option>)}
             </select>
           </Row>
+          {toggle('soundFeedback', 'Interface sounds', 'Plays a short tone when you change channel. Turn it off to silence every interface tone.')}
         </Group>
       )
     case 'subtitles':

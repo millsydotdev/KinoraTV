@@ -93,6 +93,10 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-shell-settings-zoom200-720x450.png` | `/settings/appearance` | 720 x 450 at scale 2 (200%) | The grouped select replaces the flat list. |
 | `2026-12-10-shell-compact-flyout-1024x768.png` | `/` | 1024 x 768, slate | The Live TV flyout from the icon dock, 4 destinations. The Settings column behind it shows through the glass. |
 | `2026-12-10-shell-phone-drawer-375x812.png` | `/` | 375 x 812 at DPR 2 | The phone drawer with 14 destinations and the close control. |
+| `2026-12-10-sound-opt-out-setting-on-1440x900.png` | `/settings/audio` | 1440 x 900, slate | Audio & Sound with Interface sounds on. |
+| `2026-12-10-sound-opt-out-setting-off-1440x900.png` | `/settings/audio` | 1440 x 900, slate | The same section with Interface sounds off. |
+| `2026-12-10-sound-default-on-live-1440x900.png` | `/live` | 1440 x 900, slate | Live TV with the default sound setting before the opt-out. |
+| `2026-12-10-sound-opt-out.txt` | `/settings/audio`, `/live` | Chromium over DevTools | The control, the saved preference, the reload path, the AudioContext counts and the missing audible check. Note: `docs/release/v0.6.2-sound-opt-out.md`. |
 | `2026-12-10-art-provenance.txt` | `public/art` | 103 images hashed, 49 warnings | The artwork register: dimensions, SHA-256, first commit and use site for every image, the five unused files, the 44 byte copies and the three photorealistic live scenes. Note: `docs/release/v0.6.2-artwork-provenance.md`. |
 | `2026-12-10-shell-settings.txt` | `/`, `/settings/appearance` | Chromium over DevTools, nine measurements | Navigation placement, the saved customisation, flyout and drawer Escape and focus, the Settings map, the line counts and the limits. Note: `docs/release/v0.6.2-shell-settings.md`. |
 | `2026-12-10-visual-acceptance.txt` | `/setup`, `/` | Chromium over DevTools, eleven measurements | Welcome and Studio matrix, Home at 4K, the motion trace, the missing feedback-sound opt-out and the limits. Note: `docs/release/v0.6.2-visual-acceptance.md`. |

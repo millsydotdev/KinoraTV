@@ -86,6 +86,7 @@ import { StoreProvider, useStore } from './state/store'
 import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
 import { UpdaterProvider, useUpdater } from './state/updater'
+import { setSoundFeedbackEnabled } from './lib/soundEffects'
 
 function Shell() {
   const store = useStore()
@@ -417,6 +418,10 @@ function Shell() {
     prefs.showArtworkBackgrounds,
     prefs.showMediaRatings,
   ])
+
+  useEffect(() => {
+    setSoundFeedbackEnabled(prefs.soundFeedback !== false)
+  }, [prefs.soundFeedback])
 
   useEffect(() => {
     const unregRemote = initGlobalRemoteNav()

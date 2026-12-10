@@ -408,6 +408,33 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).not.toContain('Backup restored successfully')
   })
 
+  it('offers an interface sound opt-out and saves it', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, soundFeedback: true }))
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/audio']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const control = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Interface sounds"]')
+    expect(control).not.toBeNull()
+    expect(control!.getAttribute('aria-checked')).toBe('true')
+    await act(async () => control!.click())
+    await settle()
+    expect(control!.getAttribute('aria-checked')).toBe('false')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).soundFeedback).toBe(false)
+  })
+
   it('rolls back earlier sections when a later section of a JSON backup is invalid', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, reduceTransparency: false }))
     localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({

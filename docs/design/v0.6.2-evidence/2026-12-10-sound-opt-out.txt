@@ -1,0 +1,36 @@
+KinoraTV v0.6.2 interface sound opt-out evidence
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209. Application version 0.6.2.
+Browser: Google Chrome 156.0.8078.79, headless, driven over the DevTools protocol.
+Server: Vite dev server on 127.0.0.1:4199.
+Command: KINORA_CDP_PROFILE=/tmp/sound-opt-profile KINORA_E2E_EVIDENCE_DIR=/tmp/sound-opt-evidence node scripts/e2e/sound-opt-out.cdp.mjs
+Fixture: one default profile, demo mode on, a completed setup record, and the default preferences.
+
+Run output:
+
+MEASURE sound on: AudioContext constructions after a channel switch 0
+MEASURE sound off after reload: AudioContext constructions after a channel switch 0
+MEASURE sound restored: AudioContext constructions after a channel switch 0
+PARTIAL: the Settings opt-out is present, saved, survives a reload and can be restored. A demo channel switch built no AudioContext even with the sound on, because a browser dev build has no Rust stream, so the silent path cannot be compared in this run.
+
+Assertions in the run:
+- Settings > Audio & Sound shows the Interface sounds control with the switch on by default.
+- Turning the control off sets `aria-checked` to false and saves `soundFeedback: false` in `kinora.prefs.v2`.
+- After a reload the saved preference is still false and the control reads off again.
+- Turning it back on saves `soundFeedback: true`.
+
+Unit and component tests:
+- `src/state/store.test.ts` checks that the default is true, that a false value is kept, and that a non-boolean value falls back to true.
+- `src/screens/SettingsHonesty.test.tsx` checks that the Settings control exists, starts on, turns off, and saves the opt-out.
+- `src/lib/soundEffects.test.ts` already checks that a disabled module plays no tone and builds no audio graph.
+- The focused run passed 44 tests in 2 files, and `npm run typecheck` passed.
+
+Gap found and recorded:
+- A channel switch in the browser dev build did not construct an AudioContext even with the sound on, because the browser has no Rust stream and the switch does not start playback. The run therefore proves the control and the saved preference, not the silence itself.
+- The audible result and the native channel switch are not covered. Row 209 stays open.
+
+Limits:
+- Chromium only. Native WebKitGTK, real audio output, a physical TV and a TV remote are not covered.
+- One profile. The preference is global, not per profile.
+- The AudioContext count is a proxy for the sound path. It is not a recording of the output.
+- No screen reader was run.

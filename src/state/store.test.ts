@@ -36,6 +36,13 @@ describe('saved preferences', () => {
     expect(sanitizePrefs({ ...defaultPrefs, reduceTransparency: 'yes' } as any).reduceTransparency).toBe(false)
   })
 
+  it('defaults interface sounds on and keeps an explicit opt-out', () => {
+    expect(defaultPrefs.soundFeedback).toBe(true)
+    expect(sanitizePrefs({ demoMode: true } as any).soundFeedback).toBe(true)
+    expect(sanitizePrefs({ ...defaultPrefs, soundFeedback: false } as any).soundFeedback).toBe(false)
+    expect(sanitizePrefs({ ...defaultPrefs, soundFeedback: 'no' } as any).soundFeedback).toBe(true)
+  })
+
   it('drops the removed source-checking settings so they are no longer stored', () => {
     const stored = { ...defaultPrefs, autoRefresh: true, refreshInterval: '12h', validateOnAdd: true, dropAfterFailures: '5', parallelChecks: 8 }
     const clean = sanitizePrefs(stored)

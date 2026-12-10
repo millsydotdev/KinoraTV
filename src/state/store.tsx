@@ -134,6 +134,8 @@ export interface Prefs {
   refreshSchedule: '4h' | '8h' | '12h' | '24h' | 'manual'
   /** Whether upcoming programme reminders trigger notifications (Finding 19). */
   reminderAlerts: boolean
+  /** Interface feedback tones on channel changes. Off silences the whole feedback path. */
+  soundFeedback: boolean
   /** Whether scheduled DVR recording events trigger notifications. */
   recordingAlerts: boolean
   /** Whether background source refresh completions trigger notifications. */
@@ -177,7 +179,7 @@ export const defaultPrefs: Prefs = {
   appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
-  reminderAlerts: true, recordingAlerts: true, refreshAlerts: false,
+  reminderAlerts: true, recordingAlerts: true, refreshAlerts: false, soundFeedback: true,
 }
 
 export const emptyLibrary: Library = {
@@ -303,6 +305,7 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     motion: sanitizeMotion(p.motion),
     refreshSchedule: pick('refreshSchedule', ['4h', '8h', '12h', '24h', 'manual']),
     reminderAlerts: p.reminderAlerts !== false,
+    soundFeedback: p.soundFeedback !== false,
     recordingAlerts: p.recordingAlerts !== false,
     refreshAlerts: p.refreshAlerts === true,
     timeFormat: pick('timeFormat', ['12h', '24h']),
