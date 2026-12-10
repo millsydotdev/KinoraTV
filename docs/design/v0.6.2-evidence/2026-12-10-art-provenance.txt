@@ -1,0 +1,71 @@
+KinoraTV v0.6.2 artwork provenance run
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209. Application version 0.6.2.
+Command: node scripts/art-provenance.mjs
+Output: the summary, the register and the warnings below. The register is repeated in docs/release/v0.6.2-artwork-provenance.md.
+
+MEASURE art: 103 images, 22.5 MiB, 59 distinct contents, 54 literal paths, 5 unused, 98 used, 49 warnings, 0 problems
+
+Warnings:
+- genres/audio-spoken.jpg: no use site in the source
+- genres/crime.jpg: same content as genres/crime-noir.jpg
+- genres/fantasy.jpg: same content as cartographer.jpg
+- genres/high-fantasy.jpg: same content as cartographer.jpg
+- genres/historical-documentary.jpg: same content as genres/biography.jpg
+- genres/kids.jpg: same content as genres/family.jpg
+- genres/lifestyle-cooking.jpg: same content as genres/cooking.jpg
+- genres/lifestyle.jpg: same content as genres/cooking.jpg
+- genres/live-entertainment.jpg: no use site in the source
+- genres/live-general.jpg: no use site in the source
+- genres/live-general.jpg: same content as genres/live-entertainment.jpg
+- genres/nature-documentary.jpg: same content as genres/live-nature.jpg
+- genres/nature-wildlife.jpg: same content as genres/live-nature.jpg
+- genres/news.jpg: same content as genres/live-news.jpg
+- genres/period-drama.jpg: no use site in the source
+- genres/period-drama.jpg: same content as ash-and-ivory.jpg
+- genres/podcasts.jpg: same content as genres/audio-spoken.jpg
+- genres/rock.jpg: same content as genres/music.jpg
+- genres/romance.jpg: same content as ash-and-ivory.jpg
+- genres/sports.jpg: same content as genres/live-sports.jpg
+- genres/superhero.jpg: same content as genres/action.jpg
+- genres/western.jpg: same content as copper-saints.jpg
+- glasshouse.jpg: same content as genres/thriller.jpg
+- hero-geometric-frame.png: no use site in the source
+- kingsmoor-2.jpg: same content as genres/historical.jpg
+- kingsmoor-3.jpg: same content as genres/supernatural-horror.jpg
+- kingsmoor.jpg: same content as genres/horror.jpg
+- live-concert.jpg: same content as genres/music.jpg
+- live-cooking.jpg: same content as genres/cooking.jpg
+- live-football.jpg: same content as genres/live-sports.jpg
+- live-kids.jpg: same content as genres/family.jpg
+- live-news.jpg: same content as genres/live-news.jpg
+- live-ocean.jpg: same content as genres/documentary.jpg
+- live-quiz.jpg: same content as genres/live-entertainment.jpg
+- live-wildlife.jpg: same content as genres/live-nature.jpg
+- long-quiet.jpg: same content as genres/war.jpg
+- low-orbit.jpg: same content as genres/space-opera.jpg
+- ninth-ward-3.jpg: same content as genres/police-procedural.jpg
+- ninth-ward.jpg: same content as genres/detective.jpg
+- northern-trace.jpg: same content as genres/travel.jpg
+- paper-kingdoms.jpg: same content as genres/animation.jpg
+- signal-fire.jpg: same content as genres/mystery.jpg
+- static-2.jpg: same content as genres/cyberpunk.jpg
+- understudies-2.jpg: same content as genres/classical.jpg
+- understudies-3.jpg: same content as genres/romcom.jpg
+- understudies.jpg: same content as genres/musical.jpg
+- undertow.jpg: same content as genres/crime-heist.jpg
+- velvet-hour.jpg: same content as genres/jazz.jpg
+- wildfire-season.jpg: same content as genres/historical-war.jpg
+
+PASS: every art file is a readable image with a recorded first commit and a resolved use site; no source path is missing and no register entry is duplicated.
+
+Visual review:
+- All 103 images were reviewed in three contact sheets at thumbnail size.
+- live-news.jpg, live-football.jpg and live-quiz.jpg were reviewed at 900 px wide.
+- No readable third-party logo, real film title or club badge was visible.
+- The three live scenes show photorealistic people in broadcast settings, so the owner should confirm them for a public release.
+
+Limits:
+- The file system and Git only. No image classifier or reverse image search was run.
+- The origin statement comes from AGENTS.md and the commit history, not from a per-file licence record.
+- "Used" is a source-text match. Runtime-built paths that share no literal are not detected.
