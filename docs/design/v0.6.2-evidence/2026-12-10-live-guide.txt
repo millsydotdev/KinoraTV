@@ -1,0 +1,15 @@
+MEASURE guide render: 14 channel rows, 122 programme blocks, ready 1695 ms after navigation started
+MEASURE guide channels: ["Northlight One","Northlight Two","Meridian News","Pitchside","Pitchside Extra"]
+MEASURE guide programmes: ["The Long Table, Northlight One, 16:30 to 17:30","The Ninth Ward, Northlight One, 17:30 to 18:30","Northlight Evening News, Northlight One, 18:30 to 19:00"]
+MEASURE guide day: "DAYThu 10 Dec (Today)", now indicator true
+MEASURE guide next day: "DAYFri 11 Dec (Tomorrow)", 169 programme blocks, first "The Ninth Ward, Northlight One, 00:00 to 01:00"
+MEASURE guide previous day: back to "DAYThu 10 Dec (Today)"
+MEASURE guide search "news": 2 of 14 rows, ["Northlight One","Meridian News"]
+MEASURE guide details: clicked "The Long Table, Northlight One, 16:30 to 17:30", panel title "The Long Table"
+MEASURE guide details close: Back to guide closes the panel
+MEASURE guide chips: ["All","Favourites"]
+MEASURE guide Favourites: 0 rows, empty text "null"
+MEASURE guide All: 14 rows restored
+MEASURE guide category drawer: "Channel Categories and Bouquets", 10 entries ["All14","Favourites","Entertainment3","News2","Sports2","Documentary2"]
+MEASURE guide phone 375x812: horizontal overflow 0 px, 14 rows, 227 programme blocks
+PASS: the guide renders channel rows and programme blocks, day stepping changes the schedule and returns, the search filters the rows, a programme opens its details panel and Back to guide closes it, the Favourites chip empties the guide and All restores it, the category drawer opens and closes, and the guide keeps its rows at phone width.

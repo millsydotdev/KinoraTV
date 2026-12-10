@@ -122,6 +122,14 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-live-guide-default-1440x900.png` | `/live` | 1440 x 900, DPR 1 | The guide with 14 channel rows, the programme blocks, the day label and the now indicator. |
+| `2026-12-10-live-guide-next-day-1440x900.png` | `/live` (next day) | 1440 x 900, DPR 1 | The guide after the Next day step, labelled Fri 11 Dec (Tomorrow). |
+| `2026-12-10-live-guide-search-1440x900.png` | `/live` with the query news | 1440 x 900, DPR 1 | The guide filtered to two channel rows. |
+| `2026-12-10-live-guide-details-1440x900.png` | `/live` with a programme selected | 1440 x 900, DPR 1 | The programme details panel for The Long Table with its time, certificate, description and the recording and catch-up states. |
+| `2026-12-10-live-guide-favourites-empty-1440x900.png` | `/live` (Favourites chip) | 1440 x 900, DPR 1 | The empty guide after the Favourites chip. |
+| `2026-12-10-live-guide-category-drawer-1440x900.png` | `/live` (category drawer) | 1440 x 900, DPR 1 | The Channel Categories and Bouquets drawer with its counts. |
+| `2026-12-10-live-guide-phone-375x812.png` | `/live` | 375 x 812, DPR 1 | The guide at phone width, no horizontal page overflow. |
+| `2026-12-10-live-guide.txt` | `/live` | Chromium over DevTools, 14 measurements | The guide render and its timing, the channels and programmes, the day label and stepping, the search, the details panel and its close, the chips, the category drawer and phone width. Note: `docs/release/v0.6.2-live-guide.md`. |
 | `2026-12-10-browse-movies-default-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies browse tab with its eight section tabs, the controls and the rails. |
 | `2026-12-10-browse-movies-grid-1440x900.png` | `/movies` (A-Z tab) | 1440 x 900, DPR 1 | The 29 poster grid in title order. |
 | `2026-12-10-browse-movies-sort-oldest-1440x900.png` | `/movies?sort=oldest` | 1440 x 900, DPR 1 | The same grid in oldest first order. |
