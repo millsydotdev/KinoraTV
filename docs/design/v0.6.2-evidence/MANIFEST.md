@@ -63,7 +63,7 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-material-settings-controls-1440x900.png` | `/settings/appearance` | 1440 x 900, slate | The Material preset select with 11 presets and the Performance tier select with four tiers, showing the saved spatial and full values. |
 | `2026-12-10-material-lab-comparison-1440x900.png` | `/dev/material-lab` | 1440 x 900, slate | Baseline and candidate cards side by side, plus 14 preset samples. Dev server only. |
 | `2026-12-10-material-lab-overlap-1440x900.png` | `/dev/material-lab` | 1440 x 900, slate | The overlap environment with two nested material surfaces and no overflow. Dev server only. |
-| `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the two before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |
+| `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the three before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.

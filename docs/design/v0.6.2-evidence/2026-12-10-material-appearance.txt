@@ -43,8 +43,8 @@ Assertions in the run:
 - The dev Material Lab renders 12 baseline samples, 2 candidate samples, 14 preset samples and, in the overlap environment, 2 nested surfaces with no overflow.
 
 Negative controls in the run:
-- The hero wordmark and grid are hidden only under forced colors. The same elements are present in every other state.
-- The sample flag and the card menu and dismiss controls do not overlap in any state. Before the fix the flag sat under the dismiss control, which cut the word "Sample" to "Sa".
+- The hero wordmark is hidden only under forced colors and is present in every other measured state. The grid is hidden by the same rule but is not measured.
+- The sample flag and the card menu and dismiss controls do not overlap in any state. Before the fix the flag sat under the dismiss control, which cut the word "Sample" to "Sa". The grid hiding is not measured, and the forced-colors palette is not a contrast measurement.
 
 Limits:
 - Chromium only. Native WebKitGTK, a physical TV, a TV remote, a gamepad and touch input are not covered.
