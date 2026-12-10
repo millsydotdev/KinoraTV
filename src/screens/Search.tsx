@@ -145,6 +145,7 @@ export function Search() {
   const isVoiceSearchEnabled = useFeatureFlag('voiceSearch')
   const isSmartCollectionsEnabled = useFeatureFlag('smartCollections')
   const input = useRef<HTMLInputElement>(null)
+  const suggestionsPanel = useRef<HTMLDivElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const needle = q.trim().toLowerCase()
 
@@ -997,6 +998,8 @@ export function Search() {
     }
   }
 
+  const suggestionsOpen = showSuggestions && suggestions.length > 0
+
   const onResultsKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     const list = items()
@@ -1011,7 +1014,14 @@ export function Search() {
     <>
     <PageHeader title="Search" search={false} />
     <div className="page search">
-      <div className="search-field-wrapper">
+      <div
+        className="search-field-wrapper"
+        onBlur={(event) => {
+          const next = event.relatedTarget
+          if (next === input.current || (next instanceof Node && suggestionsPanel.current?.contains(next))) return
+          setShowSuggestions(false)
+        }}
+      >
         <div className="search-field">
           <Icon name="search" size={26} />
           <input
@@ -1021,20 +1031,52 @@ export function Search() {
             placeholder="Channels, programmes, films, series, media resources"
             aria-label="Search the catalogue and guide"
             aria-describedby="search-help"
+            aria-controls={suggestionsOpen ? 'search-quick-suggestions' : undefined}
             value={q}
             onChange={(e) => {
               setQ(e.target.value)
               setShowSuggestions(true)
             }}
             onFocus={() => setShowSuggestions(true)}
-            onBlur={() => {
-              // Slight delay to allow clicking suggestion buttons
-              window.setTimeout(() => setShowSuggestions(false), 200)
-            }}
             onKeyDown={onInputKey}
             autoComplete="off"
             spellCheck={false}
           />
+          {suggestionsOpen && (
+            <div
+              id="search-quick-suggestions"
+              ref={suggestionsPanel}
+              className="search-autocomplete-dropdown"
+              role="group"
+              aria-label="Quick suggestions"
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return
+                event.preventDefault()
+                event.stopPropagation()
+                input.current?.focus()
+                setShowSuggestions(false)
+              }}
+            >
+              <div className="search-autocomplete-header">Quick Suggestions</div>
+              {suggestions.map((s) => (
+                <button
+                  key={s.to + s.title}
+                  type="button"
+                  className="autocomplete-item"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setShowSuggestions(false)
+                    store.addRecentSearch(s.title)
+                    navigate(s.to)
+                  }}
+                >
+                  <Icon name="search" size={16} />
+                  <span className="autocomplete-title">{s.title}</span>
+                  <span className="autocomplete-type">{s.type}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {isVoiceSearchEnabled && (
             <VoiceSearchButton
               onSearchQuery={(query) => {
@@ -1065,30 +1107,8 @@ export function Search() {
           )}
         </div>
 
-        {showSuggestions && suggestions.length > 0 && (
-          <div className="search-autocomplete-dropdown" role="listbox" aria-label="Search suggestions">
-            <div className="search-autocomplete-header">Quick Suggestions</div>
-            {suggestions.map((s) => (
-              <button
-                key={s.to + s.title}
-                type="button"
-                className="autocomplete-item"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setShowSuggestions(false)
-                  store.addRecentSearch(s.title)
-                  navigate(s.to)
-                }}
-              >
-                <Icon name="search" size={16} />
-                <span className="autocomplete-title">{s.title}</span>
-                <span className="autocomplete-type">{s.type}</span>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
-      <p id="search-help" className="faint search-help">Searches your live channels, programme guide, on-demand titles, and media library. Down arrow moves into results, Escape clears.</p>
+      <p id="search-help" className="faint search-help">Searches your live channels, programme guide, on-demand titles, and media library. Tab through quick suggestions when shown. Down arrow moves into results. Escape closes suggestions or clears the search.</p>
 
       {savedSearchLoadFailed && (
         <p role="alert" className="field-error">
