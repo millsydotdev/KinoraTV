@@ -1,0 +1,9 @@
+MEASURE discover: 32 genre cards, count "32 collections", tabs ["All media","Movies","TV series","Live TV","Audio","Books"], filter "Filter genres..."
+MEASURE filter sci: 1 of 32 cards, ["11 titlesScience FictionSpace Opera • Cyberpunk • Dystopian "]
+MEASURE filter zzzz: "No matching genres"
+MEASURE genre Science Fiction: "11 titles available", 8 cards, subgenres ["All Science Fiction(11)","Space Opera(0)","Cyberpunk(0)","Dystopian Sci-Fi(0)","Time Travel(0)","Post-Apocalyptic(0)","Alien Encounters(0)"], formats ["All Formats","Movies","Series","Channels","Audio","Books"], sort "title"
+MEASURE format filters: 7 movies, 1 series, 8 cards with all formats, against 11 titles in the hero count and 8 cards before filtering
+MEASURE sort: first card "A Trip to the Moon" by title, "The Salt Meridian" by newest, 8 cards
+MEASURE unknown genre: "Genre Not Found"
+MEASURE phone 375x812: "Science Fiction", horizontal overflow 0 px, 8 cards
+PASS: Discover lists its categories and genres, the filter narrows and reports no matches, a genre page reports its title count with subgenres and format filters, the format filters and sort change the grid, and an unknown genre reports itself.

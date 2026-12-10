@@ -122,6 +122,14 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-discover-genres-1440x900.png` | `/discover` | 1440 x 900, DPR 1 | The category tabs, the genre filter and 32 genre cards. |
+| `2026-12-10-discover-genre-filter-1440x900.png` | `/discover` | 1440 x 900, DPR 1 | The sci filter with one Science Fiction card. |
+| `2026-12-10-discover-genre-page-1440x900.png` | `/genres/science-fiction` | 1440 x 900, DPR 1 | The hero count, subgenre pills, format filters, sort and the grid. |
+| `2026-12-10-discover-genre-movies-1440x900.png` | `/genres/science-fiction` | 1440 x 900, DPR 1 | The Movies format filter with 7 cards. |
+| `2026-12-10-discover-genre-sorted-1440x900.png` | `/genres/science-fiction` | 1440 x 900, DPR 1 | The newest sort with The Salt Meridian first. |
+| `2026-12-10-discover-genre-missing-1440x900.png` | `/genres/not-a-genre` | 1440 x 900, DPR 1 | The Genre Not Found state. |
+| `2026-12-10-discover-genre-phone-375x812.png` | `/genres/science-fiction` | 375 x 812, DPR 1 | The genre page at phone width, no horizontal page overflow. |
+| `2026-12-10-discover-genres.txt` | `/discover`, `/genres/science-fiction`, `/genres/not-a-genre` | Chromium over DevTools, eight measurements | The genre grid, the filter and its empty state, the genre count and controls, the format filters, sorting, the unknown genre and phone width. Note: `docs/release/v0.6.2-discover-genres.md`. |
 | `2026-12-10-search-idle-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The idle state with Recent Searches, Browse by Genre and the scope chips. |
 | `2026-12-10-search-results-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The orbit query with three groups and the type counts. |
 | `2026-12-10-search-movies-filter-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The Movies filter with one group and one card. |
