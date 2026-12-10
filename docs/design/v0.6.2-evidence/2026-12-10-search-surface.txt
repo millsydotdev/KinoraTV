@@ -1,0 +1,10 @@
+MEASURE idle: headings ["Recent Searches","Browse by Genre"], 16 genre links, hint "Searches you run with Enter are kept here on this device."
+MEASURE chips: [{"label":"All 3","pressed":"true"},{"label":"On TV Today 1","pressed":"false"},{"label":"Movies 1","pressed":"false"},{"label":"Media Resources 1","pressed":"false"},{"label":"HD Only","pressed":"false"}]
+MEASURE query orbit: total "All 3", groups ["On TV Today","Movies","Media Resources"], films 1, first ["Orbit","Low Orbit","Hubble Space Telescope Video Archive"]
+MEASURE movies filter: 1 cards, groups ["Movies"]
+MEASURE library scope: notice "Showing results filtered to My Library only.Search all catalogue content", empty state "Nothing found for “orbit”"
+MEASURE saved search: label "Saved search", listed ["orbit(films)","Action","Martial Arts","Superhero","Spy & Espionage","Adventure","Animation","Anime","Comedy","Sitcom","Dark Comedy","Crime","Detective & Whodunit","Police Procedural","True Crime","Documentary","Drama"], removed
+MEASURE recent search: listed ["orbit"], removed
+MEASURE no results: "Nothing found for “zzzz”"
+MEASURE phone 375x812: horizontal overflow 0 px, 3 result cards
+PASS: the idle state, a grouped query with type counts, the films filter, the library scope with an empty library, a saved search, a recent search, the no-results state and phone width all behave as declared.

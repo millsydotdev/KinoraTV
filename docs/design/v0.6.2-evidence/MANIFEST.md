@@ -122,6 +122,13 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-search-idle-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The idle state with Recent Searches, Browse by Genre and the scope chips. |
+| `2026-12-10-search-results-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The orbit query with three groups and the type counts. |
+| `2026-12-10-search-movies-filter-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The Movies filter with one group and one card. |
+| `2026-12-10-search-library-scope-1440x900.png` | `/search` | 1440 x 900, DPR 1 | My Library Only with the scope notice and the empty state. |
+| `2026-12-10-search-no-results-1440x900.png` | `/search` | 1440 x 900, DPR 1 | The zzzz query with the no-results state. |
+| `2026-12-10-search-phone-375x812.png` | `/search?q=orbit` | 375 x 812, DPR 1 | The results at phone width, no horizontal page overflow. |
+| `2026-12-10-search-surface.txt` | `/search` | Chromium over DevTools, nine measurements | Idle, scope chips, a grouped query, the Movies filter, the library scope, a saved search, a recent search, no results and phone width. Note: `docs/release/v0.6.2-search-surface.md`. |
 | `2026-12-10-collections-dialog-1440x900.png` | `/movies/low-orbit` | 1440 x 900, DPR 1 | Add to a collection, with no collections yet and the new name entered. |
 | `2026-12-10-collections-list-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | The Collections tab with Rainy Sunday at 2 titles. |
 | `2026-12-10-collections-detail-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | Rainy Sundays with Rename, Export M3U and Delete, one item and its remove control. |
