@@ -13,7 +13,6 @@ import { movies, series } from '../data/catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import {
   CANONICAL_GENRES,
-  getGenreById,
   type MediaType,
 } from '../data/genreTaxonomy'
 import {
@@ -60,6 +59,21 @@ export interface GenreCatalogueIndex {
     subgenreId?: string | null,
     mediaType?: MediaType | 'all',
   ) => GenreMediaEntry[]
+}
+
+function uniqueByMediaRef(entries: Iterable<GenreMediaEntry>): GenreMediaEntry[] {
+  const unique = new Map<string, GenreMediaEntry>()
+  for (const entry of entries) unique.set(entry.ref, entry)
+  return Array.from(unique.values())
+}
+
+function* genreWithSubgenres(
+  parent: GenreMediaEntry[],
+  subgenreIds: string[],
+  subgenres: Map<string, GenreMediaEntry[]>,
+): Iterable<GenreMediaEntry> {
+  yield* parent
+  for (const id of subgenreIds) yield* subgenres.get(id) ?? []
 }
 
 export function useGenreCatalogue(): GenreCatalogueIndex {
@@ -274,12 +288,18 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    // Compute counts
-    for (const [gid, list] of entriesByGenre.entries()) {
-      countsByGenre.set(gid, list.length)
+    // Count exactly the same typed records the shelves display. Demo and Open
+    // Catalogues share some refs; unrelated formats can share a bare source ID.
+    for (const [sid, list] of entriesBySubgenre) {
+      const unique = uniqueByMediaRef(list)
+      entriesBySubgenre.set(sid, unique)
+      countsBySubgenre.set(sid, unique.length)
     }
-    for (const [sid, list] of entriesBySubgenre.entries()) {
-      countsBySubgenre.set(sid, list.length)
+    for (const genre of CANONICAL_GENRES) {
+      const parent = entriesByGenre.get(genre.id) ?? []
+      const unique = uniqueByMediaRef(genreWithSubgenres(parent, genre.subgenreIds, entriesBySubgenre))
+      entriesByGenre.set(genre.id, unique)
+      countsByGenre.set(genre.id, unique.length)
     }
 
     const getEntriesForGenre = (
@@ -287,28 +307,10 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       subgenreId?: string | null,
       mediaType: MediaType | 'all' = 'all',
     ): GenreMediaEntry[] => {
-      let results: GenreMediaEntry[] = []
-
-      if (subgenreId) {
-        results = entriesBySubgenre.get(subgenreId) || []
-      } else {
-        const parentList = entriesByGenre.get(genreId) || []
-        // Also include items belonging to any subgenre of this parent
-        const subgenreIds = getGenreById(genreId)?.subgenreIds || []
-        const combined = new Map<string, GenreMediaEntry>()
-        for (const it of parentList) combined.set(it.id, it)
-        for (const subId of subgenreIds) {
-          const subItems = entriesBySubgenre.get(subId) || []
-          for (const it of subItems) combined.set(it.id, it)
-        }
-        results = Array.from(combined.values())
-      }
-
-      if (mediaType !== 'all') {
-        results = results.filter((it) => it.mediaType === mediaType)
-      }
-
-      return results
+      const results = subgenreId
+        ? entriesBySubgenre.get(subgenreId) ?? []
+        : entriesByGenre.get(genreId) ?? []
+      return mediaType === 'all' ? results : results.filter((it) => it.mediaType === mediaType)
     }
 
     return {
@@ -316,7 +318,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       entriesBySubgenre,
       countsByGenre,
       countsBySubgenre,
-      allEntries,
+      allEntries: uniqueByMediaRef(allEntries),
       getEntriesForGenre,
     }
   }, [store.demoTitles, store.isKidsMode, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.channels, store.mediaLibrary.allResources, customProviderMappings])

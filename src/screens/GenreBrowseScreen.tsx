@@ -98,9 +98,7 @@ export function GenreBrowseScreen() {
     )
   }
 
-  const totalCount = subgenre
-    ? (countsBySubgenre.get(subgenre.id) || items.length)
-    : (countsByGenre.get(genre.id) || items.length)
+  const visibleCount = items.length
 
   return (
     <div className="streaming-page genre-browse-screen">
@@ -191,7 +189,7 @@ export function GenreBrowseScreen() {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
               <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text)' }}>
-                {totalCount} {totalCount === 1 ? 'title available' : 'titles available'}
+                {visibleCount} {visibleCount === 1 ? 'title available' : 'titles available'}
               </span>
             </div>
           </div>

@@ -204,26 +204,33 @@ try {
   assert.match(genre.count ?? '', /^\d+ titles? available$/, 'genre: the page reports a title count')
   const total = Number((genre.count ?? '').replace(/[^0-9]/g, ''))
   assert.ok(total > 0, 'genre: the genre has titles')
+  assert.equal(total, genre.cards, 'genre: headline counts visible titles, not duplicate catalogue records')
+  assert.equal(Number(filtered[0].name.match(/^\d+/)?.[0]), total,
+    'discover: the genre card count agrees with the unfiltered genre page')
   assert.ok(genre.formats.includes('All Formats') && genre.formats.includes('Movies'), 'genre: the format filters are present')
   console.log(`MEASURE genre ${genre.title}: "${genre.count}", ${genre.cards} cards, subgenres ${JSON.stringify(genre.subgenres)}, formats ${JSON.stringify(genre.formats)}, sort "${genre.sort}"`)
   await screenshot('discover-genre-page-1440x900.png')
 
-  // 4. The format filters narrow the grid.
+  // 4. The format filters narrow the grid and its headline count.
+  const displayedCount = () => evaluate(`Number(document.querySelector('.genre-hero-desc + div span')?.textContent?.match(/^\\d+/)?.[0])`)
   await clickByText('.genre-browse-screen button.btn-small', 'Movies')
   const movies = await waitFor(async () => {
     const count = await evaluate('document.querySelectorAll(".genre-browse-screen a.card").length')
     return count > 0 && count < total ? count : null
   }, 'the movies-only grid')
+  assert.equal(await displayedCount(), movies, 'genre: Movies headline agrees with the grid')
   await clickByText('.genre-browse-screen button.btn-small', 'Series')
   const series = await waitFor(async () => {
     const count = await evaluate('document.querySelectorAll(".genre-browse-screen a.card").length')
     return count > 0 && count !== movies ? count : null
   }, 'the series-only grid')
+  assert.equal(await displayedCount(), series, 'genre: Series headline agrees with the grid')
   await clickByText('.genre-browse-screen button.btn-small', 'All Formats')
   const restored = await waitFor(async () => {
     const count = await evaluate('document.querySelectorAll(".genre-browse-screen a.card").length')
     return count === genre.cards ? count : null
   }, 'the restored grid')
+  assert.equal(await displayedCount(), restored, 'genre: resetting filters restores the headline count')
   console.log(`MEASURE format filters: ${movies} movies, ${series} series, ${restored} cards with all formats, against ${total} titles in the hero count and ${genre.cards} cards before filtering`)
   await screenshot('discover-genre-movies-1440x900.png')
 
