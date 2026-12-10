@@ -682,6 +682,21 @@
   flex-direction: column;
   gap: 8px;
 }
+/* The hero sits on artwork, so its text tokens stay dark-surface in every theme
+without remapping the action role tokens. */
+.home-hero-cinematic {
+  color: var(--text);
+  --text: var(--cinema-text);
+  --text-1: var(--cinema-text);
+  --text-2: var(--cinema-text-2);
+  --text-3: var(--cinema-text-3);
+  --fg: var(--cinema-text);
+  --fg-muted: var(--cinema-text-2);
+  --fg-dim: var(--cinema-text-3);
+  --muted: var(--cinema-text-3);
+  --text-faint: var(--cinema-text-3);
+}
+
 .home-hero-inner .demo-note { margin: 0; max-width: 100%; }
 
 .home-hero-tag {
@@ -1611,6 +1626,13 @@
   pointer-events: none;
   white-space: nowrap;
   user-select: none;
+}
+
+/* Forced colors paints the faint hero layers as solid CanvasText, so the
+decorative wordmark and grid would cover the title and actions. */
+@media (forced-colors: active) {
+  .home-hero-stage-watermark,
+  .home-hero-stage-grid { display: none; }
 }
 
 .home-hero-stage-medallion {

@@ -47,6 +47,23 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-guided-tour-720x450-dpr2.png` | `/`, getting started step 1 | 720 x 450, DPR 2 | 200 percent of 1440x900. Callout inside the viewport, target visible. |
 | `2026-12-10-guided-tour-375x812.png` | `/`, getting started step 1 | 375 x 812, DPR 2 | Phone layout with the menu control focused and the callout above it. |
 | `2026-12-10-help-tour-flow.txt` | `/help`, `/`, `/sources`, `/settings/data` | Chromium over DevTools, four viewports | Search, empty state, tour pause, resume and end, setup prerequisite, diagnostic report payload and the before-fix focus failure. Note: `docs/release/v0.6.2-help-tour-flow.md`. |
+| `2026-12-10-material-spatial-full-1440x900.png` | `/` | 1440 x 900, slate | Spatial Glass at the full tier: 70 percent opacity, 20px blur. The Sample flag now clears the card controls. |
+| `2026-12-10-material-spatial-balanced-1440x900.png` | `/` | 1440 x 900, slate | Spatial Glass at the balanced tier: the blur caps at 12px. |
+| `2026-12-10-material-spatial-lightweight-1440x900.png` | `/` | 1440 x 900, slate | Spatial Glass at the lightweight tier: no backdrop filter. |
+| `2026-12-10-material-spatial-solid-1440x900.png` | `/` | 1440 x 900, slate | Spatial Glass at the solid tier: 100 percent opacity, solid style. |
+| `2026-12-10-material-liquid-full-1440x900.png` | `/` | 1440 x 900, slate | Liquid Glass at the full tier: 68 percent opacity, 24px blur. |
+| `2026-12-10-material-matte-solid-1440x900.png` | `/` | 1440 x 900, slate | Matte resolves to the solid style and tier. |
+| `2026-12-10-material-high-contrast-1440x900.png` | `/` | 1440 x 900, slate | The High contrast preset resolves to the solid style and tier. |
+| `2026-12-10-material-reduced-transparency-1440x900.png` | `/` | 1440 x 900, slate, reduced transparency | The accessibility fallback removes the image layers and forces the solid tier. |
+| `2026-12-10-material-forced-colors-1440x900.png` | `/` | 1440 x 900, forced colors | Canvas palette. The decorative hero wordmark and grid are hidden so they do not cover the title and actions. |
+| `2026-12-10-material-increased-contrast-1440x900.png` | `/` | 1440 x 900, prefers-contrast more | The accessibility fallback forces the solid tier. |
+| `2026-12-10-material-spatial-full-light-1440x900.png` | `/` | 1440 x 900, light | Spatial full in the light theme. The hero keeps the cinema text tokens (18.05:1 kicker, 5:1 action). |
+| `2026-12-10-material-spatial-solid-light-1440x900.png` | `/` | 1440 x 900, light | Spatial solid in the light theme. |
+| `2026-12-10-material-spatial-full-720x450-dpr2.png` | `/` | 720 x 450 at DPR 2 | 200 percent of 1440x900. Optical style, sidebar backdrop and no horizontal overflow. |
+| `2026-12-10-material-settings-controls-1440x900.png` | `/settings/appearance` | 1440 x 900, slate | The Material preset select with 11 presets and the Performance tier select with four tiers, showing the saved spatial and full values. |
+| `2026-12-10-material-lab-comparison-1440x900.png` | `/dev/material-lab` | 1440 x 900, slate | Baseline and candidate cards side by side, plus 14 preset samples. Dev server only. |
+| `2026-12-10-material-lab-overlap-1440x900.png` | `/dev/material-lab` | 1440 x 900, slate | The overlap environment with two nested material surfaces and no overflow. Dev server only. |
+| `2026-12-10-material-appearance.txt` | `/`, `/settings/appearance`, `/dev/material-lab` | Chromium over DevTools, 12 states | State measurements, contrast figures, the two before and after fixes and the limits. Note: `docs/release/v0.6.2-material-appearance.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.
@@ -55,7 +72,10 @@ The Control Hub captures, the setup matrix captures, the Help and tour
 captures and their traces come from Google Chrome 156 driven over the DevTools
 protocol by `scripts/e2e/player-control-hub.cdp.mjs`,
 `scripts/e2e/setup-matrix.cdp.mjs` and `scripts/e2e/help-tour.cdp.mjs`, not
-from Playwright.
+from Playwright. The material appearance captures and their trace come from the
+same Chrome build driven by `scripts/e2e/material-appearance.cdp.mjs` against a
+Vite 8 dev server on 127.0.0.1:4193, because `/dev/material-lab` exists only in
+the dev build.
 
 ## Limits
 

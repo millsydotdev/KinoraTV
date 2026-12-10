@@ -1853,6 +1853,8 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
 .card-caption strong { font-weight: 600; font-size: 0.9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-caption span { color: var(--text-3); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-flag { position: absolute; top: 10px; right: 10px; z-index: 2; background: rgb(var(--scrim) / 0.8); color: #f3f5f8; font-size: 0.75rem; font-weight: 600; border-radius: var(--r-s); padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px; }
+/* The wide card keeps its menu and dismiss controls in the top-right corner. */
+.card-wide .card-flag { right: auto; left: 10px; }
 .card-poster-badges { position: absolute; top: 8px; right: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; pointer-events: none; }
 .card .progress { position: absolute; left: 14px; right: 14px; bottom: 8px; z-index: 1; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
 .card .progress > i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }

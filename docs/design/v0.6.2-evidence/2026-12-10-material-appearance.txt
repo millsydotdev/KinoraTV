@@ -1,0 +1,57 @@
+KinoraTV v0.6.2 material appearance browser evidence
+Date: 2026-12-10
+Code under test: the working tree of branch neon/v0.6.2-checklist-batch2-20261209 plus the fixes below. Application version 0.6.2.
+Browser: Google Chrome 156.0.8078.79, headless, driven over the DevTools protocol.
+Server: Vite 8 dev server on 127.0.0.1:4193. The dev server is required because /dev/material-lab exists only when import.meta.env.DEV is true.
+Command: KINORA_CDP_PROFILE=/tmp/material-cdp-profile KINORA_E2E_EVIDENCE_DIR=/tmp/material-evidence node scripts/e2e/material-appearance.cdp.mjs
+Fixture: a fresh profile with completed onboarding, demo prefs and one default profile. Each state seeds kinora.prefs.v2 directly.
+No network access. No real source, account or media file.
+Theme: slate for the default states, light for the two light states.
+Media: prefers-reduced-transparency, forced-colors, prefers-contrast and prefers-color-scheme are emulated over CDP.
+
+Run output:
+
+MEASURE spatial-full: theme slate, style optical, tier full, capability backdrop, fallback inactive, transparency full, opacity 70%, blur 20px, filter saturate(1.28) blur(20px), hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE spatial-balanced: theme slate, style optical, tier balanced, capability backdrop, fallback inactive, transparency full, opacity 70%, blur 12px, filter saturate(1.28) blur(12px), hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE spatial-lightweight: theme slate, style optical, tier lightweight, capability backdrop, fallback inactive, transparency full, opacity 70%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE spatial-solid: theme slate, style solid, tier solid, capability solid, fallback inactive, transparency full, opacity 100%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 70 opaque / 0 unfilled, page 1440/1440px
+MEASURE liquid-full: theme slate, style optical, tier full, capability backdrop, fallback inactive, transparency full, opacity 68%, blur 24px, filter saturate(1.3) blur(24px), hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE matte-solid: theme slate, style solid, tier solid, capability solid, fallback inactive, transparency full, opacity 100%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 70 opaque / 0 unfilled, page 1440/1440px
+MEASURE high-contrast: theme slate, style solid, tier solid, capability solid, fallback inactive, transparency full, opacity 100%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 70 opaque / 0 unfilled, page 1440/1440px
+MEASURE reduced-transparency: theme slate, style optical, tier solid, capability solid, fallback active, transparency reduced, opacity 100%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 33 opaque / 37 unfilled, page 1440/1440px
+MEASURE forced-colors: theme slate, style optical, tier solid, capability solid, fallback active, transparency full, opacity 100%, blur 0px, filter none, hero watermark none, sample flag overlap false, hero tag contrast 1.07:1, hero action contrast 13.99:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE increased-contrast: theme slate, style optical, tier solid, capability solid, fallback active, transparency full, opacity 100%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE spatial-full-light: theme light, style optical, tier full, capability backdrop, fallback inactive, transparency full, opacity 70%, blur 20px, filter saturate(1.28) blur(20px), hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 69 opaque / 1 unfilled, page 1440/1440px
+MEASURE spatial-solid-light: theme light, style solid, tier solid, capability solid, fallback inactive, transparency full, opacity 100%, blur 0px, filter none, hero watermark block, sample flag overlap false, hero tag contrast 18.05:1, hero action contrast 5:1, surfaces 0 translucent / 70 opaque / 0 unfilled, page 1440/1440px
+MEASURE 200 percent: style optical, tier full, surfaces 0 translucent / 69 opaque / 1 unfilled, page 720/720px
+MEASURE settings controls: 11 presets, tiers full/balanced/lightweight/solid, saved spatial/full
+MEASURE Material Lab: 12 baseline, 2 candidate, 14 preset samples
+MEASURE Material Lab overlap: 2 nested surfaces, page 1440/1440px
+PASS: material appearance matrix shows optical, balanced, lightweight, solid, presets, reduced transparency, forced colors, increased contrast, 200 percent layout, Settings controls and the Material Lab comparison without page overflow.
+
+Assertions in the run:
+- Every state renders the Home shell with at least 3 material surfaces and no horizontal page overflow at 1440x900.
+- Spatial Glass full measures 70 percent opacity and a 20px blur with saturate(1.28). The sidebar samples its backdrop.
+- Balanced caps the blur at 12px. Lightweight keeps the 70 percent opacity and removes the backdrop filter. Solid sets 100 percent opacity, no filter and the solid style.
+- Liquid Glass full measures 68 percent opacity and a 24px blur.
+- Matte and High contrast resolve to the solid style and the solid tier with opaque fills.
+- Reduced transparency resolves to the solid tier, reports the active accessibility fallback and the reduced transparency attribute. 33 surfaces paint an opaque fill and 37 have no explicit fill, which is expected because the fallback removes the background image layers.
+- Forced colors and increased contrast resolve to the solid tier with the active fallback.
+- The light theme keeps the same optical and solid behaviour, and the hero kicker measures 18.05:1 against the cinema backdrop. The hero action measures 5:1.
+- 200 percent of 1440x900 (720x450 at DPR 2) keeps the optical style, the sidebar backdrop sample and a 720/720px page.
+- The Settings appearance screen lists 11 presets and the four tiers full, balanced, lightweight and solid, shows the saved spatial and full values, and labels the control "Material preset".
+- The dev Material Lab renders 12 baseline samples, 2 candidate samples, 14 preset samples and, in the overlap environment, 2 nested surfaces with no overflow.
+
+Negative controls in the run:
+- The hero wordmark and grid are hidden only under forced colors. The same elements are present in every other state.
+- The sample flag and the card menu and dismiss controls do not overlap in any state. Before the fix the flag sat under the dismiss control, which cut the word "Sample" to "Sa".
+
+Limits:
+- Chromium only. Native WebKitGTK, a physical TV, a TV remote, a gamepad and touch input are not covered.
+- The states are seeded through kinora.prefs.v2, not clicked through Settings. The Settings controls are checked for presence, labels, options and saved values only. A synthetic change event did not reach the React handler in this harness, so switching a preset from the UI is not proven here.
+- The Material Lab route exists only in the dev server. The production build has no such route, so the Lab captures are not production-build captures.
+- Media features are emulated over CDP, not set in the operating system.
+- Forced colors replaces the author palette, so its 1.07:1 figure measures the pre-forced-colors text color against the cinema backdrop and is not the rendered contrast. The capture shows the black-on-Canvas text. Forced colors contrast is not claimed as measured.
+- One default profile. Per-profile material state is covered by the store tests, not by this run.
+- The reduced transparency state leaves 37 surfaces without an explicit fill. Their visible fill comes from the canvas, and this run does not measure the resulting contrast per surface.
+- The pinch zoom, browser zoom and TV 10ft viewing distance are not covered as physical conditions.
