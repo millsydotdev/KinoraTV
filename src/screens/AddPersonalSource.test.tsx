@@ -2,10 +2,15 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
 import { AddSource, Sources } from './Sources'
+import { fetchPodcastFeed } from '../lib/podcast/client'
+import { parsePodcastXml } from '../lib/podcast/parser'
+import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+
+vi.mock('../lib/podcast/client', () => ({ fetchPodcastFeed: vi.fn() }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -59,6 +64,8 @@ describe('Add Personal Media Sources Flow', () => {
       })
     }
     if (host) host.remove()
+    localStorage.clear()
+    vi.resetAllMocks()
   })
 
   it('validates radio stream input and prevents submission with invalid URL', async () => {
@@ -138,4 +145,43 @@ describe('Add Personal Media Sources Flow', () => {
     await clickButton('M3U Playlist')
     expect(document.body.textContent).toContain('Paste a playlist URL')
   })
+  it('indexes actual RSS episodes through Sources, refreshes without losing the cache, and removes cleanly', async () => {
+    const url = 'https://podcasts.example.test/science.xml'
+    const first = parsePodcastXml('<rss><channel><title>Field Science</title><item><title>First observation</title><guid>observation-1</guid><enclosure url="first.mp3" type="audio/mpeg"/></item></channel></rss>', url)
+    const next = parsePodcastXml('<rss><channel><title>Field Science (updated)</title><item><title>Second observation</title><guid>observation-2</guid><enclosure url="second.mp3" type="audio/mpeg"/></item></channel></rss>', url)
+    vi.mocked(fetchPodcastFeed).mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('Feed temporarily unavailable.')).mockResolvedValueOnce(next)
+    await mount('/sources/add?kind=podcast')
+    await setInputValue('input[inputmode="url"]', url)
+    await clickButton('Validate & Review')
+    expect(document.body.textContent).toContain('First observation')
+    expect(document.body.textContent).toContain('Playback has not been tested')
+    expect(getPodcastSubscriptions()).toEqual([])
+    await clickButton('Continue')
+    await clickButton('Add Source')
+    expect(getPodcastSubscriptions()).toHaveLength(1)
+    expect(getPodcastEpisodes(first.podcast.id)[0]?.audioUrl).toBe('https://podcasts.example.test/first.mp3')
+    expect(document.body.textContent).toContain('Last indexed:')
+    await clickButton('Refresh feed')
+    expect(document.body.textContent).toContain('Previously indexed episodes are still available.')
+    expect(getPodcastEpisodes(first.podcast.id).map((episode) => episode.title)).toEqual(['First observation'])
+    await clickButton('Refresh feed')
+    expect(document.body.textContent).toContain('Field Science (updated)')
+    expect(getPodcastSubscriptions()).toHaveLength(1)
+    expect(getPodcastEpisodes(first.podcast.id).map((episode) => episode.title)).toEqual(['Second observation'])
+    await clickButton('Remove feed')
+    await clickButton('Remove podcast feed')
+    expect(getPodcastSubscriptions()).toEqual([])
+    expect(getPodcastEpisodes(first.podcast.id)).toEqual([])
+  })
+
+  it('does not save a podcast address with no actual audio episodes', async () => {
+    const feed = parsePodcastXml('<rss><channel><title>Just news articles</title><item><title>Story</title></item></channel></rss>', 'https://example.test/news.xml')
+    vi.mocked(fetchPodcastFeed).mockResolvedValueOnce(feed)
+    await mount('/sources/add?kind=podcast')
+    await setInputValue('input[inputmode="url"]', feed.podcast.feedUrl)
+    await clickButton('Validate & Review')
+    expect(document.body.textContent).toContain('No playable audio episodes were found')
+    expect(getPodcastSubscriptions()).toEqual([])
+  })
+
 })

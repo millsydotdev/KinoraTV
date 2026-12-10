@@ -193,14 +193,31 @@ export function isPodcastSubscribed(feedUrlOrId: string, profileId = 'default'):
   return subs.some((s) => s.id === feedUrlOrId || s.feedUrl === feedUrlOrId)
 }
 
+function alignPodcastIdentity(
+  feed: PodcastFeed,
+  episodes: PodcastEpisode[],
+  existing: PodcastSubscription | undefined,
+  cached: PodcastEpisode[],
+): { subscription: PodcastSubscription; episodes: PodcastEpisode[] } {
+  const now = new Date().toISOString()
+  const id = existing?.id ?? feed.id
+  const oldIds = new Map(cached.map((episode) => [episode.guid, episode.id]))
+  return {
+    subscription: {
+      id, feedUrl: feed.feedUrl, title: feed.title, author: feed.author, artworkUrl: feed.artworkUrl,
+      subscribedAt: existing?.subscribedAt ?? now, lastRefreshedAt: now, episodesCount: episodes.length,
+    },
+    episodes: episodes.map((episode) => ({ ...episode, id: oldIds.get(episode.guid) ?? episode.id, podcastId: id })),
+  }
+}
+
 export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpisode[], profileId = 'default'): boolean | Promise<boolean> {
   if (isNativePodcastStore()) {
     return updateNativeProfile(profileId, (data) => {
-      const now = new Date().toISOString()
-      const existing = data.subscriptions.find((s) => s.id === feed.id || s.feedUrl === feed.feedUrl)
-      const subscription: PodcastSubscription = { id: feed.id, feedUrl: feed.feedUrl, title: feed.title, author: feed.author, artworkUrl: feed.artworkUrl, subscribedAt: existing?.subscribedAt ?? now, lastRefreshedAt: now, episodesCount: episodes.length }
-      const subscriptions = [...data.subscriptions.filter((s) => s.id !== feed.id && s.feedUrl !== feed.feedUrl), subscription]
-      return { ...data, subscriptions, episodes: { ...data.episodes, [feed.id]: episodes } }
+      const existing = data.subscriptions.find((s) => s.feedUrl === feed.feedUrl)
+      const aligned = alignPodcastIdentity(feed, episodes, existing, existing ? data.episodes[existing.id] ?? [] : [])
+      const subscriptions = [...data.subscriptions.filter((s) => s.feedUrl !== feed.feedUrl), aligned.subscription]
+      return { ...data, subscriptions, episodes: { ...data.episodes, [aligned.subscription.id]: aligned.episodes } }
     })
   }
   const subscriptionsKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)
@@ -220,26 +237,12 @@ export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpis
   } catch {
     return false
   }
-  const now = new Date().toISOString()
-
-  const existingIdx = subs.findIndex((s) => s.id === feed.id || s.feedUrl === feed.feedUrl)
-  const subData: PodcastSubscription = {
-    id: feed.id,
-    feedUrl: feed.feedUrl,
-    title: feed.title,
-    author: feed.author,
-    artworkUrl: feed.artworkUrl,
-    subscribedAt: existingIdx >= 0 && subs[existingIdx] ? subs[existingIdx]!.subscribedAt : now,
-    lastRefreshedAt: now,
-    episodesCount: episodes.length,
-  }
-
-  if (existingIdx >= 0) {
-    subs[existingIdx] = subData
-  } else {
-    subs.push(subData)
-  }
-  episodeMap[feed.id] = episodes
+  const existingIdx = subs.findIndex((s) => s.feedUrl === feed.feedUrl)
+  const existing = subs[existingIdx]
+  const aligned = alignPodcastIdentity(feed, episodes, existing, existing ? episodeMap[existing.id] ?? [] : [])
+  if (existingIdx >= 0) subs[existingIdx] = aligned.subscription
+  else subs.push(aligned.subscription)
+  episodeMap[aligned.subscription.id] = aligned.episodes
 
   try {
     localStorage.setItem(subscriptionsKey, JSON.stringify(subs))
@@ -266,10 +269,12 @@ export function removePodcastSubscription(feedId: string, profileId = 'default')
       return { ...data, subscriptions, episodes }
     })
   }
-  const subs = getPodcastSubscriptions(profileId).filter((s) => s.id !== feedId && s.feedUrl !== feedId)
+  const current = getPodcastSubscriptions(profileId)
+  const removed = current.find((s) => s.id === feedId || s.feedUrl === feedId)
+  const subs = current.filter((s) => s.id !== feedId && s.feedUrl !== feedId)
   try {
     localStorage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify(subs))
-    clearPodcastEpisodesCache(feedId, profileId)
+    if (removed) clearPodcastEpisodesCache(removed.id, profileId)
     return true
   } catch {
     // Storage safety
@@ -323,6 +328,9 @@ export function getEpisodePlaybackProgress(episodeId: string, profileId = 'defau
 
 export async function refreshPodcastSubscription(feedUrl: string, profileId = 'default'): Promise<PodcastEpisode[]> {
   const result = await fetchPodcastFeed(feedUrl)
-  await savePodcastSubscription(result.podcast, result.episodes, profileId)
+  if (!result.episodes.length) throw new Error('The feed returned no playable audio episodes.')
+  if (!await savePodcastSubscription(result.podcast, result.episodes, profileId)) {
+    throw new Error('The refreshed feed could not be saved.')
+  }
   return result.episodes
 }

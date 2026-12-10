@@ -42,6 +42,8 @@ import { SourcesTechnicalTab } from './SourcesTechnicalTab'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
 import { SourceIndexDiscovery } from '../components/SourceIndexDiscovery'
 import { MEDIA_TAXONOMY, getCategory } from '../data/mediaTaxonomy'
+import { fetchPodcastFeed, type PodcastParseResult } from '../lib/podcast'
+import { savePodcastSubscription } from '../state/podcastSubscriptions'
 import type { MediaResource } from '../data/personalLibrary'
 import './Sources.css'
 
@@ -1002,6 +1004,9 @@ export function AddSource() {
   const [provider, setProvider] = useState('')
   const [description, setDescription] = useState('')
   const [notes, setNotes] = useState('')
+  const [podcastPreview, setPodcastPreview] = useState<{ profileId: string; feed: PodcastParseResult } | null>(null)
+  const activeProfile = useRef(store.activeProfile.id)
+  activeProfile.current = store.activeProfile.id
   const [customPreview, setCustomPreview] = useState<Omit<MediaResource, 'id'> | null>(null)
   const [errors, setErrors] = useState<{ name?: string; url?: string }>({})
   const [busy, setBusy] = useState(false)
@@ -1009,6 +1014,7 @@ export function AddSource() {
   // Each import attempt gets a token; a result only lands if no newer attempt started since.
   const attempt = useRef(0)
   const reading = useRef(false)
+  useEffect(() => () => { attempt.current++ }, [])
   const fileInput = useRef<HTMLInputElement>(null)
   const isGuide = kind === 'xmltv'
   const isPersonalMedia = kind === 'radio' || kind === 'podcast' || kind === 'api' || kind === 'custom'
@@ -1146,6 +1152,29 @@ export function AddSource() {
     setStep(2)
   }
   const scanUrl = async () => {
+    if (kind === 'podcast') {
+      if (reading.current) return
+      const token = ++attempt.current
+      const profileId = store.activeProfile.id
+      reading.current = true
+      setBusy(true)
+      setErrors({})
+      try {
+        const feed = await fetchPodcastFeed(url)
+        if (token !== attempt.current || profileId !== activeProfile.current) return
+        if (feed.episodes.length === 0) throw new Error('No playable audio episodes were found in this feed.')
+        setPodcastPreview({ feed, profileId })
+        setStep(2)
+      } catch (error) {
+        if (token === attempt.current && profileId === activeProfile.current) {
+          setErrors({ url: error instanceof Error ? error.message : 'Could not read the podcast feed.' })
+        }
+      } finally {
+        reading.current = false
+        if (token === attempt.current) setBusy(false)
+      }
+      return
+    }
     if (isPersonalMedia) {
       const trimmedUrl = url.trim()
       const trimmedName = name.trim()
@@ -1162,22 +1191,22 @@ export function AddSource() {
         return
       }
       setErrors({})
-      const targetCat = kind === 'radio' ? 'radio' : kind === 'podcast' ? 'podcasts' : kind === 'api' ? 'metadata' : (category || 'other')
-      const resType = kind === 'radio' ? 'stream' : kind === 'podcast' ? 'rss' : kind === 'api' ? 'api' : 'web'
-      const isAudio = kind === 'radio' || kind === 'podcast'
+      const targetCat = kind === 'radio' ? 'radio' : kind === 'api' ? 'metadata' : (category || 'other')
+      const resType = kind === 'radio' ? 'stream' : kind === 'api' ? 'api' : 'web'
+      const isAudio = kind === 'radio'
       const previewRes: Omit<MediaResource, 'id'> = {
         name: trimmedName,
         description: description.trim() || `${trimmedName} (${kind.toUpperCase()}) added to personal sources.`,
         resourceType: resType,
         category: targetCat,
-        subcategory: subcategory.trim() || (kind === 'radio' ? 'Live Stream' : kind === 'podcast' ? 'Audio Feed' : 'General'),
+        subcategory: subcategory.trim() || (kind === 'radio' ? 'Live Stream' : 'General'),
         url: trimmedUrl,
         provider: provider.trim() || 'Personal Source',
         discoveryUrl: trimmedUrl,
         dateDiscovered: new Date().toISOString().slice(0, 10),
         lastVerified: '',
         verificationStatus: 'discovered',
-        provides: kind === 'radio' ? 'Live audio stream' : kind === 'podcast' ? 'Podcast audio feed' : kind === 'api' ? 'Metadata endpoint' : 'Web media resource',
+        provides: kind === 'radio' ? 'Live audio stream' : kind === 'api' ? 'Metadata endpoint' : 'Web media resource',
         supportedByKinora: true,
         playbackUrl: isAudio ? trimmedUrl : undefined,
         playbackType: isAudio ? 'audio' : 'web',
@@ -1253,6 +1282,36 @@ export function AddSource() {
   const scanFile = (file: File) => isGuide
     ? void loadGuide({ origin: 'file', url: null, label: fileLabel(file.name), name: guideFileName(file.name) }, () => readGuideFile(guideId, file))
     : void load({ origin: 'file', url: null, label: fileLabel(file.name), name: defaultName('file', file.name) }, () => readPlaylistFile(file))
+
+  const addPodcast = async () => {
+    if (reading.current || !podcastPreview) return
+    const { profileId, feed } = podcastPreview
+    const token = ++attempt.current
+    if (profileId !== activeProfile.current) {
+      setPodcastPreview(null)
+      setStep(1)
+      setErrors({ url: 'The active profile changed. Review the feed again before adding it.' })
+      return
+    }
+    reading.current = true
+    setBusy(true)
+    setErrors({})
+    try {
+      if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId)) {
+        throw new Error('The source could not be saved. Existing subscriptions were not replaced.')
+      }
+      if (token !== attempt.current || profileId !== activeProfile.current) return
+      toast(`Added ${feed.podcast.title}: ${feed.episodes.length} episodes indexed.`)
+      navigate('/sources?tab=my-sources')
+    } catch (error) {
+      if (token === attempt.current && profileId === activeProfile.current) {
+        setErrors({ url: error instanceof Error ? error.message : 'Could not save the podcast source.' })
+      }
+    } finally {
+      reading.current = false
+      if (token === attempt.current) setBusy(false)
+    }
+  }
 
   const add = () => {
     if (customPreview) {
@@ -1444,25 +1503,26 @@ export function AddSource() {
         )}
 
         {step === 1 && isPersonalMedia && (
-          <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }}>
+          <form className="add-form" aria-busy={busy} onSubmit={(e) => { e.preventDefault(); void scanUrl() }}>
+            <fieldset disabled={busy} className="add-source-fields">
             <div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
             </div>
 
-            <label className="field">
-              <span>{kind === 'radio' ? 'Station Name' : kind === 'podcast' ? 'Podcast Title' : kind === 'api' ? 'API / Service Name' : 'Resource Name'}</span>
+            {kind !== 'podcast' && <label className="field">
+              <span>{kind === 'radio' ? 'Station Name' : kind === 'api' ? 'API / Service Name' : 'Resource Name'}</span>
               <input
                 className="input input-lg"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={kind === 'radio' ? 'e.g. BBC Radio 6 Music' : kind === 'podcast' ? 'e.g. Hardcore History' : kind === 'api' ? 'e.g. TMDb API' : 'e.g. NASA Open Media'}
+                placeholder={kind === 'radio' ? 'e.g. BBC Radio 6 Music' : kind === 'api' ? 'e.g. TMDb API' : 'e.g. NASA Open Media'}
                 aria-invalid={errors.name ? true : undefined}
                 autoFocus
               />
               {errors.name && <span className="field-error" role="alert">{errors.name}</span>}
-            </label>
+            </label>}
 
             <label className="field">
               <span>{kind === 'radio' ? 'Audio Stream URL' : kind === 'podcast' ? 'RSS Feed URL' : kind === 'api' ? 'API Endpoint URL' : 'Resource URL'}</span>
@@ -1489,6 +1549,7 @@ export function AddSource() {
               </label>
             )}
 
+            {kind !== 'podcast' && <>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <label className="field">
                 <span>Provider / Network</span>
@@ -1523,12 +1584,16 @@ export function AddSource() {
               />
             </label>
 
+            </>}
             <button type="submit" className="btn btn-primary btn-block">
-              Validate & Review
+              {busy ? 'Reading feed…' : 'Validate & Review'}
             </button>
             <p className="faint add-note">
-              Personal sources are saved into your device library ({store.mediaLibrary.mySources.length} saved). Audio streams can be played instantly in the Kinora audio bar.
+              {kind === 'podcast'
+                ? 'Kinora reads the feed and indexes actual audio episodes. Review the results before saving to this profile.'
+                : `Personal sources are saved into your device library (${store.mediaLibrary.mySources.length} saved).`}
             </p>
+            </fieldset>
           </form>
         )}
 
@@ -1687,6 +1752,30 @@ export function AddSource() {
             </dl>
             <p className="muted">All provider services (Live TV channels, VOD movies, TV series, and EPG listings) are managed as one unified source. Disabling, refreshing, or removing this source handles all services together.</p>
             <div className="add-actions"><button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button><button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Provider Source</button></div>
+          </div>
+        )}
+
+        {podcastPreview && (step === 2 || step === 3) && (
+          <div className="add-form" aria-busy={busy}>
+            <div className="validate-box">
+              <p className="validate-status is-ok"><Icon name="check" size={18} />Feed read successfully</p>
+              <h2>{podcastPreview.feed.podcast.title}</h2>
+              <p>{podcastPreview.feed.podcast.author}</p>
+              <p>{podcastPreview.feed.episodes.length} audio episodes found. Playback has not been tested.</p>
+              <ul>{podcastPreview.feed.episodes.slice(0, 5).map((episode) => <li key={episode.guid}>{episode.title}</li>)}</ul>
+            </div>
+            {step === 3 && <p className="muted">Episodes will appear in Podcasts and Search for this profile.</p>}
+            {errors.url && <p className="field-error" role="alert">{errors.url}</p>}
+            <div className="add-actions">
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => {
+                setErrors({})
+                if (step === 3) setStep(2)
+                else { setPodcastPreview(null); setStep(1) }
+              }}>Back</button>
+              {step === 2
+                ? <button type="button" className="btn btn-primary" onClick={() => setStep(3)}>Continue</button>
+                : <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void addPodcast()}>{busy ? 'Saving…' : 'Add Source'}</button>}
+            </div>
           </div>
         )}
 

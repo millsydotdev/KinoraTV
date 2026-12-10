@@ -91,6 +91,7 @@ interface AudioPlayerBarProps {
   onClearQueue?: () => void
   sleepTimerRemaining?: number | null
   onSetSleepTimer?: (mins: number | null) => void
+  onRadioPlayback?: (track: AudioTrackState, confirmed: boolean) => void
   onUpdateLyrics?: (lyrics: string) => void
 }
 
@@ -115,6 +116,7 @@ export function AudioPlayerBar({
   sleepTimerRemaining = null,
   onSetSleepTimer,
   onUpdateLyrics,
+  onRadioPlayback,
 }: AudioPlayerBarProps) {
   const { activeStream, stopPlayback } = useUniversalPlayback()
   const activeVideoRef = useRef(activeStream)
@@ -129,6 +131,7 @@ export function AudioPlayerBar({
   const hlsCleanupRef = useRef<(() => void) | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmedRadio, setConfirmedRadio] = useState<AudioTrackState | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
   const [playbackPhase, setPlaybackPhase] = useState<'connecting' | 'buffering' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
@@ -155,14 +158,26 @@ export function AudioPlayerBar({
   const transportToggleRef = useRef(handleTogglePlay)
   transportToggleRef.current = handleTogglePlay
 
+  const clearFailedPlayIntent = useCallback(() => {
+    if (!playIntentRef.current) return
+    playIntentRef.current = false
+    togglePlayRef.current()
+  }, [])
+
   const handlePlayFailure = useCallback(() => {
+    setConfirmedRadio(null)
     setLoading(false)
     setPlaybackPhase(null)
     if (playIntentRef.current) {
       setError('Stream playback unavailable or blocked by network.')
-      togglePlayRef.current()
+      clearFailedPlayIntent()
     }
-  }, [])
+  }, [clearFailedPlayIntent])
+
+  const radioTrack = track && (track.mediaType === 'radio' || track.mediaType === undefined) ? track : null
+  useEffect(() => {
+    if (radioTrack) onRadioPlayback?.(radioTrack, Boolean(isPlaying && confirmedRadio?.id === radioTrack.id && confirmedRadio.streamUrl === radioTrack.streamUrl))
+  }, [radioTrack, isPlaying, confirmedRadio, onRadioPlayback])
 
   const handleSeek = (targetSec: number) => {
     if (audioRef.current && Number.isFinite(targetSec)) {
@@ -452,6 +467,7 @@ export function AudioPlayerBar({
     let active = true
     const currentTrack = track
     setError(null)
+    setConfirmedRadio(null)
     setLoading(true)
     setPlaybackPhase('connecting')
     releaseActiveSession()
@@ -487,7 +503,7 @@ export function AudioPlayerBar({
               setLoading(false)
               setPlaybackPhase(null)
               setError(msg)
-              if (playIntentRef.current) togglePlayRef.current()
+              clearFailedPlayIntent()
             }
           })
           if (!active) {
@@ -538,7 +554,7 @@ export function AudioPlayerBar({
       active = false
       releaseActiveSession()
     }
-  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, retryAttempt])
+  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearFailedPlayIntent, retryAttempt])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
@@ -675,14 +691,17 @@ export function AudioPlayerBar({
         <audio
           ref={audioRef}
           onWaiting={() => {
+            setConfirmedRadio(null)
             setLoading(true)
             setPlaybackPhase('buffering')
           }}
           onStalled={() => {
+            setConfirmedRadio(null)
             setLoading(true)
             setPlaybackPhase('buffering')
           }}
           onPlaying={() => {
+            if (radioTrack && playIntentRef.current && sourceReadyRef.current) setConfirmedRadio(radioTrack)
             setLoading(false)
             setPlaybackPhase(null)
             setError(null)
@@ -691,13 +710,15 @@ export function AudioPlayerBar({
             }
           }}
           onError={() => {
+            setConfirmedRadio(null)
             sourceReadyRef.current = false
             setLoading(false)
             setPlaybackPhase(null)
             setError('Unable to connect to audio stream.')
-            if (playIntentRef.current) togglePlayRef.current()
+            clearFailedPlayIntent()
           }}
           onPause={() => {
+            setConfirmedRadio(null)
             if (!playIntentRef.current) setPlaybackPhase(null)
           }}
           onTimeUpdate={() => {
@@ -739,6 +760,7 @@ export function AudioPlayerBar({
             }
           }}
           onEnded={() => {
+            setConfirmedRadio(null)
             if (repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
               setCurrentTime(0)

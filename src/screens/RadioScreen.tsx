@@ -12,8 +12,9 @@ export function RadioScreen() {
   const [searchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'radio'
   const toast = useToast()
-  const { currentAudio, isAudioPlaying, recentlyPlayedStations, playAudio } = mediaLibrary
-  const isRadioPlaying = Boolean(isAudioPlaying && currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
+  const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, recentlyPlayedStations, playAudio } = mediaLibrary
+  const isRadioSelected = Boolean(currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
+  const radioStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
   const [customOpen, setCustomOpen] = useState(false)
   const [customName, setCustomName] = useState('')
   const [customUrl, setCustomUrl] = useState('')
@@ -127,7 +128,7 @@ export function RadioScreen() {
           </div>
         )}
 
-        {isRadioPlaying && currentAudio && (
+        {isRadioSelected && currentAudio && (
           <div
             className="radio-visualizer-stage"
             style={{
@@ -152,17 +153,17 @@ export function RadioScreen() {
                     width: '8px',
                     height: '8px',
                     borderRadius: '50%',
-                    backgroundColor: 'var(--ok)',
+                    backgroundColor: radioPlaybackConfirmed ? 'var(--ok)' : 'var(--text-3)',
                     display: 'inline-block',
                   }}
                 />
-                <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text)' }}>
-                  Now Broadcasting: {currentAudio.name}
+                <span role="status" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text)' }}>
+                  {radioStatus}: {currentAudio.name}
                 </span>
               </div>
-              <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>Ambient Audio Spectrum</span>
+              {radioPlaybackConfirmed && <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>Ambient Audio Spectrum</span>}
             </div>
-            <AudioVisualizer isPlaying={isAudioPlaying} height={72} showControls={true} defaultMode="bars" />
+            {radioPlaybackConfirmed && <AudioVisualizer isPlaying={true} height={72} showControls={true} defaultMode="bars" />}
           </div>
         )}
       </div>

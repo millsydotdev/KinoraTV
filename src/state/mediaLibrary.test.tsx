@@ -228,6 +228,8 @@ let currentProfileId = 'default'
     })
 
     expect(currentLib.currentAudio?.streamUrl).toBe(customStation.streamUrl)
+    expect(currentLib.recentlyPlayedStations).toEqual([])
+    await act(async () => currentLib.reportRadioPlayback(customStation, true))
     expect(currentLib.recentlyPlayedStations[0]?.streamUrl).toBe(customStation.streamUrl)
     expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('private-value')
   })
@@ -254,10 +256,22 @@ let currentProfileId = 'default'
     }))
     expect(currentLib.recentlyPlayedStations).toEqual([])
 
-    await act(async () => currentLib.playAudio({
+    const station: AudioTrackState = {
       id: 'radio-track', name: 'Radio Track', provider: 'Radio Source',
       streamUrl: 'https://radio.example/live.mp3', mediaType: 'radio',
-    }))
+    }
+    await act(async () => currentLib.playAudio(station))
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+    expect(currentLib.recentlyPlayedStations).toEqual([])
+    await act(async () => currentLib.reportRadioPlayback(station, true))
+    expect(currentLib.radioPlaybackConfirmed).toBe(true)
+    expect(currentLib.recentlyPlayedStations.map((track) => track.id)).toEqual(['radio-track'])
+    await act(async () => currentLib.reportRadioPlayback(station, false))
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+    const replacement = { ...station, id: 'other-station', streamUrl: 'https://other.example/live.mp3' }
+    await act(async () => currentLib.playAudio(replacement))
+    await act(async () => currentLib.reportRadioPlayback(station, true))
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
     expect(currentLib.recentlyPlayedStations.map((track) => track.id)).toEqual(['radio-track'])
   })
 

@@ -7,13 +7,13 @@ import { useToast } from './Toast'
 import { useStore } from '../state/store'
 import { startDownload } from '../lib/native'
 import { writeClipboardText } from '../lib/clipboard'
-import { fetchPodcastFeed, type PodcastEpisode as RealPodcastEpisode } from '../lib/podcast'
+import { fetchPodcastFeed, type PodcastEpisode, type PodcastParseResult } from '../lib/podcast'
 import {
   getEpisodePlaybackProgress,
   getPodcastEpisodes,
   saveEpisodePlaybackProgress,
   savePodcastSubscription,
-  isPodcastSubscribed,
+  getPodcastSubscriptions,
   removePodcastSubscription,
 } from '../state/podcastSubscriptions'
 import './PodcastFeedModal.css'
@@ -24,179 +24,113 @@ export interface PodcastFeedModalProps {
   podcast: MediaResource
 }
 
-interface DisplayEpisode {
-  id: string
-  number: number
-  title: string
-  description: string
-  duration: string
-  publishedDate: string
-  audioUrl: string
+export function PodcastFeedModal(props: PodcastFeedModalProps) {
+  const profileId = useStore().activeProfile.id
+  if (!props.isOpen) return null
+  return <PodcastFeedContent key={JSON.stringify([profileId, props.podcast.id, props.podcast.url])} {...props} profileId={profileId} />
 }
 
-export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalProps) {
+function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeedModalProps & { profileId: string }) {
   const store = useStore()
-  const profileId = store.activeProfile.id
   const toast = useToast()
   const [searchQuery, setSearchQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest')
-  const [realEpisodes, setRealEpisodes] = useState<DisplayEpisode[]>([])
-  const [feedAuthor, setFeedAuthor] = useState(podcast.provider || 'RSS Feed')
+  const [episodes, setEpisodes] = useState<PodcastEpisode[]>([])
+  const [feed, setFeed] = useState<PodcastParseResult | null>(null)
+  const [refreshVersion, setRefreshVersion] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
   const [progressRev, setProgressRev] = useState(0)
-  const [isSubscribed, setIsSubscribed] = useState(() => isPodcastSubscribed(podcast.id, profileId) || isPodcastSubscribed(podcast.url, profileId))
+  const [subscriptionBusy, setSubscriptionBusy] = useState(false)
+  const [subscribed, setSubscribed] = useState(false)
+  const feedUrl = podcast.url
+  const resourceId = podcast.id
+  const feedAuthor = feed?.podcast.author || podcast.provider || 'RSS Feed'
+  const feedArt = feed?.podcast.artworkUrl || podcast.artworkUrl
 
   useEffect(() => {
     if (!isOpen) return
     let active = true
+    const saved = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feedUrl || item.id === resourceId)
+    setSubscribed(Boolean(saved))
+    setFeed(null)
+    setEpisodes(saved ? getPodcastEpisodes(saved.id, profileId) : [])
     setFeedError(null)
-    setFeedAuthor(podcast.provider || 'RSS Feed')
-    setIsSubscribed(isPodcastSubscribed(podcast.id, profileId) || isPodcastSubscribed(podcast.url, profileId))
-
-    // Use only this feed's saved episodes while its refresh is in flight.
-    const cached = getPodcastEpisodes(podcast.id, profileId)
-    setRealEpisodes(cached.map((ep, idx) => ({
-      id: ep.id,
-      number: ep.episodeNumber || idx + 1,
-      title: ep.title,
-      description: ep.description,
-      duration: ep.duration,
-      publishedDate: ep.publishedDate || 'Recently published',
-      audioUrl: ep.audioUrl,
-    })))
-
-    if (podcast.url.startsWith('http://') || podcast.url.startsWith('https://')) {
-      setIsRefreshing(true)
-      fetchPodcastFeed(podcast.url)
-        .then(async (result) => {
-          if (!active) return
-          setFeedAuthor(result.podcast.author || podcast.provider || 'RSS Feed')
-          if (result.episodes.length > 0) {
-            const mapped = result.episodes.map((ep, idx) => ({
-              id: ep.id,
-              number: ep.episodeNumber || idx + 1,
-              title: ep.title,
-              description: ep.description,
-              duration: ep.duration,
-              publishedDate: ep.publishedDate || 'Recently published',
-              audioUrl: ep.audioUrl,
-            }))
-            setRealEpisodes(mapped)
-            setFeedError(null)
-            if (isPodcastSubscribed(result.podcast.id, profileId) || isPodcastSubscribed(result.podcast.feedUrl, profileId)) {
-              if (!await savePodcastSubscription(result.podcast, result.episodes, profileId)) {
-                setFeedError('Podcast cache could not be saved securely. Existing saved data was preserved.')
-              }
-            }
-          } else {
-            setFeedError('This feed returned no episodes.')
-          }
-        })
-        .catch((err) => {
-          if (active) setFeedError(err instanceof Error ? err.message : 'Could not load feed episodes.')
-        })
-        .finally(() => {
-          if (active) setIsRefreshing(false)
-        })
-    }
-    return () => { active = false }
-  }, [isOpen, podcast, profileId])
-
-  const episodes = realEpisodes
-
-  const filteredEpisodes = useMemo(() => {
-    let list = [...episodes]
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
-      list = list.filter((e) => e.title.toLowerCase().includes(q) || e.description.toLowerCase().includes(q))
-    }
-    if (sortOrder === 'oldest') {
-      list.reverse()
-    }
-    return list
-  }, [episodes, searchQuery, sortOrder])
-
-  const handleToggleSubscribe = async () => {
-    if (isSubscribed) {
-      if (!await removePodcastSubscription(podcast.id, profileId)) {
-        toast('Podcast subscription could not be removed. Check available storage and try again.')
-        return
-      }
-      setIsSubscribed(false)
-      toast(`Unsubscribed from ${podcast.name}`)
-    } else {
-      const feedToSave = {
-        id: podcast.id,
-        feedUrl: podcast.url,
-        title: podcast.name,
-        description: podcast.description || '',
-        author: feedAuthor,
-        artworkUrl: podcast.artworkUrl,
-        categories: ['Podcast'],
-        episodesCount: episodes.length,
-      }
-      const rawEpisodes: RealPodcastEpisode[] = episodes.map((ep) => ({
-        id: ep.id,
-        podcastId: podcast.id,
-        guid: ep.id,
-        title: ep.title,
-        description: ep.description,
-        publishedDate: ep.publishedDate,
-        duration: ep.duration,
-        audioUrl: ep.audioUrl,
-        mimeType: 'audio/mpeg',
-      }))
-      if (!await savePodcastSubscription(feedToSave, rawEpisodes, profileId)) {
-        toast('Podcast subscription could not be saved. Check available storage and try again.')
-        return
-      }
-      setIsSubscribed(true)
-      toast(`Subscribed to ${podcast.name}`)
-    }
-  }
-
-  const handleManualRefresh = async () => {
-    if (!podcast.url.startsWith('http://') && !podcast.url.startsWith('https://')) {
+    if (!/^https?:\/\//i.test(feedUrl)) {
+      setIsRefreshing(false)
       setFeedError('This feed address cannot be refreshed. Use an HTTP or HTTPS feed URL.')
       return
     }
 
     setIsRefreshing(true)
-    try {
-      const res = await fetchPodcastFeed(podcast.url)
-      setFeedAuthor(res.podcast.author || podcast.provider || 'RSS Feed')
-      const mapped = res.episodes.map((ep, idx) => ({
-        id: ep.id,
-        number: ep.episodeNumber || idx + 1,
-        title: ep.title,
-        description: ep.description,
-        duration: ep.duration,
-        publishedDate: ep.publishedDate || 'Recently published',
-        audioUrl: ep.audioUrl,
-      }))
-      if (mapped.length === 0) {
-        setFeedError('This feed returned no episodes.')
-        return
-      }
-      setRealEpisodes(mapped)
-      setFeedError(null)
-      if (isPodcastSubscribed(res.podcast.id, profileId) || isPodcastSubscribed(res.podcast.feedUrl, profileId)) {
-        if (!await savePodcastSubscription(res.podcast, res.episodes, profileId)) {
-          throw new Error('Podcast cache could not be saved securely. Existing saved data was preserved.')
+    fetchPodcastFeed(feedUrl)
+      .then(async (result) => {
+        if (!active) return
+        if (result.episodes.length === 0) {
+          setFeedError('This feed returned no playable episodes.')
+          return
         }
+        setFeed(result)
+        // Re-read after fetching so a removed subscription is never silently added back.
+        const latest = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feedUrl || item.id === resourceId)
+        if (!latest) {
+          setEpisodes(result.episodes)
+          return
+        }
+        const savedSuccessfully = await savePodcastSubscription(result.podcast, result.episodes, profileId)
+        if (!active) return
+        if (!savedSuccessfully) {
+          setFeedError('Podcast cache could not be saved. Existing saved data was preserved.')
+          return
+        }
+        const stored = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === result.podcast.feedUrl)
+        setEpisodes(stored ? getPodcastEpisodes(stored.id, profileId) : result.episodes)
+      })
+      .catch((error) => {
+        if (active) setFeedError(error instanceof Error ? error.message : 'Could not load feed episodes.')
+      })
+      .finally(() => {
+        if (active) setIsRefreshing(false)
+      })
+    return () => { active = false }
+  }, [isOpen, feedUrl, resourceId, profileId, refreshVersion])
+
+  const filteredEpisodes = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    const matching = episodes.filter((episode) => !query || episode.title.toLowerCase().includes(query) || episode.description.toLowerCase().includes(query))
+    return matching.sort((a, b) => {
+      const aTime = Date.parse(a.publishedDate)
+      const bTime = Date.parse(b.publishedDate)
+      if (!Number.isFinite(aTime)) return Number.isFinite(bTime) ? 1 : 0
+      if (!Number.isFinite(bTime)) return -1
+      return sortOrder === 'newest' ? bTime - aTime : aTime - bTime
+    })
+  }, [episodes, searchQuery, sortOrder])
+
+  const handleToggleSubscribe = async () => {
+    setSubscriptionBusy(true)
+    try {
+      if (subscribed) {
+        if (!await removePodcastSubscription(feedUrl, profileId)) throw new Error('Podcast subscription could not be removed.')
+        setSubscribed(false)
+        toast(`Unsubscribed from ${podcast.name}`)
+      } else if (feed && feed.episodes.length > 0) {
+        if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId)) throw new Error('Podcast subscription could not be saved.')
+        const stored = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feed.podcast.feedUrl)
+        if (stored) setEpisodes(getPodcastEpisodes(stored.id, profileId))
+        setSubscribed(true)
+        toast(`Subscribed to ${feed.podcast.title}`)
       }
-      toast(`Feed refreshed: ${mapped.length} episodes found.`)
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Feed refresh failed.'
-      setFeedError(message)
-      toast(message)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not update podcast subscription. Try again.')
     } finally {
-      setIsRefreshing(false)
+      setSubscriptionBusy(false)
     }
   }
 
-  const handlePlayEpisode = (ep: DisplayEpisode) => {
+  const handleManualRefresh = () => setRefreshVersion((version) => version + 1)
+
+  const handlePlayEpisode = (ep: PodcastEpisode) => {
     const prev = getEpisodePlaybackProgress(ep.id, profileId)
     if (prev?.isFinished) {
       saveEpisodePlaybackProgress(ep.id, 0, false, profileId)
@@ -207,14 +141,14 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
       name: ep.title,
       provider: feedAuthor,
       streamUrl: ep.audioUrl,
-      artworkUrl: podcast.artworkUrl,
+      artworkUrl: ep.artworkUrl || feedArt,
       accentHue: podcast.accentHue ?? 25,
       mediaType: 'podcast',
     })
     toast(prev && !prev.isFinished && prev.positionMs > 2000 ? `Resuming: ${ep.title}` : `Playing: ${ep.title}`)
   }
 
-  const handleToggleEpisodeFinished = (ep: DisplayEpisode) => {
+  const handleToggleEpisodeFinished = (ep: PodcastEpisode) => {
     const prev = getEpisodePlaybackProgress(ep.id, profileId)
     const nextFinished = !prev?.isFinished
     saveEpisodePlaybackProgress(ep.id, nextFinished ? 0 : (prev?.positionMs ?? 0), nextFinished, profileId)
@@ -222,25 +156,25 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
     toast(nextFinished ? `Marked "${ep.title}" as played` : `Marked "${ep.title}" as unplayed`)
   }
 
-  const handleQueueEpisode = (ep: DisplayEpisode) => {
+  const handleQueueEpisode = (ep: PodcastEpisode) => {
     store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
       provider: feedAuthor,
       streamUrl: ep.audioUrl,
-      artworkUrl: podcast.artworkUrl,
+      artworkUrl: ep.artworkUrl || feedArt,
       accentHue: podcast.accentHue ?? 25,
       mediaType: 'podcast',
     })
     toast(`Added to queue: ${ep.title}`)
   }
 
-  const handleDownloadEpisode = async (ep: DisplayEpisode) => {
+  const handleDownloadEpisode = async (ep: PodcastEpisode) => {
     if (!ep.audioUrl) return
     try {
       const extMatch = ep.audioUrl.split('?')[0]?.match(/\.([a-z0-9]{2,5})$/i)
       const ext = extMatch?.[1]?.toLowerCase() ?? 'mp3'
-      const item = await startDownload(ep.audioUrl, ep.title, 'audio', ext, podcast.artworkUrl)
+      const item = await startDownload(ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt)
       if (item) {
         toast(`Downloading episode: ${ep.title}`, {
           label: 'View Downloads',
@@ -266,8 +200,8 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
       <div className="podcast-feed-modal">
         {/* Header Bar */}
         <div className="podcast-feed-header">
-          {podcast.artworkUrl ? (
-            <Art src={podcast.artworkUrl} alt={podcast.name} contentId={`podcast:${podcast.id}`} artworkType="podcast-artwork" className="podcast-feed-cover" fallbackIcon="podcast" />
+          {feedArt ? (
+            <Art src={feedArt} alt={podcast.name} contentId={`podcast:${podcast.id}`} artworkType="podcast-artwork" className="podcast-feed-cover" fallbackIcon="podcast" />
           ) : (
             <div className="podcast-feed-cover">
               <Icon name="podcast" size={36} />
@@ -280,7 +214,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
             <div className="podcast-feed-meta-row">
               <span className="podcast-feed-rss-badge">
                 <Icon name="link" size={12} />
-                <span>RSS 2.0</span>
+                <span>Podcast Feed</span>
               </span>
               <span>·</span>
               <span>{episodes.length} episodes available</span>
@@ -298,11 +232,12 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
             <div className="podcast-feed-header-actions" style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
               <button
                 type="button"
-                className={`btn btn-sm ${isSubscribed ? 'btn-secondary' : 'btn-primary'}`}
+                className={`btn btn-sm ${subscribed ? 'btn-secondary' : 'btn-primary'}`}
                 onClick={handleToggleSubscribe}
+                disabled={subscriptionBusy || isRefreshing || (!subscribed && !feed)}
               >
-                <Icon name={isSubscribed ? 'check' : 'plus'} size={14} />
-                <span>{isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
+                <Icon name={subscribed ? 'check' : 'plus'} size={14} />
+                <span>{subscribed ? 'Subscribed' : 'Subscribe'}</span>
               </button>
               <button
                 type="button"
@@ -345,7 +280,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         {/* Episodes List */}
         {feedError && (
           <div style={{ padding: '10px 12px', marginBottom: '10px', borderRadius: '8px', border: '1px solid var(--red, #d44)', color: 'var(--red, #f66)', fontSize: '0.8125rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <span>{feedError}</span>
+            <span role="status">{feedError}{episodes.length > 0 ? ' Showing saved episodes.' : ''}</span>
             <button type="button" className="btn btn-secondary btn-small" onClick={handleManualRefresh} disabled={isRefreshing}>
               Retry
             </button>
@@ -353,14 +288,14 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
         )}
         <div className="podcast-episodes-list" role="feed" aria-label="Podcast Episodes" data-progress-rev={progressRev}>
           {filteredEpisodes.length > 0 ? (
-            filteredEpisodes.map((ep) => {
+            filteredEpisodes.map((ep, index) => {
               const epProgress = getEpisodePlaybackProgress(ep.id, profileId)
               return (
               <article key={ep.id} className="podcast-episode-card" tabIndex={0}>
                 <div className="podcast-episode-top">
                   <div className="podcast-episode-title-group">
                     <span className="podcast-episode-num">
-                      Episode {ep.number}
+                      Episode {ep.episodeNumber ?? index + 1}
                       {epProgress?.isFinished ? ' (Played)' : epProgress && epProgress.positionMs > 0 ? ' (In Progress)' : ''}
                     </span>
                     <strong className="podcast-episode-title">{ep.title}</strong>
@@ -411,7 +346,7 @@ export function PodcastFeedModal({ isOpen, onClose, podcast }: PodcastFeedModalP
                 <p className="podcast-episode-desc">{ep.description}</p>
 
                 <div className="podcast-episode-foot">
-                  <span>{ep.publishedDate}</span>
+                  <span>{ep.publishedDate || 'Date unavailable'}</span>
                   <span>·</span>
                   <span>{ep.duration}</span>
                   <span>·</span>

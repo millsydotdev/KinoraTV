@@ -2,10 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PodcastEpisode, PodcastSubscription } from '../lib/podcast'
 import type { MediaResource } from '../data/personalLibrary'
 import { PodcastFeedModal } from './PodcastFeedModal'
 
-const { store, fetchPodcastFeed, getProgress, toast, saveSubscription } = vi.hoisted(() => ({
+const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscriptions, getEpisodes } = vi.hoisted(() => ({
   store: {
     activeProfile: { id: 'profile-1' },
     prefs: { demoMode: true },
@@ -16,16 +17,18 @@ const { store, fetchPodcastFeed, getProgress, toast, saveSubscription } = vi.hoi
   getProgress: vi.fn((): { positionMs: number; isFinished: boolean } | null => null),
   toast: vi.fn(),
   saveSubscription: vi.fn(),
+  getSubscriptions: vi.fn<() => PodcastSubscription[]>(),
+  getEpisodes: vi.fn<() => PodcastEpisode[]>(),
 }))
 
 vi.mock('../state/store', () => ({ useStore: () => store }))
 vi.mock('../lib/podcast', () => ({ fetchPodcastFeed }))
 vi.mock('../state/podcastSubscriptions', () => ({
   getEpisodePlaybackProgress: getProgress,
-  getPodcastEpisodes: () => [],
+  getPodcastEpisodes: getEpisodes,
   saveEpisodePlaybackProgress: vi.fn(),
   savePodcastSubscription: saveSubscription,
-  isPodcastSubscribed: () => false,
+  getPodcastSubscriptions: getSubscriptions,
   removePodcastSubscription: vi.fn(),
 }))
 vi.mock('../lib/native', () => ({ startDownload: vi.fn() }))
@@ -62,6 +65,8 @@ describe('PodcastFeedModal', () => {
     getProgress.mockReset().mockReturnValue(null)
     toast.mockReset()
     saveSubscription.mockReset().mockResolvedValue(true)
+    getSubscriptions.mockReset().mockReturnValue([])
+    getEpisodes.mockReset().mockReturnValue([])
     mount = document.createElement('div')
     document.body.appendChild(mount)
     root = createRoot(mount)
@@ -87,10 +92,10 @@ describe('PodcastFeedModal', () => {
 
   it('labels and starts a saved in-progress episode as a resume action', async () => {
     fetchPodcastFeed.mockResolvedValue({
-      podcast: { id: 'podcast-1', feedUrl: podcast.url, title: podcast.name, author: 'Actual Feed Author', description: '', categories: [], episodesCount: 1 },
+      podcast: { id: 'parsed-canonical-feed-id', feedUrl: podcast.url, title: podcast.name, author: 'Actual Feed Author', description: '', categories: [], episodesCount: 1 },
       episodes: [{
-        id: 'episode-1', podcastId: 'podcast-1', guid: 'episode-guid-1', title: 'A Fixture Episode', description: 'Synthetic test episode',
-        publishedDate: '2026-12-01', duration: '10:00', audioUrl: 'https://audio.example.test/fixture.mp3', mimeType: 'audio/mpeg', episodeNumber: 1,
+        id: 'episode-1', podcastId: 'parsed-canonical-feed-id', guid: 'episode-guid-1', title: 'A Fixture Episode', description: 'Synthetic test episode',
+        publishedDate: '2026-12-01', duration: '10:00', audioUrl: 'https://audio.example.test/fixture.mp3', mimeType: 'audio/mpeg', episodeNumber: 1, artworkUrl: 'https://audio.example.test/episode.png',
       }],
     })
     getProgress.mockReturnValue({ positionMs: 125000, isFinished: false })
@@ -103,11 +108,48 @@ describe('PodcastFeedModal', () => {
       name: 'A Fixture Episode',
       provider: 'Actual Feed Author',
       streamUrl: 'https://audio.example.test/fixture.mp3',
+      artworkUrl: 'https://audio.example.test/episode.png',
       mediaType: 'podcast',
     }))
     expect(toast).toHaveBeenCalledWith('Resuming: A Fixture Episode')
 
     await act(async () => mount.querySelector<HTMLButtonElement>('.podcast-feed-header-actions button')?.click())
-    expect(saveSubscription).toHaveBeenCalledWith(expect.objectContaining({ author: 'Actual Feed Author' }), expect.any(Array), 'profile-1')
+    expect(saveSubscription).toHaveBeenCalledWith(expect.objectContaining({ id: 'parsed-canonical-feed-id', author: 'Actual Feed Author' }), expect.arrayContaining([expect.objectContaining({ guid: 'episode-guid-1', artworkUrl: 'https://audio.example.test/episode.png' })]), 'profile-1')
   })
+
+  it('reopens an existing subscription by feed URL, sorts by publication date and recovers cached playback after a failed refresh', async () => {
+    const saved = { id: 'stable-feed-id', feedUrl: podcast.url, title: 'Saved Feed', subscribedAt: '', lastRefreshedAt: '', episodesCount: 3 }
+    const episode = { podcastId: saved.id, description: '', duration: '', audioUrl: 'https://audio.example.test/recording.mp3', mimeType: 'audio/mpeg' }
+    const entries = [
+      { ...episode, id: 'earlier', guid: 'earlier', title: 'Earlier', publishedDate: '2026-01-01' },
+      { ...episode, id: 'undated', guid: 'undated', title: 'Undated', publishedDate: '' },
+      { ...episode, id: 'latest', guid: 'latest', title: 'Latest', publishedDate: '2026-02-01' },
+    ]
+    getSubscriptions.mockReturnValue([saved])
+    getEpisodes.mockReturnValue(entries)
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={podcast} />))
+
+    const titles = () => [...mount.querySelectorAll('.podcast-episode-title')].map((entry) => entry.textContent)
+    expect(getEpisodes).toHaveBeenCalledWith(saved.id, 'profile-1')
+    expect(mount.textContent).toContain('Feed host is unavailable. Showing saved episodes.')
+    expect(titles()).toEqual(['Latest', 'Earlier', 'Undated'])
+
+    const order = mount.querySelector<HTMLSelectElement>('[aria-label="Sort episodes"]')!
+    await act(async () => { order.value = 'oldest'; order.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(titles()).toEqual(['Earlier', 'Latest', 'Undated'])
+
+    await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Play Latest"]')?.click())
+    expect(store.mediaLibrary.playAudio).toHaveBeenCalledWith(expect.objectContaining({ id: 'latest', streamUrl: episode.audioUrl }))
+    expect(saveSubscription).not.toHaveBeenCalled()
+
+    fetchPodcastFeed.mockResolvedValueOnce({
+      podcast: saved,
+      episodes: entries.slice(0, 1),
+    })
+    getEpisodes.mockReturnValueOnce(entries).mockReturnValueOnce(entries.slice(0, 1))
+    await act(async () => [...mount.querySelectorAll('button')].find((button) => button.textContent === 'Retry')?.click())
+    expect(titles()).toEqual(['Earlier'])
+    expect(mount.textContent).not.toContain('Showing saved episodes.')
+  })
+
 })

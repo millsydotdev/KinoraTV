@@ -66,7 +66,29 @@ function cleanHtmlText(raw: string): string {
   return htmlToText(raw).replace(/\s+/g, ' ').trim()
 }
 
+function identity(value: string): string {
+  let hash = 0xcbf29ce484222325n
+  for (const byte of new TextEncoder().encode(value)) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
+  }
+  return hash.toString(36)
+}
+
+function webUrl(value: string | undefined, base: string): string {
+  if (!value) return ''
+  try {
+    const url = new URL(value, base)
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return ''
+    url.hash = ''
+    return url.href
+  } catch {
+    return ''
+  }
+}
+
 export function parsePodcastXml(xmlText: string, feedUrl: string): PodcastParseResult {
+  feedUrl = webUrl(feedUrl, feedUrl)
+  if (!feedUrl) throw new Error('Enter a valid HTTP or HTTPS podcast feed address.')
   const parser = new DOMParser()
   const doc = parser.parseFromString(xmlText, 'text/xml')
 
@@ -117,7 +139,7 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
     if (text && !categories.includes(text)) categories.push(text)
   })
 
-  const podcastId = `pod-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  const podcastId = `pod-${identity(feedUrl)}`
 
   // Parse items
   const itemNodes = channel.querySelectorAll('item')
@@ -138,8 +160,8 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
 
     // Enclosure
     const enclosure = item.querySelector('enclosure')
-    const audioUrl = enclosure?.getAttribute('url')?.trim() || ''
-    const mimeType = enclosure?.getAttribute('type')?.trim() || 'audio/mpeg'
+    const audioUrl = webUrl(enclosure?.getAttribute('url')?.trim(), feedUrl)
+    const mimeType = enclosure?.getAttribute('type')?.trim() || ''
     const lengthStr = enclosure?.getAttribute('length')
     const fileSize = lengthStr ? parseInt(lengthStr, 10) : null
 
@@ -150,7 +172,7 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
 
     // Guid for deduplication
     const guid = item.querySelector('guid')?.textContent?.trim() || audioUrl
-    const normalizedUrl = (audioUrl.split('?')[0] ?? '').toLowerCase()
+    const normalizedUrl = audioUrl
 
     if (seenGuids.has(guid) || seenUrls.has(normalizedUrl)) {
       return // Skip duplicate episode
@@ -176,7 +198,7 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
     }
 
     episodes.push({
-      id: `${podcastId}-ep-${guid.replace(/[^a-z0-9]+/gi, '-').slice(0, 32)}`,
+      id: `${podcastId}-ep-${identity(guid)}`,
       podcastId,
       guid,
       title: itemTitle,
@@ -185,7 +207,7 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
       duration,
       durationMs,
       audioUrl,
-      mimeType,
+      mimeType: mimeType || 'application/octet-stream',
       fileSize,
       episodeNumber,
       seasonNumber,
@@ -221,10 +243,11 @@ function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
   const author = feed.querySelector('author > name')?.textContent?.trim() || undefined
   const artworkUrl = feed.querySelector('logo')?.textContent?.trim() || feed.querySelector('icon')?.textContent?.trim() || null
 
-  const podcastId = `pod-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  const podcastId = `pod-${identity(feedUrl)}`
   const entryNodes = feed.querySelectorAll('entry')
   const episodes: PodcastEpisode[] = []
   const seenGuids = new Set<string>()
+  const seenUrls = new Set<string>()
 
   let index = 1
   entryNodes.forEach((entry) => {
@@ -233,17 +256,18 @@ function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
     const pubDate = entry.querySelector('published')?.textContent?.trim() || entry.querySelector('updated')?.textContent?.trim() || ''
 
     const enclosure = entry.querySelector('link[rel="enclosure"]')
-    const audioUrl = enclosure?.getAttribute('href')?.trim() || ''
-    const mimeType = enclosure?.getAttribute('type')?.trim() || 'audio/mpeg'
+    const audioUrl = webUrl(enclosure?.getAttribute('href')?.trim(), feedUrl)
+    const mimeType = enclosure?.getAttribute('type')?.trim() || ''
 
     if (!audioUrl || !isAudioEnclosure(mimeType, audioUrl)) return
 
     const guid = entry.querySelector('id')?.textContent?.trim() || audioUrl
-    if (seenGuids.has(guid)) return
+    if (seenGuids.has(guid) || seenUrls.has(audioUrl)) return
     seenGuids.add(guid)
+    seenUrls.add(audioUrl)
 
     episodes.push({
-      id: `${podcastId}-ep-${guid.replace(/[^a-z0-9]+/gi, '-').slice(0, 32)}`,
+      id: `${podcastId}-ep-${identity(guid)}`,
       podcastId,
       guid,
       title: entryTitle,
@@ -252,7 +276,7 @@ function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
       duration: 'Standard',
       durationMs: null,
       audioUrl,
-      mimeType,
+      mimeType: mimeType || 'application/octet-stream',
       episodeNumber: index,
       artworkUrl,
     })

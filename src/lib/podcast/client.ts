@@ -13,10 +13,15 @@ import type { PodcastParseResult } from './types'
 const PODCAST_ACCEPT = 'application/rss+xml, application/xml, text/xml, application/atom+xml, */*'
 
 export async function fetchPodcastFeed(feedUrl: string): Promise<PodcastParseResult> {
-  const trimmed = feedUrl.trim()
-  if (!trimmed) {
-    throw new Error('Please enter a valid podcast RSS feed address.')
+  let url: URL
+  try {
+    url = new URL(feedUrl.trim())
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) throw new Error()
+    url.hash = ''
+  } catch {
+    throw new Error('Enter a valid HTTP or HTTPS podcast feed address without embedded credentials.')
   }
+  const trimmed = url.href
 
   if (!inNativeShell()) throw new Error('Podcast feed subscriptions require Kinora\'s guarded native feed service.')
 

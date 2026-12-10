@@ -121,6 +121,25 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
   }
 
+  it('reports radio playback only after the player emits playing, and clears it on waiting or error', async () => {
+    const report = vi.fn()
+    await act(async () => root.render(
+      <AudioPlayerBar track={sampleTrack} isPlaying volume={0.8} onTogglePlay={() => {}}
+        onStop={() => {}} onVolumeChange={() => {}} onRadioPlayback={report} />,
+    ))
+    await settle()
+    const audio = host.querySelector('audio')!
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
+    await act(async () => { audio.dispatchEvent(new Event('playing')) })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, true)
+    await act(async () => { audio.dispatchEvent(new Event('waiting')) })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
+    await act(async () => { audio.dispatchEvent(new Event('playing')) })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, true)
+    await act(async () => { audio.dispatchEvent(new Event('error')) })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
+  })
+
   it('initializes Web Audio EQ and Analyser after track mounts from initial null state', async () => {
     // Render with null track first (matches initial app boot)
     await act(async () => {

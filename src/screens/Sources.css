@@ -674,3 +674,41 @@
 
 
 
+
+/* Keep the existing add form rhythm while disabling a feed read as one unit. */
+.add-source-fields {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.podcast-sources {
+  padding: var(--space-4, 16px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 16px);
+}
+
+.podcast-sources-list {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.podcast-sources-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.podcast-sources-list .title-actions {
+  flex-wrap: wrap;
+}

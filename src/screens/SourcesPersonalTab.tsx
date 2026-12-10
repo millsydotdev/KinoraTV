@@ -5,6 +5,7 @@ import { ResourceCard } from '../components/ResourceCard'
 import { ResourceDetailModal } from '../components/ResourceDetailModal'
 import { StateBlock } from '../components/ui'
 import { useStore } from '../state/store'
+import { PodcastSources } from './PodcastSources'
 import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
 
 export function SourcesPersonalTab({
@@ -138,6 +139,8 @@ export function SourcesPersonalTab({
           <input ref={fileInputRef} type="file" accept=".json,application/json" hidden onChange={handleFileSelect} />
         </div>
       </div>
+
+      <PodcastSources key={store.activeProfile.id} profileId={store.activeProfile.id} />
 
       {importMessage && (
         <p className="personal-import-banner" role="status">{importMessage}</p>

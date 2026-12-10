@@ -111,6 +111,16 @@ describe('Podcast RSS and Atom Parser', () => {
     expect(ep2.mimeType).toBe('audio/x-m4a')
   })
 
+  it('keeps a renamed feed distinct from another feed with the same title', () => {
+    const original = parsePodcastXml(sampleRssXml, 'https://example.com/feed.xml')
+    const renamed = parsePodcastXml(sampleRssXml.replace('In Our Time: History', 'New title'), 'https://example.com/feed.xml#preview')
+    const another = parsePodcastXml(sampleRssXml, 'https://another.example/feed.xml')
+    expect(renamed.podcast.id).toBe(original.podcast.id)
+    expect(renamed.episodes[0]?.id).toBe(original.episodes[0]?.id)
+    expect(another.podcast.id).not.toBe(original.podcast.id)
+    expect(another.episodes[0]?.id).not.toBe(original.episodes[0]?.id)
+  })
+
   it('parses Atom podcast feeds correctly', () => {
     const result = parsePodcastXml(sampleAtomXml, 'https://example.com/atom.xml')
     expect(result.podcast.title).toBe('Independent Science Weekly')
@@ -223,16 +233,27 @@ describe('Podcast Subscription and Progress Store', () => {
     expect(finishedProg?.isFinished).toBe(true)
   })
 
+  it('preserves legacy feed and progress IDs when a refreshed feed has new identity metadata', () => {
+    savePodcastSubscription(testFeed, [testEpisode])
+    saveEpisodePlaybackProgress(testEpisode.id, 12000)
+    savePodcastSubscription({ ...testFeed, id: 'new-stable-feed-id', title: 'Renamed Show' }, [
+      { ...testEpisode, id: 'new-stable-episode-id', podcastId: 'new-stable-feed-id' },
+    ])
+    expect(getPodcastSubscriptions().map(({ id, title }) => ({ id, title }))).toEqual([{ id: testFeed.id, title: 'Renamed Show' }])
+    expect(getPodcastEpisodes(testFeed.id)[0]?.id).toBe(testEpisode.id)
+    expect(getEpisodePlaybackProgress(testEpisode.id)?.positionMs).toBe(12000)
+  })
+
   it('keeps subscriptions, episode caches, and progress within each profile', () => {
     savePodcastSubscription(testFeed, [testEpisode])
     saveEpisodePlaybackProgress(testEpisode.id, 12000, false)
-    savePodcastSubscription({ ...testFeed, id: 'profile-podcast', title: 'Private feed' }, [testEpisode], 'profile-a')
+    savePodcastSubscription({ ...testFeed, id: 'profile-podcast', title: 'Private feed' }, [{ ...testEpisode, podcastId: 'profile-podcast' }], 'profile-a')
     saveEpisodePlaybackProgress(testEpisode.id, 45000, false, 'profile-a')
 
     expect(getPodcastSubscriptions().map((subscription) => subscription.id)).toEqual([testFeed.id])
     expect(getPodcastSubscriptions('profile-a').map((subscription) => subscription.id)).toEqual(['profile-podcast'])
     expect(getPodcastSubscriptions('profile-b')).toEqual([])
-    expect(getPodcastEpisodes('profile-podcast', 'profile-a')).toEqual([testEpisode])
+    expect(getPodcastEpisodes('profile-podcast', 'profile-a')).toEqual([{ ...testEpisode, podcastId: 'profile-podcast' }])
     expect(getEpisodePlaybackProgress(testEpisode.id)?.positionMs).toBe(12000)
     expect(getEpisodePlaybackProgress(testEpisode.id, 'profile-a')?.positionMs).toBe(45000)
     expect(getEpisodePlaybackProgress(testEpisode.id, 'profile-b')).toBeNull()

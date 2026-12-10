@@ -103,6 +103,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   const [isAudioPlayingState, setIsAudioPlaying] = useState(false)
   const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState
   const [audioVolume, setAudioVolume] = useState(0.8)
+  const [heardStation, setHeardStation] = useState<{profileId: string; station: AudioTrackState} | null>(null)
   const [audioErrorState, setAudioError] = useState<string | null>(null)
   const audioError = audioStateProfileId === profileId ? audioErrorState : null
   const activeAudio = audioStateProfileId === profileId ? currentAudio : null
@@ -139,6 +140,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setAudioQueueState({ profileId, tracks: loadAudioQueue(profileId) })
     setRecentlyPlayedState({ profileId, tracks: loadRecentStations(profileId) })
     setCurrentAudio(null)
+    setHeardStation(null)
     setIsAudioPlaying(false)
     setAudioError(null)
     setAudioHistory([])
@@ -163,6 +165,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   const stopAudio = useCallback(() => {
     setIsAudioPlaying(false)
+    setHeardStation(null)
     setCurrentAudio(null)
     setAudioError(null)
   }, [])
@@ -212,12 +215,28 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       }
       return track
     })
+    setHeardStation((previous) => previous?.station.id === track.id && previous.station.streamUrl === track.streamUrl ? previous : null)
     setIsAudioPlaying(true)
     setAudioError(null)
-    if (track.mediaType === 'radio' || track.mediaType === undefined) {
-      updateRecentlyPlayedStations((prev) => [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 10))
+  }, [])
+
+  const reportRadioPlayback = useCallback((station: AudioTrackState, playbackStarted: boolean) => {
+    if (!activeAudio || activeAudio.id !== station.id || activeAudio.streamUrl !== station.streamUrl ||
+      (station.mediaType !== 'radio' && station.mediaType !== undefined)) return
+    setHeardStation((previous) => {
+      if (!playbackStarted) return previous ? null : previous
+      if (previous?.station === station && previous.profileId === profileId) return previous
+      return { profileId, station }
+    })
+    if (playbackStarted) {
+      updateRecentlyPlayedStations((prev) => {
+        if (prev[0] === station) return prev
+        return [station, ...prev.filter((t) => t.id !== station.id && t.streamUrl !== station.streamUrl)].slice(0, 10)
+      })
     }
-  }, [updateRecentlyPlayedStations])
+  }, [activeAudio, profileId, updateRecentlyPlayedStations])
+  const radioPlaybackConfirmed = Boolean(isAudioPlaying && heardStation?.profileId === profileId &&
+    heardStation.station.id === activeAudio?.id && heardStation.station.streamUrl === activeAudio?.streamUrl)
 
   const playNextInQueue = useCallback(() => {
     updateAudioQueue((prev) => {
@@ -703,6 +722,8 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     audioShuffle,
     audioRepeatMode,
     recentlyPlayedStations,
+    radioPlaybackConfirmed,
+    reportRadioPlayback,
     sleepTimerRemaining,
     playAudio,
     stopAudio,
