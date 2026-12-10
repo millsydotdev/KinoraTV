@@ -122,6 +122,18 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-browse-movies-default-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies browse tab with its eight section tabs, the controls and the rails. |
+| `2026-12-10-browse-movies-grid-1440x900.png` | `/movies` (A-Z tab) | 1440 x 900, DPR 1 | The 29 poster grid in title order. |
+| `2026-12-10-browse-movies-sort-oldest-1440x900.png` | `/movies?sort=oldest` | 1440 x 900, DPR 1 | The same grid in oldest first order. |
+| `2026-12-10-browse-movies-search-1440x900.png` | `/movies` with the query orbit | 1440 x 900, DPR 1 | The grid filtered to one poster. |
+| `2026-12-10-browse-movies-top-rated-1440x900.png` | `/movies` (Top Rated tab) | 1440 x 900, DPR 1 | The Top Rated tab pressed with its grid. |
+| `2026-12-10-browse-movies-genres-1440x900.png` | `/movies` (Genres tab) | 1440 x 900, DPR 1 | The Genres tab with its genre cards. |
+| `2026-12-10-browse-movies-phone-375x812.png` | `/movies` | 375 x 812, DPR 1 | The Movies screen at phone width, no horizontal page overflow. |
+| `2026-12-10-browse-series-default-1440x900.png` | `/series` | 1440 x 900, DPR 1 | The TV Shows browse tab with its seven section tabs, the controls and the rails. |
+| `2026-12-10-browse-series-grid-1440x900.png` | `/series` (A-Z tab) | 1440 x 900, DPR 1 | The six poster grid in title order. |
+| `2026-12-10-browse-series-search-1440x900.png` | `/series` with the query ward | 1440 x 900, DPR 1 | The grid filtered to one poster. |
+| `2026-12-10-browse-series-phone-375x812.png` | `/series` | 375 x 812, DPR 1 | The TV Shows screen at phone width, no horizontal page overflow. |
+| `2026-12-10-browse-screens.txt` | `/movies`, `/series` | Chromium over DevTools, 13 measurements | The tabs, the sort and category controls, the A-Z grid order, the sort reorder and address, the search filter, the Top Rated and Genres tabs and phone width. Note: `docs/release/v0.6.2-browse-screens.md`. |
 | `2026-12-10-audio-music-1440x900.png` | `/music` | 1440 x 900, DPR 1 | The Music Discovery & Archives hub with 11 discovery sources. |
 | `2026-12-10-audio-radio-1440x900.png` | `/radio` | 1440 x 900, DPR 1 | The Internet Radio & Broadcasters hub with 2 discovery sources. |
 | `2026-12-10-audio-podcasts-1440x900.png` | `/podcasts` | 1440 x 900, DPR 1 | The Podcasts & Audio Series hub with 46 discovery sources and its featured cards. |

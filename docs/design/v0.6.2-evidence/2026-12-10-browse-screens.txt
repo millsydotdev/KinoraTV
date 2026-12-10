@@ -1,0 +1,15 @@
+MEASURE movies tabs: ["All Movies","Popular","Top Rated","New Releases","Genres","Collections","Year","A-Z"]
+MEASURE movies controls: sort ["Sort: Title A to Z","Sort: Newest","Sort: Oldest"], 17 categories, 24 rail cards, first "Harbour Lights"
+MEASURE movies grid A-Z: 29 posters, first six ["A Trip to the Moon, 1902 · U · 14m","Ash & Ivory, 2024 · 12A · 2h 19m","Big Buck Bunny, 2008 · U · 10m","Copper Saints, 2024 · 15 · 2h 02m","Elephants Dream, 2006 · PG · 11m","Glasshouse, 2023 · 15 · 1h 44m"], title order true
+MEASURE movies sort newest: address /movies?sort=newest, first six ["The Salt Meridian, 2025 · 12A · 2h 28m","Low Orbit, 2025 · 12A · 1h 52m","Paper Kingdoms, 2025 · U · 1h 34m","Harbour Lights, 2024 · 18 · 2h 11m","Northern Trace, 2024 · 15 · 1h 54m","The Outpost, 2024 · 15 · 2h 02m"]
+MEASURE movies sort oldest: address /movies?sort=oldest, first six ["A Trip to the Moon, 1902 · U · 14m","The Great Train Robbery, 1903 · U · 12m","L'Inferno, 1911 · PG · 1h 08m","Nosferatu: A Symphony of Horror, 1922 · PG · 1h 34m","Elephants Dream, 2006 · PG · 11m","Big Buck Bunny, 2008 · U · 10m"]
+MEASURE movies search "orbit": 1 of 29 posters, ["Low Orbit, 2025 · 12A · 1h 52m"]
+MEASURE movies tab Top Rated: 29 posters, first "Low Orbit, 2025 · 12A · 1h 52m"
+MEASURE movies tab Genres: 88 genre cards
+MEASURE movies phone 375x812: horizontal overflow 0 px, 8 tabs
+MEASURE series tabs: ["Browse","My Shows","Genres","New Episodes","Returning","Popular","A-Z"]
+MEASURE series controls: sort ["Sort: Title A to Z","Sort: Most episodes","Sort: Recently added"], 8 categories, 22 rail cards, first "The Ninth Ward"
+MEASURE series grid A-Z: 6 posters, first six ["Fathom, 2 seasons · 12A","Kingsmoor, 2 seasons · 12A","Static, 1 season · 15","The Ninth Ward, 3 seasons · 15","The Understudies, 1 season · 12A","Wildfire Season, 2 seasons · 12A"], title order true
+MEASURE series search "ward": 1 of 6 posters, ["The Ninth Ward, 3 seasons · 15"]
+MEASURE series phone 375x812: horizontal overflow 0 px, 7 tabs
+PASS: the Movies and TV Shows screens show their section tabs and controls, the A-Z tab opens a poster grid in title order, the sort control reorders it and writes the address, the search box filters it, the section tabs switch the view, and both screens keep their tabs at phone width.
