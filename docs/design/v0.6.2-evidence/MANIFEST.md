@@ -110,6 +110,12 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-reader-hostile-html-1440x900.png` | `/books`, hostile HTML book | 1440 x 900, DPR 1 | The visible prose is kept and the iframe, SVG and canvas fallback text is absent. |
 | `2026-12-10-reader-hostile-html-375x812.png` | `/books`, hostile HTML book | 375 x 812, DPR 1 | Phone width, no horizontal page overflow, reader width 375 px. |
 | `2026-12-10-reader-surface.txt` | `/books` | Chromium over DevTools, nine measurements | Open, appearance, contents, search, bookmark, bookshelf, resume, hostile HTML and phone width. Note: `docs/release/v0.6.2-reader-surface.md`. |
+| `2026-12-10-library-watchlist-1440x900.png` | `/library?tab=watchlist` | 1440 x 900, DPR 1 | Low Orbit with the All 1 and Movies 1 counts and its remove control. |
+| `2026-12-10-library-favourites-1440x900.png` | `/library?tab=favourites` | 1440 x 900, DPR 1 | The same film in favourites, with the channel, movie and TV show counts. |
+| `2026-12-10-library-hidden-1440x900.png` | `/library?tab=hidden` | 1440 x 900, DPR 1 | Harbour Lights after Hide from discovery, with Unhide all and a per-item Unhide control. |
+| `2026-12-10-library-watchlist-empty-1440x900.png` | `/library?tab=watchlist` | 1440 x 900, DPR 1 | The empty state after the film was removed. |
+| `2026-12-10-library-watchlist-empty-375x812.png` | `/library?tab=watchlist` | 375 x 812, DPR 1 | Phone width, no horizontal page overflow. |
+| `2026-12-10-library-surface.txt` | `/movies/low-orbit`, `/movies/harbour-lights`, `/library` | Chromium over DevTools, nine measurements | Watchlist and favourites add, the tabs and counts, a reload, hidden items and unhide, removal and phone width. Note: `docs/release/v0.6.2-library-surface.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus
 returned to the "Open menu" button.

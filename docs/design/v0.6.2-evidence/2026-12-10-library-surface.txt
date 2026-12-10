@@ -1,0 +1,10 @@
+MEASURE watchlist add: "Watchlist" to "In watchlist", saved ["movie:low-orbit"]
+MEASURE favourites add: heart pressed true, saved ["movie:low-orbit"]
+MEASURE library watchlist: counts ["All 1","Movies 1","TV Shows 0","Explore Genres"], items ["Low OrbitLow OrbitMovie · 2025 · 1h 52m"], controls ["Remove Low Orbit"]
+MEASURE reload: watchlist still holds ["Low OrbitLow OrbitMovie · 2025 · 1h 52m"]
+MEASURE library favourites: counts ["All 1","Channels 0","Movies 1","TV Shows 0","Explore Genres"], items ["Low OrbitLow OrbitMovie · 2025 · 1h 52m"]
+MEASURE hidden items: [] with "1 item hidden from discovery rails and guides.Unhide allHarbour Lights2024 · 2h 11mUnhide"
+MEASURE hidden items: Harbour Lights was unhidden and left the list
+MEASURE remove: watchlist storage []
+MEASURE phone 375x812: horizontal overflow 0 px, heading "Library"
+PASS: a film joins the watchlist and favourites, both Library tabs show it with a count of 1, the lists survive a reload, a hidden item moves into the hidden tab and returns, and removal empties the list and its storage.
