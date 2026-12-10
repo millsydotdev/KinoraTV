@@ -122,6 +122,15 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-collections-dialog-1440x900.png` | `/movies/low-orbit` | 1440 x 900, DPR 1 | Add to a collection, with no collections yet and the new name entered. |
+| `2026-12-10-collections-list-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | The Collections tab with Rainy Sunday at 2 titles. |
+| `2026-12-10-collections-detail-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | Rainy Sundays with Rename, Export M3U and Delete, one item and its remove control. |
+| `2026-12-10-collections-empty-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | The empty state after the delete. |
+| `2026-12-10-collections-smart-editor-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | The smart editor with the Sci-Fi Shelf name, genre rule and live match count. |
+| `2026-12-10-collections-smart-list-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | The smart card at 8 matching and 1 rule, next to the starter collections. |
+| `2026-12-10-collections-smart-detail-1440x900.png` | `/library?tab=collections` | 1440 x 900, DPR 1 | The smart detail with 8 matching items and 8 poster cards. |
+| `2026-12-10-collections-phone-375x812.png` | `/library?tab=collections` | 375 x 812, DPR 1 | The Collections tab at phone width, no horizontal page overflow. |
+| `2026-12-10-collections-surface.txt` | `/movies/low-orbit`, `/movies/harbour-lights`, `/library?tab=collections` | Chromium over DevTools, 14 measurements | Create, add, reorder, remove, rename, delete, the smart rule and its live count, the smart detail and delete, and phone width. Note: `docs/release/v0.6.2-collections-surface.md`. |
 | `2026-12-10-artwork-identity.txt` | `/series/ninth-ward`, `/movies`, `/library?tab=artwork` | Chromium over DevTools, eight measurements | Episode still identity, the episode detail still, the baseline poster, the upload and its record, the custom poster on the grid, the restore and the phone width. Note: `docs/release/v0.6.2-artwork-identity.md`. |
 
 Runtime check in Google Chrome at 375x812: Escape closed the drawer and focus

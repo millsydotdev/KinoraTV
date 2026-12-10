@@ -1,0 +1,15 @@
+MEASURE first dialog: ["Add to a collectionChoose where Low Orbit belongs. Collections are saved on this device.No collections yet. Name your first one below.New collectionCreateDone"]
+MEASURE create: dialog "Rainy Sunday1 title", storage kinora.demoLibrary.v1 [{"name":"Rainy Sunday","items":["movie:low-orbit"]}]
+MEASURE add second film: "Rainy Sunday2 titles"
+MEASURE list: [{"name":"Rainy Sunday","meta":"2 titles"}]
+MEASURE reorder: storage order ["movie:harbour-lights","movie:low-orbit"]
+MEASURE remove: "1 title · created just now"
+MEASURE rename: detail heading "Rainy Sundays", storage name "Rainy Sundays"
+MEASURE delete: dialog "Delete this collection?“Rainy Sundays” will be removed. The 1 titles in it stay in the catalogue and in any other lists.Keep itDelete collection", empty state "No collections yet"
+MEASURE smart editor: rule value "sci", probe {"name":"Sci-Fi Shelf","fields":["genre"],"values":["sci"],"badge":"Matches 8 items currently","ruleRows":1}
+MEASURE smart preview: "Matches 8 items currently"
+MEASURE smart card: "8 matching · 1 rule", stored rules [{"field":"genre","value":"sci"}]
+MEASURE smart detail: "8 matching items · 1 rule (ALL)", 8 cards, first ["Neon District","Valley of Ashes","The Salt Meridian","Low Orbit"]
+MEASURE smart delete: cards now ["Unwatched 4K Releases","80s Sci-Fi & Fantasy","Top Rated Series"]
+MEASURE phone 375x812: heading "Library", horizontal overflow 0 px
+PASS: a collection is created from a title page, holds two films, lists in the Library with its count, drops an item, is renamed and deleted, and a genre smart collection reports a live count, shows the same number of titles and deletes cleanly.
