@@ -122,6 +122,14 @@ click; no keyboard-only or TV-remote pass was run for these images.
 | `2026-12-10-artwork-movies-custom-poster-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after the assignment. The custom card sits down the page, so the card itself is not in this frame. |
 | `2026-12-10-artwork-restored-1440x900.png` | `/movies` | 1440 x 900, DPR 1 | The Movies route after Restore Auto. |
 | `2026-12-10-artwork-phone-375x812.png` | `/library?tab=artwork` | 375 x 812, DPR 1 | The Artwork Library at phone width. The Library tab strip adds 141 px of page overflow. |
+| `2026-12-10-audio-music-1440x900.png` | `/music` | 1440 x 900, DPR 1 | The Music Discovery & Archives hub with 11 discovery sources. |
+| `2026-12-10-audio-radio-1440x900.png` | `/radio` | 1440 x 900, DPR 1 | The Internet Radio & Broadcasters hub with 2 discovery sources. |
+| `2026-12-10-audio-podcasts-1440x900.png` | `/podcasts` | 1440 x 900, DPR 1 | The Podcasts & Audio Series hub with 46 discovery sources and its featured cards. |
+| `2026-12-10-audio-audiobooks-1440x900.png` | `/audiobooks` | 1440 x 900, DPR 1 | The Audiobooks & Spoken Word hub with 7 discovery sources. |
+| `2026-12-10-audio-books-shelf-1440x900.png` | `/books` | 1440 x 900, DPR 1 | The Books hero after opening a local text book: reading progress and My Bookshelf (1) with the Shelf Proof Book entry. |
+| `2026-12-10-audio-books-shelf-empty-1440x900.png` | `/books` | 1440 x 900, DPR 1 | The same hero after the shelf entry was removed. |
+| `2026-12-10-audio-books-phone-375x812.png` | `/books` | 375 x 812, DPR 1 | The Books screen at phone width, no horizontal page overflow. |
+| `2026-12-10-audio-books.txt` | `/music`, `/radio`, `/podcasts`, `/audiobooks`, `/books` | Chromium over DevTools, six measurements | The four hubs and their source counts, opening a local text book, the shelf entry, the reopen, the removal and phone width. Note: `docs/release/v0.6.2-audio-books.md`. |
 | `2026-12-10-library-rating-title-1440x900.png` | `/movies/low-orbit` | 1440 x 900, DPR 1 | The title page after Love this, with the control reading Remove love. |
 | `2026-12-10-library-ratings-1440x900.png` | `/library?tab=ratings` | 1440 x 900, DPR 1 | All ratings 1, Loved 1, and the Low Orbit row with the Loved badge. |
 | `2026-12-10-library-ratings-empty-1440x900.png` | `/library?tab=ratings` | 1440 x 900, DPR 1 | Every rating count at 0 after Clear rating. |

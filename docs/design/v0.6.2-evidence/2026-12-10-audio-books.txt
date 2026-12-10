@@ -1,0 +1,12 @@
+MEASURE audio hubs: [{"route":"music","title":"Music Discovery & Archives","sources":11,"cards":0},{"route":"radio","title":"Internet Radio & Broadcasters","sources":2,"cards":0},{"route":"podcasts","title":"Podcasts & Audio Series","sources":46,"cards":0},{"route":"audiobooks","title":"Audiobooks & Spoken Word","sources":7,"cards":0}]
+MEASURE open book: title "Shelf Proof BookLocal Text Document (TXT)", text "Shelf Proof BookLocal Text Document (TXT)Open Local BookContents (2)AppearanceFullscreenBookmarkChapter 1SHELF-A-1: This"
+MEASURE bookshelf: count 1, text " (1):
+Shelf Proof Book (TXT)
+x
+No direct media in these discovery listings yet
+
+"
+MEASURE reopen: the shelf entry opens the reader again
+MEASURE remove: the shelf is empty again
+MEASURE phone 375x812: horizontal overflow 0 px, hero "DIGITAL LIBRARIES & LITERATUREBooks, Ebooks & ReadingRead local EPUB, PDF, text,"
+PASS: the four audio hubs name themselves and list their discovery sources, a local text book opens in the reader, the shelf holds it, the shelf entry reopens it, and removing it clears the shelf.
