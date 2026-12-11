@@ -1974,6 +1974,9 @@ function formatBytesHelper(bytes: number | null | undefined): string {
 function StorageSettingsSection() {
   const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
   const toast = useToast()
+  const pickerRequest = useRef<symbol | null>(null)
+  const [pickerState, setPickerState] = useState<'idle' | 'opening' | 'failed'>('idle')
+  useEffect(() => () => { pickerRequest.current = null }, [])
   const navigate = useNavigate()
   const isScanningAny = Object.values(scanning).some(Boolean)
   const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
@@ -1981,15 +1984,23 @@ function StorageSettingsSection() {
   const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
   const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
   const handleAddFolder = async () => {
+    if (pickerRequest.current) return
+    const request = Symbol()
+    pickerRequest.current = request
+    setPickerState('opening')
     try {
       const result = await chooseFolder(libraries[0]?.folders[0])
+      if (pickerRequest.current !== request) return
+      setPickerState('idle')
       if (result.status === 'selected') {
         navigate('/library?tab=local&addFolder=1', { state: { selectedFolder: result.path } })
       } else if (result.status === 'unsupported') {
         navigate('/library?tab=local&addFolder=1')
       }
     } catch {
-      toast('Could not open the folder picker. Enter a folder path manually or check that a desktop folder picker is available.')
+      if (pickerRequest.current === request) setPickerState('failed')
+    } finally {
+      if (pickerRequest.current === request) pickerRequest.current = null
     }
   }
 
@@ -2063,13 +2074,28 @@ function StorageSettingsSection() {
               <p className="muted settings-local-folders-empty">No media folders configured yet.</p>
             )}
             <div className="settings-local-folder-actions">
-              <button type="button" className="btn btn-secondary btn-sm" data-testid="settings-add-media-folder" onClick={() => void handleAddFolder()}>
-                <Icon name="folder" size={14} /> Add folder
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="settings-add-media-folder"
+                aria-disabled={pickerState === 'opening' || undefined}
+                aria-describedby={pickerState === 'failed' ? 'settings-folder-picker-error' : undefined}
+                onClick={() => void handleAddFolder()}
+              >
+                <Icon name="folder" size={14} /> {pickerState === 'opening' ? 'Opening folder picker…' : 'Add folder'}
               </button>
+              <Link to="/library?tab=local&addFolder=1" className="btn btn-ghost btn-sm">
+                Enter path manually
+              </Link>
               <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
                 Manage folders ({libraries.length})
               </Link>
             </div>
+            {pickerState === 'failed' && (
+              <p role="alert" className="field-error" id="settings-folder-picker-error">
+                Could not open the folder picker. Try again or enter the path manually.
+              </p>
+            )}
           </div>
         </Row>
         <Row title="Scan Library" hint="Recursively rescan all connected folders for newly added or renamed files.">

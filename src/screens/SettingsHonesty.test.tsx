@@ -301,6 +301,30 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/media/films')
   }, 20_000)
 
+  it('offers manual folder entry without waiting for a stalled native picker', async () => {
+    let finishPicker!: (result: { status: 'selected'; path: string }) => void
+    vi.mocked(native.selectLocalMediaFolder).mockImplementationOnce(() => new Promise((resolve) => { finishPicker = resolve }))
+    await renderSettingsLocalMediaFlow('/settings/storage')
+
+    const picker = document.querySelector<HTMLButtonElement>('[data-testid="settings-add-media-folder"]')!
+    const manual = [...document.querySelectorAll<HTMLAnchorElement>('a')]
+      .find((link) => link.textContent?.includes('Enter path manually'))!
+    await act(async () => { picker.click(); picker.click() })
+    expect(native.selectLocalMediaFolder).toHaveBeenCalledTimes(1)
+    expect(picker.getAttribute('aria-disabled')).toBe('true')
+    expect(picker.textContent).toContain('Opening folder picker')
+
+    await act(async () => manual.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/library?tab=local')
+    const folderInput = document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')!
+    expect(folderInput.value).toBe('')
+    await act(async () => finishPicker({ status: 'selected', path: '/disposable/old-picker' }))
+    await settle()
+    expect(folderInput.value).toBe('')
+    expect(localStorage.getItem('kinora.local_libraries.v1')).toBeNull()
+  }, 20_000)
+
   it('restores user preferences into the active profile only', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
