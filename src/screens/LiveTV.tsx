@@ -2348,8 +2348,12 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
   const store = useStore()
   const toast = useToast()
   const { prefs } = store
-  const [dvrBusy, setDvrBusy] = useState(false)
-  const [dvrActionError, setDvrActionError] = useState<string | null>(null)
+  const dvrIdentity = JSON.stringify([p.channelId, p.id, p.start])
+  const pendingDvrRef = useRef(new Set<string>())
+  const [pendingDvr, setPendingDvr] = useState<ReadonlySet<string>>(() => new Set())
+  const [dvrError, setDvrError] = useState<{ identity: string; message: string } | null>(null)
+  const dvrBusy = pendingDvr.has(dvrIdentity)
+  const dvrActionError = dvrError?.identity === dvrIdentity ? dvrError.message : null
   const onNow = p.start <= now && now < p.stop
   const ended = p.stop <= now
   const reminded = store.library.reminders.includes(p.id)
@@ -2378,15 +2382,18 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
           ? 'DVR status unavailable.'
           : null
   const runDvrAction = async (action: () => Promise<unknown>, success: string) => {
-    setDvrActionError(null)
-    setDvrBusy(true)
+    if (pendingDvrRef.current.has(dvrIdentity)) return
+    pendingDvrRef.current.add(dvrIdentity)
+    setPendingDvr(new Set(pendingDvrRef.current))
+    setDvrError((previous) => previous?.identity === dvrIdentity ? null : previous)
     try {
       await action()
       toast(success)
     } catch (error) {
-      setDvrActionError(error instanceof Error ? error.message : 'DVR action failed.')
+      setDvrError({ identity: dvrIdentity, message: error instanceof Error ? error.message : 'DVR action failed.' })
     } finally {
-      setDvrBusy(false)
+      pendingDvrRef.current.delete(dvrIdentity)
+      setPendingDvr(new Set(pendingDvrRef.current))
     }
   }
 

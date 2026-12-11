@@ -445,6 +445,24 @@ describe('Live TV with a guide', () => {
     expect(text()).not.toContain('Scheduled recording for "Next Show"')
   })
 
+  it('keeps a pending recording request and its failure scoped to the originating programme', async () => {
+    await mount('/live')
+    const select = (title: string) => click([...row('Channel One').querySelectorAll('.prog')]
+      .find((item) => item.textContent?.includes(title))!)
+    const pending = deferred<Recording>()
+    native.dvrScheduleRecording.mockReturnValueOnce(pending.promise)
+    await select('Next Show')
+    await click(button('Schedule Recording'))
+    expect(button('Schedule Recording').disabled).toBe(true)
+    await select('Current Show')
+    expect(button('Record Now').disabled).toBe(false)
+    await act(async () => { pending.reject(new Error('Next Show fixture failure')) })
+    expect(document.querySelector('.panel-actions [role="alert"]')).toBeNull()
+    await select('Next Show')
+    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('Next Show fixture failure')
+    expect(button('Schedule Recording').disabled).toBe(false)
+  })
+
   it('keeps selected, scheduled-now, and actually-playing states distinct when tuning another channel', async () => {
     const otherStream = 'https://cdn.example/live/2.m3u8?token=STREAMTOKEN'
     native.fetchPlaylist.mockResolvedValueOnce({
