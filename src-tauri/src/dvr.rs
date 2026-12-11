@@ -735,6 +735,7 @@ impl DvrEngine {
         let budget = Arc::new(Semaphore::new(DVR_CAPTURE_BUDGET_BYTES));
         let mut media_url = initial_url;
         let mut seen: VecDeque<CaptureSegmentKey> = VecDeque::new();
+        let mut pending_segment = None;
         let mut consecutive_errors: u32 = 0;
         let mut total_bytes: u64 = 0;
 
@@ -800,8 +801,22 @@ impl DvrEngine {
 
             let (target_dur, segments, is_endlist) =
                 parse_hls_media_segments(&manifest_text, &base_url);
+            let Some(start_at) = capture_resume_index(&segments, pending_segment.as_ref()) else {
+                // Do not append a later segment while an earlier one is missing.
+                // A later playlist may re-advertise it with a refreshed address.
+                consecutive_errors += 1;
+                if consecutive_errors >= 5 {
+                    self.mark_recording_failed(
+                        &recording_id,
+                        "Recording stopped: a missing stream segment could not be recovered in order.",
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            };
             let mut appended_any = false;
-            for segment in segments {
+            for segment in segments.into_iter().skip(start_at) {
                 if stop_flag.load(Ordering::Relaxed) || now_secs() >= end_time {
                     break;
                 }
@@ -832,6 +847,7 @@ impl DvrEngine {
                         }
                         total_bytes = total_bytes.saturating_add(seg_len);
                         appended_any = true;
+                        pending_segment = None;
                         consecutive_errors = 0;
                         if seen.len() >= MAX_SEEN_SEGMENTS {
                             seen.pop_front();
@@ -839,6 +855,7 @@ impl DvrEngine {
                         seen.push_back(seg_key);
                     }
                     Err(_) => {
+                        pending_segment = Some(seg_key);
                         consecutive_errors += 1;
                         if consecutive_errors >= 5 {
                             self.mark_recording_failed(
@@ -846,8 +863,10 @@ impl DvrEngine {
                                 "Recording stopped: stream segments could not be downloaded.",
                             );
                             stop_flag.store(true, Ordering::Relaxed);
-                            break;
                         }
+                        // A retry must land before any later segment is appended,
+                        // even for a closed playlist that won't list new media.
+                        break;
                     }
                 }
             }
@@ -855,7 +874,7 @@ impl DvrEngine {
             if appended_any {
                 let _ = self.save_recordings_internal();
             }
-            if is_endlist || stop_flag.load(Ordering::Relaxed) {
+            if (is_endlist && pending_segment.is_none()) || stop_flag.load(Ordering::Relaxed) {
                 break;
             }
             let wait_ms = ((target_dur / 2.0).clamp(2.0, 6.0) * 1000.0) as u64;
@@ -867,6 +886,12 @@ impl DvrEngine {
             }
         }
 
+        if pending_segment.is_some() {
+            self.mark_recording_failed(
+                &recording_id,
+                "Recording stopped before a missing stream segment could be recovered.",
+            );
+        }
         self.active_captures
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -2144,6 +2169,18 @@ impl CaptureSegment {
         self.sequence
             .map(CaptureSegmentKey::Sequence)
             .unwrap_or_else(|| CaptureSegmentKey::Url(self.url.as_str().to_owned()))
+    }
+}
+
+fn capture_resume_index(
+    segments: &[CaptureSegment],
+    pending: Option<&CaptureSegmentKey>,
+) -> Option<usize> {
+    match pending {
+        Some(key) => segments
+            .iter()
+            .position(|segment| segment.capture_key() == *key),
+        None => Some(0),
     }
 }
 
@@ -3751,6 +3788,30 @@ mod tests {
         assert_eq!(recovered.status, RecordingStatus::Completed);
         assert!(recovered.duration_secs > 0);
         assert!(recovered.file_path.is_some());
+    }
+
+    #[test]
+    fn rolling_capture_resumes_from_failed_segment_before_later_segments() {
+        let base = Url::parse("https://example.com/live/playlist.m3u8").unwrap();
+        let (_, initial, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:40\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts?old\n#EXTINF:4,\nc.ts\n",
+            &base,
+        );
+        let failed = initial[1].capture_key();
+        let (_, retry, ended) = parse_hls_media_segments(
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:40\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts?new\n#EXTINF:4,\nc.ts\n#EXT-X-ENDLIST\n",
+            &base,
+        );
+        assert!(ended);
+        assert_eq!(capture_resume_index(&retry, Some(&failed)), Some(1));
+        assert_eq!(retry[1].url.query(), Some("new"));
+        assert_eq!(retry[2].capture_key(), CaptureSegmentKey::Sequence(42));
+        let (_, expired, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:42\n#EXTINF:4,\nc.ts\n",
+            &base,
+        );
+        assert_eq!(capture_resume_index(&expired, Some(&failed)), None);
+        assert_eq!(capture_resume_index(&expired, None), Some(0));
     }
 
     #[test]
