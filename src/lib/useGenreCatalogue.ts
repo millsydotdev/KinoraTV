@@ -23,6 +23,7 @@ import {
   classifyAudioResource,
 } from './genreClassifier'
 import { useGenreCustomizations } from '../state/genreCustomizations'
+import { browsableXtreamCatalogue } from './browsableXtreamCatalogue'
 import {
   filterKidSafeChannels,
   filterKidSafeResources,
@@ -88,12 +89,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
     const entriesBySubgenre = new Map<string, GenreMediaEntry[]>()
     const countsByGenre = new Map<string, number>()
     const countsBySubgenre = new Map<string, number>()
-    // Restored caches intentionally survive disabling or disconnecting a
-    // provider, but Explore should only present titles that can be opened.
-    const enabledXtreamIds = new Set(store.xtreamSources
-      .filter((source) => source.enabled !== false && source.connected)
-      .map((source) => source.id))
-    const providerAvailable = (sourceId: string) => sourceId === 'kinora-server' || enabledXtreamIds.has(sourceId)
+    const providerCatalogue = browsableXtreamCatalogue(store.xtreamCatalogue, store.xtreamSources)
 
     for (const g of CANONICAL_GENRES) {
       entriesByGenre.set(g.id, [])
@@ -134,7 +130,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    for (const m of filterKidSafeXtreamTitles(store.xtreamCatalogue.movies.filter((item) => providerAvailable(item.sourceId)), store.isKidsMode)) {
+    for (const m of filterKidSafeXtreamTitles(providerCatalogue.movies, store.isKidsMode)) {
       const classified = classifyMovie(
         {
           title: m.name,
@@ -204,7 +200,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    for (const s of filterKidSafeXtreamTitles(store.xtreamCatalogue.series.filter((item) => providerAvailable(item.sourceId)), store.isKidsMode)) {
+    for (const s of filterKidSafeXtreamTitles(providerCatalogue.series, store.isKidsMode)) {
       const classified = classifySeries(
         {
           title: s.name,

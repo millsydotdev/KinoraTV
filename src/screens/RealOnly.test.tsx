@@ -144,6 +144,7 @@ describe('with a real playlist, no fictional films or series anywhere', () => {
         <StoreProvider
           initialPlaylists={[real]}
           initialDemo={false}
+          initialXtreamSources={[{ id: 'src-1', name: 'Provider One', addedAt: Date.now(), lastSuccess: Date.now(), movies: 1, series: 1, connected: true, enabled: true, server: 'srv.example' }]}
           initialXtreamCatalogue={{ movies: [providerMovie], series: [providerSeries] }}
         >
           <ToastProvider>

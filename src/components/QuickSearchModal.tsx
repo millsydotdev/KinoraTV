@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { useStore } from '../state/store'
+import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { movies, series } from '../data/catalog'
 import {
@@ -135,19 +136,22 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
       })
     }
 
+    const providerCatalogue = browsableXtreamCatalogue(store.xtreamCatalogue, store.xtreamSources)
+    const providerNames = new Map(store.xtreamSources.map((source) => [source.id, source.name]))
+    providerNames.set('kinora-server', 'Kinora Server')
     const movieCats = new Map(
-      (store.xtreamCatalogue?.vodCategories || []).map((c) => [c.id, String(c.name)]),
+      providerCatalogue.vodCategories.map((c) => [`${c.sourceId}:${c.id}`, String(c.name)]),
     )
     const seriesCats = new Map(
-      (store.xtreamCatalogue?.seriesCategories || []).map((c) => [c.id, String(c.name)]),
+      providerCatalogue.seriesCategories.map((c) => [`${c.sourceId}:${c.id}`, String(c.name)]),
     )
 
     // 4. Xtream / Server Movies & Local Media
-    for (const xm of store.xtreamCatalogue?.movies || []) {
-      const catName = xm.categoryId ? movieCats.get(xm.categoryId) : undefined
+    for (const xm of providerCatalogue.movies) {
+      const catName = xm.categoryName ?? (xm.categoryId ? movieCats.get(`${xm.sourceId}:${xm.categoryId}`) : undefined)
       const watchPath = `/watch/movie:xt:${encodeURIComponent(xm.sourceId)}:${encodeURIComponent(xm.id)}`
       list.push({
-        id: `xm-${xm.id}`,
+        id: `xm:${xm.sourceId}:${xm.id}`,
         ref: `movie:xt:${xm.sourceId}:${xm.id}`,
         title: xm.name,
         cleanTitle: xm.name,
@@ -155,17 +159,17 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
         genres: catName ? [catName] : [],
         year: xm.year || undefined,
         to: watchPath,
-        subText: `${xm.year || ''} · ${catName || 'VOD'}`,
-        badgeText: xm.sourceId === 'server' ? 'Server' : 'VOD',
+        subText: [xm.year, catName || 'VOD', providerNames.get(xm.sourceId)].filter(Boolean).join(' · '),
+        badgeText: xm.sourceId === 'kinora-server' ? 'Server' : 'VOD',
         rawItem: { playTo: watchPath, actionLabel: 'Play' },
       })
     }
 
     // 5. Xtream / Server Series
-    for (const xs of store.xtreamCatalogue?.series || []) {
-      const catName = xs.categoryId ? seriesCats.get(xs.categoryId) : undefined
+    for (const xs of providerCatalogue.series) {
+      const catName = xs.categoryName ?? (xs.categoryId ? seriesCats.get(`${xs.sourceId}:${xs.categoryId}`) : undefined)
       list.push({
-        id: `xs-${xs.id}`,
+        id: `xs:${xs.sourceId}:${xs.id}`,
         ref: `series:xt:${xs.sourceId}:${xs.id}`,
         title: xs.name,
         cleanTitle: xs.name,
@@ -173,13 +177,13 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
         genres: catName ? [catName] : [],
         year: xs.year || undefined,
         to: `/series?series=xt:${encodeURIComponent(xs.sourceId)}:${encodeURIComponent(xs.id)}`,
-        subText: `${xs.year || ''} · ${catName || 'Series'}`,
+        subText: [xs.year, catName || 'Series', providerNames.get(xs.sourceId)].filter(Boolean).join(' · '),
         badgeText: 'Series',
       })
     }
 
     return list
-  }, [store.channels, store.xtreamCatalogue, store.library.progress, store.programmeAt])
+  }, [store.channels, store.xtreamCatalogue, store.xtreamSources, store.library.progress, store.programmeAt])
 
   const quickActions = useMemo<QuickActionEntry[]>(() => [
     {

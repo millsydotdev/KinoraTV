@@ -32,6 +32,7 @@ import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { CANONICAL_GENRES, getGenreById } from '../data/genreTaxonomy'
 import '../components/ResourceCard.css'
 import { useStore } from '../state/store'
+import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
@@ -120,6 +121,10 @@ export function Search() {
     return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
   }, [])
   const { channels } = store
+  const providerCatalogue = useMemo(
+    () => browsableXtreamCatalogue(store.xtreamCatalogue, store.xtreamSources),
+    [store.xtreamCatalogue, store.xtreamSources],
+  )
   const { prefs, library } = store
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
@@ -171,13 +176,13 @@ export function Search() {
     return buildUnifiedMediaCatalog(
       movies,
       series,
-      store.xtreamCatalogue,
+      providerCatalogue,
       [...(localCatalogue?.movies || []), ...(localCatalogue?.series || [])],
       channels,
       library.watched,
       library.progress,
     )
-  }, [movies, series, store.xtreamCatalogue, localCatalogue, channels, library.watched, library.progress])
+  }, [movies, series, providerCatalogue, localCatalogue, channels, library.watched, library.progress])
 
   const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'
@@ -412,7 +417,7 @@ export function Search() {
         ),
       }))
 
-    const safeXtreamMovies = filterKidSafeXtreamTitles(store.xtreamCatalogue.movies, store.isKidsMode)
+    const safeXtreamMovies = filterKidSafeXtreamTitles(providerCatalogue.movies, store.isKidsMode)
     const xtMovies: Hit[] = safeXtreamMovies.filter((m) => has(m.name, String(m.year ?? ''))).map((m) => {
       const routeId = `xt:${m.sourceId}:${m.id}`
       return {
@@ -433,7 +438,7 @@ export function Search() {
         ),
       }
     })
-    const safeXtreamSeries = filterKidSafeXtreamTitles(store.xtreamCatalogue.series, store.isKidsMode)
+    const safeXtreamSeries = filterKidSafeXtreamTitles(providerCatalogue.series, store.isKidsMode)
     const xtSeries: Hit[] = safeXtreamSeries.filter((s) => has(s.name, String(s.year ?? ''))).map((s) => {
       const routeId = `xt:${s.sourceId}:${s.id}`
       return {
@@ -457,10 +462,8 @@ export function Search() {
 
     const xtEpisodeHits: Hit[] = []
     if (!store.demoTitles && safeXtreamSeries.length && Object.keys(store.xtreamSeriesDetails).length > 0) {
-      const enabledIds = new Set(store.xtreamSources.filter((source) => source.enabled).map((source) => source.id))
       const seenRefs = new Set<string>()
       seriesLoop: for (const show of safeXtreamSeries) {
-        if (!enabledIds.has(show.sourceId)) continue
         const cached = store.xtreamSeriesDetails[`${show.sourceId}:${show.id}`]
         if (!cached) continue
         const showRef = `xt:${show.sourceId}:${show.id}`
@@ -998,7 +1001,7 @@ export function Search() {
           }
         }
       } else {
-        for (const m of filterKidSafeXtreamTitles(store.xtreamCatalogue.movies, store.isKidsMode)) {
+        for (const m of filterKidSafeXtreamTitles(providerCatalogue.movies, store.isKidsMode)) {
           if (m.name.toLowerCase().includes(needle)) {
             suggestions.push({ title: m.name, type: 'Movie', to: `/movies/${encodeURIComponent(`xt:${m.sourceId}:${m.id}`)}` })
             if (suggestions.length >= 5) break
