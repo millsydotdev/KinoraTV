@@ -75,6 +75,43 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(onTuneChannel).toHaveBeenCalledWith(second)
   })
 
+  it('offers Stop only on a preview channel that is recording and hides unavailable actions', async () => {
+    const onToggleRecord = vi.fn()
+    const active = demoChannels[0]!
+    const other = demoChannels[1]!
+    const now = Date.now()
+    await act(async () => {
+      root.render(
+        <BroadcastHub
+          level="now-next"
+          activeChannel={active}
+          channels={[active, other]}
+          recentChannelIds={[]}
+          favouriteIds={[]}
+          now={now}
+          timeFormat="24h"
+          programmeAt={() => undefined}
+          nextProgramme={() => undefined}
+          scheduleFor={() => []}
+          recordingActionFor={(channel) => channel.id === other.id ? 'stop' : 'unavailable'}
+          onToggleRecord={onToggleRecord}
+          onTuneChannel={vi.fn()}
+          onOpenFullGuide={vi.fn()}
+          onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    const recButton = () => [...host.querySelectorAll<HTMLButtonElement>('.bh-footer button')]
+      .find((button) => /record|stop rec/i.test(button.textContent ?? ''))
+    expect(recButton()).toBeUndefined()
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Preview next channel"]')!.click())
+    expect(recButton()?.textContent?.trim()).toBe('Stop REC')
+    await act(async () => recButton()!.click())
+    expect(onToggleRecord).toHaveBeenCalledWith(other, undefined)
+  })
+
   it('renders Browse search/filters and proportional Mini Grid views cleanly', async () => {
     const now = Date.now()
     const active = demoChannels[0]!

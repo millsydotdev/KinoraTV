@@ -35,6 +35,7 @@ export interface BroadcastHubProps {
   onToggleReminder?: (ch: Channel, prog: Programme) => void
   onToggleFavourite?: (ch: Channel) => void
   onToggleRecord?: (ch: Channel, prog?: Programme) => void
+  recordingActionFor?: (ch: Channel) => 'start' | 'stop' | 'unavailable'
   onTogglePin?: () => void
   onTuneChannel: (ch: Channel) => void
   onOpenFullGuide: (channel: Channel, programme?: Programme, query?: string) => void
@@ -68,6 +69,7 @@ export function BroadcastHub({
   onToggleReminder,
   onToggleFavourite,
   onToggleRecord,
+  recordingActionFor,
   onTogglePin,
   onTuneChannel,
   onOpenFullGuide,
@@ -99,6 +101,8 @@ export function BroadcastHub({
     [channels, previewChannelId, activeChannel],
   )
   const isPreviewingOther = previewChannel.id !== activeChannel.id
+  const previewRecordingAction = recordingActionFor?.(previewChannel)
+    ?? (isRecording && !isPreviewingOther ? 'stop' : 'start')
   const previewIndex = useMemo(
     () => Math.max(0, channels.findIndex((c) => c.id === previewChannel.id)),
     [channels, previewChannel.id],
@@ -971,14 +975,14 @@ export function BroadcastHub({
                   <span>{isFav ? 'Favourited' : 'Favourite'}</span>
                 </button>
               )}
-              {onToggleRecord && (
+              {onToggleRecord && previewRecordingAction !== 'unavailable' && (
                 <button
                   type="button"
-                  className={`bh-mini-action ${isRecording && !isPreviewingOther ? 'is-rec' : ''}`}
+                  className={`bh-mini-action ${previewRecordingAction === 'stop' ? 'is-rec' : ''}`}
                   onClick={() => onToggleRecord(previewChannel, currentProg)}
                 >
                   <Icon name="record" size={13} />
-                  <span>{isRecording && !isPreviewingOther ? 'Stop REC' : 'Record'}</span>
+                  <span>{previewRecordingAction === 'stop' ? 'Stop REC' : 'Record'}</span>
                 </button>
               )}
               <button type="button" className="bh-mini-action" onClick={onOpenSources}>

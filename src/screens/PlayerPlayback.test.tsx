@@ -12,7 +12,7 @@ import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
 import { Player } from './Player'
 
-const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn() }))
+const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn(), dvrGetConfig: vi.fn(), dvrStartRecording: vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 const shellWindow = vi.hoisted(() => ({ isFullscreen: vi.fn(), setFullscreen: vi.fn(), onResized: vi.fn() }))
 const windowApi = vi.hoisted(() => ({ getCurrentWindow: vi.fn() }))
@@ -165,6 +165,9 @@ beforeEach(() => {
   native.isTauri.mockReturnValue(false)
   native.dvrGetRecordings.mockReset()
   native.dvrGetRecordings.mockResolvedValue([])
+  native.dvrGetConfig.mockReset()
+  native.dvrGetConfig.mockResolvedValue(null)
+  native.dvrStartRecording.mockReset()
   shellWindow.isFullscreen.mockReset()
   shellWindow.isFullscreen.mockResolvedValue(false)
   shellWindow.setFullscreen.mockReset()
@@ -186,6 +189,39 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+describe('Player DVR actions', () => {
+  it('does not offer a fake record action for a playable browser stream', async () => {
+    await mount(watch(one.id))
+    expect(document.querySelector('[data-testid="player-record-btn"]')).toBeNull()
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
+  })
+
+  it('passes the user-selected alternate source to DVR and hides failed provider details', async () => {
+    native.isTauri.mockReturnValue(true)
+    native.dvrGetConfig.mockResolvedValue({ storagePath: '/fixture-dvr' })
+    native.dvrStartRecording.mockRejectedValue(new Error(UPSTREAM))
+    const alternateStream = 'https://alternate.example/real.m3u8'
+    const lineups = ['First', 'Alternate'].map((name, index) => createSource(
+      `pl-record-${index}`, { name, origin: 'file', url: null, label: 'fixture.m3u' },
+      { channels: [{ ...entry('tvg:shared', 'Channel One', index === 0 ? UPSTREAM : alternateStream), tvgId: 'shared.example' }], skipped: 0, duplicates: 0, warnings: [], host: null },
+      Date.now(),
+    ))
+    const channel = lineups[0]!.channels[0]!
+    await mount(watch(channel.id), lineups)
+    await click(control('Server selector: 2 available') as HTMLButtonElement)
+    const variant = [...document.querySelectorAll<HTMLButtonElement>('.server-card-header-btn')].find((el) => el.textContent?.includes('Provider: Alternate'))!
+    await click(variant)
+    await settle()
+    const button = document.querySelector<HTMLButtonElement>('[data-testid="player-record-btn"]')!
+    expect(button).not.toBeNull()
+    await click(button)
+    expect(native.dvrStartRecording).toHaveBeenCalledWith(channel.id, channel.name, expect.any(String), expect.objectContaining({ streamUrl: alternateStream }))
+    expect(text()).toContain('Could not change recording.')
+    for (const fragment of SECRETS) expect(text()).not.toContain(fragment)
+    expect(document.querySelector('[data-testid="player-record-btn"]')).not.toBeNull()
+  })
+})
+
 describe('starting playback', () => {
   it('hands the channel’s address to Rust and only the opaque address to hls.js, with workers off', async () => {
     await mount(watch(one.id))
@@ -201,7 +237,8 @@ describe('starting playback', () => {
       maxMaxBufferLength: HLS_MSE_BUFFER_LIMITS.maxMaxBufferLength,
       maxBufferSize: HLS_MSE_BUFFER_LIMITS.maxBufferSize,
     })
-    expect(document.querySelector('[data-testid="player-record-btn"]')).not.toBeNull()
+    // Playback metadata and an open stream do not imply browser DVR support.
+    expect(document.querySelector('[data-testid="player-record-btn"]')).toBeNull()
     expect(text()).toContain('Loading stream…')
     for (const s of SECRETS) expect(document.documentElement.outerHTML).not.toContain(s)
   })

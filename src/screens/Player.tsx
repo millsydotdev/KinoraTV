@@ -18,7 +18,7 @@ import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
 
 const subtitleColorStorageKey = ['kinora', 'sub_color', 'v1'].join('.')
 const subtitleOpacityStorageKey = ['kinora', 'sub_bg_opacity', 'v1'].join('.')
-import type { StreamVariant } from '../data/types'
+import type { Channel, Programme, StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
@@ -640,6 +640,47 @@ export function Player() {
   const streamOptionId = activeContextServerId ?? (streamSelection.ref === item?.ref ? streamSelection.id : (preferredServer?.id ?? streamOptions[0]?.id ?? ''))
   const streamOption = streamOptions.find((option) => option.id === streamOptionId) ?? streamOptions[0]
   const realStreamUrl = fromPlaylist ? (streamOption?.streamUrl ?? null) : itemStreamUrl
+
+  const playerDvrRequests = useRef(new Set<string>())
+  const playerDvrAvailable = isTauri() && store.dvrAvailability === 'available' && Boolean(store.dvrConfig)
+  const recordingStreamFor = (target: Channel) => (
+    target.id === channelItem?.id ? realStreamUrl : target.streamUrl
+  )
+  const playerRecordingFor = (target: Channel) => store.recordings.find(
+    (recording) => recording.channelId === target.id && recording.status === 'recording',
+  )
+  const canTogglePlayerRecording = (target: Channel) => playerDvrAvailable && Boolean(
+    playerRecordingFor(target)
+    || (target.sourceId && /^(?:https?|xtream|stalker):\/\//i.test(recordingStreamFor(target) ?? '')),
+  )
+  const togglePlayerRecording = async (target: Channel, selected?: Programme) => {
+    if (!canTogglePlayerRecording(target)) {
+      toast('Recording is unavailable for this channel.')
+      return
+    }
+    if (playerDvrRequests.current.has(target.id)) return
+    playerDvrRequests.current.add(target.id)
+    try {
+      const existing = playerRecordingFor(target)
+      if (existing) {
+        const stopped = await store.stopRecording(existing.id)
+        toast(stopped.status === 'failed' ? 'No media was captured before recording stopped.' : `Stopped recording "${existing.title}"`)
+      } else {
+        const title = selected?.title ?? `${target.name} Live Broadcast`
+        await store.startRecording(target.id, target.name, title, {
+          channelLogo: target.logoUrl,
+          programmeId: selected?.id,
+          description: selected?.desc,
+          streamUrl: recordingStreamFor(target),
+        })
+        toast(`Started recording "${title}"`)
+      }
+    } catch {
+      toast('Could not change recording. Check the source and DVR storage, then try again.')
+    } finally {
+      playerDvrRequests.current.delete(target.id)
+    }
+  }
 
   const saved = library.progress[ref]
   const savedPos = saved?.pos ?? 0
@@ -2532,23 +2573,10 @@ export function Player() {
                       </button>
                     </div>
                   )}
-                  {hasRealStream && <button
+                  {canTogglePlayerRecording(channelItem) && <button
                     type="button"
                     className={`dock-pill-btn ${activeChannelRecording ? 'is-rec' : ''}`}
-                    onClick={async () => {
-                      if (activeChannelRecording) {
-                        await store.stopRecording(activeChannelRecording.id)
-                        toast(`Stopped recording "${activeChannelRecording.title}"`)
-                      } else {
-                        const title = programme?.title ?? `${channelItem.name} Live Broadcast`
-                        await store.startRecording(channelItem.id, channelItem.name, title, {
-                          channelLogo: channelItem.logoUrl,
-                          programmeId: programme?.id,
-                          description: programme?.desc,
-                        })
-                        toast(`Started recording "${title}"`)
-                      }
-                    }}
+                    onClick={() => void togglePlayerRecording(channelItem, programme)}
                     aria-label={activeChannelRecording ? 'Stop recording' : 'Record live TV'}
                     data-tip={activeChannelRecording ? 'Stop Recording' : 'Record Live TV'}
                     data-testid="player-record-btn"
@@ -3419,20 +3447,9 @@ export function Player() {
               onOpenBroadcastHub={() => dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })}
               onOpenMiniGuide={() => setActiveDrawer('epg')}
               isRecording={Boolean(activeChannelRecording)}
-              onToggleRecord={channelItem && hasRealStream ? async () => {
-                if (activeChannelRecording) {
-                  await store.stopRecording(activeChannelRecording.id)
-                  toast(`Stopped recording "${activeChannelRecording.title}"`)
-                } else {
-                  const title = programme?.title ?? `${channelItem.name} Live Broadcast`
-                  await store.startRecording(channelItem.id, channelItem.name, title, {
-                    channelLogo: channelItem.logoUrl,
-                    programmeId: programme?.id,
-                    description: programme?.desc,
-                  })
-                  toast(`Started recording "${title}"`)
-                }
-              } : undefined}
+              onToggleRecord={channelItem && canTogglePlayerRecording(channelItem)
+                ? () => void togglePlayerRecording(channelItem, programme)
+                : undefined}
               streamOptions={streamOptions}
               onOpenServersDrawer={() => setActiveDrawer('servers')}
               cinemaMode={cinemaMode}
@@ -3923,21 +3940,12 @@ export function Player() {
               store.toggleFavourite(chRef)
               toast(wasFav ? `Removed ${ch.cleanName || cleanChannelTitle(ch.name)} from favourites` : `Added ${ch.cleanName || cleanChannelTitle(ch.name)} to favourites`)
             }}
-            onToggleRecord={hasRealStream ? async (ch, prog) => {
-              const existing = store.recordings.find((r) => r.channelId === ch.id && r.status === 'recording')
-              if (existing) {
-                await store.stopRecording(existing.id)
-                toast(`Stopped recording "${existing.title}"`)
-              } else {
-                const title = prog?.title ?? `${ch.name} Live Broadcast`
-                await store.startRecording(ch.id, ch.name, title, {
-                  channelLogo: ch.logoUrl,
-                  programmeId: prog?.id,
-                  description: prog?.desc,
-                })
-                toast(`Started recording "${title}"`)
-              }
-            } : undefined}
+            recordingActionFor={(channel) => !canTogglePlayerRecording(channel)
+              ? 'unavailable'
+              : playerRecordingFor(channel) ? 'stop' : 'start'}
+            onToggleRecord={playerDvrAvailable
+              ? (channel, selected) => void togglePlayerRecording(channel, selected)
+              : undefined}
             onTogglePin={() => dispatchOverlay({ type: 'TOGGLE_HUB_PIN' })}
             onTuneChannel={(targetChan) => {
               dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })

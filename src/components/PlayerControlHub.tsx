@@ -617,7 +617,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 {props.isRecording ? 'Stop Recording' : 'Start Recording Now'}
               </button>
             ) : (
-              <div className="pch-note">DVR recording is available for connected live broadcast streams.</div>
+              <div className="pch-note">DVR recording needs the desktop app, available DVR storage and a supported live channel.</div>
             )}
           </div>
         )}
