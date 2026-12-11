@@ -45,6 +45,17 @@ describe('material configuration', () => {
     expect(custom.requested.opacity).toBe(defaultMaterial.values.opacity)
   })
 
+  it('keeps context menus and submenus readable without flattening structural material', () => {
+    const result = resolveMaterial({
+      ...defaultMaterial,
+      surfaces: { contextMenu: { opacity: 0.35 }, submenu: { opacity: 0.42 }, sidebar: { opacity: 0.55 } },
+    })
+    expect(result.surfaces.contextMenu.requested.opacity).toBe(0.35)
+    expect(result.surfaces.contextMenu.effective.opacity).toBe(0.88)
+    expect(result.surfaces.submenu.effective.opacity).toBe(0.88)
+    expect(result.surfaces.sidebar.effective.opacity).toBe(0.55)
+  })
+
   it('resolves non-opacity surface controls independently', () => {
     const result = resolveMaterial({ ...defaultMaterial, surfaces: { sidebar: { tint: 0.4, edge: 0.8, highlight: 0.7, reflection: 0.6, shadow: 0.9, elevation: 0.8, depth: 0.7, ambient: 0.5, saturation: 1.2 } } })
     expect(result.tokens['--material-sidebar-tint']).toBe('40%')

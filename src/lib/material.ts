@@ -115,7 +115,7 @@ const opacityFloor: Record<MaterialSurface, number> = {
   guideInfo: 0.76, channelDrawer: 0.62, videoDock: 0.52, playbackControls: 0.56,
   broadcastHub: 0.42, miniGuide: 0.84, playerHub: 0.56, playerInfo: 0.8,
   recovery: 0.58, audioBar: 0.56, audioExpanded: 0.6, menu: 0.46,
-  submenu: 0.5, contextMenu: 0.46, popover: 0.5, tourGuidance: 0.68, dialog: 0.62,
+  submenu: 0.88, contextMenu: 0.88, popover: 0.5, tourGuidance: 0.68, dialog: 0.62,
   drawer: 0.62, bottomSheet: 0.62, notification: 0.62, task: 0.68,
   settings: 0.86, microphone: 0.58, command: 0.64, device: 0.62,
   assistant: 0.6, controlCentre: 0.7,

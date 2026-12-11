@@ -313,7 +313,7 @@ function HeaderProfileMenu() {
         >
           <div className="ds-context-header" style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
             <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{activeProfile.name}</div>
-            <div className="faint" style={{ fontSize: '0.75rem' }}>{isKidsMode ? 'Kids Profile' : 'Household Member'}</div>
+            <div className="muted" style={{ fontSize: '0.75rem' }}>{isKidsMode ? 'Kids Profile' : 'Household Member'}</div>
           </div>
           <div className="ds-context-list" style={{ padding: '4px 0' }}>
             {profiles.map((p) => (

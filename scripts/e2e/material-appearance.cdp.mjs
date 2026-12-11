@@ -180,14 +180,20 @@ try {
   const measure = () => evaluate(`(() => {
     const root = document.documentElement
     const style = getComputedStyle(root)
-    const colorAlpha = (value) => {
-      if (!value) return 0
-      if (value === 'transparent') return 0
-      const match = value.match(/rgba?\\(([^)]+)\\)/)
-      if (!match) return 1
-      const parts = match[1].split(',').map((part) => Number.parseFloat(part.trim()))
-      return parts.length === 4 ? parts[3] : 1
+    // Chromium serializes color-mix() as color(srgb ... / alpha), not
+    // always rgba(). Sample the computed color using the browser's parser.
+    const pixel = document.createElement('canvas')
+    pixel.width = pixel.height = 1
+    const painter = pixel.getContext('2d', { willReadFrequently: true })
+    const sampleColor = (value) => {
+      if (!value || !painter) return null
+      painter.clearRect(0, 0, 1, 1)
+      painter.fillStyle = 'transparent'
+      painter.fillStyle = value
+      painter.fillRect(0, 0, 1, 1)
+      return [...painter.getImageData(0, 0, 1, 1).data]
     }
+    const colorAlpha = (value) => (sampleColor(value)?.[3] ?? 0) / 255
     const surface = (selector) => {
       const element = document.querySelector(selector)
       if (!element) return null
@@ -207,11 +213,7 @@ try {
     const dismiss = document.querySelector('.card-wide .card-dismiss-btn')
     const overlaps = (a, b) => a && b && !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom)
     const flagOverlap = overlaps(flag?.getBoundingClientRect(), dismiss?.getBoundingClientRect())
-    const parseColor = (value) => {
-      const match = value?.match(/rgba?\\(([^)]+)\\)/)
-      if (!match) return null
-      return match[1].split(',').slice(0, 3).map((part) => Number.parseFloat(part))
-    }
+    const parseColor = (value) => sampleColor(value)?.slice(0, 3) ?? null
     const luminance = (rgb) => {
       const channel = (part) => { const v = part / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
       return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
@@ -308,6 +310,7 @@ try {
     assert.equal(value.accessibilityFallback, 'inactive', `${label}: no accessibility fallback`)
     assert.ok(value.filterToken.includes('blur('), `${label}: backdrop filter is active`)
     assert.ok(value.sidebar?.filter.includes('blur('), `${label}: the sidebar samples its backdrop`)
+    assert.ok(value.translucentSurfaces > 0, `${label}: optical surfaces are visibly translucent`)
     assert.ok(value.filterToken.includes('saturate('), `${label}: saturation is part of the filter`)
     assert.notEqual(value.watermarkDisplay, 'none', `${label}: the decorative hero wordmark is present`)
   }
