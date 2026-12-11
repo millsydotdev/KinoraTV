@@ -2059,6 +2059,22 @@ function StorageSettingsSection() {
   const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
   const toast = useToast()
   const isNativeStorage = inNativeShell()
+  const refreshInFlight = useRef(false)
+  const [refreshingVolumes, setRefreshingVolumes] = useState(false)
+  const volumes = storageSummary?.volumes ?? []
+  const hasConfiguredFolders = libraries.some((library) => library.folders.length > 0)
+  const canRefreshVolumes = isNativeStorage && (hasConfiguredFolders || volumes.length > 0)
+  const refreshVolumes = async () => {
+    if (refreshInFlight.current) return
+    refreshInFlight.current = true
+    setRefreshingVolumes(true)
+    try {
+      await refreshStorage()
+    } finally {
+      refreshInFlight.current = false
+      setRefreshingVolumes(false)
+    }
+  }
   const pickerRequest = useRef<symbol | null>(null)
   const [pickerState, setPickerState] = useState<'idle' | 'opening' | 'failed'>('idle')
   useEffect(() => () => { pickerRequest.current = null }, [])
@@ -2107,9 +2123,10 @@ function StorageSettingsSection() {
           <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
         </Row>
         <Row title="Storage volumes" hint="Filesystems used by your configured media folders. Paths identify mount points, not individual folders.">
-          {storageSummary?.volumes.length ? (
+          {volumes.length || canRefreshVolumes ? (
             <div className="settings-media-volumes">
-              {storageSummary.volumes.map((vol) => (
+              {!volumes.length && <span className="muted" role="status">No configured media folder is currently available.</span>}
+              {volumes.map((vol) => (
                 <div key={vol.id} className="settings-media-volume">
                   <div className="settings-media-volume-location">
                     <strong className="settings-media-volume-label">{vol.label}</strong>
@@ -2121,11 +2138,18 @@ function StorageSettingsSection() {
                   }}>Open in file manager</button>
                 </div>
               ))}
-              <button type="button" className="btn btn-secondary btn-sm settings-media-refresh" onClick={() => void refreshStorage()}>
-                <Icon name="refresh" size={14} /> Refresh volumes
-              </button>
+              {canRefreshVolumes && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm settings-media-refresh"
+                  aria-disabled={refreshingVolumes || undefined}
+                  onClick={() => void refreshVolumes()}
+                >
+                  <Icon name="refresh" size={14} /> {refreshingVolumes ? 'Refreshing volumes…' : 'Refresh volumes'}
+                </button>
+              )}
             </div>
-          ) : <span className="muted">{libraries.length ? 'No configured media folder is currently available.' : 'No media folders configured yet.'}</span>}
+          ) : <span className="muted">{hasConfiguredFolders ? 'Available in the desktop app' : 'No media folders configured yet.'}</span>}
         </Row>
       </Group>
 

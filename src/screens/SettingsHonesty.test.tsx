@@ -188,6 +188,39 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('[data-testid="settings-add-media-folder"]')?.textContent).toContain('Add folder')
   })
 
+  it('refreshes unavailable storage volumes without removing configured media folders', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    vi.mocked(native.getLocalLibraries).mockResolvedValue([{
+      id: 'library-study', name: 'Study', mediaType: 'movies', folders: ['/disposable/studio/movies'],
+      lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+    }])
+    vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+      volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0, percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
+    })
+    await renderSettingsLocalMediaFlow('/settings/storage')
+    expect(document.body.textContent).toContain('No configured media folder is currently available.')
+    expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/studio/movies')
+
+    let finish!: (result: Awaited<ReturnType<typeof native.getStorageVolumesInfo>>) => void
+    const readsBefore = vi.mocked(native.getStorageVolumesInfo).mock.calls.length
+    vi.mocked(native.getStorageVolumesInfo).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const refresh = document.querySelector<HTMLButtonElement>('.settings-media-refresh')!
+    await act(async () => { refresh.focus(); refresh.click(); refresh.click() })
+    expect(native.getStorageVolumesInfo).toHaveBeenCalledTimes(readsBefore + 1)
+    expect(refresh.getAttribute('aria-disabled')).toBe('true')
+    expect(refresh.textContent).toContain('Refreshing volumes')
+
+    await act(async () => finish({
+      volumes: [{ id: 'study-drive', mountPoint: '/disposable/studio', label: 'External study drive', totalBytes: 4_194_304, availableBytes: 3_145_728, usedBytes: 1_048_576, percentUsed: 25 }],
+      totalDiskBytes: 4_194_304, availableDiskBytes: 3_145_728, usedDiskBytes: 1_048_576,
+      percentUsed: 25, mediaIndexedBytes: 0, mediaItemCount: 0,
+    }))
+    expect(document.querySelector('.settings-media-volume-path')?.textContent).toBe('/disposable/studio')
+    expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/studio/movies')
+    expect(document.activeElement).toBe(refresh)
+    expect(refresh.getAttribute('aria-disabled')).toBeNull()
+  }, 20_000)
+
   it('keeps Storage honest for a clean profile with no local media folders', async () => {
     await act(async () => {
       root!.render(
