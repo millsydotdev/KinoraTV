@@ -59,18 +59,7 @@
 .lib-dislike-reason { font-size: 11px; color: var(--bad); text-transform: capitalize; }
 .lib-rating-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 
-/* Library Viewing Analytics HUD */
-.library-analytics-card {
-  padding: 20px 24px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top);
-  margin-bottom: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+/* Optional viewing metrics */
 .library-analytics-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -84,11 +73,6 @@
   background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 10px;
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
-}
-.lib-metric-box:hover {
-  border-color: var(--accent);
-  box-shadow: 0 0 12px var(--accent-glow, color-mix(in oklab, var(--accent) 25%, transparent));
 }
 .lib-metric-head {
   display: flex;
@@ -145,3 +129,81 @@
   transition: width 200ms var(--ease);
 }
 
+
+/* Lead with saved media and useful actions instead of analytics. */
+.library .library-sample-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+  color: var(--text-2);
+  font-size: .8125rem;
+}
+.library-sample-note svg { flex: none; }
+.library-overview { gap: clamp(24px, 3.5vw, 44px); }
+:is(.library-overview-shelf, .library-result-grid) .card-wide .card-caption { padding-block: 10px 12px; }
+:is(.library-overview-shelf, .library-result-grid) .card-media .art-fallback .fallback-title { display: none; }
+.library-overview-shelf .card-wide { min-width: 0; }
+.library-analytics-card { border-top: 1px solid var(--line); }
+.library-analytics-card summary {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  gap: 12px;
+  padding: 4px;
+  color: var(--text-2);
+  font-size: .9rem;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+.library-analytics-card summary::-webkit-details-marker { display: none; }
+.library-analytics-card summary:hover { color: var(--text); }
+.library-analytics-chevron { margin-inline-start: auto; }
+.library-analytics-card[open] .library-analytics-chevron { transform: rotate(180deg); }
+.library-analytics-content { display: grid; gap: 12px; padding: 4px 4px 14px; }
+.library-analytics-content .section-head { align-items: center; flex-wrap: wrap; gap: 8px; }
+.library-empty-starter {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(12px, 2vw, 24px);
+  padding: clamp(18px, 3vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: var(--geometry-radius-structural, var(--r-l));
+  background: var(--surface);
+}
+.library-starter-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  color: var(--accent-text, var(--text));
+  background: var(--surface-2);
+  border-radius: var(--geometry-radius-control, var(--r-m));
+}
+.library-empty-starter h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(1.3rem, 2.3vw, 2rem);
+  line-height: 1.17;
+}
+.library-empty-starter p { max-width: 58ch; margin: 8px 0 18px; color: var(--text-2); line-height: 1.5; }
+.library-starter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.library-starter-actions .btn { min-height: 44px; white-space: normal; }
+@media (max-width: 620px) {
+  .library-overview-shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .library-overview-shelf .card-wide .card-caption { padding: 8px; }
+  .library-overview-shelf .card-wide .card-caption strong { font-size: .875rem; }
+  .library-overview-shelf .card-wide .card-caption span {
+    display: -webkit-box;
+    min-block-size: 2.5em;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: .75rem;
+    line-height: 1.25;
+    white-space: normal;
+  }
+  .library-empty-starter { grid-template-columns: minmax(0, 1fr); }
+  .library-starter-actions .btn { flex: 1 1 max-content; justify-content: center; }
+}

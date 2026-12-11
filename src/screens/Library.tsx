@@ -11,6 +11,7 @@ import { useToast } from '../components/Toast'
 import { Art, ChannelMark, StateBlock } from '../components/ui'
 import { isRefKidSafe } from '../lib/kidsMode'
 import { continueWatching } from '../lib/library'
+import { bundledEditorialStill } from '../lib/bundledEditorialStill'
 import { buildCollectionExport } from '../lib/collectionExport'
 import { useReorderFocus } from '../lib/useReorderFocus'
 import { dayLabel, minutesLeft, relative, useNow } from '../lib/time'
@@ -140,7 +141,7 @@ export function Library() {
       }
     />
     <div className="page library">
-      <p className="page-intro">{store.demoTitles ? 'Sample activity is simulated and separate from your personal history.' : 'Everything you have saved, started and sorted, kept on this device.'}</p>
+      {store.demoTitles && <p className="library-sample-note"><Icon name="info" size={15} /> Sample activity is separate from your personal library.</p>}
       <div id="lib-panel" role="tabpanel" aria-labelledby={`lib-tab-${tab}`} className="lib-panel">
         {tab === 'overview' && <Overview go={go} onSelectResource={setSelectedResource} />}
         {tab === 'local' && <LocalMediaTab />}
@@ -213,6 +214,11 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const favouriteCount = favouriteBreakdown.reduce((sum, category) => sum + category.count, 0)
   const historyRefs = isKidsMode ? library.history.map((h) => h.ref).filter(safeRef) : library.history.map((h) => h.ref)
   const recent = resolveAll(historyRefs, now, findChannel, programmeAt, demoTitles, findMovie, findSeries).slice(0, 8)
+  const watchlistRefs = isKidsMode ? library.watchlist.filter(safeRef) : library.watchlist
+  const watchlist = resolveAll(watchlistRefs, now, findChannel, programmeAt, demoTitles, findMovie, findSeries)
+  const savedPreview = watchlist.filter((r) => r.kind === 'movie' || r.kind === 'series').slice(0, 4)
+  const showStarter = !focusResume && !resume.length && !favs.length && !recent.length && !watchlist.length && !library.collections.length && !mediaLibrary.mySources.length
+  const sampleStill = (art?: string | null) => demoTitles ? bundledEditorialStill(art) : undefined
   const seeAll = (t: TabId) => <button type="button" className="view-all" onClick={() => go(t)}>View All<Icon name="right" size={16} /></button>
 
   const yearStart = new Date(new Date(now).getFullYear(), 0, 1).getTime()
@@ -233,73 +239,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
       : new Set(filteredHistory.map((h) => h.ref)).size
 
   return (
-    <div className="stack">
-      {/* Viewing Analytics HUD */}
-      <section className="library-analytics-card" aria-label={store.demoTitles ? 'Sample viewing analytics' : 'Viewing Analytics'}>
-        <div className="section-head" style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <h2 className="section-title"><Icon name="radar" size={18} />{store.demoTitles ? 'Sample viewing analytics' : 'Viewing Analytics & Library Metrics'}</h2>
-          <DropdownSelect
-            variant="compact"
-            align="right"
-            value={analyticsTimeRange}
-            onChange={(val) => setAnalyticsTimeRange(val as '7d' | '30d' | 'this-year' | 'all')}
-            ariaLabel="Time range for viewing metrics"
-            options={[
-              { value: '7d', label: 'Past 7 Days' },
-              { value: '30d', label: 'Past 30 Days' },
-              { value: 'this-year', label: 'This Year' },
-              { value: 'all', label: 'All Time' },
-            ]}
-          />
-        </div>
-        <div className="library-analytics-grid">
-          <div className="lib-metric-box">
-            <div className="lib-metric-head">
-              <span className="lib-metric-icon"><Icon name="tv" size={18} /></span>
-              <span className="lib-metric-num">{libraryTitleCount}</span>
-            </div>
-            <span className="lib-metric-label">Titles</span>
-          </div>
-          <div className="lib-metric-box">
-            <div className="lib-metric-head">
-              <span className="lib-metric-icon"><Icon name="history" size={18} /></span>
-              <span className="lib-metric-num">{resume.length}</span>
-            </div>
-            <span className="lib-metric-label">In Progress</span>
-          </div>
-          <div className="lib-metric-box">
-            <div className="lib-metric-head">
-              <span className="lib-metric-icon"><Icon name="heart" size={18} /></span>
-              <span className="lib-metric-num">{library.watchlist.length}</span>
-            </div>
-            <span className="lib-metric-label">Watchlist</span>
-          </div>
-          <div className="lib-metric-box">
-            <div className="lib-metric-head">
-              <span className="lib-metric-icon"><Icon name="checkCircle" size={18} /></span>
-              <span className="lib-metric-num">{library.watched.length}</span>
-            </div>
-            <span className="lib-metric-label">Completed</span>
-          </div>
-        </div>
-        <div className="lib-analytics-distribution">
-          <div className="lib-dist-header">
-            <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Favourites by type</span>
-            <span className="faint" style={{ fontSize: '0.75rem' }}>
-              {favouriteCount === 0 ? 'No favourite films, series or channels yet.' : favouriteBreakdown
-                .map(({ count, label, singular }) => `${count} ${count === 1 ? singular : label}`).join(' · ')}
-            </span>
-          </div>
-          {favouriteCount > 0 && (
-            <div className="lib-dist-bar" aria-hidden="true">
-              {favouriteBreakdown.filter(({ count }) => count > 0).map(({ count, label, color }) => (
-                <div key={label} style={{ width: `${count / favouriteCount * 100}%`, background: color }} title={label} />
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
+    <div className="stack library-overview">
       {(resume.length > 0 || focusResume) && (
         <section id="library-continue-watching" ref={resumeRegion} tabIndex={-1} data-preserve-route-focus aria-labelledby="library-continue-watching-title">
           <div className="section-head">
@@ -310,12 +250,26 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
               Titles with a saved playback position will appear here.
             </StateBlock>
           ) : (
-            <div className="grid-cards">
-              {resume.map((r) => (
-                <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} art={r.art} focus={r.focus} progress={r.progress} flag={store.demoTitles ? 'Sample' : undefined} playable={!store.demoTitles} />
+            <div className="grid-cards library-overview-shelf">
+              {resume.map((r, index) => (
+                <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} backdropUrl={sampleStill(r.art)} focus={r.focus} progress={r.progress} playable={!store.demoTitles} captionBelow eager={index < 4} />
               ))}
             </div>
           )}
+        </section>
+      )}
+      {savedPreview.length > 0 && (
+        <section aria-labelledby="library-overview-watchlist">
+          <div className="section-head">
+            <h2 id="library-overview-watchlist" className="section-title"><Icon name="bookmark" size={18} />Watchlist</h2>
+            <button type="button" className="view-all" aria-label="Open watchlist" onClick={(event) => {
+              go('watchlist')
+              if (event.detail === 0) document.getElementById('lib-tab-watchlist')?.focus()
+            }}>View all<Icon name="right" size={16} /></button>
+          </div>
+          <div className="grid-cards library-overview-shelf">
+            {savedPreview.map((r) => <WideCard key={r.ref} to={r.href} title={r.title} sub={r.meta} backdropUrl={sampleStill(r.art)} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} captionBelow />)}
+          </div>
         </section>
       )}
       {channels.length > 0 && (
@@ -370,32 +324,16 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
         </section>
       )}
 
-      {!resume.length && !favs.length && !recent.length && (
-        <section className="library-empty-starter" aria-label="Library Starter Guide">
-          <div className="home-setup-banner-card">
-            <div className="home-setup-banner-content">
-              <span className="badge badge-accent">
-                <Icon name="library" size={12} />
-                Personal Media Library
-              </span>
-              <h2 className="home-setup-banner-title">Build Your Personal Entertainment Hub</h2>
-              <p className="home-setup-banner-desc">
-                Everything you bookmark to your watchlist, heart as favourite, or stream gathers here automatically. Connect your local media drives, explore public domain cinema, or tune into live channels.
-              </p>
-              <div className="home-setup-banner-actions">
-                <Link to="/movies" className="btn btn-primary">
-                  <Icon name="film" size={16} />
-                  Explore Movies
-                </Link>
-                <button type="button" className="btn btn-secondary" onClick={() => go('local')}>
-                  <Icon name="folder" size={16} />
-                  Manage Local Folders
-                </button>
-                <Link to="/sources?tab=my-sources" className="btn btn-ghost">
-                  <Icon name="sources" size={16} />
-                  View Saved Sources
-                </Link>
-              </div>
+      {showStarter && (
+        <section className="library-empty-starter" aria-labelledby="library-starter-title">
+          <span className="library-starter-icon"><Icon name="library" size={26} /></span>
+          <div>
+            <h2 id="library-starter-title">Your library is empty</h2>
+            <p>Save titles to your watchlist or connect a folder with your own movies and series. You can pick up where you left off here.</p>
+            <div className="library-starter-actions">
+              <Link to="/movies" className="btn btn-primary"><Icon name="film" size={16} /> Browse movies</Link>
+              <button type="button" className="btn btn-secondary" onClick={() => go('local')}><Icon name="folder" size={16} /> Manage local folders</button>
+              <Link to="/sources?tab=my-sources" className="btn btn-ghost"><Icon name="sources" size={16} /> Saved sources</Link>
             </div>
           </div>
         </section>
@@ -423,6 +361,78 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
           <Icon name="right" size={18} />
         </button>
       </Section>
+      <details className="library-analytics-card">
+        <summary>
+          <Icon name="radar" size={18} />
+          {store.demoTitles ? 'Sample viewing analytics' : 'Viewing metrics'}
+          <Icon className="library-analytics-chevron" name="down" size={16} />
+        </summary>
+        <div className="library-analytics-content">
+          <div className="section-head">
+            <span className="faint">Titles, playback and favourites</span>
+            <DropdownSelect
+              variant="compact"
+              align="right"
+              value={analyticsTimeRange}
+              onChange={(val) => setAnalyticsTimeRange(val as '7d' | '30d' | 'this-year' | 'all')}
+              ariaLabel="Time range for viewing metrics"
+              options={[
+                { value: '7d', label: 'Past 7 Days' },
+                { value: '30d', label: 'Past 30 Days' },
+                { value: 'this-year', label: 'This Year' },
+                { value: 'all', label: 'All Time' },
+              ]}
+            />
+          </div>
+          <div className="library-analytics-grid">
+            <div className="lib-metric-box">
+              <div className="lib-metric-head">
+                <span className="lib-metric-icon"><Icon name="tv" size={18} /></span>
+                <span className="lib-metric-num">{libraryTitleCount}</span>
+              </div>
+              <span className="lib-metric-label">Titles</span>
+            </div>
+            <div className="lib-metric-box">
+              <div className="lib-metric-head">
+                <span className="lib-metric-icon"><Icon name="history" size={18} /></span>
+                <span className="lib-metric-num">{resume.length}</span>
+              </div>
+              <span className="lib-metric-label">In Progress</span>
+            </div>
+            <div className="lib-metric-box">
+              <div className="lib-metric-head">
+                <span className="lib-metric-icon"><Icon name="heart" size={18} /></span>
+                <span className="lib-metric-num">{watchlistRefs.length}</span>
+              </div>
+              <span className="lib-metric-label">Watchlist</span>
+            </div>
+            <div className="lib-metric-box">
+              <div className="lib-metric-head">
+                <span className="lib-metric-icon"><Icon name="checkCircle" size={18} /></span>
+                <span className="lib-metric-num">{library.watched.length}</span>
+              </div>
+              <span className="lib-metric-label">Completed</span>
+            </div>
+          </div>
+          <div className="lib-analytics-distribution">
+            <div className="lib-dist-header">
+              <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Favourites by type</span>
+              <span className="faint" style={{ fontSize: '0.75rem' }}>
+                {favouriteCount === 0 ? 'No favourite films, series or channels yet.' : favouriteBreakdown
+                  .map(({ count, label, singular }) => `${count} ${count === 1 ? singular : label}`).join(' · ')}
+              </span>
+            </div>
+            {favouriteCount > 0 && (
+              <div className="lib-dist-bar" aria-hidden="true">
+                {favouriteBreakdown.filter(({ count }) => count > 0).map(({ count, label, color }) => (
+                  <div key={label} style={{ width: `${count / favouriteCount * 100}%`, background: color }} title={label} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </details>
+
     </div>
   )
 }
@@ -465,6 +475,7 @@ function ItemGrid({
   selectMode = false,
   selectedRefs = [],
   onToggleSelect,
+  demoTitles,
 }: {
   items: Resolved[]
   onRemove: (r: Resolved) => void
@@ -472,6 +483,7 @@ function ItemGrid({
   selectMode?: boolean
   selectedRefs?: string[]
   onToggleSelect?: (ref: string) => void
+  demoTitles?: boolean
 }) {
   const { list, rememberFocus } = useReorderFocus()
   const moveItem = (index: number, direction: 'up' | 'down') => {
@@ -482,7 +494,7 @@ function ItemGrid({
   }
 
   return (
-    <ul ref={list} className="item-grid">
+    <ul ref={list} className="item-grid library-result-grid">
       {items.map((r, idx) => {
         const isSelected = selectedRefs.includes(r.ref)
         return (
@@ -501,7 +513,7 @@ function ItemGrid({
                 />
               </label>
             )}
-            <WideCard to={r.kind === 'channel' ? r.play : r.href} title={r.title} sub={`${{ movie: 'Movie', series: 'Series', episode: 'Episode', channel: 'Channel', catchup: 'Catch-up', recording: 'Recording' }[r.kind]} · ${r.meta}`} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} />
+            <WideCard to={r.kind === 'channel' ? r.play : r.href} title={r.title} sub={`${{ movie: 'Movie', series: 'Series', episode: 'Episode', channel: 'Channel', catchup: 'Catch-up', recording: 'Recording' }[r.kind]} · ${r.meta}`} backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} captionBelow />
             {onReorder && (
               <div className="reorder-btns" style={{ position: 'absolute', top: 8, right: 38, display: 'flex', gap: 2, zIndex: 5 }}>
                 <button
@@ -693,6 +705,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           )}
           {others.length > 0 && (
             <ItemGrid
+              demoTitles={store.demoTitles}
               items={others}
               onRemove={remove}
               selectMode={selectMode}
