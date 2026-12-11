@@ -163,6 +163,7 @@ try {
         actionCount: actions.length,
         secondaryCount: secondary.length,
         actionHeights: actions.map((action) => Math.round(action.getBoundingClientRect().height)),
+        actionBottoms: actions.map((action) => action.getBoundingClientRect().bottom),
         firstAction: actions[0] ? rect(actions[0]) : null,
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight },
       }
@@ -179,6 +180,31 @@ try {
     assert.ok(Math.min(...welcome.actionHeights) >= minActionHeight, `${viewport.label}: Welcome actions keep a usable height (${welcome.actionHeights.join(', ')})`)
     console.log(`WELCOME ${viewport.label} ${viewport.mode}: h1 ${Math.round(welcome.h1.width)}x${Math.round(welcome.h1.height)} at (${Math.round(welcome.h1.left)}, ${Math.round(welcome.h1.top)}); ${welcome.actionCount} actions, heights ${welcome.actionHeights.join('/')}; page ${welcome.viewport.scrollWidth}x${welcome.viewport.scrollHeight} in ${welcome.viewport.width}x${welcome.viewport.height}`)
     await screenshot(`setup-welcome-${viewport.label}.png`)
+
+    if (viewport.mode === 'tv') {
+      assert.ok(welcome.actionBottoms.every((bottom) => bottom + 7 <= viewport.height), `${viewport.label}: every setup choice and its focus ring are visible without scrolling`)
+      assert.ok(await evaluate(`getComputedStyle(document.querySelector('.setup--tv'), '::before').backgroundImage.includes('/onboarding/low-orbit.jpg')`), `${viewport.label}: approved artwork is still used`)
+      const focusStep = (index) => evaluate(`document.activeElement === document.querySelectorAll('.setup-tv-actions > *')[${index}]`)
+      const press = async (key, windowsVirtualKeyCode) => {
+        await cdp.send('Input.dispatchKeyEvent', { type: key === 'Enter' ? 'keyDown' : 'rawKeyDown', key, code: key, windowsVirtualKeyCode, ...(key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}) }, session)
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode }, session)
+      }
+      await evaluate(`document.querySelector('.setup-tv-actions > *').focus()`)
+      for (let i = 1; i < 5; i += 1) {
+        await press('ArrowDown', 40)
+        await waitFor(() => focusStep(i), `${viewport.label}: Down to choice ${i + 1}`)
+      }
+      await press('ArrowUp', 38)
+      await waitFor(() => focusStep(3), `${viewport.label}: Up returns to sample content`)
+      await press('ArrowDown', 40)
+      await waitFor(() => focusStep(4), `${viewport.label}: Down returns to Set up later`)
+      await press('Enter', 13)
+      await waitFor(() => evaluate(`location.pathname === '/' && JSON.parse(localStorage.getItem('kinora.onboarding.v2'))?.status === 'deferred'`), `${viewport.label}: remote confirm defers setup and opens Home`)
+      await evaluate(`Object.keys(localStorage).filter((key) => key.startsWith('kinora.onboarding')).forEach((key) => localStorage.removeItem(key))`)
+      await navigate(`${origin}/setup`)
+      await waitFor(() => evaluate(`!!document.querySelector('.setup-tv-actions')`), `fresh TV Welcome at ${viewport.label}`)
+    }
+
 
     await evaluate(`(() => {
       const button = [...document.querySelectorAll('.setup-welcome-actions button, .setup-tv-actions button')]

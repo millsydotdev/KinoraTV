@@ -452,6 +452,18 @@
   .setup--tv::before { background-position: 54% center; }
   .setup-sample-preview { display: none; }
 }
+/* At Full HD and shorter 10-foot viewports, keep setup choices above the
+   fold without reducing text size or changing the approved artwork. */
+@media (min-width: 901px) and (max-height: 1200px) {
+  .setup--tv .setup-head { padding-block: 16px; }
+  .setup-tv-hero { min-height: clamp(270px, 28vh, 320px); padding-block: 16px 20px; }
+  .setup-tv-hero .setup-sample-preview { inset-block: auto 20px; min-height: 44px; }
+  .setup-tv-action-region { padding-top: 16px; }
+  .setup-tv-action-heading { margin-bottom: 12px; }
+  .setup-tv-actions > * { min-height: clamp(78px, 8vh, 96px); padding-block: 9px; }
+  .setup-tv-actions > :nth-child(4) > strong { max-width: none; }
+  .setup-tv-actions > * > svg:last-child { top: 50%; transform: translateY(-50%); }
+}
 /* The approved background is right-aligned at 56vh. On very wide viewports fade
    from the edge of one artwork instance instead of allowing a second tile. */
 @media (min-width: 3000px) {
