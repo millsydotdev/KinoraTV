@@ -23,7 +23,7 @@ export interface LocalMediaState {
   scanning: Record<string, boolean>
   lastScanResult: LocalScanResult | null
   loading: boolean
-  addLibrary: (name: string, mediaType: 'movies' | 'tv', folderPath: string) => Promise<LocalLibrary | null>
+  addLibrary: (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string) => Promise<LocalLibrary | null>
   removeLibrary: (id: string) => Promise<boolean>
   scanLibrary: (id: string) => Promise<LocalScanResult | null>
   scanAllLibraries: () => Promise<void>
@@ -152,14 +152,14 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   }, [catalogue])
 
   const addLibrary = useCallback(
-    async (name: string, mediaType: 'movies' | 'tv', folderPath: string): Promise<LocalLibrary | null> => {
+    async (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string): Promise<LocalLibrary | null> => {
       const newLib: LocalLibrary = {
         id: `lib_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         name,
         mediaType,
         folders: [folderPath],
         lastScannedAt: null,
-        autoScan: true,
+        autoScan: mediaType !== 'music',
         scanIntervalHours: 6,
       }
       let saved: LocalLibrary

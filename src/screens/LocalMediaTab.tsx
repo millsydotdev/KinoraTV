@@ -49,6 +49,7 @@ export function LocalMediaTab() {
     catalogue,
     storageSummary,
     scanning,
+    lastScanResult,
     addLibrary,
     removeLibrary,
     scanLibrary,
@@ -59,7 +60,7 @@ export function LocalMediaTab() {
   const toast = useToast()
   const { startTask, updateTask, completeTask, failTask } = useBackgroundTasks()
   const [addModalOpen, setAddModalOpen] = useState(false)
-  const [addType, setAddType] = useState<'movies' | 'tv'>('movies')
+  const [addType, setAddType] = useState<LocalLibrary['mediaType']>('movies')
   const [addName, setAddName] = useState('')
   const [addPath, setAddPath] = useState('')
   const [adding, setAdding] = useState(false)
@@ -87,14 +88,16 @@ export function LocalMediaTab() {
       if (name) setAddName((current) => current || name)
     }
     const next = new URLSearchParams(searchParams)
+    if (next.get('mediaType') === 'music' && !fromOnboarding) setAddType('music')
     next.delete('addFolder')
+    next.delete('mediaType')
     if (selectedFolder) {
       const query = next.toString()
       navigate(`${location.pathname}${query ? `?${query}` : ''}`, { replace: true, state: null })
     } else {
       setSearchParams(next, { replace: true })
     }
-  }, [location, navigate, searchParams, setSearchParams])
+  }, [fromOnboarding, location, navigate, searchParams, setSearchParams])
 
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
@@ -124,7 +127,7 @@ export function LocalMediaTab() {
       toast('Please provide a valid folder path.')
       return
     }
-    const finalName = addName.trim() || (addType === 'movies' ? 'Movies' : 'TV Shows')
+    const finalName = addName.trim() || (addType === 'movies' ? 'Movies' : addType === 'tv' ? 'TV Shows' : 'Music')
     const requestProfileId = store.activeProfile.id
     setAdding(true)
     try {
@@ -148,7 +151,10 @@ export function LocalMediaTab() {
     const taskId = startTask(`Scanning ${lib.name}`, 'Indexing local media files')
     try {
       const res = await scanLibrary(lib.id)
-      if (res) {
+      if (res && lib.mediaType === 'music' && res.errors.length > 0) {
+        failTask(taskId, 'Music scan incomplete. Previously indexed tracks were kept.')
+        toast('Music scan incomplete. Previously indexed tracks were kept.')
+      } else if (res) {
         updateTask(taskId, { progress: 100, stage: `${res.itemsIndexed} indexed, ${res.itemsRemoved} removed` })
         completeTask(taskId)
         toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
@@ -270,7 +276,7 @@ export function LocalMediaTab() {
               Local Media Folders
             </h2>
             <p className="section-sub">
-              Manage personal movie and TV directories scanned from your internal or external drives.
+              Manage personal movie, TV and music folders scanned from your drives.
             </p>
           </div>
           <button
@@ -289,7 +295,7 @@ export function LocalMediaTab() {
             <Icon name="folder" size={36} />
             <h3>No Local Folders Connected</h3>
             <p>
-              Connect folders containing your personal movies or TV series to stream them directly
+              Connect folders containing your personal movies, TV series or WAV music to play them directly
               within Kinora with automatic technical badges, resolution detection, and local artwork.
             </p>
             <button
@@ -309,8 +315,8 @@ export function LocalMediaTab() {
                 <div key={lib.id} className="local-library-card">
                   <div className="lib-card-top">
                     <span className="lib-type-badge">
-                      <Icon name={lib.mediaType === 'movies' ? 'film' : 'series'} size={14} />
-                      {lib.mediaType === 'movies' ? 'Movies' : 'TV Shows'}
+                      <Icon name={lib.mediaType === 'movies' ? 'film' : lib.mediaType === 'tv' ? 'series' : 'music'} size={14} />
+                      {lib.mediaType === 'movies' ? 'Movies' : lib.mediaType === 'tv' ? 'TV Shows' : 'Music'}
                     </span>
                     <span className="lib-last-scan">{timeAgo(lib.lastScannedAt)}</span>
                   </div>
@@ -319,6 +325,9 @@ export function LocalMediaTab() {
                   <code className="lib-path" title={lib.folders.join(', ')}>
                     {lib.folders[0] || 'No path configured'}
                   </code>
+                  {lib.mediaType === 'music' && <p className="muted">WAV tracks open in Music. Rescan after adding new files.</p>}
+                  {lib.mediaType === 'music' && lastScanResult?.libraryId === lib.id && lastScanResult.errors.length > 0 &&
+                    <p role="alert">Music scan incomplete. Previously indexed tracks were kept.</p>}
 
                   <div className="lib-card-actions">
                     <button
@@ -554,6 +563,10 @@ export function LocalMediaTab() {
               >
                 <Icon name="series" size={16} /> TV Shows
               </button>
+              {!fromOnboarding && <button type="button" aria-pressed={addType === 'music'}
+                className={`pill-btn ${addType === 'music' ? 'is-selected' : ''}`} onClick={() => setAddType('music')}>
+                <Icon name="music" size={16} /> Music
+              </button>}
             </div>
           </div>
 
@@ -563,7 +576,7 @@ export function LocalMediaTab() {
               id={nameId}
               type="text"
               className="input"
-              placeholder={addType === 'movies' ? 'e.g. 4K Movies, Documentaries' : 'e.g. Anime, Drama Series'}
+              placeholder={addType === 'movies' ? 'e.g. Films' : addType === 'tv' ? 'e.g. Drama Series' : 'e.g. Music collection'}
               value={addName}
               onChange={(e) => setAddName(e.target.value)}
             />
@@ -591,7 +604,7 @@ export function LocalMediaTab() {
               </button>
             </div>
             <span className="input-hint">
-              Choose a folder containing your {addType === 'movies' ? 'films' : 'TV episodes'}, or enter its path. Kinora checks that it is available before adding it.
+              Choose a folder containing your {addType === 'movies' ? 'films' : addType === 'tv' ? 'TV episodes' : 'PCM WAV music'}, or enter its path. Kinora checks that it is available before adding it.
             </span>
           </div>
         </form>

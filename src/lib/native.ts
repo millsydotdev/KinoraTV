@@ -2952,7 +2952,7 @@ export async function restartApp(): Promise<void> {
 export interface LocalLibrary {
   id: string
   name: string
-  mediaType: 'movies' | 'tv'
+  mediaType: 'movies' | 'tv' | 'music'
   folders: string[]
   lastScannedAt: number | null
   autoScan: boolean
@@ -3017,10 +3017,22 @@ export interface LocalSeries {
   seasons: LocalSeason[]
 }
 
+export interface LocalMusicTrack {
+  id: string
+  libraryId: string
+  title: string
+  artist: string | null
+  album: string | null
+  trackNumber: number | null
+  durationSecs: number
+  streamUrl: string
+}
+
 export interface LocalMediaCatalogue {
   movies: LocalMovie[]
   series: LocalSeries[]
   totalMediaBytes: number
+  music?: LocalMusicTrack[]
 }
 
 export interface LocalScanResult {
@@ -3166,9 +3178,24 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
         })),
       })),
     }))
+    const music = (Array.isArray(raw?.music) ? raw.music.slice(0, 10_000) : [])
+      .flatMap((entry: unknown): LocalMusicTrack[] => {
+        if (!entry || typeof entry !== 'object') return []
+        const track = entry as Record<string, unknown>
+        if (typeof track.id !== 'string' || !/^la_[A-Za-z0-9]{1,32}$/.test(track.id) ||
+            !isText(track.libraryId, 128) || !isText(track.title, 200) || !isCount(track.durationSecs, 24 * 3600)) return []
+        return [{
+          id: track.id, libraryId: track.libraryId, title: track.title,
+          artist: isText(track.artist, 200) ? track.artist : null,
+          album: isText(track.album, 200) ? track.album : null,
+          trackNumber: isCount(track.trackNumber, 999) && track.trackNumber > 0 ? track.trackNumber : null,
+          durationSecs: track.durationSecs, streamUrl: `${origin}/local/${track.id}/stream`,
+        }]
+      })
     return {
       movies,
       series,
+      music,
       totalMediaBytes: typeof raw?.totalMediaBytes === 'number' ? raw.totalMediaBytes : 0,
     }
   } catch {

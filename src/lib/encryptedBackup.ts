@@ -496,7 +496,7 @@ export interface TransactionalRestoreLocalLib {
   id: string
   name: string
   folders: string[]
-  mediaType: 'movies' | 'tv'
+  mediaType: 'movies' | 'tv' | 'music'
   lastScannedAt: number | null
   autoScan: boolean
   scanIntervalHours: number
@@ -650,13 +650,15 @@ export async function executeTransactionalRestore<
         const lib = payload.localLibraries[i]
         const libFolders = lib?.folders?.length ? lib.folders : lib?.path ? [lib.path] : []
         if (lib && existsFlags[i] !== false) {
+          const mediaType = lib.mediaType === 'music' || lib.mediaType === 'tv' || lib.mediaType === 'movies'
+            ? lib.mediaType : lib.kind === 'music' ? 'music' : lib.kind === 'tv' ? 'tv' : 'movies'
           await adapters.saveLocalLibrary({
             id: lib.id,
             name: lib.name,
             folders: libFolders,
-            mediaType: (lib.mediaType as 'movies' | 'tv') || (lib.kind === 'tv' ? 'tv' : 'movies'),
+            mediaType,
             lastScannedAt: lib.lastScannedAt ?? null,
-            autoScan: lib.autoScan ?? true,
+            autoScan: mediaType === 'music' ? false : lib.autoScan ?? true,
             scanIntervalHours: lib.scanIntervalHours ?? 24,
           })
           mutatedLocalLibIds.add(lib.id)

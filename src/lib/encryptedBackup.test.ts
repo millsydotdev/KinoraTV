@@ -302,7 +302,10 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       podcastSubscriptions: [{ id: 'pod-1', feedUrl: 'https://podcast.example/feed.xml', title: 'Private feed' }],
       podcastProgress: { 'episode-1': { positionMs: 1200, isFinished: false } },
       nativeSourcesState: { sources: [{ id: 'pl-1', name: 'Freeview' }], guides: [{ id: 'gd-1' }], mappings: [] },
-      localLibraries: [{ id: 'lib-1', name: 'Cinema', folders: ['/media/cinema'], mediaType: 'movies' }],
+      localLibraries: [
+        { id: 'lib-1', name: 'Cinema', folders: ['/media/cinema'], mediaType: 'movies' },
+        { id: 'music-fixture', name: 'Music', folders: ['/fixture/audio'], mediaType: 'music', autoScan: true },
+      ],
       dvrConfig: { storagePath: '/media/dvr', maxGb: 100 },
       dvrRules: [{ id: 'rule-1', query: 'Horizon' }],
     }
@@ -361,7 +364,10 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     expect(freshPrefs).toEqual({ theme: 'dark', volume: 78 })
     expect(freshLibrary.favourites).toEqual(['channel:bbc1'])
     expect(freshSources).toEqual({ sources: [{ id: 'pl-1', name: 'Freeview' }], guides: [{ id: 'gd-1' }], mappings: [] })
-    expect(freshLocalLibs).toHaveLength(1)
+    expect(freshLocalLibs).toHaveLength(2)
+    expect(freshLocalLibs.find((lib) => lib.id === 'music-fixture')).toMatchObject({
+      mediaType: 'music', folders: ['/fixture/audio'], autoScan: false,
+    })
     expect(freshLocalLibs[0]?.name).toBe('Cinema')
     expect(freshDvrConfig).toEqual({ storagePath: '/media/dvr', maxGb: 100 })
     expect(freshDvrRules).toEqual([{ id: 'rule-1', query: 'Horizon' }])

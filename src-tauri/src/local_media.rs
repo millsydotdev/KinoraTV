@@ -19,6 +19,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ingest::{ErrorCode, IngestError};
 
+#[path = "local_audio.rs"]
+mod local_audio;
+
 const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "wmv", "mpg", "mpeg",
 ];
@@ -45,6 +48,7 @@ const BACKDROP_NAMES: &[&str] = &[
 pub enum LocalMediaType {
     Movies,
     Tv,
+    Music,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,11 +132,27 @@ pub struct LocalSeries {
     pub seasons: Vec<LocalSeason>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMusicTrack {
+    pub id: String,
+    pub library_id: String,
+    pub file_path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub track_number: Option<u32>,
+    pub file_size_bytes: u64,
+    pub duration_secs: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMediaCatalogue {
     pub movies: Vec<LocalMovie>,
     pub series: Vec<LocalSeries>,
+    #[serde(default)]
+    pub music: Vec<LocalMusicTrack>,
     pub total_media_bytes: u64,
 }
 
@@ -276,6 +296,18 @@ impl LocalMediaEngine {
                 }
             }
 
+            // Keep the new kind outside the legacy list: older versions can still read film/TV folders.
+            if let Ok(content) = fs::read_to_string(d.join("local_music_libraries.json")) {
+                if let Ok(music) = serde_json::from_str::<Vec<LocalLibrary>>(&content) {
+                    let mut libraries = self.libraries.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut ids: HashSet<String> =
+                        libraries.iter().map(|entry| entry.id.clone()).collect();
+                    libraries.extend(music.into_iter().filter(|entry| {
+                        entry.media_type == LocalMediaType::Music && ids.insert(entry.id.clone())
+                    }));
+                }
+            }
+
             let cat_file = d.join("local_catalogue.json");
             if let Ok(content) = fs::read_to_string(&cat_file) {
                 if let Ok(cat) = serde_json::from_str::<LocalMediaCatalogue>(&content) {
@@ -294,17 +326,30 @@ impl LocalMediaEngine {
             IngestError::new(ErrorCode::Storage, "Failed to create storage directory.")
         })?;
 
-        let libs = self.get_libraries();
-        let json = serde_json::to_string_pretty(&libs).map_err(|_| {
-            IngestError::new(ErrorCode::Storage, "Failed to serialise library list.")
-        })?;
-
-        let path = dir.join("local_libraries.json");
-        let tmp = dir.join("local_libraries.json.tmp");
-        fs::write(&tmp, json)
-            .map_err(|_| IngestError::new(ErrorCode::Storage, "Failed to write temp libraries."))?;
-        fs::rename(&tmp, &path)
-            .map_err(|_| IngestError::new(ErrorCode::Storage, "Failed to commit libraries."))?;
+        let (music, legacy): (Vec<_>, Vec<_>) = self
+            .get_libraries()
+            .into_iter()
+            .partition(|library| library.media_type == LocalMediaType::Music);
+        for (name, libraries) in [
+            ("local_libraries.json", legacy),
+            ("local_music_libraries.json", music),
+        ] {
+            if name == "local_music_libraries.json"
+                && libraries.is_empty()
+                && !dir.join(name).exists()
+            {
+                continue;
+            }
+            let json = serde_json::to_string_pretty(&libraries).map_err(|_| {
+                IngestError::new(ErrorCode::Storage, "Failed to serialise library list.")
+            })?;
+            let tmp = dir.join(format!("{name}.tmp"));
+            fs::write(&tmp, json).map_err(|_| {
+                IngestError::new(ErrorCode::Storage, "Failed to write temp libraries.")
+            })?;
+            fs::rename(&tmp, dir.join(name))
+                .map_err(|_| IngestError::new(ErrorCode::Storage, "Failed to commit libraries."))?;
+        }
         Ok(())
     }
 
@@ -352,6 +397,9 @@ impl LocalMediaEngine {
                 "Choose at least one existing media folder.",
             ));
         }
+        if library.media_type == LocalMediaType::Music {
+            library.auto_scan = false;
+        }
         library.folders = library
             .folders
             .iter()
@@ -393,6 +441,7 @@ impl LocalMediaEngine {
             let mut cat = self.catalogue.lock().unwrap_or_else(|p| p.into_inner());
             cat.movies.retain(|m| m.library_id != library_id);
             cat.series.retain(|s| s.library_id != library_id);
+            cat.music.retain(|track| track.library_id != library_id);
             cat.total_media_bytes = cat.movies.iter().map(|m| m.file_size_bytes).sum::<u64>()
                 + cat
                     .series
@@ -400,6 +449,11 @@ impl LocalMediaEngine {
                     .flat_map(|s| &s.seasons)
                     .flat_map(|sn| &sn.episodes)
                     .map(|e| e.file_size_bytes)
+                    .sum::<u64>()
+                + cat
+                    .music
+                    .iter()
+                    .map(|track| track.file_size_bytes)
                     .sum::<u64>();
         }
         self.save_catalogue()?;
@@ -430,6 +484,7 @@ impl LocalMediaEngine {
         let mut errors = Vec::new();
         let mut newly_scanned_movies = Vec::new();
         let mut newly_scanned_series = Vec::new();
+        let mut newly_scanned_music = Vec::new();
 
         for folder in &lib.folders {
             let path = PathBuf::from(folder);
@@ -445,7 +500,36 @@ impl LocalMediaEngine {
                 LocalMediaType::Tv => {
                     self.scan_tv_folder(&path, &lib.id, &mut newly_scanned_series, &mut errors);
                 }
+                LocalMediaType::Music => {
+                    let (tracks, notice) = local_audio::scan(&path);
+                    if let Some(notice) = notice {
+                        errors.push(notice.into());
+                    }
+                    newly_scanned_music.extend(tracks.into_iter().filter_map(|track| {
+                        let path = track.path.to_str()?;
+                        Some(LocalMusicTrack {
+                            id: format!("la_{}", hash_str(&format!("{}:{path}", lib.id))),
+                            library_id: lib.id.clone(),
+                            file_path: path.to_string(),
+                            title: track.title,
+                            artist: track.artist,
+                            album: track.album,
+                            track_number: track.track_number,
+                            file_size_bytes: track.bytes,
+                            duration_secs: track.duration_secs,
+                        })
+                    }));
+                }
             }
+        }
+        if lib.media_type == LocalMediaType::Music && !errors.is_empty() {
+            return Ok(LocalScanResult {
+                library_id: library_id.to_string(),
+                items_indexed: 0,
+                items_removed: 0,
+                errors,
+                duration_ms: start_time.elapsed().unwrap_or_default().as_millis() as u64,
+            });
         }
 
         let (items_indexed, items_removed) = {
@@ -465,6 +549,35 @@ impl LocalMediaEngine {
                     cat.series.extend(newly_scanned_series);
                     (count, before_count)
                 }
+                LocalMediaType::Music => {
+                    let mut seen = HashSet::new();
+                    newly_scanned_music.retain(|track| seen.insert(track.id.clone()));
+                    newly_scanned_music.sort_by(|a, b| {
+                        (
+                            &a.artist,
+                            &a.album,
+                            a.track_number.unwrap_or(u32::MAX),
+                            &a.title,
+                            &a.id,
+                        )
+                            .cmp(&(
+                                &b.artist,
+                                &b.album,
+                                b.track_number.unwrap_or(u32::MAX),
+                                &b.title,
+                                &b.id,
+                            ))
+                    });
+                    let missing = cat
+                        .music
+                        .iter()
+                        .filter(|track| track.library_id == lib.id && !seen.contains(&track.id))
+                        .count();
+                    cat.music.retain(|track| track.library_id != lib.id);
+                    let count = newly_scanned_music.len();
+                    cat.music.extend(newly_scanned_music);
+                    (count, missing)
+                }
             };
 
             cat.total_media_bytes = cat.movies.iter().map(|m| m.file_size_bytes).sum::<u64>()
@@ -474,6 +587,11 @@ impl LocalMediaEngine {
                     .flat_map(|s| &s.seasons)
                     .flat_map(|sn| &sn.episodes)
                     .map(|e| e.file_size_bytes)
+                    .sum::<u64>()
+                + cat
+                    .music
+                    .iter()
+                    .map(|track| track.file_size_bytes)
                     .sum::<u64>();
 
             (indexed, removed)
@@ -492,7 +610,11 @@ impl LocalMediaEngine {
 
         // Compute and record the combined folder fingerprint for change detection
         let mut combined_fp = FolderFingerprint::default();
-        for folder in &lib.folders {
+        for folder in lib
+            .folders
+            .iter()
+            .filter(|_| lib.media_type != LocalMediaType::Music)
+        {
             let fp = compute_folder_fingerprint(Path::new(folder), 0);
             combined_fp.file_count += fp.file_count;
             combined_fp.total_bytes += fp.total_bytes;
@@ -521,7 +643,7 @@ impl LocalMediaEngine {
         let libs = self.get_libraries();
         let mut results = Vec::new();
         for lib in libs {
-            if !lib.auto_scan {
+            if !lib.auto_scan || lib.media_type == LocalMediaType::Music {
                 continue;
             }
             let mut combined_fp = FolderFingerprint::default();
@@ -835,6 +957,7 @@ impl LocalMediaEngine {
         let cat = self.get_catalogue();
         let media_indexed_bytes = cat.total_media_bytes;
         let media_item_count = cat.movies.len()
+            + cat.music.len()
             + cat
                 .series
                 .iter()
@@ -998,6 +1121,15 @@ impl LocalMediaEngine {
 
         let target_path_buf = if let Some(m) = cat.movies.iter().find(|m| m.id == media_id) {
             PathBuf::from(&m.file_path)
+        } else if let Some(track) = cat.music.iter().find(|track| track.id == media_id) {
+            if file_type != "stream" {
+                return LocalMediaReply {
+                    status: 404,
+                    headers: vec![],
+                    body: Vec::new(),
+                };
+            }
+            PathBuf::from(&track.file_path)
         } else if let Some(e) = cat
             .series
             .iter()
@@ -1109,6 +1241,7 @@ impl LocalMediaEngine {
                 .unwrap_or("")
                 .to_lowercase();
             let mime = match ext_str.as_str() {
+                "wav" => "audio/wav",
                 "mkv" => "video/x-matroska",
                 "webm" => "video/webm",
                 "mov" => "video/quicktime",
@@ -1760,6 +1893,78 @@ fn valid_volume_label(label: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn music_catalogue_indexes_persists_and_serves_validated_wav() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "kinora-music-catalogue-{}-{unique}",
+            std::process::id()
+        ));
+        let root = directory.join("selected");
+        let album = root.join("Artist").join("Album");
+        let app_data = directory.join("app");
+        fs::create_dir_all(&album).unwrap();
+        let mut wave = b"RIFF".to_vec();
+        wave.extend(16036u32.to_le_bytes());
+        wave.extend(b"WAVEfmt ");
+        wave.extend(16u32.to_le_bytes());
+        wave.extend([1, 0, 1, 0]);
+        wave.extend(8000u32.to_le_bytes());
+        wave.extend(16000u32.to_le_bytes());
+        wave.extend([2, 0, 16, 0]);
+        wave.extend(b"data");
+        wave.extend(16000u32.to_le_bytes());
+        wave.resize(16044, 0);
+        fs::write(album.join("01 - Fixture.wav"), &wave).unwrap();
+        fs::write(album.join("Fake.wav"), b"not sound").unwrap();
+        let engine = LocalMediaEngine::new(Some(app_data.clone()));
+        engine
+            .save_library(LocalLibrary {
+                id: "music_fixture".into(),
+                name: "Music QA".into(),
+                media_type: LocalMediaType::Music,
+                folders: vec![root.to_string_lossy().to_string()],
+                last_scanned_at: None,
+                auto_scan: false,
+                scan_interval_hours: 6,
+            })
+            .unwrap();
+        let result = engine.scan_library("music_fixture").unwrap();
+        assert_eq!(result.items_indexed, 1);
+        let legacy =
+            fs::read_to_string(app_data.join("sources").join("local_libraries.json")).unwrap();
+        assert_eq!(legacy.trim(), "[]");
+        let saved = LocalMediaEngine::new(Some(app_data));
+        assert_eq!(saved.get_libraries()[0].media_type, LocalMediaType::Music);
+        let cat = saved.get_catalogue();
+        assert!(cat.movies.is_empty() && cat.series.is_empty());
+        assert_eq!(cat.music[0].title, "Fixture");
+        assert_eq!(cat.music[0].artist.as_deref(), Some("Artist"));
+        assert_eq!(cat.total_media_bytes, 16044);
+        let path = format!("/local/{}/stream", cat.music[0].id);
+        let response = saved.serve("GET", &path, None, &["bytes=0-43"]).await;
+        assert_eq!(response.status, 206);
+        assert_eq!(response.body, wave[..44]);
+        assert!(response
+            .headers
+            .contains(&("content-type", "audio/wav".into())));
+        fs::rename(&root, directory.join("unavailable")).unwrap();
+        assert!(!saved
+            .scan_library("music_fixture")
+            .unwrap()
+            .errors
+            .is_empty());
+        assert_eq!(saved.get_catalogue().music.len(), 1);
+        saved.delete_library("music_fixture").unwrap();
+        assert_eq!(saved.get_catalogue().total_media_bytes, 0);
+        assert_eq!(saved.serve("GET", &path, None, &[]).await.status, 404);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     use super::*;
 
     #[test]
