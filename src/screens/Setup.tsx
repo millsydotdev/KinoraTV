@@ -158,14 +158,15 @@ export function Setup() {
   useEffect(() => {
     setActiveStep(isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
   }, [store.activeProfile.id, store.setupStep, workflow])
+  const needsRecovery = store.setupStatus === 'recovery_required'
   useEffect(() => {
     const heading = setupBodyRef.current?.querySelector<HTMLElement>('h1')
     if (!heading) return
     heading.tabIndex = -1
     heading.focus()
-  }, [step, store.activeProfile.id])
+  }, [step, needsRecovery, store.activeProfile.id])
 
-  if (store.setupStatus === 'recovery_required') {
+  if (needsRecovery) {
     const issue = store.setupRecoveryIssue
     const message = issue === 'unsupported_version'
       ? 'Kinora found setup data from a version it cannot read. The saved record has been left untouched.'
@@ -174,14 +175,14 @@ export function Setup() {
         : issue === 'storage_unavailable'
           ? 'Kinora cannot access setup storage right now. Your existing media and profile data have not been reset.'
           : 'Kinora could not confirm that setup progress was saved. Your changes are still available in this session.'
-    return <div className="setup setup--flow"><header className="setup-head"><Logo /></header><main className="setup-body"><section className="setup-card setup-recovery" role="alert" aria-labelledby="setup-recovery-title">
+    return <div className="setup setup--flow"><header className="setup-head"><Logo /></header><div className="setup-body" ref={setupBodyRef}><section className="setup-card setup-recovery" role="alert" aria-labelledby="setup-recovery-title">
       <h1 id="setup-recovery-title">Setup needs attention</h1><p>{message}</p>
       <div className="setup-actions">
         {issue === 'persistence_failed' && <button type="button" className="btn btn-primary" onClick={store.retrySetupPersistence}>Retry saving progress</button>}
         {(issue === 'corrupt_record' || issue === 'unsupported_version' || issue === 'persistence_failed') && <button type="button" className="btn btn-secondary" onClick={store.resetSetup}>Reset setup progress</button>}
         <button type="button" className="btn btn-ghost" onClick={() => { store.continueSetupRecovery(); navigate('/', { replace: true }) }}>Continue this session</button>
       </div>
-    </section></main></div>
+    </section></div></div>
   }
 
   return (

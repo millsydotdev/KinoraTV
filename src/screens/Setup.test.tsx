@@ -847,9 +847,14 @@ describe('a new user', () => {
       await click('Save and leave')
       expect(text()).toContain('Setup needs attention')
       expect(text()).not.toContain('Nothing to watch yet')
+      expect(document.activeElement).toBe(document.querySelector('#setup-recovery-title'))
     } finally {
       write.mockRestore()
     }
+
+    await click('Retry saving progress')
+    expect(document.activeElement?.textContent).toBe('Make Kinora yours')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'paused', step: 'appearance' })
   }, 15_000)
 
   it('stays in Setup recovery when deferring Setup fails', async () => {
