@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { CollapsibleSection } from '../../components/CollapsibleSection'
 
 const PENDING = 'Applies to films and series'
@@ -20,12 +21,13 @@ export function Row({
   htmlFor?: string
   id?: string
 }) {
+  const titleId = useId()
   const rowId = id ?? `set-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
   return (
-    <div className="set-row" id={rowId}>
+    <div className="set-row" id={rowId} tabIndex={-1} role="group" aria-labelledby={titleId} data-preserve-route-focus>
       <div className="set-text">
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-          {htmlFor ? <label htmlFor={htmlFor} className="set-title">{title}</label> : <span className="set-title">{title}</span>}
+          {htmlFor ? <label id={titleId} htmlFor={htmlFor} className="set-title">{title}</label> : <span id={titleId} className="set-title">{title}</span>}
           {badge}
         </div>
         {hint && <span className="faint">{hint}</span>}
@@ -37,12 +39,17 @@ export function Row({
 }
 
 export function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
+  const [params] = useSearchParams()
+  const location = useLocation()
+  const highlight = params.get('highlight')
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   return (
     <CollapsibleSection
       id={`settings-group-${slug}`}
       title={title}
       defaultOpen={defaultOpen}
+      inertWhenCollapsed
+      revealTarget={highlight ? { id: highlight, request: location.key } : undefined}
       persistKey={`kinora.settings.group.${slug}`}
       className="set-group"
     >

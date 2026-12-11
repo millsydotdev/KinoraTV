@@ -238,6 +238,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       .mockRejectedValueOnce(new Error('picker failed'))
       .mockResolvedValueOnce({ status: 'selected', path: '/disposable/media/films' })
 
+    localStorage.setItem('kinora.settings.group.local-media-libraries', 'false')
     await renderSettingsLocalMediaFlow('/settings/appearance')
     expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent))
       .toContain('Content & Libraries')
@@ -257,6 +258,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent)
       .toBe('/settings/storage?highlight=set-local-folders')
     expect(document.getElementById('set-local-folders')).not.toBeNull()
+    const savedGroup = document.querySelector<HTMLButtonElement>('#collapsible-settings-group-local-media-libraries .collapsible-trigger')!
+    expect(savedGroup.getAttribute('aria-expanded')).toBe('true')
+    expect(document.getElementById('collapsible-content-settings-group-local-media-libraries')?.hasAttribute('inert')).toBe(false)
+
     const openVolume = document.querySelector<HTMLButtonElement>('button[aria-label="Open /mnt/Films in file manager"]')
     expect(openVolume).not.toBeNull()
     await act(async () => openVolume!.click())

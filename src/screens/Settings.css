@@ -881,6 +881,12 @@
   color: var(--text-2);
 }
 
+.set-row:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--r-s);
+}
+
 .set-control {
   flex: 0 0 auto;
   display: flex;

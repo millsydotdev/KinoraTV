@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
@@ -1531,20 +1531,20 @@ function Section({ id }: { id: string }) {
   const profileId = store.activeProfile?.id ?? 'default'
   const [bingeSettings, setBingeSettings] = useState(() => loadBingeSettings(profileId))
   const [params] = useSearchParams()
+  const location = useLocation()
   const highlight = params.get('highlight')
 
   useEffect(() => {
     if (!highlight) return
-    const timer = setTimeout(() => {
-      const el = document.getElementById(highlight)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        el.classList.add('is-settings-highlighted')
-        setTimeout(() => el.classList.remove('is-settings-highlighted'), 3000)
-      }
-    }, 150)
-    return () => clearTimeout(timer)
-  }, [highlight])
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(highlight)
+      if (!target || target.closest('[inert]') || !target.closest('.settings-center-col')) return
+      if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ behavior: 'instant', block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [highlight, id, location.key])
 
   const { prefs, setPref } = store
   const toggle = (key: BoolPref, title: string, hint?: string, pending?: boolean) => (

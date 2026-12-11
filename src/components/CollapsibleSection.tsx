@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import './CollapsibleSection.css'
 
@@ -11,6 +11,8 @@ interface CollapsibleSectionProps {
   persistKey?: string
   className?: string
   headerRight?: ReactNode
+  revealTarget?: { id: string; request: string }
+  inertWhenCollapsed?: boolean
   children: ReactNode
 }
 
@@ -23,8 +25,13 @@ export function CollapsibleSection({
   persistKey,
   className = '',
   headerRight,
+  revealTarget,
+  inertWhenCollapsed = false,
   children,
 }: CollapsibleSectionProps) {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const revealId = revealTarget?.id
+  const revealRequest = revealTarget?.request
   const [isOpen, setIsOpen] = useState<boolean>(() => {
     if (persistKey && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
@@ -48,6 +55,13 @@ export function CollapsibleSection({
       }
     }
   }, [isOpen, persistKey])
+
+  useEffect(() => {
+    const content = contentRef.current
+    if (!content || !revealId) return
+    const target = content.ownerDocument.getElementById(revealId)
+    if (target && content.contains(target)) setIsOpen(true)
+  }, [revealId, revealRequest])
 
   const toggle = () => setIsOpen((prev) => !prev)
 
@@ -78,6 +92,8 @@ export function CollapsibleSection({
       </button>
 
       <div
+        ref={contentRef}
+        inert={inertWhenCollapsed && !isOpen ? true : undefined}
         id={`collapsible-content-${id}`}
         className={`collapsible-body-grid ${isOpen ? 'is-open' : ''}`}
         role="region"
