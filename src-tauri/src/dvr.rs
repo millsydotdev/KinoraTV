@@ -1043,14 +1043,6 @@ impl DvrEngine {
             ));
         }
 
-        let mut next_idx = 0;
-        while folder.join(format!("segment_{}.ts", next_idx)).exists() {
-            next_idx += 1;
-        }
-
-        let seg_name = format!("segment_{}.ts", next_idx);
-        let seg_path = folder.join(&seg_name);
-
         let content = match fs::read_to_string(&m3u8_path) {
             Ok(content) => content,
             Err(_) => {
@@ -1060,30 +1052,75 @@ impl DvrEngine {
                 ))
             }
         };
-        let mut lines: Vec<&str> = content.lines().collect();
-        lines.retain(|line| *line != "#EXT-X-ENDLIST");
-        let mut updated = lines.join("\n");
-        updated.push('\n');
-        updated.push_str(&format!("#EXTINF:{:.1},\n{}\n", duration_secs, seg_name));
-        let old_playlist_bytes = content.len() as u64;
-        let new_playlist_bytes = updated.len() as u64;
-        let next_file_size = rec
-            .file_size_bytes
-            .checked_sub(old_playlist_bytes)
-            .and_then(|size| size.checked_add(new_playlist_bytes))
-            .and_then(|size| size.checked_add(segment_bytes.len() as u64))
-            .ok_or_else(|| {
-                IngestError::new(ErrorCode::Storage, "Recording size exceeded its limit.")
-            })?;
+        let next_index = |index: u64| {
+            index.checked_add(1).ok_or_else(|| {
+                IngestError::new(
+                    ErrorCode::Storage,
+                    "Recording segment index exceeded its limit.",
+                )
+            })
+        };
+        // The manifest already tells us how far a capture has progressed.
+        // Do not stat each older segment again on every write.
+        let mut index = match content.lines().rev().find_map(|line| {
+            line.strip_prefix("segment_")
+                .and_then(|line| line.strip_suffix(".ts"))
+                .and_then(|index| index.parse::<u64>().ok())
+        }) {
+            Some(last) => next_index(last)?,
+            None => 0,
+        };
+        let segment_name = |index| format!("segment_{index}.ts");
+        let update_for = |name: &str| {
+            let mut lines: Vec<&str> = content.lines().collect();
+            lines.retain(|line| *line != "#EXT-X-ENDLIST");
+            let mut updated = lines.join("\n");
+            updated.push('\n');
+            updated.push_str(&format!("#EXTINF:{duration_secs:.1},\n{name}\n"));
+            updated
+        };
         let next_duration = rec
             .duration_secs
             .checked_add(duration_secs.round() as u64)
             .ok_or_else(|| {
                 IngestError::new(ErrorCode::Storage, "Recording duration exceeded its limit.")
             })?;
-        fs::write(&seg_path, segment_bytes).map_err(|_| {
-            IngestError::new(ErrorCode::Storage, "Could not write recorded segment.")
-        })?;
+        let old_playlist_bytes = content.len() as u64;
+        let (seg_path, mut segment, updated, next_file_size) = loop {
+            let name = segment_name(index);
+            let path = folder.join(&name);
+            let updated = update_for(&name);
+            let next_file_size = rec
+                .file_size_bytes
+                .checked_sub(old_playlist_bytes)
+                .and_then(|size| size.checked_add(updated.len() as u64))
+                .and_then(|size| size.checked_add(segment_bytes.len() as u64))
+                .ok_or_else(|| {
+                    IngestError::new(ErrorCode::Storage, "Recording size exceeded its limit.")
+                })?;
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => break (path, file, updated, next_file_size),
+                // An interrupted write may have left a filename outside the manifest.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    index = next_index(index)?;
+                }
+                Err(_) => {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Could not create the next recorded segment.",
+                    ));
+                }
+            }
+        };
+        if segment.write_all(segment_bytes).is_err() {
+            drop(segment);
+            let _ = fs::remove_file(&seg_path);
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Could not write recorded segment.",
+            ));
+        }
+        drop(segment);
         if let Err(error) = Self::atomic_write_file(
             &m3u8_path,
             updated.as_bytes(),
@@ -2439,6 +2476,40 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&playlist).unwrap(),
             original_playlist_content
+        );
+    }
+
+    #[test]
+    fn append_never_reuses_an_older_gap_or_overwrites_an_orphan_segment() {
+        let temp = TempDir::new("dvr-segment-order");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+        let directory = playlist.parent().unwrap();
+        fs::remove_file(directory.join("segment_1.ts")).unwrap();
+        fs::write(directory.join("segment_3.ts"), b"orphan bytes").unwrap();
+        engine.append_segment(&rec.id, b"new bytes", 6.0).unwrap();
+        let on_disk = fs::read_to_string(&playlist).unwrap();
+        assert_eq!(on_disk.matches("segment_1.ts").count(), 1);
+        assert!(!directory.join("segment_1.ts").exists());
+        assert_eq!(
+            fs::read(directory.join("segment_3.ts")).unwrap(),
+            b"orphan bytes"
+        );
+        assert!(on_disk.ends_with("segment_4.ts\n"));
+        assert_eq!(
+            fs::read(directory.join("segment_4.ts")).unwrap(),
+            b"new bytes"
         );
     }
 
