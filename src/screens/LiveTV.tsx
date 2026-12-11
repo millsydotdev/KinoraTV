@@ -932,21 +932,34 @@ export function LiveTV() {
     [isVirtualised, guideChannels, startRowIdx, endRowIdx, shown],
   )
   const guideRequestStart = Math.floor(startRowIdx / GUIDE_PAGE) * GUIDE_PAGE
-  const guideRequestIds = useMemo(() => visible.slice(guideRequestStart, guideRequestStart + GUIDE_PAGE).map((c) => c.id), [visible, guideRequestStart])
+  const guideRequestEnd = isVirtualised
+    ? Math.ceil(endRowIdx / GUIDE_PAGE) * GUIDE_PAGE
+    : guideRequestStart + GUIDE_PAGE
+  const guideRequestBatches = useMemo(() => {
+    const batches: string[][] = []
+    // The rendered viewport can cross a batch boundary while its buffered first row is still in
+    // the previous batch. Request each intersecting batch; keep individual IPC payloads bounded.
+    for (let start = guideRequestStart; start < guideRequestEnd && start < visible.length; start += GUIDE_PAGE) {
+      batches.push(visible.slice(start, start + GUIDE_PAGE).map((c) => c.id))
+    }
+    return batches
+  }, [visible, guideRequestStart, guideRequestEnd])
   useEffect(() => {
+    const loadListings = () => {
+      for (const ids of guideRequestBatches) {
+        requestGuideDay(dayStart, ids)
+        requestGuideDay(dayEnd, ids)
+      }
+    }
     const isTestEnv = typeof window !== 'undefined' && Boolean((window as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT)
     if (guideRequestStart === 0 || isTestEnv) {
-      requestGuideDay(dayStart, guideRequestIds)
-      requestGuideDay(dayEnd, guideRequestIds)
+      loadListings()
       return
     }
     // Debounce guide fetches while actively scrolling so scroll frames stay smooth.
-    const timer = window.setTimeout(() => {
-      requestGuideDay(dayStart, guideRequestIds)
-      requestGuideDay(dayEnd, guideRequestIds)
-    }, 180)
+    const timer = window.setTimeout(loadListings, 180)
     return () => window.clearTimeout(timer)
-  }, [requestGuideDay, dayStart, dayEnd, guideRequestIds, guideRequestStart])
+  }, [requestGuideDay, dayStart, dayEnd, guideRequestBatches, guideRequestStart])
   const countSummaryTitle = group === 'All'
     ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
     : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`

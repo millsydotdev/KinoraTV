@@ -341,6 +341,59 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it('loads matching listings across both sides of a virtual page boundary for each guide day', async () => {
+    const channels = Array.from({ length: 310 }, (_, i) => ({
+      ...entry(`tvg:lineup-${i}`, `lineup-${i}`, `Lineup ${i}`), chno: i + 1,
+    }))
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [{ ...playlist, channels }] })
+    native.fetchPlaylist.mockResolvedValue({ ...fresh, channels })
+    const lineupRow = (index: number) => document.getElementById(`guide-row-${channelId(`tvg:lineup-${index}`)}`)
+    const midnight = new Date(now).setHours(0, 0, 0, 0)
+    const dayStartMins = (midnight - now) / MIN
+    listings = Object.fromEntries(channels.map((channel, i) => {
+      const id = channel.tvgId!
+      return [id, { id, programmes: [
+        show(`Today listing ${i}.`, dayStartMins, dayStartMins + 1440),
+        show(`Tomorrow listing ${i}.`, dayStartMins + 1440, dayStartMins + 2880),
+      ] }]
+    }))
+    await mount('/live')
+    expect(lineupRow(0)?.textContent ?? '').toContain('Today listing 0.')
+    const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    Object.defineProperties(guide, { clientHeight: { value: 640 }, clientWidth: { value: 1280 } })
+    const scrollToRow = async (index: number) => {
+      await act(async () => {
+        guide.scrollTop = index * Number.parseInt(guide.style.getPropertyValue('--row-h'), 10)
+        guide.dispatchEvent(new Event('scroll'))
+      })
+      await settle()
+    }
+    await scrollToRow(97)
+    expect(lineupRow(100)).toBeTruthy()
+    expect(lineupRow(99)?.textContent).toContain('Today listing 99.')
+    expect(lineupRow(100)?.textContent).toContain('Today listing 100.')
+    expect(lineupRow(100)?.textContent).not.toContain('Tomorrow listing')
+    expect(document.querySelectorAll('.guide-row').length).toBeLessThan(40)
+
+    await click(document.querySelector('[aria-label="Next day"]')!)
+    expect(lineupRow(100)?.textContent).toContain('Tomorrow listing 100.')
+    expect(lineupRow(100)?.textContent).not.toContain('Today listing')
+    await scrollToRow(195)
+    expect(lineupRow(200)?.textContent).toContain('Tomorrow listing 200.')
+    await scrollToRow(97)
+    await click(document.querySelector('[aria-label="Previous day"]')!)
+    expect(lineupRow(100)?.textContent).toContain('Today listing 100.')
+    expect(lineupRow(100)?.textContent).not.toContain('Tomorrow listing')
+
+    const calls = native.guideProgrammes.mock.calls as [GuideQuery[], number, number][]
+    expect(calls.length).toBeLessThanOrEqual(10)
+    for (const [queries] of calls) {
+      const ids = queries.flatMap((q) => q.ids)
+      expect(ids.length).toBeLessThanOrEqual(100)
+      expect(ids.every((id) => Number(id.split('-').at(-1)) < 300)).toBe(true)
+    }
+  })
+
   it('lists real programmes for matched channels, marks only the one airing now, and labels the rest honestly', async () => {
     await mount('/live')
     const one = row('Channel One')
