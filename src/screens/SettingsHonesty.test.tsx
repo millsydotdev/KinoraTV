@@ -1343,6 +1343,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
 
+    const draftBar = document.querySelector('.appearance-draft-bar')!
+    expect(draftBar.hasAttribute('data-material-surface')).toBe(false)
     expect(document.body.textContent).toContain('Live Spatial Studio Stage')
     const warmBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Warm Room')
     expect(warmBtn).toBeDefined()
@@ -1354,12 +1356,14 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(classicBtn).toBeDefined()
     await act(async () => classicBtn!.click())
     expect(document.body.textContent).toContain('Preview has unapplied changes')
+    expect(draftBar.getAttribute('data-material-surface')).toBe('header')
     expect(document.documentElement.dataset.materialStyle).toBe('solid')
 
     const discardBtn = [...document.querySelectorAll<HTMLButtonElement>('.appearance-draft-bar button')].find((b) => b.textContent?.trim() === 'Discard preview')
     expect(discardBtn).toBeDefined()
     await act(async () => discardBtn!.click())
     expect(document.body.textContent).toContain('Current profile appearance')
+    expect(draftBar.hasAttribute('data-material-surface')).toBe(false)
     expect(document.documentElement.dataset.materialStyle).toBe('optical')
 
     // Save a look, then Duplicate it

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
@@ -47,7 +47,56 @@ import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import { Group, Row } from './settings/SettingsPrimitives'
 import { CastingSettings } from './settings/SettingsCastingSection'
 import { About, LabsSection, NotificationsSection, PrivacySection, ShortcutsSection } from './settings/SettingsSystemSections'
+import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
+import '../vendor/liquid-glass/glass-layer.css'
 import './Settings.css'
+
+const SceneGlassLayer = lazy<ComponentType<GlassLayerOptions>>(() => import('../vendor/liquid-glass/glass-layer').then(
+  (module) => ({ default: module.GlassLayer }),
+  () => ({ default: () => null }),
+))
+const SCENE_GLASS_OPTICS = { cursorLight: false, shadow: 0 } satisfies GlassLayerOptions['optics']
+
+/** Retain real pressed-button semantics and add a single static optical body for the scene controls. */
+function StudioScenePicker({ value, onChange }: {
+  value: 'cinema' | 'warm' | 'detail'
+  onChange: (scene: 'cinema' | 'warm' | 'detail') => void
+}) {
+  const id = useId()
+  const [showOptics, setShowOptics] = useState(false)
+  useEffect(() => {
+    if (!window.matchMedia) return
+    const root = document.documentElement
+    const media = window.matchMedia('(forced-colors: active), (prefers-contrast: more), (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (hover: none), (pointer: coarse)')
+    const update = () => setShowOptics(!media.matches && root.dataset.materialTier === 'full' && root.dataset.materialStyle === 'optical' && root.dataset.mode !== 'tv' && root.dataset.transparency !== 'reduced' && root.dataset.motion !== 'reduce')
+    const observer = new MutationObserver(update)
+    observer.observe(root, { attributes: true, attributeFilter: ['data-material-tier', 'data-material-style', 'data-mode', 'data-transparency', 'data-motion'] })
+    media.addEventListener?.('change', update)
+    update()
+    return () => { observer.disconnect(); media.removeEventListener?.('change', update) }
+  }, [])
+
+  return (
+    <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene" data-glass-host={showOptics ? '' : undefined}>
+      {showOptics && <span className="appearance-scene-optic-backdrop" data-appearance-scene-optic={id} aria-hidden="true" />}
+      {([
+        ['cinema', 'Cinema Dark'],
+        ['warm', 'Warm Room'],
+        ['detail', 'High Detail'],
+      ] as const).map(([scene, label]) => (
+        <button type="button" key={scene} className="appearance-scene-button" aria-pressed={value === scene} onClick={() => onChange(scene)}>
+          {label}
+        </button>
+      ))}
+      {showOptics && (
+        <Suspense fallback={null}>
+          <SceneGlassLayer material="tinted" backdrop={`[data-appearance-scene-optic="${id}"]`} tint={0.68} blur={3} live={false} swell={false} optics={SCENE_GLASS_OPTICS} />
+        </Suspense>
+      )}
+    </div>
+  )
+}
+
 
 // Categories follow the mockup's Settings list (Playback, Interface, EPG, Sources, Library, Advanced),
 // split further where the brief asks for Audio, Subtitles, Data and About.
@@ -737,16 +786,16 @@ function AppearanceSection({
   return (
     <>
       <div
-        className={`appearance-draft-bar material-surface${dirty ? ' is-dirty' : ''}`}
-        data-material-surface="header"
+        className={`appearance-draft-bar${dirty ? ' material-surface is-dirty' : ''}`}
+        data-material-surface={dirty ? 'header' : undefined}
         role="region"
         aria-label="Appearance Studio preview status"
       >
         <div className="appearance-draft-status">
           <span className={`appearance-draft-dot${dirty ? ' is-dirty' : ''}`} aria-hidden="true" />
-          <div>
+          <div aria-live="polite">
             <strong>{dirty ? 'Preview has unapplied changes' : 'Current profile appearance'}</strong>
-            <span>{dirty ? 'Changes preview across Kinora right now. Apply saves them to this profile; Revert restores your saved look.' : 'Preview any preset, environment, or fine-tune control before saving to this profile.'}</span>
+            <span>{dirty ? 'Apply to save this look to your profile.' : 'Choose a look to preview it without saving.'}</span>
           </div>
         </div>
         <div className="appearance-draft-actions">
@@ -756,73 +805,11 @@ function AppearanceSection({
         </div>
       </div>
 
-      <section className="settings-section-card material-surface appearance-studio-stage-card" data-material-surface="settings" aria-labelledby="appearance-studio-stage-title">
-        <div className="appearance-foundations-heading">
-          <div>
-            <h3 className="settings-card-title" id="appearance-studio-stage-title">Live Spatial Studio Stage</h3>
-            <p>Inspect how your current preview renders navigation, floating menus, cards and cinema controls over real artwork.</p>
-          </div>
-          <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene">
-            {([
-              ['cinema', 'Cinema Dark'],
-              ['warm', 'Warm Room'],
-              ['detail', 'High Detail'],
-            ] as const).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={`chip${studioBackdrop === id ? ' is-active' : ''}`}
-                aria-pressed={studioBackdrop === id}
-                onClick={() => setStudioBackdrop(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className={`appearance-studio-stage is-${studioBackdrop}`}>
-          <img
-            src={studioBackdrop === 'warm' ? '/onboarding/welcome-room.png' : studioBackdrop === 'detail' ? '/art/glasshouse.jpg' : '/art/low-orbit.jpg'}
-            alt=""
-            className="appearance-studio-stage-bg"
-          />
-          <div className="appearance-studio-stage-shell">
-            <div className="appearance-studio-stage-nav material-surface" data-material-surface="sidebar">
-              <span className="appearance-studio-stage-nav-item is-active"><Icon name="home" size={14} />Home</span>
-              <span className="appearance-studio-stage-nav-item"><Icon name="live" size={14} />Live TV</span>
-              <span className="appearance-studio-stage-nav-item"><Icon name="film" size={14} />Movies</span>
-              <span className="appearance-studio-stage-nav-item"><Icon name="book" size={14} />Books</span>
-            </div>
-            <div className="appearance-studio-stage-main">
-              <div className="appearance-studio-stage-header material-surface" data-material-surface="header">
-                <span>Featured Preview</span>
-                <span className="appearance-studio-stage-pill material-surface" data-material-surface="search"><Icon name="search" size={12} />Search</span>
-              </div>
-              <div className="appearance-studio-stage-cards">
-                <div className="appearance-studio-stage-panel material-surface" data-material-surface="content">
-                  <strong>{MATERIAL_PRESETS[prefs.material.preset].label}</strong>
-                  <small>Tier: {resolvedMaterial.effective.tier} · Opacity {Math.round(resolvedMaterial.surfaces.sidebar.effective.opacity * 100)}% · Blur {Math.round(resolvedMaterial.surfaces.sidebar.effective.blur)}px</small>
-                  <div className="appearance-studio-stage-controls">
-                    <span className="btn btn-primary btn-small">Watch</span>
-                    <span className="btn btn-secondary btn-small">Details</span>
-                  </div>
-                </div>
-                <div className="appearance-studio-stage-menu material-surface" data-material-surface="menu">
-                  <span className="appearance-studio-stage-menu-row"><Icon name="play" size={12} />Play now</span>
-                  <span className="appearance-studio-stage-menu-row"><Icon name="plus" size={12} />Watchlist</span>
-                  <span className="appearance-studio-stage-menu-row"><Icon name="info" size={12} />Details</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <section className="settings-section-card material-surface appearance-presets" data-material-surface="settings" aria-labelledby="appearance-presets-title">
         <div className="appearance-foundations-heading">
           <div>
             <h3 className="settings-card-title" id="appearance-presets-title">Choose your Kinora look</h3>
-            <p>Preview a coordinated palette, surfaces, geometry, type and motion. Accessibility settings stay as you set them until you change them separately.</p>
+            <p>Try a coordinated look before applying it. Your accessibility preferences stay as they are.</p>
           </div>
         </div>
         <div className="appearance-product-presets">
@@ -863,6 +850,53 @@ function AppearanceSection({
           <small className="muted">Applies to translucent materials. Adjust colour and intensity below.</small>
         </div>
       </section>
+
+      <section className="settings-section-card material-surface appearance-studio-stage-card" data-material-surface="settings" aria-labelledby="appearance-studio-stage-title">
+        <div className="appearance-foundations-heading">
+          <div>
+            <h3 className="settings-card-title" id="appearance-studio-stage-title">Live Spatial Studio Stage</h3>
+            <p>Compare the same controls across three artwork backgrounds. The example below does not open media.</p>
+          </div>
+          <StudioScenePicker value={studioBackdrop} onChange={setStudioBackdrop} />
+        </div>
+        <div className={`appearance-studio-stage is-${studioBackdrop}`} aria-hidden="true">
+          <img
+            src={studioBackdrop === 'warm' ? '/onboarding/welcome-room.png' : studioBackdrop === 'detail' ? '/art/glasshouse.jpg' : '/art/low-orbit.jpg'}
+            alt=""
+            className="appearance-studio-stage-bg"
+          />
+          <div className="appearance-studio-stage-shell">
+            <div className="appearance-studio-stage-nav material-surface" data-material-surface="sidebar">
+              <span className="appearance-studio-stage-nav-item is-active"><Icon name="home" size={14} />Home</span>
+              <span className="appearance-studio-stage-nav-item"><Icon name="live" size={14} />Live TV</span>
+              <span className="appearance-studio-stage-nav-item"><Icon name="film" size={14} />Movies</span>
+              <span className="appearance-studio-stage-nav-item"><Icon name="book" size={14} />Books</span>
+            </div>
+            <div className="appearance-studio-stage-main">
+              <div className="appearance-studio-stage-header material-surface" data-material-surface="header">
+                <span>Featured Preview</span>
+                <span className="appearance-studio-stage-pill material-surface" data-material-surface="search"><Icon name="search" size={12} />Search</span>
+              </div>
+              <div className="appearance-studio-stage-cards">
+                <div className="appearance-studio-stage-panel material-surface" data-material-surface="content">
+                  <strong>{MATERIAL_PRESETS[prefs.material.preset].label}</strong>
+                  <small>Tier: {resolvedMaterial.effective.tier} · Opacity {Math.round(resolvedMaterial.surfaces.sidebar.effective.opacity * 100)}% · Blur {Math.round(resolvedMaterial.surfaces.sidebar.effective.blur)}px</small>
+                  <div className="appearance-studio-stage-controls">
+                    <span className="btn btn-primary btn-small">Watch</span>
+                    <span className="btn btn-secondary btn-small">Details</span>
+                  </div>
+                </div>
+                <div className="appearance-studio-stage-menu material-surface" data-material-surface="menu">
+                  <span className="appearance-studio-stage-menu-row"><Icon name="play" size={12} />Play now</span>
+                  <span className="appearance-studio-stage-menu-row"><Icon name="plus" size={12} />Watchlist</span>
+                  <span className="appearance-studio-stage-menu-row"><Icon name="info" size={12} />Details</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <Group title="My Looks">
         <Row title="Save this preview" hint="Looks save appearance settings for this profile. They do not include your library, sources, or other settings.">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
