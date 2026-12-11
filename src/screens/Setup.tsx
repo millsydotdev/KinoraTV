@@ -186,7 +186,7 @@ export function Setup() {
   }
 
   return (
-    <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : 'setup--flow'}`}>
+    <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : step === 'appearance' && store.prefs.viewMode === 'tv' ? 'setup--flow setup--appearance-tv' : 'setup--flow'}`}>
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { invalidateSetupOperations(); if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
