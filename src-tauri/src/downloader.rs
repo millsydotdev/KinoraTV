@@ -18,6 +18,43 @@ use crate::ingest::{ErrorCode, IngestError};
 const DOWNLOADS_FILE: &str = "downloads.json";
 const MAX_DOWNLOAD_SIZE_BYTES: u64 = 50 * 1024 * 1024 * 1024; // 50 GB
 
+const RESUME_VALIDATOR_FILE: &str = ".resume-etag";
+const MAX_VALIDATOR_BYTES: u64 = 1_024;
+
+fn strong_etag(value: &str) -> Option<&str> {
+    let quoted = value.strip_prefix('"')?.strip_suffix('"')?;
+    (value.len() as u64 <= MAX_VALIDATOR_BYTES
+        && quoted
+            .bytes()
+            .all(|byte| byte == 0x21 || (0x23..=0x7e).contains(&byte)))
+    .then_some(value)
+}
+
+fn read_resume_validator(path: &Path) -> Option<String> {
+    use std::io::Read;
+
+    let mut value = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_VALIDATOR_BYTES + 1)
+        .read_to_string(&mut value)
+        .ok()?;
+    (value.len() as u64 <= MAX_VALIDATOR_BYTES && strong_etag(&value).is_some()).then_some(value)
+}
+
+fn response_etag(response: &reqwest::Response) -> Option<&str> {
+    let mut values = response.headers().get_all(reqwest::header::ETAG).iter();
+    let tag = values.next()?.to_str().ok().and_then(strong_etag)?;
+    values.next().is_none().then_some(tag)
+}
+
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 fn validate_content_range(
     value: &str,
     expected_start: u64,
@@ -374,16 +411,21 @@ impl DownloadEngine {
 
         self.persist();
         self.stop_worker(id).await;
-        let file_path = self.get(id).and_then(|item| item.file_path);
-        if let Some(path) = file_path {
-            if let Err(error) = fs::remove_file(path) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(IngestError::new(
-                        ErrorCode::Storage,
-                        "Could not remove the partial download file.",
-                    ));
-                }
-            }
+        if let Some(dir) = &self.data_dir {
+            remove_if_present(&dir.join(id).join(RESUME_VALIDATOR_FILE)).map_err(|_| {
+                IngestError::new(
+                    ErrorCode::Storage,
+                    "Could not remove the download resume record.",
+                )
+            })?;
+        }
+        if let Some(path) = self.get(id).and_then(|item| item.file_path) {
+            remove_if_present(Path::new(&path)).map_err(|_| {
+                IngestError::new(
+                    ErrorCode::Storage,
+                    "Could not remove the partial download file.",
+                )
+            })?;
         }
         Ok(())
     }
@@ -500,11 +542,14 @@ impl DownloadEngine {
         let target_path = item_dir.join(&file_name);
         let target_path_str = target_path.to_string_lossy().to_string();
 
-        // Check existing file size for range resumption
-        let mut existing_bytes: u64 = 0;
-        if let Ok(metadata) = fs::metadata(&target_path) {
-            existing_bytes = metadata.len();
-        }
+        let validator_path = item_dir.join(RESUME_VALIDATOR_FILE);
+        let mut existing_bytes = fs::metadata(&target_path).map_or(0, |metadata| metadata.len());
+        let mut validator = if (1..MAX_DOWNLOAD_SIZE_BYTES).contains(&existing_bytes) {
+            read_resume_validator(&validator_path)
+        } else {
+            None
+        };
+        let original_url = reqwest::Url::parse(&item.url).ok();
 
         engine.update_status(
             &id,
@@ -520,32 +565,69 @@ impl DownloadEngine {
             }
         };
 
-        let mut req = client.get(&item.url);
-        if existing_bytes > 0 {
-            req = req.header("Range", format!("bytes={existing_bytes}-"));
-        }
-
-        let response = tokio::select! {
-            biased;
-            _ = rx.recv() => return,
-            response = req.send() => response,
-        };
-        let mut res = match response {
-            Ok(r) => r,
-            Err(e) => {
-                engine.mark_failed(&id, &format!("Network request failed: {e}"));
-                return;
+        let (mut res, partial_total) = loop {
+            let mut req = client.get(&item.url);
+            if let Some(ref tag) = validator {
+                req = req
+                    .header(reqwest::header::RANGE, format!("bytes={existing_bytes}-"))
+                    .header(reqwest::header::IF_RANGE, tag);
             }
-        };
+            let response = tokio::select! {
+                biased;
+                _ = rx.recv() => return,
+                response = req.send() => response,
+            };
+            let res = match response {
+                Ok(response) => response,
+                Err(error) => {
+                    engine.mark_failed(
+                        &id,
+                        &format!("Network request failed: {}", error.without_url()),
+                    );
+                    return;
+                }
+            };
 
-        let status = res.status();
-        let is_partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
-        let is_ok = status == reqwest::StatusCode::OK;
+            let status = res.status();
+            if status == reqwest::StatusCode::OK {
+                break (res, None);
+            }
+            if status == reqwest::StatusCode::PARTIAL_CONTENT {
+                if let Some(ref tag) = validator {
+                    let safe_total = res
+                        .headers()
+                        .get(reqwest::header::CONTENT_RANGE)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| {
+                            validate_content_range(value, existing_bytes, res.content_length())
+                        })
+                        .filter(|total| *total <= MAX_DOWNLOAD_SIZE_BYTES);
+                    if response_etag(&res) == Some(tag.as_str())
+                        && original_url.as_ref() == Some(res.url())
+                    {
+                        if let Some(total) = safe_total {
+                            break (res, Some(total));
+                        }
+                    }
+                }
+            }
+            if validator.take().is_some()
+                && matches!(
+                    status,
+                    reqwest::StatusCode::PARTIAL_CONTENT
+                        | reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+                )
+            {
+                // Keep the old partial untouched until a usable full response arrives.
+                continue;
+            }
 
-        if !is_partial && !is_ok {
-            engine.mark_failed(&id, &format!("HTTP server responded with status: {status}"));
+            engine.mark_failed(
+                &id,
+                &format!("HTTP server did not send a usable download: {status}"),
+            );
             return;
-        }
+        };
 
         if let Some(ct) = res
             .headers()
@@ -569,26 +651,19 @@ impl DownloadEngine {
             );
             return;
         }
-        let total_bytes = if is_partial {
-            let range = res
-                .headers()
-                .get(reqwest::header::CONTENT_RANGE)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| validate_content_range(value, existing_bytes, content_len));
-            match range {
-                Some(total) if total <= MAX_DOWNLOAD_SIZE_BYTES => total,
-                _ => {
-                    engine.mark_failed(&id, "Server returned an invalid byte range for resume.");
-                    return;
-                }
+        let total_bytes = partial_total.or(content_len).unwrap_or(0);
+        let is_partial = partial_total.is_some();
+        if !is_partial {
+            existing_bytes = 0;
+            // Invalidate first. After truncation the old tag must never describe new bytes,
+            // including when the app exits between this step and the first new write.
+            if remove_if_present(&validator_path).is_err() {
+                engine.mark_failed(&id, "Could not reset the download resume record.");
+                return;
             }
-        } else {
-            existing_bytes = 0; // Server doesn't support ranges; overwrite from 0
-            content_len.unwrap_or(0)
-        };
-
+        }
         let mut file = match OpenOptions::new()
-            .create(true)
+            .create(!is_partial)
             .write(true)
             .truncate(!is_partial)
             .open(&target_path)
@@ -601,13 +676,24 @@ impl DownloadEngine {
         };
 
         if is_partial {
-            let _ = file.seek(SeekFrom::Start(existing_bytes));
-        } else {
-            let _ = file.set_len(0);
-            let _ = file.seek(SeekFrom::Start(0));
+            if file.metadata().ok().map(|m| m.len()) != Some(existing_bytes)
+                || file.seek(SeekFrom::Start(existing_bytes)).is_err()
+            {
+                engine.mark_failed(&id, "The partial file changed before resuming.");
+                return;
+            }
+        } else if original_url.as_ref() == Some(res.url()) {
+            // ETags are scoped to a single resource. Do not retain one from a redirected URL.
+            if let Some(tag) = response_etag(&res) {
+                if fs::write(&validator_path, tag).is_err() {
+                    // A full download is still useful without resumable metadata.
+                    let _ = remove_if_present(&validator_path);
+                }
+            }
         }
 
         let mut current_downloaded = existing_bytes;
+        engine.update_progress(&id, current_downloaded, total_bytes, 0, None);
         let mut last_instant = Instant::now();
         let mut bytes_since_last = 0u64;
 
@@ -656,8 +742,11 @@ impl DownloadEngine {
                             }
                         }
                         Ok(None) => {
-                            // Stream completed
-                            let _ = file.flush();
+                            // Report completion only after the writer has finished successfully.
+                            if file.flush().is_err() {
+                                engine.mark_failed(&id, "Could not finish writing the download.");
+                                return;
+                            }
                             if total_bytes > 0 && current_downloaded != total_bytes {
                                 engine.mark_failed(&id, "Download ended before its declared size.");
                                 return;
@@ -667,7 +756,7 @@ impl DownloadEngine {
                         }
                         Err(e) => {
                             let _ = file.flush();
-                            engine.mark_failed(&id, &format!("Stream read error: {e}"));
+                            engine.mark_failed(&id, &format!("Stream read error: {}", e.without_url()));
                             return;
                         }
                     }
@@ -1366,6 +1455,158 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    async fn wait_for_item(
+        engine: &DownloadEngine,
+        id: &str,
+        condition: impl Fn(&DownloadItem) -> bool,
+    ) -> DownloadItem {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let item = engine.get(id).unwrap();
+                assert_ne!(
+                    item.status,
+                    DownloadStatus::Failed,
+                    "{:?}",
+                    item.error_message
+                );
+                if condition(&item) {
+                    break item;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn partial_fixture(
+        engine: &Arc<DownloadEngine>,
+        listener: &tokio::net::TcpListener,
+        url: &str,
+        tag: &str,
+    ) -> DownloadItem {
+        use tokio::io::AsyncWriteExt;
+
+        let started = engine
+            .start_download(url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut stream).await;
+        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nETag: {tag}\r\nConnection: close\r\n\r\nabc").as_bytes()).await.unwrap();
+        wait_for_item(engine, &started.id, |item| {
+            item.file_path
+                .as_ref()
+                .and_then(|path| fs::metadata(path).ok())
+                .is_some_and(|m| m.len() == 3)
+        })
+        .await;
+        let paused = engine.pause_download(&started.id).await.unwrap();
+        assert_eq!(paused.downloaded_bytes, 3);
+        paused
+    }
+
+    #[tokio::test]
+    async fn validated_range_keeps_saved_bytes_after_app_restart() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("resume-restart");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+        drop(engine);
+
+        let restored = loopback_engine(&temp);
+        assert_eq!(
+            restored.get(&item.id).unwrap().status,
+            DownloadStatus::Paused
+        );
+        restored.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut response).await.to_ascii_lowercase();
+        assert!(request.contains("range: bytes=3-\r\n"));
+        assert!(request.contains("if-range: \"stable\"\r\n"));
+        response.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"stable\"\r\nConnection: close\r\n\r\ndef").await.unwrap();
+
+        let completed = wait_for_item(&restored, &item.id, |item| {
+            item.status == DownloadStatus::Completed
+        })
+        .await;
+        assert_eq!(fs::read(completed.file_path.unwrap()).unwrap(), b"abcdef");
+        assert_eq!(completed.downloaded_bytes, 6);
+        restored.delete_download(&item.id).await.unwrap();
+        assert!(!temp.path().join("downloads").join(&item.id).exists());
+    }
+
+    #[tokio::test]
+    async fn changed_range_response_restarts_without_mixing_versions() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("resume-changed");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "\"old\"").await;
+        engine.resume_download(&item.id).await.unwrap();
+        let (mut partial, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_request(&mut partial)
+            .await
+            .to_ascii_lowercase()
+            .contains("if-range: \"old\"\r\n"));
+        partial.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"new\"\r\nConnection: close\r\n\r\nxyz").await.unwrap();
+
+        let (mut full, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut full).await.to_ascii_lowercase();
+        assert!(!request.contains("range:"));
+        assert_eq!(fs::read(item.file_path.unwrap()).unwrap(), b"abc");
+        full.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nETag: \"new\"\r\nConnection: close\r\n\r\nnewxyz").await.unwrap();
+
+        let completed = wait_for_item(&engine, &item.id, |item| {
+            item.status == DownloadStatus::Completed
+        })
+        .await;
+        assert_eq!(fs::read(completed.file_path.unwrap()).unwrap(), b"newxyz");
+    }
+
+    #[tokio::test]
+    async fn weak_validator_uses_full_request_without_appending() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("resume-weak");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "W/\"weak\"").await;
+        engine.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!read_request(&mut response)
+            .await
+            .to_ascii_lowercase()
+            .contains("range:"));
+        response
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nuvwxyz")
+            .await
+            .unwrap();
+        let completed = wait_for_item(&engine, &item.id, |item| {
+            item.status == DownloadStatus::Completed
+        })
+        .await;
+        assert_eq!(fs::read(completed.file_path.unwrap()).unwrap(), b"uvwxyz");
     }
 
     #[tokio::test]
