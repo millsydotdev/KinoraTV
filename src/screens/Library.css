@@ -9,6 +9,9 @@
 .channel-tile strong { font-weight: 600; }
 .channel-tile .faint { font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-grid .remove-btn { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); }
+.channel-checkbox-label { position: absolute; inset: 0 4px 0 auto; min-width: 44px; display: grid; place-items: center; cursor: pointer; }
+.channel-checkbox-label input { accent-color: var(--accent); }
+
 
 .item-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(220px, 18vw, 300px), 1fr)); gap: 16px; }
 .item-cell { position: relative; }

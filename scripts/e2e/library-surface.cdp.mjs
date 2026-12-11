@@ -224,6 +224,27 @@ try {
   console.log(`MEASURE library favourites: counts ${JSON.stringify(favTab.counts)}, items ${JSON.stringify(favTab.items)}`)
   await screenshot('library-favourites-1440x900.png')
 
+  // KQA-007: favourite channels can be bulk-removed but are not watched titles.
+  await evaluate(`(() => {
+    const key = 'kinora.demoLibrary.v1'
+    const library = JSON.parse(localStorage.getItem(key))
+    library.favourites = [...library.favourites, 'channel:northlight-one']
+    localStorage.setItem(key, JSON.stringify(library))
+  })()`)
+  await navigate(`${origin}/library?tab=favourites`)
+  await waitFor(() => evaluate('document.querySelector("#lib-panel").textContent.includes("Northlight One")'), 'the favourite channel fixture')
+  assert.ok(await clickByText('#lib-panel [aria-label="Type"] .chip', 'Channels'))
+  assert.ok(await clickByText('#lib-panel button', 'Select'))
+  assert.ok(await clickByText('#lib-panel .batch-action-bar button', 'Select All'))
+  assert.equal(await evaluate(`document.querySelector('#lib-panel input[aria-label="Select Northlight One"]').checked`), true)
+  assert.equal(await evaluate(`[...document.querySelectorAll('#lib-panel .batch-action-bar button')].find((b) => b.textContent.trim() === 'Mark Watched').disabled`), true)
+  assert.ok(await clickByText('#lib-panel .batch-action-bar button', 'Remove'))
+  await waitFor(async () => !(await storedLibrary()).favourites.includes('channel:northlight-one'), 'favourite channel bulk removal')
+  assert.deepEqual((await storedLibrary()).favourites, ['movie:low-orbit'], 'library: hidden movie remains a favourite')
+  assert.ok(await clickByText('button', 'Undo'))
+  await waitFor(async () => (await storedLibrary()).favourites.includes('channel:northlight-one'), 'favourite channel undo')
+  console.log('MEASURE favourite channels: Select All, Remove and Undo work; Mark Watched remains a title action')
+
   // 6. Hidden items move into the hidden tab and can be unhidden.
   await navigate(`${origin}/movies/harbour-lights`)
   await waitFor(() => evaluate('!!document.querySelector(\'button[aria-label="Hide from discovery"]\')'), 'the hide control')

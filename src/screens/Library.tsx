@@ -394,7 +394,12 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   )
 }
 
-function ChannelGrid({ items, onRemove }: { items: Resolved[]; onRemove?: (r: Resolved) => void }) {
+function ChannelGrid({ items, onRemove, selectedRefs, onToggleSelect }: {
+  items: Resolved[]
+  onRemove?: (r: Resolved) => void
+  selectedRefs?: string[]
+  onToggleSelect?: (ref: string) => void
+}) {
   return (
     <ul className="channel-grid">
       {items.map((r) => r.kind === 'channel' && (
@@ -403,6 +408,16 @@ function ChannelGrid({ items, onRemove }: { items: Resolved[]; onRemove?: (r: Re
             <ChannelMark channel={r.item} size={48} />
             <span><strong>{r.title}</strong><span className="faint">{r.meta}</span></span>
           </Link>
+          {onToggleSelect && (
+            <label className="channel-checkbox-label">
+              <input
+                type="checkbox"
+                checked={selectedRefs?.includes(r.ref) ?? false}
+                onChange={() => onToggleSelect(r.ref)}
+                aria-label={`Select ${r.title}`}
+              />
+            </label>
+          )}
           {onRemove && <button type="button" className="icon-btn remove-btn" aria-label={`Remove ${r.title}`} onClick={() => onRemove(r)}><Icon name="close" size={16} /></button>}
         </li>
       ))}
@@ -509,8 +524,10 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const channels = items.filter((r) => r.kind === 'channel')
   const others = items.filter((r) => r.kind !== 'channel')
 
-  const visibleRefs = new Set(others.map((item) => item.ref))
+  const visibleRefs = new Set(items.map((item) => item.ref))
   const visibleSelection = selectedRefs.filter((ref) => visibleRefs.has(ref))
+  const visibleTitleRefs = new Set(others.map((item) => item.ref))
+  const markableSelection = visibleSelection.filter((ref) => visibleTitleRefs.has(ref))
   const changeKind = (next: Kind) => {
     if (next === kind) return
     // A bulk action must never apply to titles hidden by a different filter.
@@ -562,8 +579,8 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           <button
             type="button"
             className="btn btn-ghost btn-small"
-            disabled={others.length === 0}
-            onClick={() => setSelectedRefs(others.map((r) => r.ref))}
+            disabled={items.length === 0}
+            onClick={() => setSelectedRefs(items.map((r) => r.ref))}
           >
             Select All
           </button>
@@ -578,11 +595,11 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           <button
             type="button"
             className="btn btn-secondary btn-small"
-            disabled={visibleSelection.length === 0}
+            disabled={markableSelection.length === 0}
             onClick={() => {
-              store.setWatched(visibleSelection, true)
-              toast(`Marked ${visibleSelection.length} item${visibleSelection.length === 1 ? '' : 's'} as watched`)
-              setSelectedRefs([])
+              store.setWatched(markableSelection, true)
+              toast(`Marked ${markableSelection.length} title${markableSelection.length === 1 ? '' : 's'} as watched`)
+              setSelectedRefs((refs) => refs.filter((ref) => !visibleTitleRefs.has(ref)))
             }}
           >
             <Icon name="check" size={14} /> Mark Watched
@@ -626,7 +643,14 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
         </StateBlock>
       ) : (
         <div className="stack">
-          {channels.length > 0 && <ChannelGrid items={channels} onRemove={selectMode ? undefined : remove} />}
+          {channels.length > 0 && (
+            <ChannelGrid
+              items={channels}
+              onRemove={selectMode ? undefined : remove}
+              selectedRefs={visibleSelection}
+              onToggleSelect={selectMode ? toggleSelect : undefined}
+            />
+          )}
           {others.length > 0 && (
             <ItemGrid
               items={others}
