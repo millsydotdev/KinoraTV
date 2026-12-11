@@ -856,7 +856,8 @@ describe('Phase 3: Movies and Series Experience', () => {
 
     expect(host.textContent).toContain('Alpha Horizon')
     expect(host.textContent).toContain('Available across 2 server sources')
-    expect(host.textContent).toContain('Primary Source - HD')
+    expect(host.textContent).toContain('Primary Source')
+    expect(host.textContent).not.toContain('Primary Source - HD')
     expect(host.textContent).toContain('Switch to Mirror Source - 4K')
     expect(host.textContent).not.toContain('Switch to Disabled Source')
   })

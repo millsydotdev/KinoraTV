@@ -12,6 +12,13 @@ import {
 import type { XtreamTitle } from '../data/types'
 
 describe('normalizeVodTitle', () => {
+  it('does not advertise uncited quality or mistake letters inside a name for a marker', () => {
+    expect(normalizeVodTitle('Wednesday').quality).toBeNull()
+    expect(normalizeVodTitle('4Kids Matinee').quality).toBeNull()
+    expect(normalizeVodTitle('Wednesday [HD]').quality).toBe('HD')
+    expect(normalizeVodTitle('Wednesday (480p)').quality).toBe('SD')
+  })
+
   it('cleans raw provider titles and extracts release year and quality level', () => {
     const res1 = normalizeVodTitle('Dune: Part Two (2024) [4K UHD]', null)
     expect(res1.cleanTitle).toBe('Dune: Part Two')

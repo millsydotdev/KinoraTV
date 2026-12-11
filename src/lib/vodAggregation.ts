@@ -13,7 +13,7 @@ export interface AggregatedVodVariant {
   sourceKind?: 'm3u' | 'xtream' | 'local-media' | 'media-server' | 'stalker'
   streamId: string
   name: string
-  quality: '4K' | '1080p' | '720p' | 'HD' | 'SD'
+  quality: VodQuality | null
   extension: string
   streamUrl: string
 }
@@ -24,8 +24,16 @@ export interface AggregatedVodTitle extends XtreamTitle {
   totalSources: number
 }
 
-const qualityRank = (quality: AggregatedVodVariant['quality']) =>
-  ({ '4K': 4, '1080p': 3, '720p': 2, HD: 1, SD: 0 })[quality]
+type VodQuality = '4K' | '1080p' | '720p' | 'HD' | 'SD'
+const qualityRank = (quality: VodQuality | null) =>
+  quality === null ? -1 : ({ '4K': 4, '1080p': 3, '720p': 2, HD: 1, SD: 0 })[quality]
+const qualityPatterns: [VodQuality, RegExp][] = [
+  ['4K', /(?:^|[^\p{L}\p{N}])(?:4K|UHD|2160P)(?=$|[^\p{L}\p{N}])/iu],
+  ['1080p', /(?:^|[^\p{L}\p{N}])(?:1080P|FHD)(?=$|[^\p{L}\p{N}])/iu],
+  ['720p', /(?:^|[^\p{L}\p{N}])720P(?=$|[^\p{L}\p{N}])/iu],
+  ['HD', /(?:^|[^\p{L}\p{N}])HD(?=$|[^\p{L}\p{N}])/iu],
+  ['SD', /(?:^|[^\p{L}\p{N}])(?:SD|480P)(?=$|[^\p{L}\p{N}])/iu],
+]
 
 /**
  * Normalizes an on-demand title string into a clean base title, release year, and quality badge.
@@ -33,25 +41,15 @@ const qualityRank = (quality: AggregatedVodVariant['quality']) =>
 export function normalizeVodTitle(rawName: string, fallbackYear?: number | null): {
   cleanTitle: string
   year: number | null
-  quality: '4K' | '1080p' | '720p' | 'HD' | 'SD'
+  quality: VodQuality | null
 } {
   let title = rawName.trim()
 
   // Strip prefix tags like "EN | ", "UK: ", "FR - "
   title = title.replace(/^[A-Za-z]{2,3}\s*[\:\|\-]\s*/, '')
 
-  // Detect quality level from raw title
-  let quality: '4K' | '1080p' | '720p' | 'HD' | 'SD' = 'HD'
-  const upper = rawName.toUpperCase()
-  if (upper.includes('4K') || upper.includes('UHD') || upper.includes('2160P')) {
-    quality = '4K'
-  } else if (upper.includes('1080P') || upper.includes('FHD')) {
-    quality = '1080p'
-  } else if (upper.includes('720P')) {
-    quality = '720p'
-  } else if (upper.includes('SD') || upper.includes('480P')) {
-    quality = 'SD'
-  }
+  // Only an explicit standalone provider marker is an advertised quality, not a playback measurement.
+  const quality = qualityPatterns.find(([, pattern]) => pattern.test(rawName))?.[0] ?? null
 
   // Extract release year: prefer parenthesized or bracketed year like (2017) or [2024]
   let detectedYear: number | null = fallbackYear ?? null
@@ -124,7 +122,7 @@ export function aggregateVodTitles(
       sourceId: item.sourceId,
       sourceName: srcName,
       streamId,
-      name: `${srcName} (${quality})`,
+      name: quality ? `${srcName} (${quality})` : srcName,
       quality,
       extension: ext,
       streamUrl,
@@ -193,7 +191,7 @@ export function findAlternateVodVariants(
       channelId: `${item.sourceId}:${streamId}`,
       sourceId: item.sourceId,
       sourceName: srcName,
-      name: `${srcName} - ${quality}`,
+      name: quality ? `${srcName} - ${quality}` : srcName,
       streamUrl,
       availability: 'untested',
       quality,
@@ -273,7 +271,7 @@ export function aggregateUniversalMedia(items: UniversalMediaInput[]): Aggregate
       sourceName: item.sourceName,
       sourceKind: item.sourceKind,
       streamId: item.id,
-      name: `${item.sourceName} (${quality})`,
+      name: quality ? `${item.sourceName} (${quality})` : item.sourceName,
       quality,
       extension: ext,
       streamUrl: item.streamUrl,
