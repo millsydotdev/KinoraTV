@@ -1932,12 +1932,16 @@ function useStoreValue(
     },
     getRecordingForProgramme: (programmeId?: string, channelId?: string, startTimeMs?: number) => {
       const startSecs = startTimeMs ? Math.floor(startTimeMs / 1000) : undefined
-      return recordings.find((r) => {
-        if (r.status === 'cancelled' || r.status === 'failed') return false
-        if (programmeId && r.programmeId === programmeId) return true
-        if (channelId && startSecs !== undefined && r.channelId === channelId && Math.abs(r.startTime - startSecs) < 120) return true
-        return false
-      })
+      let legacy: Recording | undefined
+      for (const r of recordings) {
+        if (r.status === 'cancelled' || r.status === 'failed' || (channelId && r.channelId !== channelId)) continue
+        if (programmeId && r.programmeId === programmeId) return r
+        // A nearby timestamp can match older records without a programme identity, but must not
+        // override conflicting identities or another channel's scheduled recording.
+        if (!legacy && channelId && startSecs !== undefined && (!programmeId || !r.programmeId) &&
+          Math.abs(r.startTime - startSecs) < 120) legacy = r
+      }
+      return legacy
     },
   }), [refreshDvrState, recordings, clientSync, findChannel])
 

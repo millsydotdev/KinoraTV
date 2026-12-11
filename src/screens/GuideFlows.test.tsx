@@ -26,7 +26,7 @@ const native = vi.hoisted(() => ({
   inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(),
-  dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(),
+  dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 vi.mock('hls.js', () => ({
@@ -556,6 +556,44 @@ describe('Live TV with a guide', () => {
     expect([...document.querySelectorAll('a')].some((link) =>
       link.textContent?.includes('View recording diagnostics') && link.getAttribute('href') === '/recordings',
     )).toBe(true)
+  })
+
+  it('shows or cancels only a recording belonging to the selected channel and programme', async () => {
+    await mount('/live')
+    const channel = activeStore.findChannel(channelId('tvg:one'))!
+    const other = { id: channelId('tvg:two'), name: 'Channel Two' }
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    const p = activeStore.schedule(channel, day.getTime()).find((item) => item.title === 'Next Show')!
+    const scheduled: Recording = {
+      id: 'another-channel-same-id', channelId: other.id, channelName: other.name, channelLogo: null,
+      programmeId: p.id, title: p.title, description: null,
+      startTime: Math.floor(p.start / 1000), endTime: Math.floor(p.stop / 1000),
+      durationSecs: 3600, paddingStartMins: 0, paddingEndMins: 0, status: 'scheduled',
+      errorMessage: null, filePath: null, fileSizeBytes: 0, isProtected: false, seriesRuleId: null,
+      createdAt: Math.floor(now / 1000),
+    }
+    const differentProgramme = { ...scheduled, id: 'different-programme', programmeId: 'other-episode', channelId: channel.id }
+    const own = { ...scheduled, id: 'correct-channel', channelId: channel.id, channelName: channel.name }
+    const cell = [...row('Channel One').querySelectorAll('.prog')].find((item) => item.textContent?.includes('Next Show'))!
+    native.dvrGetRecordings.mockResolvedValueOnce([scheduled, differentProgramme])
+    await act(async () => activeStore.refreshDvrState())
+    await click(cell)
+    expect(cell.getAttribute('aria-label')).not.toContain('recording scheduled')
+    expect(button('Schedule Recording')).toBeTruthy()
+    expect(button('Cancel Recording')).toBeUndefined()
+
+    const legacy = { ...own, id: 'legacy-channel', programmeId: null }
+    native.dvrGetRecordings.mockResolvedValueOnce([legacy, scheduled, own])
+    await act(async () => activeStore.refreshDvrState())
+    expect(activeStore.getRecordingForProgramme(p.id, channel.id, p.start)?.id).toBe(own.id)
+    expect(button('Cancel Recording')).toBeTruthy()
+
+    native.dvrCancelRecording.mockResolvedValueOnce({ ...own, status: 'cancelled' })
+    native.dvrGetRecordings.mockResolvedValueOnce([legacy])
+    await click(button('Cancel Recording'))
+    expect(native.dvrCancelRecording).toHaveBeenCalledExactlyOnceWith(own.id)
+    expect(activeStore.getRecordingForProgramme(p.id, channel.id, p.start)?.id).toBe(legacy.id)
   })
 
   it('announces a scheduled recording in the guide programme label', async () => {
