@@ -75,6 +75,21 @@ afterEach(async () => {
 })
 
 describe('local media onboarding', () => {
+  it('opens one folder picker and preserves a manual path typed before its stale response', async () => {
+    let resolve!: (value: { status: string; path: string }) => void
+    media.chooseFolder.mockImplementationOnce(() => new Promise((complete) => { resolve = complete }))
+    await mount('/library?tab=local&addFolder=1')
+    const browse = document.querySelector<HTMLButtonElement>('button[title="Browse folder via system dialog"]')!
+    await act(async () => { browse.click(); browse.click() })
+    expect(media.chooseFolder).toHaveBeenCalledTimes(1)
+    expect(browse.getAttribute('aria-disabled')).toBe('true')
+    const folderInput = 'input[placeholder="Enter a folder path"]'
+    await setInput(folderInput, '/fixture/manual')
+    await act(async () => resolve({ status: 'selected', path: '/fixture/stale-picker' }))
+    expect(document.querySelector<HTMLInputElement>(folderInput)?.value).toBe('/fixture/manual')
+    expect(browse.getAttribute('aria-disabled')).toBe('false')
+  })
+
   it('returns to setup and completes only after a local library is saved', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'paused', path: 'easy', step: 'films', interests: ['films'],

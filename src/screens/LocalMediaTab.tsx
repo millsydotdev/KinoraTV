@@ -42,6 +42,8 @@ export function LocalMediaTab() {
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
   const activeProfileIdRef = useRef(store.activeProfile.id)
   const mountedRef = useRef(true)
+  const pickerRunning = useRef(false)
+  const pickerPathVersion = useRef(0)
   setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep }
   activeProfileIdRef.current = store.activeProfile.id
   const {
@@ -64,6 +66,8 @@ export function LocalMediaTab() {
   const [addName, setAddName] = useState('')
   const [addPath, setAddPath] = useState('')
   const [adding, setAdding] = useState(false)
+  const [pickerPending, setPickerPending] = useState(false)
+  const [pickerNotice, setPickerNotice] = useState('')
   const [activeMediaFilter, setActiveMediaFilter] = useState<'all' | 'movies' | 'tv'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedSeriesId, setExpandedSeriesId] = useState<string | null>(null)
@@ -74,7 +78,7 @@ export function LocalMediaTab() {
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => { mountedRef.current = false; pickerPathVersion.current++ }
   }, [])
 
   useEffect(() => {
@@ -83,6 +87,7 @@ export function LocalMediaTab() {
     if (searchParams.get('addFolder') !== '1' && !selectedFolder) return
     setAddModalOpen(true)
     if (selectedFolder) {
+      pickerPathVersion.current++
       setAddPath(selectedFolder)
       const name = folderName(selectedFolder)
       if (name) setAddName((current) => current || name)
@@ -106,18 +111,35 @@ export function LocalMediaTab() {
     }
   }
 
+  const closeFolderForm = () => {
+    pickerPathVersion.current++
+    setPickerNotice('')
+    setAddModalOpen(false)
+  }
+
   const handleBrowseFolder = async () => {
+    if (pickerRunning.current || adding) return
+    pickerRunning.current = true
+    setPickerNotice('')
+    setPickerPending(true)
+    const version = pickerPathVersion.current
+    const profile = activeProfileIdRef.current
+    const isCurrent = () => mountedRef.current && version === pickerPathVersion.current && profile === activeProfileIdRef.current
     try {
       const result = await chooseFolder(addPath || undefined)
+      if (!isCurrent()) return
       if (result.status === 'selected') {
         setAddPath(result.path)
         const name = folderName(result.path)
-        if (!addName && name) setAddName(name)
+        if (name) setAddName((current) => current || name)
       } else if (result.status === 'unsupported') {
-        toast('Choose local media folders in the Kinora desktop app. Browsers cannot grant Kinora access to arbitrary folders.')
+        setPickerNotice('Choose local media folders in the Kinora desktop app. Browsers cannot grant Kinora access to arbitrary folders.')
       }
     } catch {
-      toast('Could not open the folder picker. Enter a folder path manually or check that a desktop folder picker is available.')
+      if (isCurrent()) setPickerNotice('Could not open the folder picker. Enter a folder path manually or retry Browse.')
+    } finally {
+      pickerRunning.current = false
+      if (mountedRef.current) setPickerPending(false)
     }
   }
 
@@ -129,13 +151,14 @@ export function LocalMediaTab() {
     }
     const finalName = addName.trim() || (addType === 'movies' ? 'Movies' : addType === 'tv' ? 'TV Shows' : 'Music')
     const requestProfileId = store.activeProfile.id
+    pickerPathVersion.current++
     setAdding(true)
     try {
       const created = await addLibrary(finalName, addType, addPath.trim())
       if (created) {
         if (activeProfileIdRef.current === requestProfileId && mountedRef.current) completeOnboardingStep(requestProfileId)
         toast(`Added library "${finalName}". Scanning started.`)
-        setAddModalOpen(false)
+        closeFolderForm()
         setAddName('')
         setAddPath('')
       } else {
@@ -517,14 +540,14 @@ export function LocalMediaTab() {
       {/* ADD LIBRARY MODAL */}
       <Dialog
         open={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
+        onClose={closeFolderForm}
         title="Connect Local Media Folder"
         footer={
           <>
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => setAddModalOpen(false)}
+              onClick={closeFolderForm}
               disabled={adding}
             >
               Cancel
@@ -591,18 +614,22 @@ export function LocalMediaTab() {
                 className="input"
                 placeholder="Enter a folder path"
                 value={addPath}
-                onChange={(e) => setAddPath(e.target.value)}
+                onChange={(e) => { pickerPathVersion.current++; setPickerNotice(''); setAddPath(e.target.value) }}
                 required
               />
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={handleBrowseFolder}
+                aria-disabled={pickerPending || adding}
+                aria-busy={pickerPending}
                 title="Browse folder via system dialog"
               >
                 <Icon name="folder" size={16} /> Browse
               </button>
             </div>
+            {pickerPending && <p role="status">Waiting for the folder picker. You can still type a path.</p>}
+            {pickerNotice && <p role="alert">{pickerNotice}</p>}
             <span className="input-hint">
               Choose a folder containing your {addType === 'movies' ? 'films' : addType === 'tv' ? 'TV episodes' : 'PCM WAV music'}, or enter its path. Kinora checks that it is available before adding it.
             </span>
