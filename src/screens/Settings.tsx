@@ -715,7 +715,10 @@ function AppearanceSection({
     }
   }
   const setPref = applyDraftValue
-  const dirty = JSON.stringify(draft) !== JSON.stringify(appearanceLookSettings(savedPrefs))
+  const draftKey = JSON.stringify(draft)
+  const savedAppearanceKey = JSON.stringify(appearanceLookSettings(savedPrefs))
+  const dirty = draftKey !== savedAppearanceKey
+  const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
   const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
   const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -743,15 +746,15 @@ function AppearanceSection({
         for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
       }
       const geometry = resolveGeometry(config.geometry)
-      const typography = resolveTypography(config.typography, savedPrefs.textSize)
+      const typography = resolveTypography(config.typography, textSize)
       const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      const motion = resolveMotion(config.motion, { reduceMotion: savedPrefs.reduceMotion, animatedTransitions: savedPrefs.animatedTransitions, systemReducedMotion })
-      const environment = readMaterialEnvironment(savedPrefs.reduceTransparency)
+      const motion = resolveMotion(config.motion, { reduceMotion: reduceMotion, animatedTransitions: animatedTransitions, systemReducedMotion })
+      const environment = readMaterialEnvironment(reduceTransparency)
       const material = resolveMaterial(config.material, environment)
       root.dataset.geometryPreset = geometry.config.preset
       root.dataset.typographyDensity = typography.config.density
       root.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
-      root.dataset.motionSource = systemReducedMotion ? 'system' : savedPrefs.reduceMotion || !savedPrefs.animatedTransitions ? 'application' : 'preference'
+      root.dataset.motionSource = systemReducedMotion ? 'system' : reduceMotion || !animatedTransitions ? 'application' : 'preference'
       root.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
       root.dataset.materialTier = material.effective.tier
       root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
@@ -761,9 +764,11 @@ function AppearanceSection({
       applyTokens(motion.tokens)
       applyTokens(material.tokens)
     }
-    apply(draft)
-    return () => apply(appearanceLookSettings(savedPrefs))
-  }, [draft, savedPrefs, systemTheme])
+    // The profile store can rehydrate an identical settings object on entry.
+    // Only the rendered appearance values should restart this preview.
+    apply(JSON.parse(draftKey) as AppearanceLookSettings)
+    return () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
+  }, [draftKey, savedAppearanceKey, textSize, reduceMotion, animatedTransitions, reduceTransparency, systemTheme, profileId])
   const commitLooks = (update: (current: AppearanceLook[]) => AppearanceLook[]) => {
     if (latestLooks.current.profileId !== profileId) return false
     const next = update(latestLooks.current.looks)
