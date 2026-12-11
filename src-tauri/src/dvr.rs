@@ -1504,34 +1504,40 @@ impl DvrEngine {
                 }
             }
 
-            // If still low disk, delete oldest unprotected completed recordings
-            if need_cleanup {
-                while let Some(pos) = recs
+            // Recompute after expiry: do not delete another recording if pruning
+            // already met quota and free-space targets. Use timestamps rather
+            // than list position so an imported or freshly inserted entry is safe.
+            let mut current_used: u64 = recs.iter().map(|r| r.file_size_bytes).sum();
+            loop {
+                let quota_exceeded =
+                    cfg.max_storage_bytes > 0 && current_used > cfg.max_storage_bytes;
+                let disk_low = query_disk_metrics(&path)
+                    .is_some_and(|(_, available)| available < cfg.min_free_disk_space_bytes);
+                if !quota_exceeded && !disk_low {
+                    break;
+                }
+                let Some(pos) = recs
                     .iter()
-                    .position(|r| !r.is_protected && r.status == RecordingStatus::Completed)
-                {
-                    let rec = recs.remove(pos);
-                    if let Some(dir) = &self.dir {
-                        if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
-                            recs.insert(pos, rec);
-                            return Err(error);
-                        }
+                    .enumerate()
+                    .filter(|(_, r)| !r.is_protected && r.status == RecordingStatus::Completed)
+                    .min_by_key(|(_, r)| (r.end_time, r.created_at, &r.id))
+                    .map(|(index, _)| index)
+                else {
+                    break;
+                };
+                let rec = recs.remove(pos);
+                if let Some(dir) = &self.dir {
+                    if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                        recs.insert(pos, rec);
+                        return Err(error);
                     }
-                    deleted_count += 1;
-                    if let Some(fp) = rec.file_path {
-                        let p = PathBuf::from(fp);
-                        if let Some(parent) = p.parent() {
-                            let _ = fs::remove_dir_all(parent);
-                        }
-                    }
-                    let current_used: u64 = recs.iter().map(|r| r.file_size_bytes).sum();
-                    let current_avail = query_disk_metrics(&path).map(|(_, available)| available);
-                    let quota_ok =
-                        cfg.max_storage_bytes == 0 || current_used <= cfg.max_storage_bytes;
-                    let disk_ok = current_avail
-                        .is_none_or(|available| available >= cfg.min_free_disk_space_bytes);
-                    if quota_ok && disk_ok {
-                        break;
+                }
+                deleted_count += 1;
+                current_used = current_used.saturating_sub(rec.file_size_bytes);
+                if let Some(fp) = rec.file_path {
+                    let p = PathBuf::from(fp);
+                    if let Some(parent) = p.parent() {
+                        let _ = fs::remove_dir_all(parent);
                     }
                 }
             }
@@ -2672,6 +2678,74 @@ mod tests {
 
         assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
         assert_eq!(engine.get_recordings().len(), 1);
+    }
+
+    #[test]
+    fn quota_cleanup_removes_oldest_and_does_not_overshoot_after_retention() {
+        let temp = TempDir::new("cleanup-oldest-first");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.auto_delete_unprotected = true;
+        config.retention_days = 7;
+        config.max_storage_bytes = 20;
+        config.min_free_disk_space_bytes = 0;
+        engine.save_config(config).unwrap();
+        let now = now_secs();
+        let media_path = |id: &str| temp.path().join("media").join(id).join("playlist.m3u8");
+        let fixture = |id: &str, age: i64, protected: bool| {
+            let media = media_path(id);
+            fs::create_dir_all(media.parent().unwrap()).unwrap();
+            fs::write(&media, b"#EXTM3U\n").unwrap();
+            Recording {
+                id: id.into(),
+                channel_id: "channel".into(),
+                channel_name: "Channel".into(),
+                channel_logo: None,
+                programme_id: None,
+                title: id.into(),
+                description: None,
+                start_time: now - age - 60,
+                end_time: now - age,
+                duration_secs: 60,
+                padding_start_mins: 0,
+                padding_end_mins: 0,
+                status: RecordingStatus::Completed,
+                error_message: None,
+                file_path: Some(media.to_string_lossy().into_owned()),
+                file_size_bytes: 10,
+                is_protected: protected,
+                series_rule_id: None,
+                created_at: now - age - 120,
+            }
+        };
+        let ids = || {
+            engine
+                .get_recordings()
+                .into_iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>()
+        };
+        *engine.recordings.lock().unwrap() = vec![
+            fixture("newest", 60, false),
+            fixture("oldest", 240, false),
+            fixture("protected", 360, true),
+        ];
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+        assert_eq!(ids(), vec!["newest", "protected"]);
+        assert!(media_path("newest").is_file());
+        assert!(media_path("protected").is_file());
+        assert!(!media_path("oldest").exists());
+
+        engine
+            .recordings
+            .lock()
+            .unwrap()
+            .push(fixture("expired", 8 * 86_400, false));
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+        assert_eq!(ids(), vec!["newest", "protected"]);
+        assert!(media_path("newest").is_file());
+        assert!(media_path("protected").is_file());
+        assert!(!media_path("expired").exists());
     }
 
     #[test]
