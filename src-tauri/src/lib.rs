@@ -781,6 +781,20 @@ mod desktop {
         downloader.list()
     }
 
+    /// Measures the app-owned downloads folder only; callers cannot select a path.
+    #[tauri::command]
+    async fn get_download_storage_capacity(
+        downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
+    ) -> downloader::DownloadStorageCapacity {
+        downloader
+            .inner()
+            .read_storage_capacity(
+                cfg!(any(unix, windows)).then_some(local_media::query_disk_metrics),
+                std::time::Duration::from_secs(2),
+            )
+            .await
+    }
+
     /// Discovers DLNA / UPnP MediaRenderer devices across the local subnet.
     #[tauri::command]
     async fn discover_dlna_renderers() -> Result<Vec<dlna::DlnaDevice>, ingest::IngestError> {
@@ -2419,6 +2433,7 @@ end run"#;
                 cancel_download,
                 delete_download,
                 get_downloads,
+                get_download_storage_capacity,
                 discover_dlna_renderers,
                 discover_google_cast,
                 start_google_cast,

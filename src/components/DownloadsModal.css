@@ -53,6 +53,34 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   color: var(--text-2);
 }
 
+.downloads-capacity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 24px 12px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.downloads-capacity-state {
+  flex: 1 0 14ch;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.downloads-capacity-warning {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.downloads-capacity .btn[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: wait;
+}
+
 .downloads-filter-tabs {
   display: flex;
   padding: 8px 24px 0;
@@ -310,6 +338,7 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 
 @media (max-width: 520px) {
   .downloads-modal-subtitle,
+  .downloads-capacity,
   .downloads-filter-tabs,
   .downloads-modal-body {
     padding-inline: 12px;

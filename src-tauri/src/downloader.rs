@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, watch, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, watch, Mutex as AsyncMutex, Semaphore};
 
 use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
@@ -193,6 +193,19 @@ pub struct DownloadReply {
     pub body: Vec<u8>,
 }
 
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum DownloadStorageCapacity {
+    Available {
+        #[serde(rename = "availableBytes")]
+        available_bytes: u64,
+        #[serde(rename = "totalBytes")]
+        total_bytes: u64,
+    },
+    Unavailable,
+    Unsupported,
+}
+
 struct DownloadWorker {
     cancel: broadcast::Sender<()>,
     done: watch::Receiver<bool>,
@@ -205,6 +218,7 @@ pub struct DownloadEngine {
     lifecycle: AsyncMutex<()>,
     policy: Policy,
     persist_lock: Mutex<()>,
+    capacity_probe: Arc<Semaphore>,
 }
 
 impl DownloadEngine {
@@ -234,7 +248,58 @@ impl DownloadEngine {
             lifecycle: AsyncMutex::new(()),
             policy,
             persist_lock: Mutex::new(()),
+            capacity_probe: Arc::new(Semaphore::new(1)),
         })
+    }
+
+    pub async fn read_storage_capacity(
+        self: &Arc<Self>,
+        query_disk_metrics: Option<impl FnOnce(&Path) -> (u64, u64) + Send + 'static>,
+        max_wait: Duration,
+    ) -> DownloadStorageCapacity {
+        let Some(query_disk_metrics) = query_disk_metrics else {
+            return DownloadStorageCapacity::Unsupported;
+        };
+        let Ok(permit) = Arc::clone(&self.capacity_probe).try_acquire_owned() else {
+            return DownloadStorageCapacity::Unavailable;
+        };
+        let engine = Arc::clone(self);
+        let probe = tokio::task::spawn_blocking(move || {
+            // Timing out the caller cannot interrupt a filesystem syscall. Do
+            // not allow another probe until this worker has actually exited.
+            let _permit = permit;
+            engine.storage_capacity(Some(query_disk_metrics))
+        });
+        match tokio::time::timeout(max_wait, probe).await {
+            Ok(Ok(capacity)) => capacity,
+            _ => DownloadStorageCapacity::Unavailable,
+        }
+    }
+
+    fn storage_capacity(
+        &self,
+        query_disk_metrics: Option<impl FnOnce(&Path) -> (u64, u64)>,
+    ) -> DownloadStorageCapacity {
+        let Some(query_disk_metrics) = query_disk_metrics else {
+            return DownloadStorageCapacity::Unsupported;
+        };
+        let Some(path) = self.data_dir.as_deref() else {
+            return DownloadStorageCapacity::Unavailable;
+        };
+        if !fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+            // Don't create a folder or guess space from its parent. An absent,
+            // inaccessible, or disconnected folder has no trustworthy reading.
+            return DownloadStorageCapacity::Unavailable;
+        }
+        let (total_bytes, available_bytes) = query_disk_metrics(path);
+        if total_bytes == 0 || available_bytes > total_bytes {
+            DownloadStorageCapacity::Unavailable
+        } else {
+            DownloadStorageCapacity::Available {
+                available_bytes,
+                total_bytes,
+            }
+        }
     }
 
     fn owned_media_path(item: &DownloadItem, downloads_dir: &Path) -> Option<PathBuf> {
@@ -1951,6 +2016,123 @@ mod tests {
         assert_eq!(
             download_policy.read_timeout,
             Some(DOWNLOAD_BODY_IDLE_TIMEOUT)
+        );
+    }
+
+    #[test]
+    fn capacity_uses_only_the_existing_download_directory_without_disclosing_it() {
+        let temp = TempDir::new("download-capacity");
+        let engine = loopback_engine(&temp);
+        let downloads = temp.path().join("downloads");
+        assert_eq!(
+            engine.storage_capacity(Some(|_: &Path| panic!(
+                "missing target must not be queried"
+            ))),
+            DownloadStorageCapacity::Unavailable
+        );
+        assert!(!downloads.exists());
+
+        fs::create_dir(&downloads).unwrap();
+        let reading = engine.storage_capacity(Some(|path: &Path| {
+            assert_eq!(path, downloads.as_path());
+            (100, 0)
+        }));
+        assert_eq!(
+            serde_json::to_value(reading).unwrap(),
+            serde_json::json!({ "status": "available", "availableBytes": 0, "totalBytes": 100 })
+        );
+        assert_eq!(
+            engine.storage_capacity(Some(|_: &Path| (0, 0))),
+            DownloadStorageCapacity::Unavailable
+        );
+        assert_eq!(
+            engine.storage_capacity(Some(|_: &Path| (100, 101))),
+            DownloadStorageCapacity::Unavailable
+        );
+        assert_eq!(
+            engine.storage_capacity(None::<fn(&Path) -> (u64, u64)>),
+            DownloadStorageCapacity::Unsupported
+        );
+        fs::rename(&downloads, temp.path().join("unmounted")).unwrap();
+        assert_eq!(
+            engine.storage_capacity(Some(|_: &Path| panic!(
+                "removed target must not be queried"
+            ))),
+            DownloadStorageCapacity::Unavailable
+        );
+        assert!(engine.list().is_empty());
+        assert!(!downloads.exists());
+    }
+
+    #[tokio::test]
+    async fn capacity_timeout_does_not_start_more_probes_until_the_driver_returns() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let temp = TempDir::new("blocked-capacity");
+        let engine = loopback_engine(&temp);
+        fs::create_dir(temp.path().join("downloads")).unwrap();
+        let probes = Arc::new(AtomicUsize::new(0));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let running = tokio::spawn({
+            let engine = Arc::clone(&engine);
+            let probes = Arc::clone(&probes);
+            async move {
+                engine
+                    .read_storage_capacity(
+                        Some(move |_: &Path| {
+                            probes.fetch_add(1, Ordering::SeqCst);
+                            started_tx.send(()).unwrap();
+                            // Also bound the fixture's lifetime if an assertion fails.
+                            let _ = release_rx.recv_timeout(Duration::from_secs(2));
+                            (100, 40)
+                        }),
+                        Duration::from_millis(35),
+                    )
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(1), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(running.await.unwrap(), DownloadStorageCapacity::Unavailable);
+
+        for _ in 0..5 {
+            let probes = Arc::clone(&probes);
+            let repeated = engine
+                .read_storage_capacity(
+                    Some(move |_: &Path| {
+                        probes.fetch_add(1, Ordering::SeqCst);
+                        (100, 60)
+                    }),
+                    Duration::from_millis(100),
+                )
+                .await;
+            assert_eq!(repeated, DownloadStorageCapacity::Unavailable);
+        }
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        release_tx.send(()).unwrap();
+        let recovered = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let capacity = engine
+                    .read_storage_capacity(Some(|_: &Path| (100, 80)), Duration::from_millis(100))
+                    .await;
+                if matches!(capacity, DownloadStorageCapacity::Available { .. }) {
+                    break capacity;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            recovered,
+            DownloadStorageCapacity::Available {
+                available_bytes: 80,
+                total_bytes: 100,
+            }
         );
     }
 

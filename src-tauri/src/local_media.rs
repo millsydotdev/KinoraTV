@@ -1740,7 +1740,7 @@ fn get_filesystem_id(path: &Path) -> String {
 }
 
 #[cfg(unix)]
-fn query_disk_metrics(path: &Path) -> (u64, u64) {
+pub(crate) fn query_disk_metrics(path: &Path) -> (u64, u64) {
     use std::ffi::CString;
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt;
@@ -1765,7 +1765,7 @@ fn query_disk_metrics(path: &Path) -> (u64, u64) {
 }
 
 #[cfg(windows)]
-fn query_disk_metrics(path: &Path) -> (u64, u64) {
+pub(crate) fn query_disk_metrics(path: &Path) -> (u64, u64) {
     use std::os::windows::ffi::OsStrExt;
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     wide.push(0);
@@ -1795,7 +1795,7 @@ fn query_disk_metrics(path: &Path) -> (u64, u64) {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn query_disk_metrics(_path: &Path) -> (u64, u64) {
+pub(crate) fn query_disk_metrics(_path: &Path) -> (u64, u64) {
     (0, 0)
 }
 

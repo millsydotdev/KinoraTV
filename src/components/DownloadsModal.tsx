@@ -9,6 +9,8 @@ import {
   cancelDownload,
   deleteDownload,
   getDownloads,
+  getDownloadStorageCapacity,
+  type DownloadStorageCapacity,
   pauseDownload,
   resumeDownload,
   type DownloadItem,
@@ -33,6 +35,8 @@ export interface DownloadsModalProps {
 }
 
 type FilterTab = 'all' | 'queue' | 'completed'
+type CapacityView = DownloadStorageCapacity | { status: 'checking' }
+const LOW_DOWNLOAD_SPACE_BYTES = 512 * 1024 * 1024
 
 function isInDownloadQueue(item: DownloadItem): boolean {
   return item.status !== 'completed' && item.status !== 'cancelled'
@@ -44,6 +48,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
   const [loading, setLoading] = useState(open)
   const [loadError, setLoadError] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [capacity, setCapacity] = useState<CapacityView>({ status: 'checking' })
+  const capacityInFlight = useRef(false)
   const descriptionId = useId()
   const refreshSequence = useRef(0)
   const viewGeneration = useRef(0)
@@ -70,6 +76,21 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     }
   }
 
+  const refreshCapacity = async () => {
+    if (capacityInFlight.current) return
+    const generation = viewGeneration.current
+    capacityInFlight.current = true
+    setCapacity({ status: 'checking' })
+    try {
+      const current = await getDownloadStorageCapacity()
+      if (generation === viewGeneration.current) setCapacity(current)
+    } catch {
+      if (generation === viewGeneration.current) setCapacity({ status: 'unavailable' })
+    } finally {
+      if (generation === viewGeneration.current) capacityInFlight.current = false
+    }
+  }
+
   useLayoutEffect(() => {
     if (!open) return
     // Re-keying the dialog for a profile switch invalidates probes at unmount,
@@ -77,6 +98,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     return () => {
       viewGeneration.current++
       actionsInFlight.current.clear()
+      capacityInFlight.current = false
     }
   }, [open])
 
@@ -84,6 +106,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     if (open) {
       setPendingActions(new Map())
       void refreshDownloads(true)
+      void refreshCapacity()
       return () => { refreshSequence.current++ }
     }
   }, [open])
@@ -243,6 +266,28 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
         <p id={descriptionId} className="downloads-modal-subtitle">
           Manage downloaded movies, episodes, audio, and books on this device
         </p>
+
+        <section className="downloads-capacity" aria-label="Download storage">
+          <div className="downloads-capacity-state" role="status">
+            {capacity.status === 'checking' && 'Checking available download space…'}
+            {capacity.status === 'unavailable' && 'Download space couldn’t be checked.'}
+            {capacity.status === 'unsupported' && 'Space reporting isn’t supported in this version of Kinora.'}
+            {capacity.status === 'available' && (
+              <>
+                <span>{formatBytes(capacity.availableBytes)} available for downloads</span>
+                {capacity.availableBytes < LOW_DOWNLOAD_SPACE_BYTES && (
+                  <span className="downloads-capacity-warning">Low storage space</span>
+                )}
+              </>
+            )}
+          </div>
+          {capacity.status !== 'unsupported' && (
+            <button type="button" className="btn btn-secondary btn-small"
+              aria-disabled={capacity.status === 'checking'} onClick={() => void refreshCapacity()}>
+              Refresh download space
+            </button>
+          )}
+        </section>
 
         <div className="downloads-filter-tabs" role="tablist">
           <button

@@ -827,6 +827,27 @@ export async function getDownloads(strict = false): Promise<DownloadItem[]> {
   }
 }
 
+export type DownloadStorageCapacity =
+  | { status: 'available'; availableBytes: number; totalBytes: number }
+  | { status: 'unavailable' | 'unsupported' }
+
+export async function getDownloadStorageCapacity(): Promise<DownloadStorageCapacity> {
+  if (!isTauri()) return { status: 'unsupported' }
+  try {
+    const raw = await invoke<Partial<Record<'status' | 'availableBytes' | 'totalBytes', unknown>>>('get_download_storage_capacity')
+    if (raw?.status === 'unsupported') return { status: 'unsupported' }
+    const { availableBytes, totalBytes } = raw ?? {}
+    if (raw?.status === 'available' && typeof availableBytes === 'number' && typeof totalBytes === 'number'
+      && Number.isSafeInteger(availableBytes) && Number.isSafeInteger(totalBytes)
+      && totalBytes > 0 && availableBytes >= 0 && availableBytes <= totalBytes) {
+      return { status: 'available', availableBytes, totalBytes }
+    }
+  } catch {
+    // Unavailable storage capacity must not block the downloads list.
+  }
+  return { status: 'unavailable' }
+}
+
 export async function testXtreamConnection(server: string, username: string, password: string): Promise<XtreamConnectionReport | null> {
   if (!isTauri()) return null
   try {

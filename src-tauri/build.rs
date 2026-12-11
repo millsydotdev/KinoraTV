@@ -143,6 +143,7 @@ fn main() {
             "cancel_download",
             "delete_download",
             "get_downloads",
+            "get_download_storage_capacity",
             "discover_dlna_renderers",
             "discover_google_cast",
             "start_google_cast",

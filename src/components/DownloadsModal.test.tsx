@@ -12,6 +12,7 @@ vi.mock('../lib/native', async (importOriginal) => {
   return {
     ...actual,
     getDownloads: vi.fn(),
+    getDownloadStorageCapacity: vi.fn(),
     pauseDownload: vi.fn(),
     resumeDownload: vi.fn(),
     cancelDownload: vi.fn(),
@@ -82,6 +83,7 @@ describe('DownloadsModal', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     vi.mocked(nativeModule.getDownloads).mockResolvedValue(mockItems)
+    vi.mocked(nativeModule.getDownloadStorageCapacity).mockResolvedValue({ status: 'unsupported' })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
   })
 
@@ -93,6 +95,33 @@ describe('DownloadsModal', () => {
     vi.resetAllMocks()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('reports real free download space and does not mistake a failed probe for a full disk', async () => {
+    vi.mocked(nativeModule.getDownloadStorageCapacity)
+      .mockResolvedValueOnce({ status: 'available', availableBytes: 0, totalBytes: 1024 })
+      .mockResolvedValueOnce({ status: 'unavailable' })
+      .mockResolvedValueOnce({ status: 'available', availableBytes: 2 * 1024 ** 3, totalBytes: 4 * 1024 ** 3 })
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    const panel = host.querySelector<HTMLElement>('[aria-label="Download storage"]')!
+    const refresh = panel.querySelector('button')!
+    expect(panel.textContent).toContain('0 B available for downloads')
+    expect(panel.textContent).toContain('Low storage space')
+    await act(async () => refresh.click())
+    expect(panel.textContent).toContain('Download space couldn’t be checked.')
+    expect(panel.textContent).not.toContain('Low storage space')
+    expect(host.textContent).toContain('Dune: Part Two')
+    await act(async () => refresh.click())
+    expect(panel.textContent).toContain('2.00 GB available for downloads')
+    expect(panel.textContent).not.toContain('Low storage space')
+  })
+
+  it('shows unavailable platform support without offering a misleading refresh', async () => {
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    const panel = host.querySelector<HTMLElement>('[aria-label="Download storage"]')!
+    expect(panel.textContent).toContain('Space reporting isn’t supported')
+    expect(panel.querySelector('button')).toBeNull()
+    expect(host.textContent).toContain('Dune: Part Two')
   })
 
   it('does not render when open is false', () => {

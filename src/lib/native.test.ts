@@ -20,6 +20,25 @@ beforeEach(() => {
 const valid = { name: 'Kinora', version: '0.1.0', profile: 'release', os: 'linux', arch: 'x86_64', tauriVersion: '2.12.5' }
 
 describe('native boundary', () => {
+  it('reads only the configured downloads capacity and preserves unknown and unsupported states', async () => {
+    const { getDownloadStorageCapacity } = await import('./native')
+    shell.inside = false
+    await expect(getDownloadStorageCapacity()).resolves.toEqual({ status: 'unsupported' })
+    expect(shell.invoke).not.toHaveBeenCalled()
+
+    shell.inside = true
+    shell.invoke
+      .mockResolvedValueOnce({ status: 'available', availableBytes: 0, totalBytes: 100 })
+      .mockResolvedValueOnce({ status: 'available', availableBytes: 101, totalBytes: 100 })
+      .mockRejectedValueOnce(new Error('Fixture driver unavailable'))
+      .mockResolvedValueOnce({ status: 'unsupported' })
+    await expect(getDownloadStorageCapacity()).resolves.toEqual({ status: 'available', availableBytes: 0, totalBytes: 100 })
+    await expect(getDownloadStorageCapacity()).resolves.toEqual({ status: 'unavailable' })
+    await expect(getDownloadStorageCapacity()).resolves.toEqual({ status: 'unavailable' })
+    await expect(getDownloadStorageCapacity()).resolves.toEqual({ status: 'unsupported' })
+    expect(shell.invoke.mock.calls).toEqual(Array.from({ length: 4 }, () => ['get_download_storage_capacity']))
+  })
+
   it('does not make direct OpenSubtitles requests outside the native shell', async () => {
     shell.inside = false
     const fetch = vi.fn()
