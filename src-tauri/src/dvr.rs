@@ -1811,12 +1811,12 @@ impl DvrEngine {
             .unwrap_or_else(|p| p.into_inner())
             .iter()
             .find(|rec| rec.id == recording_id)
-            .map(|rec| (rec.duration_secs, rec.file_path.clone()));
-        let file_path = match recording {
-            Some((duration, Some(fp))) if duration > 0 => {
+            .map(|rec| (rec.duration_secs, rec.status, rec.file_path.clone()));
+        let (file_path, status) = match recording {
+            Some((duration, status, Some(fp))) if duration > 0 => {
                 let p = PathBuf::from(fp);
                 let parent = p.parent().unwrap_or(&p);
-                parent.join(file_name)
+                (parent.join(file_name), status)
             }
             _ => {
                 return DvrReply {
@@ -1835,7 +1835,7 @@ impl DvrEngine {
             };
         }
 
-        let bytes = match fs::read(&file_path) {
+        let mut bytes = match fs::read(&file_path) {
             Ok(b) => b,
             Err(_) => {
                 return DvrReply {
@@ -1856,6 +1856,19 @@ impl DvrEngine {
                     headers: headers_cors,
                     body: b"Recording media is not available.".to_vec(),
                 };
+            }
+            // A failed capture is still failed, but saved media is playable.
+            // Serve the stopped playlist rather than asking HLS to poll forever.
+            // Do not rewrite a user's potentially read-only or full DVR drive.
+            if status == RecordingStatus::Failed
+                && !bytes
+                    .split(|&byte| byte == b'\n')
+                    .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == b"#EXT-X-ENDLIST")
+            {
+                if !bytes.ends_with(b"\n") {
+                    bytes.push(b'\n');
+                }
+                bytes.extend_from_slice(b"#EXT-X-ENDLIST\n");
             }
             "application/vnd.apple.mpegurl"
         } else if file_name.ends_with(".ts") {
@@ -3255,6 +3268,46 @@ mod tests {
                 .duration_secs,
             6
         );
+    }
+
+    #[test]
+    fn saved_portion_of_a_failed_capture_is_a_finite_read_only_playlist() {
+        let temp = TempDir::new("watch-saved-partial");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "channel".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+            )
+            .unwrap();
+        let on_disk = fs::read(rec.file_path.as_ref().unwrap()).unwrap();
+        assert!(!on_disk.ends_with(b"#EXT-X-ENDLIST\n"));
+        engine.mark_recording_failed(&rec.id, "Capture stopped during fixture.");
+        tauri::async_runtime::block_on(async {
+            let reply = engine
+                .serve("GET", &format!("/dvr/{}/playlist.m3u8", rec.id), None, &[])
+                .await;
+            assert_eq!(reply.status, 200);
+            assert!(reply.body.starts_with(&on_disk));
+            assert!(reply.body.ends_with(b"#EXT-X-ENDLIST\n"));
+            let range = engine
+                .serve(
+                    "GET",
+                    &format!("/dvr/{}/segment_0.ts", rec.id),
+                    None,
+                    &["bytes=0-31"],
+                )
+                .await;
+            assert_eq!(range.status, 206);
+            assert_eq!(range.body.len(), 32);
+        });
+        assert_eq!(fs::read(rec.file_path.as_ref().unwrap()).unwrap(), on_disk);
+        assert_eq!(engine.get_recordings()[0].status, RecordingStatus::Failed);
     }
 
     #[test]

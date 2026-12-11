@@ -124,6 +124,19 @@ describe('Recordings action recovery', () => {
     ready.unmount()
   })
 
+  it('offers only the saved portion of a failed capture and keeps empty failures honest', async () => {
+    const partial = { ...recording, status: 'failed' as const, filePath: '/fixture/playlist.m3u8', durationSecs: 25 }
+    const empty = { ...partial, id: 'rec-empty', durationSecs: 0 }
+    const { host, unmount } = mount(storeWith([partial, empty]))
+    const failure = host.querySelector('[data-testid="recording-card-rec-fixture"]')!
+    const play = [...failure.querySelectorAll('button')].find(button => button.textContent?.includes('Watch saved portion'))!
+    expect(failure.textContent).toContain('failed')
+    expect(host.querySelector('[data-testid="recording-card-rec-empty"]')?.textContent).not.toContain('Watch')
+    await act(async () => play.click())
+    expect(host.textContent).toContain('Opened recording playback')
+    unmount()
+  })
+
   it('labels a reached recording quota separately from low free disk space', () => {
     const store = storeWith([{ ...recording, status: 'completed', fileSizeBytes: 1024 }])
     Object.assign(store, {

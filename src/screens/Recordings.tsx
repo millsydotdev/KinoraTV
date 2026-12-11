@@ -522,13 +522,13 @@ export function Recordings() {
                 {rec.status === 'completed' && (!rec.filePath || rec.durationSecs <= 0) && (
                   <span className="recording-meta">No saved media is available for this recording.</span>
                 )}
-                {(rec.status === 'completed' || rec.status === 'recording') && rec.filePath && rec.durationSecs > 0 && (
+                {(rec.status === 'completed' || rec.status === 'recording' || rec.status === 'failed') && rec.filePath && rec.durationSecs > 0 && (
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
                     onClick={() => handlePlay(rec)}
                   >
-                    <Icon name="play" size={14} /> {rec.status === 'recording' ? 'Watch recording in progress' : 'Watch'}
+                    <Icon name="play" size={14} /> {rec.status === 'recording' ? 'Watch recording in progress' : rec.status === 'failed' ? 'Watch saved portion' : 'Watch'}
                   </button>
                 )}
 
