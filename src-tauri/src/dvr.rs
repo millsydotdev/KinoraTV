@@ -1464,6 +1464,11 @@ impl DvrEngine {
         let path = PathBuf::from(&cfg.storage_path);
         let disk_metrics = query_disk_metrics(&path);
 
+        let rule_retention: HashMap<_, _> = self
+            .get_rules()
+            .into_iter()
+            .map(|rule| (rule.id, rule.retention_days))
+            .collect();
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let total_used: u64 = recs.iter().map(|r| r.file_size_bytes).sum();
 
@@ -1478,8 +1483,14 @@ impl DvrEngine {
             let mut to_remove_indices = Vec::new();
             for (idx, r) in recs.iter().enumerate() {
                 if !r.is_protected && r.status == RecordingStatus::Completed {
-                    let is_expired = cfg.retention_days > 0
-                        && (now - r.created_at) > (cfg.retention_days as i64 * 86400);
+                    let retention_days = r
+                        .series_rule_id
+                        .as_ref()
+                        .and_then(|rule_id| rule_retention.get(rule_id).copied())
+                        .unwrap_or(Some(cfg.retention_days));
+                    let is_expired = retention_days.is_some_and(|days| {
+                        days > 0 && now.saturating_sub(r.end_time) >= i64::from(days) * 86_400
+                    });
                     if is_expired {
                         to_remove_indices.push(idx);
                     }
@@ -2746,6 +2757,73 @@ mod tests {
         assert!(media_path("newest").is_file());
         assert!(media_path("protected").is_file());
         assert!(!media_path("expired").exists());
+    }
+
+    #[test]
+    fn series_retention_overrides_default_and_uses_recording_completion() {
+        let temp = TempDir::new("series-retention-completion");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.auto_delete_unprotected = true;
+        config.retention_days = 7;
+        config.max_storage_bytes = 0;
+        config.min_free_disk_space_bytes = 0;
+        engine.save_config(config).unwrap();
+        let now = now_secs();
+        for (id, retention_days) in [("keep-forever", None), ("keep-one-day", Some(1))] {
+            engine
+                .save_rule(SeriesRule {
+                    id: id.to_owned(),
+                    title: "Test series".into(),
+                    channel_id: None,
+                    record_type: "all_episodes".into(),
+                    padding_start_mins: 0,
+                    padding_end_mins: 0,
+                    retention_days,
+                    keep_max_episodes: None,
+                    is_active: false,
+                    created_at: now,
+                })
+                .unwrap();
+        }
+        let fixture = |id: &str, age_days: i64, rule: Option<&str>, protected: bool| Recording {
+            id: id.into(),
+            channel_id: "channel".into(),
+            channel_name: "Channel".into(),
+            channel_logo: None,
+            programme_id: None,
+            title: id.into(),
+            description: None,
+            start_time: now - age_days * 86_400 - 60,
+            end_time: now - age_days * 86_400,
+            duration_secs: 60,
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            status: RecordingStatus::Completed,
+            error_message: None,
+            file_path: None,
+            file_size_bytes: 10,
+            is_protected: protected,
+            series_rule_id: rule.map(str::to_owned),
+            created_at: now - 21 * 86_400,
+        };
+        *engine.recordings.lock().unwrap() = vec![
+            fixture("completed-today", 0, None, false),
+            fixture("global-older", 8, None, false),
+            fixture("short-lived-series", 2, Some("keep-one-day"), false),
+            fixture("protected-series", 2, Some("keep-one-day"), true),
+            fixture("archived-series", 14, Some("keep-forever"), false),
+        ];
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 2);
+        let ids = engine
+            .get_recordings()
+            .into_iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            vec!["completed-today", "protected-series", "archived-series"]
+        );
     }
 
     #[test]
