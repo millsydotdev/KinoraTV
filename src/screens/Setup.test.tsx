@@ -475,11 +475,14 @@ describe('a new user', () => {
     await act(async () => {
       input!.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    await settle()
 
-    expect(JSON.parse(localStorage.getItem('kinora.bookshelf.v1.default') ?? '[]')).toHaveLength(1)
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'audiobooks', completedSteps: ['books'] })
-    expect(text()).toContain('Return to setup')
+    // The File reader and fingerprint digest can settle beyond React's microtask flush.
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+      expect(JSON.parse(localStorage.getItem('kinora.bookshelf.v1.default') ?? '[]')).toHaveLength(1)
+      expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'audiobooks', completedSteps: ['books'] })
+      expect(text()).toContain('Return to setup')
+    }, { timeout: 2500 })
   })
 
   it('adds a direct playlist URL and a custom XMLTV guide URL without hardcoded providers', async () => {
