@@ -613,6 +613,14 @@
   right: 0;
 }
 
+.ds-dropdown-menu.is-top-layer {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  box-sizing: border-box;
+}
+
 .ds-dropdown-option {
   display: flex;
   align-items: center;
@@ -644,6 +652,16 @@
   border-color: color-mix(in oklab, var(--accent) 32%, transparent);
   color: var(--text);
   font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .ds-dropdown-option.is-active:not(:disabled) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .ds-dropdown-option.is-active:not(:disabled) .ds-dropdown-check { color: inherit; }
 }
 
 .ds-dropdown-check {

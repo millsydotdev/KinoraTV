@@ -366,6 +366,37 @@ try {
   await screenshot('material-spatial-full-720x450-dpr2.png')
   console.log(`MEASURE 200 percent: style ${zoomed.style}, tier ${zoomed.tier}, surfaces ${zoomed.translucentSurfaces} translucent / ${zoomed.opaqueSurfaces} opaque / ${zoomed.unfilledSurfaces} unfilled, page ${zoomed.pageWidth}/${zoomed.viewportWidth}px`)
 
+  // Settings groups clip their animated contents. The shared menu must escape
+  // that clip while still exposing a visible keyboard cursor in high contrast.
+  await setViewport(390, 844, 1)
+  await setMedia([{ name: 'forced-colors', value: 'active' }])
+  await navigate(`${origin}/settings/playback`)
+  await waitFor(() => evaluate('!!document.querySelector("#quality")'), 'streaming quality control')
+  await evaluate('document.querySelector("#quality").focus()')
+  for (let i = 0; i < 2; i += 1) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, session)
+  }
+  await waitFor(() => evaluate('!!document.querySelector("#quality-listbox:popover-open")'), 'top-layer quality options')
+  await delay(200)
+  const quality = await evaluate(`(() => {
+    const list = document.querySelector('#quality-listbox')
+    const items = [...list.querySelectorAll('[role=option]')]
+    const visible = items.every((option) => {
+      const rect = option.getBoundingClientRect()
+      return option.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    })
+    const active = document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))
+    const idle = items.find((option) => option !== active && option.getAttribute('aria-selected') === 'false')
+    return { visible, activeFill: getComputedStyle(active).backgroundColor,
+      idleFill: getComputedStyle(idle).backgroundColor, focusRetained: document.activeElement.id === 'quality' }
+  })()`)
+  assert.equal(quality.visible, true, 'Every streaming quality option can be clicked above the accordion clip')
+  assert.notEqual(quality.activeFill, quality.idleFill, 'Forced colors still show the current keyboard option')
+  assert.equal(quality.focusRetained, true, 'The combobox retains DOM focus')
+  await screenshot('material-quality-menu-forced-colors-390x844.png')
+  await resetMedia()
+
   // The Settings controls expose the same preset and tier choices.
   await setViewport(1440, 900, 1)
   await navigate(`${origin}/settings/appearance`)

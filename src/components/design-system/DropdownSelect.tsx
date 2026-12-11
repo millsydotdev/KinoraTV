@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { getTopOverlay } from '../../lib/overlayFocus'
 import { Icon } from '../Icon'
 import './design-system.css'
@@ -49,6 +49,9 @@ export function DropdownSelect({
   const [open, setOpen] = useState(false)
   const [openAbove, setOpenAbove] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
+  const [floatingStyle, setFloatingStyle] = useState<CSSProperties>()
+  const [renderInline, setRenderInline] = useState(false)
+  const useTopLayer = !renderInline && typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function'
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -60,18 +63,63 @@ export function DropdownSelect({
   const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : undefined
 
   useLayoutEffect(() => {
-    if (!open || !triggerRef.current) return
-    const updateDirection = () => {
+    const menu = menuRef.current
+    if (!open || !menu || !triggerRef.current) return
+    if (useTopLayer && !menu.matches(':popover-open')) {
+      try {
+        menu.showPopover()
+      } catch {
+        // Keep the inline combobox available in webviews without a usable top layer.
+        setRenderInline(true)
+        return
+      }
+    }
+    const updatePosition = (event?: Event) => {
+      if (event?.target === menu) return
       const rect = triggerRef.current?.getBoundingClientRect()
       if (!rect) return
-      const spaceBelow = window.innerHeight - rect.bottom
-      const spaceAbove = rect.top
-      setOpenAbove(spaceBelow < 220 && spaceAbove > spaceBelow)
+      if (useTopLayer && (rect.bottom <= 0 || rect.top >= window.innerHeight)) {
+        setOpen(false)
+        return
+      }
+      const gap = 6
+      const gutter = 8
+      const spaceBelow = window.innerHeight - rect.bottom - gap - gutter
+      const spaceAbove = rect.top - gap - gutter
+      const above = spaceBelow < Math.min(280, menu.scrollHeight || 220) && spaceAbove > spaceBelow
+      setOpenAbove(above)
+      if (!useTopLayer) return
+      const minWidth = Math.min(window.innerWidth - 2 * gutter, Math.max(rect.width, 172))
+      const edge = Math.max(gutter, Math.min(window.innerWidth - minWidth - gutter,
+        align === 'right' ? window.innerWidth - rect.right : rect.left))
+      setFloatingStyle({
+        [align]: edge,
+        ...(above
+          ? { bottom: window.innerHeight - rect.top + gap }
+          : { top: rect.bottom + gap }),
+        minWidth,
+        maxWidth: window.innerWidth - edge - gutter,
+        maxHeight: Math.min(280, Math.max(0, above ? spaceAbove : spaceBelow)),
+      })
     }
-    updateDirection()
-    window.addEventListener('resize', updateDirection)
-    return () => window.removeEventListener('resize', updateDirection)
-  }, [open])
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [open, align, useTopLayer])
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const option = menu?.children[activeIndex] as HTMLElement | undefined
+    if (!open || !menu || !option) return
+    const optionRect = option.getBoundingClientRect()
+    const menuRect = menu.getBoundingClientRect()
+    if (optionRect.top < menuRect.top) menu.scrollTop += optionRect.top - menuRect.top
+    else if (optionRect.bottom > menuRect.bottom) menu.scrollTop += optionRect.bottom - menuRect.bottom
+  }, [open, activeIndex, floatingStyle])
 
   useEffect(() => {
     if (!open) return
@@ -208,7 +256,9 @@ export function DropdownSelect({
           role="listbox"
           aria-label={effectiveAriaLabel}
           aria-labelledby={ariaLabelledBy}
-          className={`ds-dropdown-menu material-surface is-align-${align}${openAbove ? ' is-open-above' : ''}`}
+          popover={useTopLayer ? 'manual' : undefined}
+          className={`ds-dropdown-menu material-surface is-align-${align}${openAbove ? ' is-open-above' : ''}${useTopLayer ? ' is-top-layer' : ''}`}
+          style={useTopLayer ? floatingStyle : undefined}
           data-material-surface="menu"
         >
           {options.map((opt, idx) => {
