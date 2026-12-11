@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { isTauri, kstreamOrigin, openStream, closeStream } from '../lib/native'
+import { isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
 import { attachHlsMedia } from '../lib/playback'
+import { attachDashAudio, isDashAudioManifest, isLocalDashPreview } from '../lib/dashAudio'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useOptionalUIState } from '../state/uiState'
 import { Icon } from './Icon'
@@ -129,7 +130,8 @@ export function AudioPlayerBar({
   const sourceReadyRef = useRef(false)
   const barRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<number | null>(null)
-  const hlsCleanupRef = useRef<(() => void) | null>(null)
+  const engineCleanupRef = useRef<(() => void) | null>(null)
+  const dashPlaybackRef = useRef(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmedRadio, setConfirmedRadio] = useState<AudioTrackState | null>(null)
@@ -344,9 +346,9 @@ export function AudioPlayerBar({
   const [sampleRate, setSampleRate] = useState<number | null>(null)
 
   const releaseActiveSession = useCallback(() => {
-    if (hlsCleanupRef.current) {
-      hlsCleanupRef.current()
-      hlsCleanupRef.current = null
+    if (engineCleanupRef.current) {
+      engineCleanupRef.current()
+      engineCleanupRef.current = null
     }
     if (sessionRef.current !== null && sessionRef.current > 0) {
       const sid = sessionRef.current
@@ -519,31 +521,48 @@ export function AudioPlayerBar({
 
     let active = true
     const currentTrack = track
+    releaseActiveSession()
+    const previousElement = audioRef.current
+    // Do not let a prior direct source keep playing while a new manifest opens or imports its engine.
+    if (previousElement.hasAttribute('src')) {
+      previousElement.pause()
+      previousElement.removeAttribute('src')
+      previousElement.load()
+    }
+    dashPlaybackRef.current = false
     setError(null)
     setConfirmedRadio(null)
     setLoading(true)
     setPlaybackPhase('connecting')
-    releaseActiveSession()
+
+    const failDash = (message: string) => {
+      if (!active) return
+      sourceReadyRef.current = false
+      setConfirmedRadio(null)
+      setLoading(false)
+      setPlaybackPhase(null)
+      setError(message)
+      clearFailedPlayIntent()
+      releaseActiveSession()
+    }
 
     async function loadAudio() {
+      let src = currentTrack.streamUrl
+      let transport: 'dash' | 'hls' | 'direct' = isDashAudioManifest(src) ? 'dash' : /\.m3u8(\?|$)/i.test(src) ? 'hls' : 'direct'
       try {
-        let src = currentTrack.streamUrl
-        let isHls = /\.m3u8(\?|$)/i.test(src)
-
+        const native = isTauri()
         const localTrack = currentTrack.mediaType === 'music' && /^la_[A-Za-z0-9]{1,32}$/.test(currentTrack.id)
           && src === `${kstreamOrigin()}/local/${currentTrack.id}/stream`
-        if (isTauri() && !localTrack && !src.startsWith('kstream://') && !src.startsWith('blob:')) {
+        if (native && !localTrack && !isKstreamUrl(src) && !src.startsWith('blob:')) {
           const opened = await openStream(src)
           if (!active) {
             if (opened && opened.session > 0) closeStream(opened.session).catch(() => {})
             return
           }
           if (opened) {
-            if (opened.session > 0) {
-              sessionRef.current = opened.session
-            }
+            if (opened.session > 0) sessionRef.current = opened.session
             src = opened.url
-            isHls = opened.format === 'hls'
+            transport = opened.format ?? (transport === 'dash' ? 'dash' : 'direct')
           }
         }
 
@@ -551,7 +570,18 @@ export function AudioPlayerBar({
         const el = audioRef.current
         el.volume = volumeRef.current
 
-        if (isHls) {
+        if (transport === 'dash') {
+          dashPlaybackRef.current = true
+          if (native ? !isKstreamUrl(src) : !isLocalDashPreview(src)) {
+            failDash(native ? 'The MPEG-DASH audio could not open through Kinora’s protected stream player.'
+              : 'Use the Kinora app to play MPEG-DASH audio from an external source.')
+            return
+          }
+          const controller = new AbortController()
+          engineCleanupRef.current = () => controller.abort()
+          const ready = await attachDashAudio(el, src, controller.signal, failDash)
+          if (!active || !ready) return
+        } else if (transport === 'hls') {
           const destroyHls = await attachHlsMedia(el, src, (msg) => {
             if (active) {
               sourceReadyRef.current = false
@@ -566,7 +596,7 @@ export function AudioPlayerBar({
             return
           }
           if (destroyHls) {
-            hlsCleanupRef.current = destroyHls
+            engineCleanupRef.current = destroyHls
           } else {
             el.src = src
           }
@@ -597,7 +627,8 @@ export function AudioPlayerBar({
         if (active) {
           setLoading(false)
           setPlaybackPhase(null)
-          if (playIntentRef.current) handlePlayFailure()
+          if (transport === 'dash') failDash('The MPEG-DASH audio could not open through Kinora’s protected stream player.')
+          else if (playIntentRef.current) handlePlayFailure()
           else setError('Stream playback unavailable or blocked by network.')
         }
       }
@@ -768,6 +799,8 @@ export function AudioPlayerBar({
             }
           }}
           onError={() => {
+            // DASH owns its own safe decoder and manifest error messages.
+            if (dashPlaybackRef.current) return
             setConfirmedRadio(null)
             sourceReadyRef.current = false
             setLoading(false)

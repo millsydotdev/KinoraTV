@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
 import * as playback from '../lib/playback'
+import * as dashAudio from '../lib/dashAudio'
 import { StoreProvider } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState } from '../state/mediaLibrary'
@@ -299,6 +300,53 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       document.querySelector<HTMLButtonElement>('[aria-label="Dismiss audio playback error"]')?.click()
     })
     expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('plays native DASH only after the guarded audio engine initializes and cancels it on a direct switch', async () => {
+    const nativeUrl = 'kstream://localhost/00000000000000000000000000000043'
+    native.openStream.mockResolvedValueOnce({ url: nativeUrl, session: 43, format: 'dash' })
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-next-direct', session: 44, format: 'direct' })
+    let ready: (value: boolean) => void = () => {}
+    let fail: (message: string) => void = () => {}
+    const dash = vi.spyOn(dashAudio, 'attachDashAudio').mockImplementation((_audio, _url, signal, onFatal) => {
+      fail = onFatal
+      return new Promise((resolve) => { ready = resolve; signal.addEventListener('abort', () => resolve(false), { once: true }) })
+    })
+    const direct = { ...sampleTrack, id: 'direct-next', streamUrl: 'https://radio.example.com/direct.ogg' }
+    const render = async (track: AudioTrackState) => act(async () => root.render(
+      <AudioPlayerBar track={track} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await render({ ...sampleTrack, id: 'dash-opaque', streamUrl: 'https://radio.example.com/station' })
+    await settle()
+    const media = host.querySelector('audio')!
+    expect(dash).toHaveBeenCalledWith(media, nativeUrl, expect.anything(), expect.any(Function))
+    expect(media.getAttribute('src')).not.toBe(nativeUrl)
+    expect(media.play).not.toHaveBeenCalled()
+    await act(async () => { ready(true) })
+    expect(media.play).toHaveBeenCalled()
+    const signal = dash.mock.calls[0]![2]
+    await render(direct)
+    await settle()
+    expect(signal.aborted).toBe(true)
+    expect(native.closeStream).toHaveBeenCalledWith(43)
+    expect(media.getAttribute('src')).toBe('kstream://localhost/audio-next-direct')
+    await act(async () => { fail('stale DASH failure') })
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('does not open a raw DASH manifest if the native guarded session is unavailable', async () => {
+    native.openStream.mockResolvedValueOnce(null)
+    const dash = vi.spyOn(dashAudio, 'attachDashAudio').mockResolvedValue(true)
+    const toggle = vi.fn()
+    const track = { ...sampleTrack, streamUrl: 'https://radio.example.com/example.mpd?source=test' }
+    await act(async () => root.render(
+      <AudioPlayerBar track={track} isPlaying volume={0.8} onTogglePlay={toggle} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await settle()
+    expect(dash).not.toHaveBeenCalled()
+    expect(host.querySelector('audio')?.getAttribute('src')).not.toBe(track.streamUrl)
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('protected stream player')
+    expect(toggle).toHaveBeenCalledTimes(1)
   })
 
   it('clears play intent after a fatal HLS error while keeping the engine message', async () => {
