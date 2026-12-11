@@ -479,6 +479,12 @@
   text-align: start;
 }
 
+/* A legacy status with no action must not intercept touches meant for the app.
+   Keep Undo toasts and standard toasts (which have Dismiss) interactive. */
+.ds-toast-stack .toast:not(:has(> button)) {
+  pointer-events: none;
+}
+
 .ds-toast-stack .kinora-notice-success { --notice-accent: var(--ok); }
 .ds-toast-stack .kinora-notice-warning { --notice-accent: var(--warn); }
 .ds-toast-stack .kinora-notice-error { --notice-accent: var(--bad); }
