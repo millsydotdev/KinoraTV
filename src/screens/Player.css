@@ -196,6 +196,27 @@
   pointer-events: none;
   z-index: 2;
 }
+.live-retained-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 10px;
+  color: var(--text-2);
+  font-size: 0.8em;
+}
+
+.live-retained-control > input {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.live-retained-control > span { text-align: end; }
+:root[data-mode='tv'] .live-retained-control > input { min-height: 48px; }
+
 .live-dual-timeline {
   display: grid;
   grid-template-columns: auto 1fr auto auto;

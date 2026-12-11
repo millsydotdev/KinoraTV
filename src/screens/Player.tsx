@@ -50,6 +50,7 @@ import { SyncPlayModal } from '../components/SyncPlayModal'
 import { calculateClockDrift, syncPlayManager } from '../lib/syncPlay'
 import { chapterMarkers, chapterAt, type ChapterInfo } from '../lib/chapters'
 import { ChapterTicks } from '../components/ChapterTicks'
+import { liveRetainedTimeline, retainedTimelineHas, stepLiveRetainedTimeline } from '../lib/liveRetainedTimeline'
 import { StoryboardFrame } from '../components/StoryboardFrame'
 import {
   parseStoryboardVtt,
@@ -666,6 +667,14 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const durationSec = hasRealStream && !channelItem
     ? (contextDuration > 0 ? Math.floor(contextDuration) : metadataDurationSec)
     : 0
+  const [liveRailHover, setLiveRailHover] = useState<{ ref: string; seconds: number } | null>(null)
+  const activeLiveRef = isTimeshiftEnabled && channelItem && activeStream?.isLive &&
+    activeStream.ref === item?.ref && hasTimeshiftWindow ? activeStream.ref : null
+  const readLiveWindow = () => activeLiveRef && videoRef.current
+    ? liveRetainedTimeline(videoRef.current.seekable, (store.dvrConfig?.timeshiftBufferMins ?? 60) * 60)
+    : null
+  const liveWindow = readLiveWindow()
+  const liveHoverTarget = liveRailHover?.ref === activeLiveRef ? liveRailHover?.seconds : undefined
   const canSeek = durationSec > 0 && playbackCtx.isSeekable
 
   // Media chapters and seekbar markers
@@ -2562,6 +2571,45 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   {hubStreamStatus === 'failed' ? 'OFFLINE' : hubStreamStatus.toUpperCase()}
                 </span>
               )}
+            </div>
+          )}
+
+          {liveWindow && activeLiveRef && (
+            <div className="live-retained-control">
+              <label htmlFor="live-retained-position">Live playback position</label>
+              <input id="live-retained-position" type="range" min={liveWindow.start} max={liveWindow.end} step="any"
+                value={Math.min(liveWindow.end, Math.max(liveWindow.start, contextCurrentTime))}
+                aria-valuetext={`${timecode(Math.max(0, liveWindow.edge - contextCurrentTime))} behind live`}
+                onChange={(event) => {
+                  const nowWindow = readLiveWindow()
+                  const target = Number(event.currentTarget.value)
+                  if (nowWindow && retainedTimelineHas(nowWindow, target)) contextSeek(target)
+                }}
+                onKeyDown={(event) => {
+                  const nowWindow = readLiveWindow()
+                  if (!nowWindow || !videoRef.current || !['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const target = event.key === 'Home' ? nowWindow.start : event.key === 'End' ? nowWindow.end
+                    : stepLiveRetainedTimeline(nowWindow, videoRef.current.currentTime, event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 1)
+                  if (target !== null && retainedTimelineHas(nowWindow, target)) contextSeek(target)
+                }}
+                onPointerMove={(event) => {
+                  if (event.pointerType === 'touch') return
+                  const nowWindow = readLiveWindow()
+                  const bounds = event.currentTarget.getBoundingClientRect()
+                  if (!nowWindow || bounds.width <= 0) return
+                  const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
+                  setLiveRailHover({ ref: activeLiveRef, seconds: nowWindow.start + fraction * (nowWindow.end - nowWindow.start) })
+                }}
+                onPointerLeave={() => setLiveRailHover(null)}
+                onPointerCancel={() => setLiveRailHover(null)}
+              />
+              <span className="tnum" aria-hidden="true">
+                {liveHoverTarget === undefined ? `${timecode(Math.max(0, liveWindow.edge - contextCurrentTime))} behind live`
+                  : retainedTimelineHas(liveWindow, liveHoverTarget) ? `${timecode(liveWindow.edge - liveHoverTarget)} behind live`
+                    : 'No retained video at this point'}
+              </span>
             </div>
           )}
 
