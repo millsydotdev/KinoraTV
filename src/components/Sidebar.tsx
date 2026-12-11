@@ -48,6 +48,7 @@ interface SidebarFlyout {
   top: number
   left: number
   railScrollTop: number
+  keepsCompactReveal: boolean
 }
 
 const navGroups: NavGroup[] = [
@@ -403,7 +404,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const compactPinned = compactPinnedState.profileId === profileId
     ? compactPinnedState.value
     : loadCompactPinned(profileId)
-  const compactOverlay = isCompactViewport && !isMobileViewport && (compactPinned || compactPointerInside || compactFocusInside)
+  const compactOverlay = isCompactViewport && !isMobileViewport
+    && (compactPinned || compactPointerInside || compactFocusInside || flyout?.keepsCompactReveal === true)
   const asideRef = useRef<HTMLElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const flyoutRef = useRef<HTMLElement>(null)
@@ -614,14 +616,31 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }, [flyout])
 
   useLayoutEffect(() => {
-    if (!flyout || !flyoutRef.current || !flyoutTriggerRef.current) return
-    const trigger = flyoutTriggerRef.current.getBoundingClientRect()
-    const height = flyoutRef.current.getBoundingClientRect().height
-    const top = Math.max(8, Math.min(trigger.top, window.innerHeight - height - 8))
-    if (top !== flyout.top) setFlyout((current) => current && { ...current, top })
-    const initial = flyoutRef.current.querySelector<HTMLElement>('a[aria-current="page"]')
-      ?? flyoutRef.current.querySelector<HTMLElement>('a[href]')
+    const panel = flyoutRef.current
+    const trigger = flyoutTriggerRef.current
+    if (!flyout || !panel || !trigger) return
+    const place = () => {
+      const anchor = trigger.getBoundingClientRect()
+      const bounds = panel.getBoundingClientRect()
+      const width = bounds.width || 232
+      const top = Math.max(8, Math.min(anchor.top, window.innerHeight - bounds.height - 8))
+      const left = anchor.right + width + 16 > window.innerWidth
+        ? Math.max(8, anchor.left - width - 8)
+        : anchor.right + 8
+      setFlyout((current) => {
+        if (!current || current.sectionId !== flyout.sectionId) return current
+        if (Math.abs(current.top - top) < 0.5 && Math.abs(current.left - left) < 0.5) return current
+        return { ...current, top, left }
+      })
+    }
+    place()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    observer?.observe(trigger)
+    observer?.observe(panel)
+    const initial = panel.querySelector<HTMLElement>('a[aria-current="page"]')
+      ?? panel.querySelector<HTMLElement>('a[href]')
     initial?.focus({ preventScroll: true })
+    return () => observer?.disconnect()
   }, [flyout?.sectionId])
 
   const openFlyout = (section: NavSection, trigger: HTMLButtonElement) => {
@@ -633,13 +652,16 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       ? Math.max(8, rect.left - flyoutWidth - 8)
       : rect.right + 8
     const railScrollTop = railRef.current?.scrollTop ?? 0
+    const keepsCompactReveal = compactOverlay && !compactPinned
     flyoutTriggerRef.current = trigger
-    setFlyout((current) => current?.sectionId === section.id ? null : { sectionId: section.id, top, left, railScrollTop })
+    setFlyout((current) => current?.sectionId === section.id
+      ? null
+      : { sectionId: section.id, top, left, railScrollTop, keepsCompactReveal })
   }
 
   const closeFlyout = (restoreFocus: boolean) => {
+    if (restoreFocus) flyoutTriggerRef.current?.focus({ preventScroll: true })
     setFlyout(null)
-    if (restoreFocus) requestAnimationFrame(() => flyoutTriggerRef.current?.focus())
   }
 
   useEffect(() => {

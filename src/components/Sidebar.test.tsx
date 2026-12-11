@@ -319,6 +319,50 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(sidebar.classList.contains('is-compact-overlay')).toBe(false)
   })
 
+  it('owns the temporary compact reveal through a flyout, but releases it on outside click and navigation', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    await mount('/')
+    const sidebar = container.querySelector<HTMLElement>('.sidebar')!
+    const trigger = sidebar.querySelector<HTMLButtonElement>('button[title="Live TV"]')!
+    const flyout = () => document.querySelector<HTMLElement>('#sidebar-flyout-live')
+    const moveIn = () => act(async () => { sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })) })
+    const moveOut = () => act(async () => { sidebar.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })) })
+
+    await act(async () => trigger.click())
+    expect(flyout()).not.toBeNull()
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+    await act(async () => document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+
+    await moveIn()
+    await act(async () => trigger.click())
+    expect(flyout()?.contains(document.activeElement)).toBe(true)
+    await moveOut()
+    expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
+    expect(sidebar.querySelector('[aria-label="Pin sidebar open"]')?.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    expect(flyout()).toBeNull()
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+
+    await moveIn()
+    await act(async () => trigger.click())
+    await moveOut()
+    const channels = flyout()?.querySelector<HTMLAnchorElement>('a[href="/live?view=channels"]')
+    expect(channels).toBeTruthy()
+    await act(async () => channels!.click())
+    expect(flyout()).toBeNull()
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+    expect(localStorage.getItem('kinora.sidebar.pinned.v1.default')).toBeNull()
+  })
+
   it('pins compact navigation open per profile and unpins it on request', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),
