@@ -1019,7 +1019,11 @@ function AppearanceStep({
   const [reduceTransparencyDraft, setReduceTransparencyDraft] = useState(savedPrefs.reduceTransparency)
   const [saveError, setSaveError] = useState(false)
 
+  const draftOwner = useRef(profileId)
+
   useEffect(() => {
+    if (draftOwner.current === profileId) return
+    draftOwner.current = profileId
     setDraft(appearanceLookSettings(savedPrefs))
     setReduceMotionDraft(savedPrefs.reduceMotion)
     setReduceTransparencyDraft(savedPrefs.reduceTransparency)
