@@ -75,6 +75,21 @@ try {
       }
       await page.keyboard.press('Escape')
       await page.waitForFunction(() => document.activeElement?.classList.contains('header-hub-toggle-btn'))
+      // KQA-011: arrow navigation selects and focuses the active slide dot.
+      const slideTabs = page.getByRole('tablist', { name: 'Hero slides' }).getByRole('tab')
+      await slideTabs.first().focus()
+      await page.keyboard.press('ArrowRight')
+      assert.equal(await slideTabs.nth(1).getAttribute('aria-selected'), 'true')
+      assert.equal(await slideTabs.nth(1).evaluate((tab) => tab === document.activeElement), true)
+      assert.equal(await slideTabs.first().getAttribute('tabindex'), '-1')
+      await page.keyboard.press('End')
+      assert.equal(await slideTabs.last().getAttribute('aria-selected'), 'true')
+      await page.keyboard.press('ArrowRight')
+      assert.equal(await slideTabs.first().getAttribute('aria-selected'), 'true')
+      await page.keyboard.press('ArrowLeft')
+      assert.equal(await slideTabs.last().getAttribute('aria-selected'), 'true')
+      await page.keyboard.press('Home')
+      assert.equal(await slideTabs.first().getAttribute('aria-selected'), 'true')
       await page.close()
       console.log(`PASS: ${width}x${height} ${theme} Home hero, badge, overflow and keyboard focus`)
     }

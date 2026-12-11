@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type Ref } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -48,8 +48,10 @@ function HomeHero({
   const store = useStore()
   const toast = useToast()
   const [carouselIndex, setCarouselIndex] = useState(0)
+  const heroTabsId = useId()
+  const selectedSlide = carouselIndex % Math.max(1, slides.length)
 
-  const currentSlide = slides[carouselIndex % Math.max(1, slides.length)]
+  const currentSlide = slides[selectedSlide]
   const sampleMode = store.demoTitles
 
   const isLiveMovie = currentSlide?.kind === 'live' && Boolean(
@@ -142,7 +144,12 @@ function HomeHero({
         </div>
       )}
 
-      <div className="home-hero-inner">
+      <div
+        className="home-hero-inner"
+        id={slides.length > 1 ? `${heroTabsId}-slide` : undefined}
+        role={slides.length > 1 ? 'tabpanel' : undefined}
+        aria-labelledby={slides.length > 1 ? `${heroTabsId}-tab-${selectedSlide}` : undefined}
+      >
         <span className="home-hero-tag">
           <Icon name="play" size={11} />
           {currentSlide?.kicker ?? 'Featured'}
@@ -249,7 +256,7 @@ function HomeHero({
           <button
             type="button"
             className="home-hero-nav-arrow prev"
-            onClick={() => setCarouselIndex((i) => (i - 1 + slides.length) % slides.length)}
+            onClick={() => setCarouselIndex((i) => (i % slides.length - 1 + slides.length) % slides.length)}
             aria-label="Previous slide"
             title="Previous slide"
           >
@@ -264,16 +271,38 @@ function HomeHero({
           >
             <Icon name="right" size={18} />
           </button>
-          <div className="home-hero-dots" role="tablist" aria-label="Hero slides">
-            {slides.slice(0, 5).map((_, i) => (
+          <div
+            className="home-hero-dots"
+            role="tablist"
+            aria-label="Hero slides"
+            onKeyDown={(event) => {
+              const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
+              const current = tabs.indexOf(event.target as HTMLButtonElement)
+              if (current < 0) return
+              let next: number
+              if (event.key === 'ArrowRight') next = (current + 1) % tabs.length
+              else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length
+              else if (event.key === 'Home') next = 0
+              else if (event.key === 'End') next = tabs.length - 1
+              else return
+              event.preventDefault()
+              event.stopPropagation()
+              setCarouselIndex(next)
+              tabs[next]?.focus()
+            }}
+          >
+            {slides.map((slide, i) => (
               <button
-                key={i}
+                key={slide.ref}
+                id={`${heroTabsId}-tab-${i}`}
                 type="button"
                 role="tab"
-                className={`home-hero-dot hero-carousel-dot ${i === (carouselIndex % slides.length) ? 'is-active' : ''}`}
+                className={`home-hero-dot hero-carousel-dot ${i === selectedSlide ? 'is-active' : ''}`}
                 onClick={() => setCarouselIndex(i)}
                 aria-label={`Slide ${i + 1}`}
-                aria-selected={i === carouselIndex % slides.length}
+                aria-selected={i === selectedSlide}
+                aria-controls={`${heroTabsId}-slide`}
+                tabIndex={i === selectedSlide ? 0 : -1}
               />
             ))}
           </div>
