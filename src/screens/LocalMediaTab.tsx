@@ -5,6 +5,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
 import { LocalMediaArt } from '../components/Tiles'
+import { PersonalPhotos } from '../components/PersonalPhotos'
 import { useToast } from '../components/Toast'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import { inNativeShell, type LocalLibrary } from '../lib/native'
@@ -232,6 +233,7 @@ export function LocalMediaTab() {
     <div className="local-media-tab">
       {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
       {!inNativeShell() && <p className="muted" role="note">Local folder access requires the Kinora desktop app. A browser cannot grant access to arbitrary folders.</p>}
+      {!fromOnboarding && <PersonalPhotos key={store.activeProfile.id} />}
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
         <section className="storage-overview-card" aria-label="System Storage Overview">
