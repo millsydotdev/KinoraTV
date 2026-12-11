@@ -78,3 +78,37 @@ describe('Library viewing history cleanup', () => {
     expect(clear?.hasAttribute('disabled')).toBe(true)
   })
 })
+
+describe('saved Library titles with inaccessible sources', () => {
+  const unavailableExternal = 'movie:xt:fixture-provider:101'
+  const unavailableLocal = 'local-movie:fixture-disk'
+
+  const renderSavedList = (tab: 'favourites' | 'watchlist', library: object) => {
+    localStorage.setItem('kinora.library.v2', JSON.stringify(library))
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/library?tab=${tab}`]}>
+        <ProfileProvider><StoreProvider initialDemo={false}>
+          <ToastProvider><Library /></ToastProvider>
+        </StoreProvider></ProfileProvider>
+      </MemoryRouter>,
+    )
+    return new DOMParser().parseFromString(html, 'text/html').querySelector('#lib-panel')!
+  }
+
+  it('distinguishes an unavailable saved favourite from an empty profile', () => {
+    const panel = renderSavedList('favourites', { favourites: [unavailableExternal] })
+    expect(panel.textContent).toContain('Saved favourites unavailable')
+    expect(panel.textContent).not.toContain('No favourites yet')
+    expect(panel.querySelector('a[href="/sources"]')?.textContent).toBe('Manage sources')
+    expect(panel.textContent).not.toContain('fixture-provider')
+  })
+
+  it('offers both reconnect paths without constructing a playable-looking card for a missing file', () => {
+    const panel = renderSavedList('watchlist', { watchlist: [unavailableExternal, unavailableLocal] })
+    expect(panel.textContent).toContain('Saved watchlist items unavailable')
+    expect(panel.textContent).not.toContain('Local Film')
+    expect(panel.querySelector('a[href="/sources"]')?.textContent).toBe('Manage sources')
+    expect(panel.querySelector('a[href="/library?tab=local"]')?.textContent).toBe('Manage local folders')
+    expect(panel.querySelector('a[href*="fixture-disk"]')).toBeNull()
+  })
+})

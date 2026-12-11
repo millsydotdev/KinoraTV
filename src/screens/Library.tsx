@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, type Ref } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { DropdownSelect } from '../components/design-system'
-import { resolve, type Resolved } from '../data/refs'
+import { localEpisodeRef, localMovieRef, localSeriesRef, resolve, type Resolved } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
@@ -557,6 +557,7 @@ function ItemGrid({
 function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const now = useNow()
   const store = useStore()
+  const { catalogue } = useLocalMedia()
   const { isKidsMode } = useProfiles()
   const toast = useToast()
   const [kind, setKind] = useState<Kind>('all')
@@ -569,7 +570,40 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const targetRefs = isKidsMode
     ? rawList.filter((r) => isRefKidSafe(r, isKidsMode, store.findChannel, findCatalogTitle))
     : rawList
-  const all = resolveAll(targetRefs, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries)
+  const isLocal = (ref: string) => /^local-(?:movie|series|episode):/.test(ref)
+  const savedLocal = useMemo(() => {
+    const wanted = new Set(targetRefs.filter(isLocal))
+    const matches = new Map<string, { title: string; art: string; meta: string; href?: string }>()
+    if (wanted.size === 0) return matches
+    const set = (ref: string, title: string, art: string | null, meta: string, href?: string) => {
+      if (wanted.has(ref)) matches.set(ref, { title, art: art ?? '', meta, href })
+    }
+    for (const movie of catalogue.movies) {
+      set(localMovieRef(movie.id), movie.title, movie.artPath, [movie.resolution, 'Local Media'].filter(Boolean).join(' · '))
+    }
+    for (const series of catalogue.series) {
+      const seriesRef = localSeriesRef(series.id)
+      set(seriesRef, series.title, series.artPath, 'Local Media')
+      for (const season of series.seasons) {
+        for (const episode of season.episodes) {
+          set(localEpisodeRef(episode.id), episode.title || `Episode ${episode.episodeNumber}`, episode.artPath ?? series.artPath, series.title, `/series/${encodeURIComponent(seriesRef)}`)
+        }
+      }
+    }
+    return matches
+  }, [catalogue, targetRefs])
+  const all = targetRefs.flatMap((ref): Resolved[] => {
+    const local = savedLocal.get(ref)
+    if (isLocal(ref) && !local) return []
+    const item = resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries)
+    if (!item) return []
+    // Catalogue metadata is current even on the render before shared resolver effects run.
+    return local ? [{ ...item, title: local.title, art: local.art, meta: local.meta, href: local.href ?? item.href }] : [item]
+  })
+  const resolvedRefs = new Set(all.map((item) => item.ref))
+  const unavailable = targetRefs.filter((ref) => !resolvedRefs.has(ref))
+  const unavailableLocal = unavailable.some(isLocal)
+  const unavailableExternal = unavailable.some((ref) => !isLocal(ref))
   const items = all.filter((r) => kind === 'all' || r.kind === kind).sort((a, b) => (sort === 'title' ? a.title.localeCompare(b.title) : 0))
   const kinds: Kind[] = list === 'favourites' ? ['all', 'channel', 'movie', 'series'] : ['all', 'movie', 'series']
   const kindLabel: Record<Kind, string> = { all: 'All', channel: 'Channels', movie: 'Movies', series: 'TV Shows' }
@@ -595,6 +629,14 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const toggleSelect = (ref: string) => {
     setSelectedRefs((prev) => prev.includes(ref) ? prev.filter((x) => x !== ref) : [...prev, ref])
   }
+
+  const unavailableNote = 'Unavailable items are still saved. Reconnect their sources to see them here again.'
+  const reconnectActions = (
+    <div className="title-actions">
+      {unavailableExternal && <Link to="/sources" className="btn btn-ghost">Manage sources</Link>}
+      {unavailableLocal && <Link to="/library?tab=local" className="btn btn-ghost">Manage local folders</Link>}
+    </div>
+  )
 
   return (
     <>
@@ -685,7 +727,24 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
         </div>
       )}
 
-      {items.length === 0 ? (
+      {unavailable.length > 0 && (all.length === 0 ? (
+        <StateBlock
+          icon="folder"
+          title={list === 'watchlist' ? 'Saved watchlist items unavailable' : 'Saved favourites unavailable'}
+          action={reconnectActions}
+        >
+          {unavailableNote}
+        </StateBlock>
+      ) : (
+        <div className="lib-toolbar">
+          <div role="status">
+            <h3 className="section-title">{unavailable.length} saved {unavailable.length === 1 ? 'item' : 'items'} unavailable</h3>
+            <p className="faint">{unavailableNote}</p>
+          </div>
+          {reconnectActions}
+        </div>
+      ))}
+      {all.length === 0 && unavailable.length > 0 ? null : items.length === 0 ? (
         <StateBlock
           icon={list === 'watchlist' ? 'bookmark' : 'heart'}
           title={all.length === 0 ? (list === 'watchlist' ? 'Your watchlist is empty' : 'No favourites yet') : `No ${kindLabel[kind].toLowerCase()} here`}
