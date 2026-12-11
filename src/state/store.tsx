@@ -356,13 +356,9 @@ export function dropSourceRefs(l: Library, sourceId: string, remap: ReadonlyMap<
 /** How long to wait for the saved-sources file before starting without it (and without saving over it). */
 const RESTORE_TIMEOUT_MS = 5000
 
-type PlaylistRemovalResult = 'saved' | 'session' | 'failed'
-type PlaylistRemoval = {
-  id: string
-  actorId: string
-  started: boolean
-  resolve: (result: PlaylistRemovalResult) => void
-}
+type SourceRemovalResult = 'saved' | 'session' | 'failed'
+type SourceRemovalTarget = { kind: 'playlist'; id: string; actorId: string } | { kind: 'guide'; id: string }
+type SourceRemoval = SourceRemovalTarget & { started: boolean; resolve: (result: SourceRemovalResult) => void }
 
 const toggleIn = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [item, ...list])
 
@@ -687,9 +683,17 @@ function useStoreValue(
   const [storageNotice, setStorageNotice] = useState<StorageNotice | 'save-failed' | null>(null)
   const canSave = useRef(false)
   const lastSaved = useRef('')
-  const [playlistRemoval, setPlaylistRemoval] = useState<PlaylistRemoval | null>(null)
-  const pendingPlaylistRemoval = useRef<PlaylistRemoval | null>(null)
+  const [sourceRemoval, setSourceRemoval] = useState<SourceRemoval | null>(null)
+  const pendingSourceRemoval = useRef<SourceRemoval | null>(null)
   const applyPlaylistRemoval = useRef<(id: string, actor: string | null) => void>(() => {})
+  const queueSourceRemoval = useCallback((target: SourceRemovalTarget): Promise<SourceRemovalResult> => {
+    if (!restored || !canSave.current || pendingSourceRemoval.current) return Promise.resolve('failed')
+    return new Promise((resolve) => {
+      const intent: SourceRemoval = { ...target, started: false, resolve }
+      pendingSourceRemoval.current = intent
+      setSourceRemoval(intent)
+    })
+  }, [restored])
   // XMLTV guides (definitions and hand-picked matches); their programmes are held by Rust.
   const [guides, setGuides] = useState<GuideSource[]>(initialGuides)
   const [mappings, setMappings] = useState<Mapping[]>(initialMappings)
@@ -879,26 +883,38 @@ function useStoreValue(
         enabled: enabled !== false,
       })),
     }
-    if (playlistRemoval) {
+    if (sourceRemoval) {
       // Keep the shared config intact in memory until the same serial writer
       // that owns ordinary source saves acknowledges this removal.
-      if (playlistRemoval.started) return
-      playlistRemoval.started = true
-      const { id, actorId, resolve } = playlistRemoval
-      const withoutPlaylist: SavedState = {
+      if (sourceRemoval.started) return
+      sourceRemoval.started = true
+      const { id, kind, resolve } = sourceRemoval
+      const withoutSource: SavedState = kind === 'playlist' ? {
         ...saved,
         sources: saved.sources.filter((source) => source.id !== id),
         guides: saved.guides.map((guide) => ({ ...guide, playlists: guide.playlists.filter((playlist) => playlist !== id) })),
         mappings: saved.mappings.filter((mapping) => !mapping.channel.startsWith(`${id}~`)),
+      } : {
+        ...saved,
+        guides: saved.guides.filter((guide) => guide.id !== id),
+        mappings: saved.mappings.filter((mapping) => mapping.guide !== id),
       }
-      const finish = (result: PlaylistRemovalResult) => {
-        pendingPlaylistRemoval.current = null
-        setPlaylistRemoval(null)
+      const finish = (result: SourceRemovalResult) => {
+        pendingSourceRemoval.current = null
+        setSourceRemoval(null)
         resolve(result)
       }
-      void saveSources(withoutPlaylist).then(() => {
-        lastSaved.current = fingerprintJson(JSON.stringify(withoutPlaylist))
-        applyPlaylistRemoval.current(id, actorId)
+      void saveSources(withoutSource).then(() => {
+        lastSaved.current = fingerprintJson(JSON.stringify(withoutSource))
+        if (sourceRemoval.kind === 'playlist') {
+          applyPlaylistRemoval.current(id, sourceRemoval.actorId)
+        } else {
+          setGuides((current) => current.filter((guide) => guide.id !== id))
+          setMappings((current) => current.filter((mapping) => mapping.guide !== id))
+          // Only forget programmes once the owning definition is durably gone.
+          // If cleanup fails, the next clean source load prunes the orphan.
+          void forgetGuide(id).catch(() => undefined)
+        }
         setStorageNotice((notice) => notice === 'save-failed' ? null : notice)
         finish('saved')
       }, () => {
@@ -916,7 +932,7 @@ function useStoreValue(
       () => setStorageNotice((n) => (n === 'save-failed' ? null : n)),
       () => setStorageNotice('save-failed'),
     )
-  }, [playlists, guides, mappings, xtreamSources, restored, playlistRemoval])
+  }, [playlists, guides, mappings, xtreamSources, restored, sourceRemoval])
 
   const xtreamChannels = useMemo(() => {
     const list: Channel[] = []
@@ -1480,21 +1496,16 @@ function useStoreValue(
         setPlaylists((l) => l.map((s) => (s.id === id ? { ...s, label: fileLabel(file.name) } : s)))
         return run(id, () => readPlaylistFile(file))
       },
-      removePlaylist: (id: string): Promise<PlaylistRemovalResult> => {
-        if (!playlists.some((source) => source.id === id) || pendingPlaylistRemoval.current) return Promise.resolve('failed')
+      removePlaylist: (id: string): Promise<SourceRemovalResult> => {
+        if (!playlists.some((source) => source.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
         if (!inNativeShell()) {
           applyPlaylistRemoval.current(id, null)
           return Promise.resolve('session')
         }
-        if (!restored || !canSave.current) return Promise.resolve('failed')
-        return new Promise((resolve) => {
-          const intent: PlaylistRemoval = { id, actorId: profileId, started: false, resolve }
-          pendingPlaylistRemoval.current = intent
-          setPlaylistRemoval(intent)
-        })
+        return queueSourceRemoval({ kind: 'playlist', id, actorId: profileId })
       },
     }
-  }, [playlists, profileId, restored])
+  }, [playlists, profileId, queueSourceRemoval])
 
   // The acknowledgement (or explicitly session-only browser removal) applies
   // to the latest live lists, including unrelated edits made during the save.
@@ -1641,10 +1652,14 @@ function useStoreValue(
         setGuides((l) => l.map((g) => (g.id === id ? { ...g, label: fileLabel(file.name) } : g)))
         return run(id, () => readGuideFile(id, file))
       },
-      removeGuide: (id: string) => {
-        setGuides((l) => l.filter((g) => g.id !== id))
-        setMappings((l) => l.filter((m) => m.guide !== id))
-        void forgetGuide(id).catch(() => undefined) // its cache is also pruned at the next start
+      removeGuide: (id: string): Promise<SourceRemovalResult> => {
+        if (!guides.some((guide) => guide.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
+        if (!inNativeShell()) {
+          setGuides((current) => current.filter((guide) => guide.id !== id))
+          setMappings((current) => current.filter((mapping) => mapping.guide !== id))
+          return Promise.resolve('session')
+        }
+        return queueSourceRemoval({ kind: 'guide', id })
       },
       setGuidePlaylists: (id: string, playlists: string[]) => setGuides((l) => l.map((g) => (g.id === id ? { ...g, playlists } : g))),
       setMapping: (channel: string, guide: string, xmltvId: string) => {
@@ -1661,7 +1676,7 @@ function useStoreValue(
         setMappings((l) => l.filter((m) => !members.includes(m.channel)))
       },
     }
-  }, [findChannel])
+  }, [findChannel, guides, queueSourceRemoval])
 
   // Scheduled source & guide refresh with backoff (Finding 18).
   const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(() => {

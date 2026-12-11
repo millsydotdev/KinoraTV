@@ -76,14 +76,14 @@ export function Sources() {
   const highlightId = params.get('highlight')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [removeId, setRemoveId] = useState<string | null>(null)
-  const [removingPlaylist, setRemovingPlaylist] = useState(false)
+  const [removingSource, setRemovingSource] = useState(false)
   const inFlightRemove = useRef(false)
   const removeIdRef = useRef(removeId)
   removeIdRef.current = removeId
-  const [playlistRemoveFailure, setPlaylistRemoveFailure] = useState<string | null>(null)
+  const [sourceRemoveFailure, setSourceRemoveFailure] = useState<{ id: string; message: string } | null>(null)
   const closeRemove = () => {
     setRemoveId(null)
-    setPlaylistRemoveFailure(null)
+    setSourceRemoveFailure(null)
   }
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
   const [stalkerModalOpen, setStalkerModalOpen] = useState(false)
@@ -109,33 +109,39 @@ export function Sources() {
     toast(`${s.name} is a sample source; nothing is fetched for it.`)
   }
   const remove = () => {
-    if (playlistToRemove) {
+    const target = playlistToRemove ?? guideToRemove
+    if (target) {
       if (inFlightRemove.current) return
-      const target = playlistToRemove
+      const isPlaylist = Boolean(playlistToRemove)
       inFlightRemove.current = true
-      setRemovingPlaylist(true)
-      setPlaylistRemoveFailure(null)
+      setRemovingSource(true)
+      setSourceRemoveFailure(null)
       const reportFailure = () => {
-        if (removeIdRef.current === target.id) setPlaylistRemoveFailure(target.id)
-        else toast('Could not save the removal. The playlist and saved items are unchanged.')
+        const message = isPlaylist
+          ? 'Could not save the removal. The playlist and saved items are unchanged.'
+          : 'Could not save the removal. The guide and saved listings are unchanged.'
+        if (removeIdRef.current === target.id) setSourceRemoveFailure({ id: target.id, message })
+        else toast(message)
       }
-      void store.removePlaylist(target.id).then((result) => {
+      const request = isPlaylist ? store.removePlaylist(target.id) : store.removeGuide(target.id)
+      void request.then((result) => {
         if (result === 'failed') {
           reportFailure()
           return
         }
-        toast(result === 'saved'
-          ? `Removed ${target.name} and its channels`
-          : `Hidden ${target.name} for this session. Saved Library items were not changed.`)
+        if (result === 'saved') {
+          toast(isPlaylist ? `Removed ${target.name} and its channels` : `Removed ${target.name} from Sources`)
+        } else {
+          toast(isPlaylist
+            ? `Hidden ${target.name} for this session. Saved Library items were not changed.`
+            : `Hidden ${target.name} for this session. Saved listings were not changed.`)
+        }
         setRemoveId((current) => current === target.id ? null : current)
       }, reportFailure).finally(() => {
         inFlightRemove.current = false
-        setRemovingPlaylist(false)
+        setRemovingSource(false)
       })
       return
-    } else if (guideToRemove) {
-      store.removeGuide(guideToRemove.id)
-      toast(`Removed ${guideToRemove.name} and its programmes`)
     } else if (xtreamToRemove) {
       void store.removeXtreamSource(xtreamToRemove.id).then(() => toast(`Removed ${xtreamToRemove.name}`)).catch(() => toast('Kinora could not disconnect this provider.'))
     } else if (toRemove) {
@@ -408,18 +414,20 @@ export function Sources() {
           onClose={closeRemove}
           title="Remove this source?"
           footer={<>
-            <button type="button" className="btn btn-secondary" disabled={removingPlaylist} onClick={closeRemove}>Keep it</button>
-            <button type="button" className="btn btn-danger" aria-disabled={removingPlaylist || undefined} onClick={remove}>
-              {removingPlaylist ? 'Removing…' : playlistRemoveFailure === removeId && removeId ? 'Retry removal' : 'Remove source'}
+            <button type="button" className="btn btn-secondary" disabled={removingSource} onClick={closeRemove}>Keep it</button>
+            <button type="button" className="btn btn-danger" aria-disabled={removingSource || undefined} onClick={remove}>
+              {removingSource ? 'Removing…' : sourceRemoveFailure?.id === removeId ? 'Retry removal' : 'Remove source'}
             </button>
           </>}
         >
           {playlistToRemove && <p className="muted">{playlistToRemove.name} and its {playlistToRemove.channels.length} channels {inNativeShell()
             ? 'will be removed from Live TV, and from your favourites, history and collections. Other sources are not affected.'
             : 'will be hidden for this browser session. Saved Library items will not change.'}</p>}
-          {removingPlaylist && <p role="status">Saving this change…</p>}
-          {playlistRemoveFailure === removeId && removeId && <p className="field-error" role="alert">Could not save the removal. The playlist and saved items are unchanged.</p>}
-          {guideToRemove && <p className="muted">{guideToRemove.name} and the programmes Kinora keeps from it will be removed, with any channels you matched to it by hand. Your channels, favourites and history are not affected.</p>}
+          {removingSource && <p role="status">Saving this change…</p>}
+          {sourceRemoveFailure && sourceRemoveFailure.id === removeId && <p className="field-error" role="alert">{sourceRemoveFailure.message}</p>}
+          {guideToRemove && <p className="muted">{guideToRemove.name} {inNativeShell()
+            ? 'will be removed from Sources, including its hand matches. Kinora can then clear its cached listings. Your channels, favourites and history are not affected.'
+            : 'will be hidden for this browser session. Saved listings and Library items will not change.'}</p>}
           {xtreamToRemove && <p className="muted">{xtreamToRemove.name} and its imported movies and series will be removed. Your M3U playlists and XMLTV guides are not affected.</p>}
           {toRemove && <p className="muted">{toRemove.name} will be removed{toRemove.streams ? `, along with the ${toRemove.streams.total} streams it lists` : ''}. Channels other sources provide are not affected.</p>}
         </Dialog>

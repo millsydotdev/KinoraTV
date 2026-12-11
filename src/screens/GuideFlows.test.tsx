@@ -1427,6 +1427,69 @@ describe('managing a guide', () => {
     expect(JSON.parse(localStorage.getItem('kinora.library.v1') ?? '{}').favourites).toEqual([`channel:${channelId('tvg:one')}`])
   })
 
+  it('keeps XMLTV cache and hand matches until the shared writer acknowledges a retry', async () => {
+    const target = { ...savedGuide, origin: 'file' as const, url: null, label: 'cached.xml' }
+    const sibling = { ...target, id: 'gd-sibling', name: 'Sibling guide' }
+    const mappings = [
+      { channel: channelId('tvg:gone'), guide: target.id, xmltvId: 'Gone.Real' },
+      { channel: channelId('tvg:one'), guide: sibling.id, xmltvId: 'One.uk' },
+    ]
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ favourites: [`channel:${channelId('tvg:one')}`] }))
+    native.loadSources.mockResolvedValue(loaded([target, sibling], mappings))
+    await mount('/sources')
+    const libraryBefore = localStorage.getItem('kinora.library.v2')
+    const rejection = deferred<void>()
+    native.saveSources.mockReturnValueOnce(rejection.promise)
+    await openSource(target.name)
+    await click(button('Remove'))
+    await click(button('Remove source'))
+    expect(text()).toContain('Saving this change')
+    expect(activeStore.mappings).toEqual(mappings)
+    expect(activeStore.guides.some((guide) => guide.id === target.id)).toBe(true)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    await act(async () => rejection.reject(new Error('Fixture write denied')))
+    await settle()
+    expect(text()).toContain('The guide and saved listings are unchanged.')
+    expect(activeStore.mappings).toEqual(mappings)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(localStorage.getItem('kinora.library.v2')).toBe(libraryBefore)
+
+    const accepted = deferred<void>()
+    native.saveSources.mockReturnValueOnce(accepted.promise)
+    native.removeGuide.mockRejectedValueOnce(new Error('Fixture cache cleanup unavailable'))
+    await click(button('Retry removal'))
+    await act(async () => activeStore.setGuidePlaylists(sibling.id, []))
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    await act(async () => accepted.resolve())
+    await settle()
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(target.id)
+    expect(lastState()).toMatchObject({ guides: [{ id: sibling.id, playlists: [] }], mappings: [mappings[1]] })
+    expect(activeStore.mappings).toEqual([mappings[1]])
+    expect(localStorage.getItem('kinora.library.v2')).toBe(libraryBefore)
+    expect(text()).toContain('Removed UK guide from Sources')
+    expect(text()).not.toContain('Removed UK guide and its programmes')
+  })
+
+  it('hides a bridge-free session guide without claiming persisted removal or native cache cleanup', async () => {
+    native.inNativeShell.mockReturnValue(false)
+    native.loadSources.mockResolvedValue(null)
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ favourites: ['movie:harbour-lights'] }))
+    await mount('/sources')
+    const storedLibrary = localStorage.getItem('kinora.library.v2')
+    await act(async () => {
+      activeStore.addGuide('gd-session', { name: 'Session guide', origin: 'file', url: null, label: 'session.xml', playlists: [] }, summary())
+      activeStore.addGuide('gd-other', { name: 'Other guide', origin: 'file', url: null, label: 'other.xml', playlists: [] }, summary())
+    })
+    await openSource('Session guide')
+    await click(button('Remove'))
+    await click(button('Remove source'))
+    expect(text()).toContain('Hidden Session guide for this session. Saved listings were not changed.')
+    expect(activeStore.guides.map((guide) => guide.id)).toEqual(['gd-other'])
+    expect(localStorage.getItem('kinora.library.v2')).toBe(storedLibrary)
+    expect(native.saveSources).not.toHaveBeenCalled()
+    expect(native.removeGuide).not.toHaveBeenCalled()
+  })
+
   it('removing a playlist takes it out of its guides and drops its hand matches', async () => {
     native.loadSources.mockResolvedValue(loaded([savedGuide], [{ channel: channelId('tvg:gone'), guide: 'gd-g1', xmltvId: 'Gone.Real' }]))
     await mount('/sources')
