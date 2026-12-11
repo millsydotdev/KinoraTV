@@ -159,6 +159,29 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     expect(host.textContent).toContain('channel:bbc-one')
   })
 
+  it('replaces the image without changing the saved artwork role or media target', async () => {
+    const before = saveCustomArtwork({
+      contentId: 'episode:ninth-ward/s2e1', title: 'Return Fare', artworkType: 'episode-still',
+      aspectRatio: '16:9', dataUrl: `data:image/png;base64,${TINY_PNG_BASE64}`,
+      fileName: 'existing-still.png', fileSize: 96, width: 640, height: 360, mimeType: 'image/png',
+    })
+    await mount()
+    const replace = host.querySelector<HTMLButtonElement>('button[title="Replace with a new image"]')
+    expect(replace).not.toBeNull()
+    await act(async () => { replace!.click() })
+    await selectFileInModal(makeDisposablePng('square-replacement.png'))
+    expect(host.querySelector('[aria-label="Existing artwork assignment"]')?.textContent).toContain('Episode Still · Return Fare')
+    expect(host.querySelector('.artwork-type-btn')).toBeNull()
+    const save = Array.from(host.querySelectorAll<HTMLButtonElement>('.artwork-modal-footer button')).find((button) => button.textContent?.includes('Save Replacement'))
+    expect(save).toBeDefined()
+    await act(async () => { save!.click() })
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(listCustomArtworks()).toEqual([expect.objectContaining({
+      id: before.id, contentId: before.contentId, title: before.title, artworkType: 'episode-still',
+      fileName: 'square-replacement.png', aspectRatio: '1:1', width: 256, height: 256,
+    })])
+  })
+
   it('preserves existing artwork and shows an error alert when removal persistence fails, then removes on retry', async () => {
     saveCustomArtwork({
       contentId: 'channel:bbc-two',

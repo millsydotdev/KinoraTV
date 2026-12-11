@@ -391,17 +391,9 @@ function ArtworkUploadModal({
   )
 
   const [artworkType, setArtworkType] = useState<CustomArtworkType>(replacing?.artworkType ?? 'channel-logo')
-  const [targetKind, setTargetKind] = useState<'channel' | 'movie' | 'series' | 'custom'>(() => {
-    if (!replacing) return 'channel'
-    if (replacing.artworkType === 'channel-logo' && store.channels.some((c) => c.id === replacing.contentId || c.tvgId === replacing.contentId)) {
-      return 'channel'
-    }
-    if (replacing.artworkType === 'movie-poster' || replacing.artworkType === 'movie-backdrop') return 'movie'
-    if (replacing.artworkType === 'series-poster' || replacing.artworkType === 'series-backdrop') return 'series'
-    return 'custom'
-  })
-  const [selectedTargetId, setSelectedTargetId] = useState<string>(replacing?.contentId ?? '')
-  const [customTitle, setCustomTitle] = useState<string>(replacing?.title ?? '')
+  const [targetKind, setTargetKind] = useState<'channel' | 'movie' | 'series' | 'custom'>('channel')
+  const [selectedTargetId, setSelectedTargetId] = useState('')
+  const [customTitle, setCustomTitle] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -415,7 +407,8 @@ function ArtworkUploadModal({
         fileName: file.name,
         fileSize: file.size,
       })
-      // Auto-suggest artwork type from aspect ratio
+      // Only new assignments suggest a role. Replacing the file keeps its existing target and role.
+      if (replacing) return
       if (processed.aspectRatio === '1:1') {
         setArtworkType('channel-logo')
         setTargetKind('channel')
@@ -439,10 +432,10 @@ function ArtworkUploadModal({
       return
     }
 
-    let contentId = selectedTargetId.trim()
-    let title = customTitle.trim()
+    let contentId = replacing?.contentId ?? selectedTargetId.trim()
+    let title = replacing?.title ?? customTitle.trim()
 
-    if (targetKind === 'channel') {
+    if (!replacing && targetKind === 'channel') {
       const ch = store.channels.find((c) => c.id === contentId || c.tvgId === contentId)
       if (ch) {
         title = title || ch.name
@@ -464,7 +457,7 @@ function ArtworkUploadModal({
       saveCustomArtwork({
         contentId,
         title,
-        artworkType,
+        artworkType: replacing?.artworkType ?? artworkType,
         aspectRatio: fileData.aspectRatio,
         dataUrl: fileData.dataUrl,
         fileName: fileData.fileName,
@@ -482,7 +475,7 @@ function ArtworkUploadModal({
       return
     }
 
-    toast(`Custom artwork assigned to ${title}`)
+    toast(replacing ? `Replaced artwork for ${title}` : `Custom artwork assigned to ${title}`)
     onSaved()
   }
 
@@ -567,113 +560,123 @@ function ArtworkUploadModal({
             )}
           </div>
 
-          {/* STEP 2: Artwork Type */}
-          <div className="artwork-modal-section">
-            <label className="artwork-modal-label">2. Artwork Category</label>
-            <div className="artwork-types-grid">
-              {ARTWORK_TYPES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`artwork-type-btn ${artworkType === t.id ? 'is-active' : ''}`}
-                  onClick={() => setArtworkType(t.id)}
-                >
-                  <span className="artwork-type-label">{t.label}</span>
-                  <span className="artwork-type-ratio faint">{t.ratio}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* STEP 3: Assignment Target */}
-          <div className="artwork-modal-section">
-            <label className="artwork-modal-label">3. Target Assignment</label>
-            <div className="artwork-targets-tabs">
-              <button
-                type="button"
-                className={`artwork-target-tab ${targetKind === 'channel' ? 'is-active' : ''}`}
-                onClick={() => setTargetKind('channel')}
-              >
-                TV Channel
-              </button>
-              <button
-                type="button"
-                className={`artwork-target-tab ${targetKind === 'movie' ? 'is-active' : ''}`}
-                onClick={() => setTargetKind('movie')}
-              >
-                Movie
-              </button>
-              <button
-                type="button"
-                className={`artwork-target-tab ${targetKind === 'series' ? 'is-active' : ''}`}
-                onClick={() => setTargetKind('series')}
-              >
-                TV Series
-              </button>
-              <button
-                type="button"
-                className={`artwork-target-tab ${targetKind === 'custom' ? 'is-active' : ''}`}
-                onClick={() => setTargetKind('custom')}
-              >
-                Custom ID
-              </button>
-            </div>
-
-            {targetKind === 'channel' && (
-              <div className="artwork-select-wrap">
-                <select
-                  className="artwork-select"
-                  value={selectedTargetId}
-                  onChange={(e) => {
-                    setSelectedTargetId(e.target.value)
-                    const ch = store.channels.find((c) => c.id === e.target.value)
-                    if (ch) setCustomTitle(ch.name)
-                  }}
-                >
-                  <option value="">Select a TV Channel ({store.channels.length} available)...</option>
-                  {store.channels.slice(0, 500).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.number ? `${c.number}. ` : ''}{c.name} {c.tvgId ? `(${c.tvgId})` : ''}
-                    </option>
+          {replacing ? (
+            <section className="artwork-modal-section" aria-label="Existing artwork assignment">
+              <p className="artwork-modal-label">Keeping the same artwork assignment</p>
+              <p>{ARTWORK_TYPES.find((type) => type.id === replacing.artworkType)?.label ?? 'Custom artwork'} · {replacing.title}</p>
+              <div className="artwork-target-row faint">Target: <code>{replacing.contentId}</code></div>
+            </section>
+          ) : (
+            <>
+              {/* STEP 2: Artwork Type */}
+              <div className="artwork-modal-section">
+                <label className="artwork-modal-label">2. Artwork Category</label>
+                <div className="artwork-types-grid">
+                  {ARTWORK_TYPES.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`artwork-type-btn ${artworkType === t.id ? 'is-active' : ''}`}
+                      onClick={() => setArtworkType(t.id)}
+                    >
+                      <span className="artwork-type-label">{t.label}</span>
+                      <span className="artwork-type-ratio faint">{t.ratio}</span>
+                    </button>
                   ))}
-                </select>
+                </div>
               </div>
-            )}
 
-            {targetKind === 'custom' && (
-              <div className="artwork-custom-inputs">
-                <input
-                  type="text"
-                  className="artwork-text-input"
-                  placeholder="Target Content ID (e.g. channel:bbc-one or movie:dune-part-two)"
-                  value={selectedTargetId}
-                  onChange={(e) => setSelectedTargetId(e.target.value)}
-                />
-                <input
-                  type="text"
-                  className="artwork-text-input"
-                  placeholder="Display Title (e.g. BBC One)"
-                  value={customTitle}
-                  onChange={(e) => setCustomTitle(e.target.value)}
-                />
-              </div>
-            )}
+              {/* STEP 3: Assignment Target */}
+              <div className="artwork-modal-section">
+                <label className="artwork-modal-label">3. Target Assignment</label>
+                <div className="artwork-targets-tabs">
+                  <button
+                    type="button"
+                    className={`artwork-target-tab ${targetKind === 'channel' ? 'is-active' : ''}`}
+                    onClick={() => setTargetKind('channel')}
+                  >
+                    TV Channel
+                  </button>
+                  <button
+                    type="button"
+                    className={`artwork-target-tab ${targetKind === 'movie' ? 'is-active' : ''}`}
+                    onClick={() => setTargetKind('movie')}
+                  >
+                    Movie
+                  </button>
+                  <button
+                    type="button"
+                    className={`artwork-target-tab ${targetKind === 'series' ? 'is-active' : ''}`}
+                    onClick={() => setTargetKind('series')}
+                  >
+                    TV Series
+                  </button>
+                  <button
+                    type="button"
+                    className={`artwork-target-tab ${targetKind === 'custom' ? 'is-active' : ''}`}
+                    onClick={() => setTargetKind('custom')}
+                  >
+                    Custom ID
+                  </button>
+                </div>
 
-            {(targetKind === 'movie' || targetKind === 'series') && (
-              <div className="artwork-custom-inputs">
-                <input
-                  type="text"
-                  className="artwork-text-input"
-                  placeholder={`Enter ${targetKind === 'movie' ? 'Movie' : 'Series'} ID or Title`}
-                  value={selectedTargetId}
-                  onChange={(e) => {
-                    setSelectedTargetId(e.target.value)
-                    setCustomTitle(e.target.value)
-                  }}
-                />
+                {targetKind === 'channel' && (
+                  <div className="artwork-select-wrap">
+                    <select
+                      className="artwork-select"
+                      value={selectedTargetId}
+                      onChange={(e) => {
+                        setSelectedTargetId(e.target.value)
+                        const ch = store.channels.find((c) => c.id === e.target.value)
+                        if (ch) setCustomTitle(ch.name)
+                      }}
+                    >
+                      <option value="">Select a TV Channel ({store.channels.length} available)...</option>
+                      {store.channels.slice(0, 500).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.number ? `${c.number}. ` : ''}{c.name} {c.tvgId ? `(${c.tvgId})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {targetKind === 'custom' && (
+                  <div className="artwork-custom-inputs">
+                    <input
+                      type="text"
+                      className="artwork-text-input"
+                      placeholder="Target Content ID (e.g. channel:bbc-one or movie:dune-part-two)"
+                      value={selectedTargetId}
+                      onChange={(e) => setSelectedTargetId(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      className="artwork-text-input"
+                      placeholder="Display Title (e.g. BBC One)"
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {(targetKind === 'movie' || targetKind === 'series') && (
+                  <div className="artwork-custom-inputs">
+                    <input
+                      type="text"
+                      className="artwork-text-input"
+                      placeholder={`Enter ${targetKind === 'movie' ? 'Movie' : 'Series'} ID or Title`}
+                      value={selectedTargetId}
+                      onChange={(e) => {
+                        setSelectedTargetId(e.target.value)
+                        setCustomTitle(e.target.value)
+                      }}
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
 
         <footer className="artwork-modal-footer">
@@ -687,7 +690,7 @@ function ArtworkUploadModal({
             onClick={handleSave}
           >
             <Icon name="check" size={16} />
-            <span>Save & Assign Artwork</span>
+            <span>{replacing ? 'Save Replacement' : 'Save & Assign Artwork'}</span>
           </button>
         </footer>
       </div>
