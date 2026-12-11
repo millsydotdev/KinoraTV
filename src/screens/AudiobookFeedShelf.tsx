@@ -6,6 +6,9 @@ import {
   MAX_FEED_BOOKS, saveFeedAudiobooks, type FeedAudiobook,
 } from '../lib/audiobookFeed'
 import { getEpisodePlaybackProgress } from '../state/podcastSubscriptions'
+import { audiobookOfflineExtension } from '../lib/audiobookOffline'
+import { statusLabel } from '../lib/downloader'
+import { useAudiobookOfflineDownloads } from './useAudiobookOfflineDownloads'
 import { useStore } from '../state/store'
 import './AudiobookFeedShelf.css'
 
@@ -32,6 +35,8 @@ function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
   const chapterHeading = useRef<HTMLHeadingElement | null>(null)
   const rootSelection = useRef<HTMLSelectElement | null>(null)
   const book = books?.find((entry) => entry.id === active)
+  const offline = useAudiobookOfflineDownloads(profileId, book?.id ?? null)
+  const openDownloads = () => window.dispatchEvent(new CustomEvent('kinora:open-downloads'))
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => { if (active) chapterHeading.current?.focus() }, [active])
 
@@ -78,7 +83,7 @@ function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
   return <section className="audiobook-shelf material-surface" aria-labelledby={`${id}-shelf`}>
     <header>
       <h2 id={`${id}-shelf`}>Audiobook shelf</h2>
-      <p className="faint">Add a public RSS or Atom feed for a single audiobook. Kinora lists only the titled audio recordings in that feed. Audio streams from the publisher and is not stored offline.</p>
+      <p className="faint">Add a public RSS or Atom feed for a single audiobook. Kinora lists only the titled audio recordings in that feed. You can save direct MP3 and M4A recordings for offline listening.</p>
     </header>
     {!inNativeShell() ? <p>Adding audiobook feeds requires the native Kinora app.</p> : !books ? (
       <p role="alert">Could not read saved audiobooks. The stored bookshelf has not been changed.</p>
@@ -122,13 +127,36 @@ function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
             }
           }}>Confirm remove</button>}
         </div>
+        {offline.bindings === null && <p role="alert">Saved audiobook links could not be read. They have not been changed.</p>}
+        {offline.listError && <p role="alert">Could not check saved chapters. <button type="button" className="btn btn-secondary btn-small"
+          onClick={() => void offline.refresh()}>Check again</button></p>}
+        {offline.notice && <p role={offline.notice.error ? 'alert' : 'status'}>{offline.notice.message}</p>}
         <ol className="audiobook-chapter-list">
           {book.chapters.slice(0, limit).map((chapter, index) => {
             const playing = mediaLibrary.currentAudio?.id === chapter.id && mediaLibrary.isAudioPlaying
+            const { item, complete, working, checking, mismatched, unlinked, unavailable } = offline.status(chapter)
+            const canSave = offline.bindings && audiobookOfflineExtension(chapter.url)
+            const manage = unlinked || mismatched || (item && item.status !== 'cancelled' && !complete)
             return <li key={chapter.id}>
               <strong>{index + 1}. {chapter.title}</strong>
-              <button type="button" className="btn btn-secondary btn-small" aria-label={`${playing ? 'Pause' : 'Play'} ${chapter.title}`}
-                onClick={() => playing ? mediaLibrary.toggleAudioPlay() : playFrom(book, index)}>{playing ? 'Pause' : 'Play'}</button>
+              <div className="audiobook-chapter-actions">
+                <button type="button" className="btn btn-secondary btn-small" aria-label={`${playing ? 'Pause' : 'Play'} ${chapter.title}`}
+                  onClick={() => playing ? mediaLibrary.toggleAudioPlay() : playFrom(book, index)}>{playing ? 'Pause' : 'Play'}</button>
+                {complete ? <button type="button" className="btn btn-secondary btn-small" aria-disabled={working}
+                  aria-label={`${unavailable ? 'Recheck saved copy of' : 'Play saved'} ${chapter.title}`}
+                  onClick={() => void offline.play(book, chapter, (url) => mediaLibrary.playAudio({
+                    ...audiobookChapterTrack(book, chapter), streamUrl: url,
+                  }))}>
+                  {working ? 'Checking…' : unavailable ? 'Recheck saved copy' : 'Play saved'}
+                </button> : manage ? <>
+                  {item && <span className="faint">{item.status === 'completed' ? 'Saved file unavailable' : statusLabel(item.status)}</span>}
+                  <button type="button" className="btn btn-secondary btn-small"
+                    aria-label={`Manage download for ${chapter.title}`} onClick={openDownloads}>Downloads</button>
+                </> : canSave && !checking ? <button type="button" className="btn btn-secondary btn-small" aria-disabled={working}
+                  aria-label={`Save ${chapter.title} offline`} onClick={() => void offline.save(book, chapter)}>
+                  {working ? 'Starting…' : 'Save offline'}
+                </button> : null}
+              </div>
             </li>
           })}
         </ol>

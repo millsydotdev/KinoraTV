@@ -29,3 +29,13 @@
   border-block-start: 1px solid var(--line);
   padding-block: 0.65rem;
 }
+
+.audiobook-chapter-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.audiobook-chapter-actions .btn { min-height: 2.5rem; }
