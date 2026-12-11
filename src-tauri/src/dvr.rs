@@ -675,6 +675,31 @@ impl DvrEngine {
         false
     }
 
+    fn accepts_capture_manifest(&self, recording_id: &str, manifest: &str) -> bool {
+        // The DVR writes standalone MPEG-TS segments. It cannot silently drop
+        // keys, initialization maps or byte ranges needed to play saved data.
+        for line in manifest.lines().map(str::trim) {
+            let reason = if line.starts_with("#EXT-X-SESSION-KEY:")
+                || line
+                    .strip_prefix("#EXT-X-KEY:")
+                    .is_some_and(|attrs| attrs.trim() != "METHOD=NONE")
+            {
+                Some("Recording stopped: this recorder does not support encrypted HLS. Live playback may still work.")
+            } else if line.starts_with("#EXT-X-MAP:") {
+                Some("Recording stopped: this recorder does not support HLS initialization segments. Live playback may still work.")
+            } else if line.starts_with("#EXT-X-BYTERANGE:") {
+                Some("Recording stopped: this recorder does not support HLS byte-range segments. Live playback may still work.")
+            } else {
+                None
+            };
+            if let Some(message) = reason {
+                self.mark_recording_failed(recording_id, message);
+                return false;
+            }
+        }
+        true
+    }
+
     fn spawn_hls_capture(&self, recording_id: String, stream_url: Url, end_time: i64) {
         let stop_flag = Arc::new(AtomicBool::new(false));
         self.active_captures
@@ -752,6 +777,10 @@ impl DvrEngine {
             let base_url = fetched.final_url.clone();
             drop(fetched);
 
+            if !self.accepts_capture_manifest(&recording_id, &manifest_text) {
+                break;
+            }
+
             if manifest_text.contains("#EXT-X-STREAM-INF") {
                 match parse_hls_master_variant(&manifest_text, &base_url) {
                     Some(variant) => {
@@ -767,14 +796,6 @@ impl DvrEngine {
                         break;
                     }
                 }
-            }
-
-            if manifest_text.contains("SAMPLE-AES") {
-                self.mark_recording_failed(
-                    &recording_id,
-                    "Recording stopped: DRM-encrypted streams are not supported.",
-                );
-                break;
             }
 
             let (target_dur, segments, is_endlist) =
@@ -2599,6 +2620,68 @@ mod tests {
             fs::read(directory.join("segment_4.ts")).unwrap(),
             b"new bytes"
         );
+    }
+
+    #[test]
+    fn recorder_refuses_incompatible_layouts_without_touching_saved_plain_segments() {
+        let temp = TempDir::new("dvr-capture-layouts");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let cases = [
+            (
+                "#EXT-X-KEY:METHOD=AES-128,URI=\"keys.key\"",
+                "encrypted HLS",
+            ),
+            (
+                "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"drm://source\"",
+                "encrypted HLS",
+            ),
+            (
+                "#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"keys.key\"",
+                "encrypted HLS",
+            ),
+            ("#EXT-X-MAP:URI=\"init.mp4\"", "initialization segments"),
+            ("#EXT-X-BYTERANGE:100@0", "byte-range segments"),
+        ];
+        for (index, (tag, diagnostic)) in cases.into_iter().enumerate() {
+            let rec = engine
+                .start_manual_recording(
+                    format!("source-{index}"),
+                    "Channel".into(),
+                    None,
+                    None,
+                    "Programme".into(),
+                    None,
+                    Some(120),
+                )
+                .unwrap();
+            let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+            let previous = fs::read(&playlist).unwrap();
+            let first_segment = playlist.parent().unwrap().join("segment_0.ts");
+            let previous_media = fs::read(&first_segment).unwrap();
+            assert!(engine.accepts_capture_manifest(
+                &rec.id,
+                "#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:6,Programme called SAMPLE-AES\npart.ts\n",
+            ));
+            let unsupported = format!("#EXTM3U\n{tag}\n#EXTINF:6,\nunsupported.ts\n");
+            let base = Url::parse("https://example.com/live.m3u8").unwrap();
+            // The pre-fix capture considered this an ordinary segment: the
+            // segment parser drops the tag the player needs to decode it.
+            assert_eq!(parse_hls_media_segments(&unsupported, &base).1.len(), 1);
+            assert!(!engine.accepts_capture_manifest(&rec.id, &unsupported));
+            let failed = engine
+                .get_recordings()
+                .into_iter()
+                .find(|record| record.id == rec.id)
+                .unwrap();
+            assert_eq!(failed.status, RecordingStatus::Failed);
+            assert!(failed
+                .error_message
+                .as_deref()
+                .unwrap()
+                .contains(diagnostic));
+            assert_eq!(fs::read(playlist).unwrap(), previous);
+            assert_eq!(fs::read(first_segment).unwrap(), previous_media);
+        }
     }
 
     #[test]
