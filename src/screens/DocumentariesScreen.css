@@ -1,0 +1,86 @@
+.documentary-page {
+  display: grid;
+  align-content: start;
+  gap: clamp(20px, 3vw, 36px);
+}
+
+.documentary-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(20px, 4vw, 64px);
+  padding: clamp(18px, 4vw, 48px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 18px);
+  background: var(--surface-1);
+}
+
+.documentary-intro h2 {
+  max-width: 24ch;
+  margin-block: 8px 12px;
+  font-size: clamp(1.6rem, 5vw, 3.4rem);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.documentary-intro p {
+  max-width: 62ch;
+  margin-block: 0 16px;
+  color: var(--text-2);
+}
+
+.documentary-kicker {
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+.documentary-intro .card-poster {
+  width: clamp(110px, 13vw, 200px);
+}
+
+.documentary-controls,
+.documentary-shelf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.documentary-controls label {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 320px);
+}
+
+.documentary-controls input {
+  min-height: 44px;
+}
+
+.documentary-shelf { display: grid; gap: 16px; }
+.documentary-shelf h2 { margin: 0; }
+
+.documentary-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 142px), 1fr));
+  gap: clamp(12px, 2vw, 22px);
+}
+
+.documentary-controls .btn,
+.documentary-shelf > .btn,
+.documentary-empty .btn {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.documentary-empty {
+  padding: 20px;
+  border-radius: var(--radius-lg, 18px);
+}
+
+.documentary-empty p { margin: 0 0 12px; }
+
+@media (max-width: 520px) {
+  .documentary-intro { grid-template-columns: minmax(0, 1fr); }
+  .documentary-intro .card-poster { display: none; }
+}

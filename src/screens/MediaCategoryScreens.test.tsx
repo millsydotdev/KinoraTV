@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -20,7 +20,7 @@ describe('Media Category Screens', () => {
   let root: Root
   let host: HTMLDivElement
 
-  const mount = async (element: React.ReactNode, path = '/') => {
+  const mount = async (element: React.ReactNode, path = '/', fixture: Omit<ComponentProps<typeof StoreProvider>, 'children'> = {}) => {
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -28,7 +28,7 @@ describe('Media Category Screens', () => {
       root.render(
         <MemoryRouter initialEntries={[path]}>
           <ToastProvider>
-            <StoreProvider>
+            <StoreProvider {...fixture}>
               <Routes>
                 <Route path="*" element={element} />
               </Routes>
@@ -159,11 +159,20 @@ describe('Media Category Screens', () => {
     expect(hero).not.toMatch(/Direct MP3|Powered by/i)
   })
 
-  it('renders Documentaries screen with status and filter pills', async () => {
-    await mount(<DocumentariesScreen />)
-    const text = document.body.textContent ?? ''
-    expect(text).toContain('Documentaries')
-    expect(text).toContain('Science documentaries')
+  it('shows documentary titles from the enabled catalogue, not provider directories or disabled media', async () => {
+    const source = { id: 'xt-harbor', name: 'Harbor', addedAt: 1, lastSuccess: 1, movies: 2, series: 1, connected: true, server: null, enabled: true }
+    const entry = { id: '101', kind: 'movie' as const, sourceId: source.id, name: 'Harbor Dunes', categoryId: 'a', categoryName: 'Documentary', year: 2024, plot: 'Natural history', extension: 'mp4', artworkKey: 'dunes' }
+    await mount(<DocumentariesScreen />, '/documentaries', {
+      initialXtreamSources: [source, { ...source, id: 'xt-disabled', enabled: false }],
+      initialXtreamCatalogue: {
+        movies: [entry, { ...entry, id: '102', categoryName: 'Romance', name: 'Not a Documentary' }, { ...entry, sourceId: 'xt-disabled', name: 'Disabled Catalogue Documentary' }],
+        series: [{ ...entry, id: '201', kind: 'series', name: 'Lighthouse Diaries' }],
+      },
+    })
+    expect(host.querySelector('[aria-label="Documentary films"] a')?.getAttribute('href')).toBe('/movies/xt%3Axt-harbor%3A101')
+    expect(host.querySelector('[aria-label="Documentary series"] a')?.getAttribute('href')).toBe('/series/xt%3Axt-harbor%3A201')
+    expect(host.textContent).not.toMatch(/Not a Documentary|Disabled Catalogue Documentary|Science documentaries/)
+    expect(host.querySelector('a[href="/sources?tab=discovery"]')?.textContent).toContain('Find documentary sources')
   })
 
   it('does not turn stored source claims into current guarantees in category heroes', async () => {
