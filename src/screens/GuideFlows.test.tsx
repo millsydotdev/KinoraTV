@@ -645,6 +645,32 @@ describe('Live TV with a guide', () => {
     expect(button('Record Now')).toBeUndefined()
   })
 
+  it('keeps channel-specific and all-channel series rules from becoming an unrelated deletion action', async () => {
+    await mount('/live')
+    const channel = activeStore.findChannel(channelId('tvg:one'))!
+    const initialRule = {
+      id: 'unrelated-channel-rule', title: 'Next Show', channelId: channelId('tvg:other'),
+      recordType: 'all_episodes', paddingStartMins: 0, paddingEndMins: 0,
+      retentionDays: 30, keepMaxEpisodes: null, isActive: true, createdAt: Math.floor(now / 1000),
+    }
+    native.dvrGetRules.mockResolvedValue([initialRule])
+    await act(async () => activeStore.refreshDvrState())
+    await click([...row('Channel One').querySelectorAll('.prog')].find((cell) => cell.textContent?.includes('Next Show'))!)
+    expect(button('Record Series')).toBeTruthy()
+    expect(button('Series Rule Active')).toBeUndefined()
+
+    const global = { ...initialRule, id: 'all-channels-rule', channelId: null }
+    native.dvrGetRules.mockResolvedValue([initialRule, global])
+    await act(async () => activeStore.refreshDvrState())
+    expect(button('Record Series')).toBeUndefined()
+    expect(button('Series Rule Active')).toBeUndefined()
+    expect([...document.querySelectorAll('a')].find((link) => link.textContent?.includes('Manage All-Channel Series Rule'))?.getAttribute('href')).toBe('/recordings')
+
+    native.dvrGetRules.mockResolvedValue([initialRule, { ...initialRule, id: 'exact-rule', channelId: channel.id }])
+    await act(async () => activeStore.refreshDvrState())
+    expect(button('Series Rule Active')).toBeTruthy()
+  })
+
   it('announces a scheduled recording in the guide programme label', async () => {
     await mount('/live')
     const channel = activeStore.findChannel(channelId('tvg:one'))!

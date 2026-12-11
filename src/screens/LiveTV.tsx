@@ -2363,7 +2363,10 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
   const previousAttempt = existingRec ? undefined : store.recordings
     .filter((rec) => rec.channelId === channel?.id && rec.programmeId === p.id && (rec.status === 'failed' || rec.status === 'cancelled'))
     .sort((a, b) => b.createdAt - a.createdAt)[0]
-  const existingRule = store.seriesRules.find((r) => r.title.toLowerCase() === p.title.toLowerCase() && r.isActive)
+  const titleKey = p.title.trim().toLowerCase()
+  const matchesSeries = (r: (typeof store.seriesRules)[number]) => r.isActive && r.title.trim().toLowerCase() === titleKey
+  const existingRule = channel && store.seriesRules.find((r) => r.channelId === channel.id && matchesSeries(r))
+  const globalRule = store.seriesRules.find((r) => r.channelId === null && matchesSeries(r))
   const catchupAvailability = getProgrammeCatchupAvailability(channel, p, now)
   const startOverAvailability = getProgrammeStartOverAvailability(channel, p, now)
   const catchupWatchRef = channel ? getCatchupWatchRef(channel, p) : null
@@ -2588,7 +2591,12 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <Icon name="record" size={16} />Schedule Recording
           </button>
         ))}
-        {!ended && channel && canRecord && (
+        {!ended && channel && canRecord && !existingRule && globalRule && (
+          <Link to="/recordings" className="btn btn-ghost">
+            <Icon name="check" size={16} />Manage All-Channel Series Rule
+          </Link>
+        )}
+        {!ended && channel && canRecord && (existingRule || !globalRule) && (
           <button
             type="button"
             className="btn btn-ghost"
