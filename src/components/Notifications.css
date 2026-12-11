@@ -15,6 +15,17 @@
   transition: bottom 180ms var(--ease);
 }
 
+/* The expanded player's transport sits above the dock in a different layout. */
+:root:has(.audio-now-playing-overlay) .ds-toast-stack {
+  top: calc(104px + var(--safe-top, 0px));
+  bottom: auto;
+  left: auto;
+  right: calc(16px + var(--safe-right, 0px));
+  max-width: calc(100vw - 32px - var(--safe-left, 0px) - var(--safe-right, 0px));
+  transform: none;
+  align-items: flex-end;
+}
+
 .ds-toast-container {
   position: static;
   transform: none;
