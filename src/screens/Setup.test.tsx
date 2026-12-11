@@ -664,7 +664,7 @@ describe('a new user', () => {
     expect(footer?.parentElement).toBe(scroll)
     expect(links?.contains(footer as Node)).toBe(false)
     expect([...footer!.querySelectorAll('a, button')].map((action) => action.textContent?.trim())).toEqual([
-      'Settings', 'Save and leave', 'Cancel setup',
+      'Save and leave', 'Settings', 'Cancel setup',
     ])
   })
 

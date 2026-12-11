@@ -423,9 +423,9 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
             <button type="button" className="setup-studio-nav-item" onClick={onFinish}><Icon name="checkCircle" size={20} />Finish</button>
           </div>
           <div className="setup-studio-nav-footer">
-            <Link to="/settings" className="setup-studio-settings" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="settings" size={17} />Settings</Link>
-            <button type="button" className="setup-studio-settings" onClick={() => { if (store.pauseSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={17} />Save and leave</button>
-            <button type="button" className="setup-studio-settings" onClick={() => { if (store.cancelSetup()) navigate('/', { replace: true }) }}><Icon name="close" size={17} />Cancel setup</button>
+            <button type="button" className="setup-studio-settings setup-studio-save" onClick={() => { if (store.pauseSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={17} />Save and leave</button>
+            <Link to="/settings" className="setup-studio-settings setup-studio-settings-link" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="settings" size={17} />Settings</Link>
+            <button type="button" className="setup-studio-settings setup-studio-cancel" onClick={() => { if (store.cancelSetup()) navigate('/', { replace: true }) }}><Icon name="close" size={17} />Cancel setup</button>
           </div>
         </div>
       </nav>

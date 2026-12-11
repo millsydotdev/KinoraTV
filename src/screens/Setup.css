@@ -411,9 +411,9 @@
   .setup-studio-nav-item, .setup-studio-settings { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
   .setup-studio-nav-item { gap: 8px; padding-inline: 12px; scroll-margin-inline: 12px; }
   .setup-studio-settings { min-width: 0; margin: 0; justify-content: center; gap: 6px; padding-inline: 8px; font-size: .82rem; }
-  .setup-studio-nav-footer > :first-child { grid-area: settings; }
-  .setup-studio-nav-footer > :nth-child(2) { grid-area: save; color: var(--text); background: var(--surface); border-color: var(--line-strong); }
-  .setup-studio-nav-footer > :last-child { grid-area: cancel; }
+  .setup-studio-settings-link { grid-area: settings; }
+  .setup-studio-save { grid-area: save; color: var(--text); background: var(--surface); border-color: var(--line-strong); }
+  .setup-studio-cancel { grid-area: cancel; }
   .setup-studio-workspace { min-height: 420px; padding: 22px 18px; }
   .setup-studio-workspace h1 { font-size: 2rem; }
   .setup-studio-subtitle { margin: 5px 0 8px 6px; font-size: 1.15rem; }

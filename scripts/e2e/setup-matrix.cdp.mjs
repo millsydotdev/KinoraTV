@@ -272,6 +272,25 @@ try {
     }
     console.log(`STUDIO ${viewport.label} ${viewport.mode}: nav ${Math.round(studio.nav.width)}px, workspace ${Math.round(studio.workspace.width)}px, preview ${studio.previewVisible ? `${Math.round(studio.preview.width)}px` : 'hidden'}, compact preview ${studio.compactVisible ? 'visible' : 'hidden'}, primary action ${Math.round(studio.footerPrimary.width)}x${Math.round(studio.footerPrimary.height)}, nav links ${studio.links.scrollWidth}/${studio.links.clientWidth}px, page ${studio.viewport.scrollWidth}/${studio.viewport.width}px`)
     await screenshot(`setup-studio-${viewport.label}.png`)
+    if (viewport.label === '375x812') {
+      await evaluate(`document.querySelector('.setup-studio-nav-links > :last-child').focus()`)
+      const order = []
+      for (const label of ['Save and leave', 'Settings', 'Cancel setup']) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, session)
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, session)
+        const focused = await evaluate(`(() => {
+          const el = document.activeElement
+          const { top, left } = el.getBoundingClientRect()
+          return { label: el.textContent.trim(), utility: !!el.closest('.setup-studio-nav-footer'), top, left }
+        })()`)
+        assert.equal(focused.utility, true, `${viewport.label}: Tab reaches a Studio utility action`)
+        assert.equal(focused.label, label, `${viewport.label}: Tab reaches ${label} in visual order`)
+        order.push(focused)
+      }
+      assert.ok(order[0].top < order[1].top && order[1].top === order[2].top && order[1].left < order[2].left,
+        `${viewport.label}: Studio keyboard and visual utility order agree`)
+      await screenshot(`setup-studio-keyboard-utilities-${viewport.label}.png`)
+    }
   }
 
   assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
