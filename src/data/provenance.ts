@@ -1,5 +1,5 @@
 import type { IconName } from '../components/Icon'
-import type { MediaResource } from './personalLibrary'
+import { isSportsPublisherFeedRecord, type MediaResource } from './personalLibrary'
 
 /**
  * Kinora Data Provenance & Capability Taxonomy System.
@@ -93,6 +93,7 @@ export type ResourceCapability =
   | 'playable-vod'
   | 'live-audio'
   | 'podcast'
+  | 'publisher-feed'
   | 'public-archive'
   | 'downloadable-book'
   | 'external-website'
@@ -141,6 +142,14 @@ export const CAPABILITY_REGISTRY: Record<ResourceCapability, CapabilityMeta> = {
     icon: 'podcast',
     isPlayableInApp: true,
     badgeClass: 'capability-podcast',
+  },
+  'publisher-feed': {
+    id: 'publisher-feed',
+    label: 'Sports Publisher Feed',
+    description: 'Publisher headlines and summaries only. Full articles open from Sports reports.',
+    icon: 'news',
+    isPlayableInApp: false,
+    badgeClass: 'capability-external-website',
   },
   'public-archive': {
     id: 'public-archive',
@@ -219,7 +228,9 @@ export function classifyMediaResource(
 
   // 2. Capability Classification
   let capKey: ResourceCapability = 'other'
-  if (hasDirectResourcePlayback(resource) && resource.playbackType === 'hls') {
+  if (isSportsPublisherFeedRecord(resource)) {
+    capKey = 'publisher-feed'
+  } else if (hasDirectResourcePlayback(resource) && resource.playbackType === 'hls') {
     capKey = 'playable-stream'
   } else if (hasDirectResourcePlayback(resource) && resource.playbackType === 'audio') {
     capKey = 'live-audio'

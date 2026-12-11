@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
-import { VERIFICATION_STATUS_META } from '../data/personalLibrary'
+import { isSportsPublisherFeedRecord, VERIFICATION_STATUS_META } from '../data/personalLibrary'
+import { publisherFeedHostname, publisherFeedUrl } from '../lib/publisherFeeds'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
@@ -25,7 +26,7 @@ interface ResourceDetailModalProps {
   onToggleFavourite: () => void
   onToggleEnabled?: () => void
   onSaveNotes: (notes: string) => void
-  onSaveConfig?: (updates: Partial<MediaResource>) => void
+  onSaveConfig?: (updates: Partial<MediaResource>) => void | boolean | null
   onVerifyNow?: (resourceId: string) => void | Promise<void>
   onPlay?: (resource: MediaResource) => void
   isPlaying?: boolean
@@ -70,21 +71,26 @@ export function ResourceDetailModal({
   const [confirmExternalOpen, setConfirmExternalOpen] = useState(false)
 
   // Custom resource config editing
-  const [editingConfig, setEditingConfig] = useState(false)
-  const [editName, setEditName] = useState(resource?.name ?? '')
-  const [editUrl, setEditUrl] = useState(resource?.url ?? '')
-  const [editPlaybackUrl, setEditPlaybackUrl] = useState(resource?.playbackUrl ?? '')
-  const [editProvider, setEditProvider] = useState(resource?.provider ?? '')
+  const [editingConfigFor, setEditingConfigFor] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editUrl, setEditUrl] = useState('')
+  const [editPlaybackUrl, setEditPlaybackUrl] = useState('')
+  const [editProvider, setEditProvider] = useState('')
+  const [editError, setEditError] = useState('')
 
   if (!resource) return null
 
   const statusMeta = VERIFICATION_STATUS_META[resource.verificationStatus] ?? VERIFICATION_STATUS_META.discovered
   const lessonVideo = isEducationLesson(resource)
-  const isPlayable = !lessonVideo && hasDirectResourcePlayback(resource)
+  const sportsFeed = isSportsPublisherFeedRecord(resource)
+  const isPlayable = !sportsFeed && !lessonVideo && hasDirectResourcePlayback(resource)
+  const canBrowseEpisodes = !sportsFeed && (resource.category === 'podcasts' || resource.resourceType === 'rss')
+  const canOpenExternally = !sportsFeed && !isPlayable && Boolean(resource.url)
+  const editingConfig = editingConfigFor === resource.id
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
 
   const handleVerify = () => {
-    if (!onVerifyNow) return
+    if (sportsFeed || !onVerifyNow) return
     setVerificationError(false)
     setVerifying(true)
     void Promise.resolve()
@@ -98,15 +104,38 @@ export function ResourceDetailModal({
     setEditingNotes(false)
   }
 
+  const beginConfig = () => {
+    setEditName(resource.name)
+    setEditProvider(resource.provider)
+    setEditUrl(sportsFeed ? '' : resource.url)
+    setEditPlaybackUrl(sportsFeed ? '' : resource.playbackUrl ?? '')
+    setEditError('')
+    setEditingConfigFor(resource.id)
+  }
+  const closeConfig = () => {
+    setEditingConfigFor(null)
+    setEditUrl('')
+    setEditError('')
+  }
   const handleConfigSave = () => {
-    if (!onSaveConfig) return
-    onSaveConfig({
-      name: editName.trim() || resource.name,
-      url: editUrl.trim() || resource.url,
-      playbackUrl: editPlaybackUrl.trim() || undefined,
-      provider: editProvider.trim() || resource.provider,
-    })
-    setEditingConfig(false)
+    if (!onSaveConfig || editingConfigFor !== resource.id) return
+    const name = editName.trim() || resource.name
+    const provider = editProvider.trim() || resource.provider
+    if (sportsFeed) {
+      const requested = editUrl.trim()
+      const replacement = requested ? publisherFeedUrl(requested) : undefined
+      if (requested && !replacement) {
+        setEditError('Enter a public HTTP or HTTPS RSS or Atom address without credentials, or leave it blank.')
+        return
+      }
+      if (onSaveConfig({ name, provider, ...(replacement ? { url: replacement } : {}) }) === false) {
+        setEditError('Could not update this feed. Check for another source with this address or try again.')
+        return
+      }
+    } else {
+      onSaveConfig({ name, provider, url: editUrl.trim() || resource.url, playbackUrl: editPlaybackUrl.trim() || undefined })
+    }
+    closeConfig()
   }
 
   return (
@@ -125,9 +154,9 @@ export function ResourceDetailModal({
             </span>
             <span className="res-status-pill" style={{ '--pill-color': statusMeta.tone } as React.CSSProperties}>
               <span className="res-status-dot" aria-hidden="true" />
-              Catalogue status: {statusMeta.label}
+              {sportsFeed ? resource.verificationStatus === 'verified' ? 'Feed readable when added' : 'Feed address not checked during setup' : `Catalogue status: ${statusMeta.label}`}
             </span>
-            {checkStatus && checkStatus !== 'unchecked' && (
+            {!sportsFeed && checkStatus && checkStatus !== 'unchecked' && (
               <span className={`res-status-pill res-pill-check res-check-${checkStatus}`}>
                 <span className="res-status-dot" aria-hidden="true" />
                 {checkStatus.toUpperCase()}
@@ -186,7 +215,7 @@ export function ResourceDetailModal({
           <div className="res-detail-prop">
             <span className="res-detail-prop-label">Kinora Support</span>
             <span className={`res-detail-prop-val ${resource.supportedByKinora ? 'val-good' : 'val-warn'}`}>
-              {resource.supportedByKinora ? 'Directly Supported' : 'External / Catalog Reference'}
+              {sportsFeed ? 'Headlines and summaries only' : resource.supportedByKinora ? 'Directly Supported' : 'External / Catalog Reference'}
             </span>
           </div>
 
@@ -196,7 +225,7 @@ export function ResourceDetailModal({
           </div>
 
           <div className="res-detail-prop">
-            <span className="res-detail-prop-label">Last catalogue check</span>
+            <span className="res-detail-prop-label">{sportsFeed ? 'Feed check during setup' : 'Last catalogue check'}</span>
             <span className="res-detail-prop-val">{resource.lastVerified}</span>
           </div>
 
@@ -223,7 +252,7 @@ export function ResourceDetailModal({
             </div>
           )}
 
-          {lastChecked && (
+          {!sportsFeed && lastChecked && (
             <div className="res-detail-prop">
               <span className="res-detail-prop-label">Endpoint Probe Check</span>
               <span className={`res-detail-prop-val val-${checkStatus === 'online' ? 'good' : 'warn'}`}>
@@ -240,7 +269,7 @@ export function ResourceDetailModal({
         </div>
 
         {/* Compatibility Notes */}
-        {resource.compatibilityNotes && (
+        {!sportsFeed && resource.compatibilityNotes && (
           <div className="res-detail-section">
             <h4 className="res-detail-sec-title">Compatibility & Architecture Notes</h4>
             <p className="res-detail-sec-body font-mono">{resource.compatibilityNotes}</p>
@@ -252,7 +281,7 @@ export function ResourceDetailModal({
           <div className="res-detail-notes-head">
             <h4 className="res-detail-sec-title">Endpoints & Provenance</h4>
             {isCustomResource && !lessonVideo && onSaveConfig && !editingConfig && (
-              <button type="button" className="text-btn" onClick={() => setEditingConfig(true)}>
+              <button type="button" className="text-btn" onClick={beginConfig}>
                 <Icon name="edit" size={14} /> Edit Source Config
               </button>
             )}
@@ -281,16 +310,20 @@ export function ResourceDetailModal({
                 />
               </div>
               <div>
-                <label style={{ fontSize: 12, color: 'var(--text-3)', display: 'block', marginBottom: 4 }}>Endpoint / Portal URL</label>
+                <label style={{ fontSize: 12, color: 'var(--text-3)', display: 'block', marginBottom: 4 }}>
+                  {sportsFeed ? 'Replace feed address' : 'Endpoint / Portal URL'}
+                </label>
                 <input
                   type="url"
+                  aria-label={sportsFeed ? 'Replace feed address' : undefined}
+                  placeholder={sportsFeed ? 'Leave blank to keep the saved address' : undefined}
                   value={editUrl}
                   onChange={(e) => setEditUrl(e.target.value)}
                   className="personal-search-input"
                   style={{ width: '100%' }}
                 />
               </div>
-              <div>
+              {!sportsFeed && <div>
                 <label style={{ fontSize: 12, color: 'var(--text-3)', display: 'block', marginBottom: 4 }}>Direct Playback Stream URL (optional)</label>
                 <input
                   type="url"
@@ -300,11 +333,17 @@ export function ResourceDetailModal({
                   className="personal-search-input"
                   style={{ width: '100%' }}
                 />
-              </div>
+              </div>}
+              {editError && <p className="faint" role="alert">{editError}</p>}
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-small btn-primary" onClick={handleConfigSave}>Save Changes</button>
-                <button type="button" className="btn btn-small btn-secondary" onClick={() => setEditingConfig(false)}>Cancel</button>
+                <button type="button" className="btn btn-small btn-secondary" onClick={closeConfig}>Cancel</button>
               </div>
+            </div>
+          ) : sportsFeed ? (
+            <div className="res-detail-link-row">
+              <span className="res-detail-link-label">Publisher host:</span>
+              <code className="res-detail-url">{publisherFeedHostname(resource.url) || 'Not available'}</code>
             </div>
           ) : (
             <>
@@ -364,7 +403,7 @@ export function ResourceDetailModal({
         {/* Modal Bottom Actions */}
         <div className="res-detail-actions-bar">
           <div className="res-detail-left-actions">
-            {onVerifyNow && (
+            {!sportsFeed && onVerifyNow && (
               <>
                 <button type="button" className="btn btn-secondary btn-small" onClick={handleVerify} disabled={verifying}>
                   <Icon name="refresh" size={14} />
@@ -377,6 +416,7 @@ export function ResourceDetailModal({
 
           <div className="res-detail-right-actions">
             {lessonVideo && <Link to="/education" className="btn btn-primary" onClick={onClose}>Open Education</Link>}
+            {sportsFeed && <Link to="/sports" className="btn btn-primary" onClick={onClose}>Open Sports reports</Link>}
             {isPlayable && onPlay && (
               <button
                 type="button"
@@ -408,22 +448,22 @@ export function ResourceDetailModal({
               </button>
             )}
 
-            {(resource.category === 'podcasts' || resource.resourceType === 'rss') && (
+            {canBrowseEpisodes && (
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => setPodcastFeedOpen(true)}
+                onClick={() => { if (canBrowseEpisodes) setPodcastFeedOpen(true) }}
               >
                 <Icon name="podcast" size={16} />
                 <span>Browse Episodes</span>
               </button>
             )}
 
-            {!isPlayable && resource.url && (
+            {canOpenExternally && (
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setConfirmExternalOpen(true)}
+                onClick={() => { if (canOpenExternally) setConfirmExternalOpen(true) }}
                 title="Opens in your default system browser"
               >
                 <Icon name="link" size={16} />
@@ -468,7 +508,7 @@ export function ResourceDetailModal({
         </div>
       </div>
     </Dialog>
-    {confirmExternalOpen && (
+    {canOpenExternally && confirmExternalOpen && (
       <Dialog
         open={confirmExternalOpen}
         onClose={() => setConfirmExternalOpen(false)}
@@ -482,7 +522,7 @@ export function ResourceDetailModal({
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                window.open(resource.url, '_blank', 'noopener,noreferrer')
+                if (canOpenExternally) window.open(resource.url, '_blank', 'noopener,noreferrer')
                 setConfirmExternalOpen(false)
               }}
             >
@@ -512,7 +552,7 @@ export function ResourceDetailModal({
         sourceName={resource.category.toUpperCase()}
       />
     )}
-    {podcastFeedOpen && (
+    {canBrowseEpisodes && podcastFeedOpen && (
       <PodcastFeedModal
         isOpen={podcastFeedOpen}
         onClose={() => setPodcastFeedOpen(false)}

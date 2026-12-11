@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { MediaResource } from '../data/personalLibrary'
+import { isSportsPublisherFeedRecord, type MediaResource } from '../data/personalLibrary'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
 import { inNativeShell, loadProgrammeArtwork } from '../lib/native'
@@ -70,6 +70,7 @@ function getMonogram(name: string): string {
 export function getRoleLabel(res: MediaResource): string {
   if (isEducationLesson(res)) return 'Lesson video'
   if (res.resourceType === 'stream') return res.category === 'radio' ? 'Radio Station' : 'Live Stream'
+  if (isSportsPublisherFeedRecord(res)) return 'Sports Publisher Feed'
   if (res.resourceType === 'rss') return 'Podcast Show'
   if (res.resourceType === 'archive') return 'Media Archive'
   if (res.resourceType === 'opds') return 'Book Collection'

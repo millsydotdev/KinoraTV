@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { isTauri, testSourceConnection } from '../lib/native'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource, PersonalMediaLibraryState, PersonalResourceItem, VerificationStatus } from '../data/personalLibrary'
-import { initialPersonalLibraryState } from '../data/personalLibrary'
+import { initialPersonalLibraryState, isSportsPublisherFeedRecord } from '../data/personalLibrary'
 import { getPodcastQueue, getPodcastQueueRevision, savePodcastQueue } from './podcastSubscriptions'
 import {
   moveAudioQueueOccurrence, newAudioQueueRevision, parseAudioQueueOrder, prepareAudioQueueOrder,
@@ -351,6 +351,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [])
 
   const toggleResourcePlayback = useCallback((resource: MediaResource) => {
+    if (isSportsPublisherFeedRecord(resource)) return
     const streamUrl = resource.playbackUrl
     if (!streamUrl) return
     if (activeAudio?.id === resource.id && activeAudio.streamUrl === streamUrl) {
@@ -387,7 +388,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     }
     // Apply runtime verification overrides if any
     return list.map((res) => {
-      const override = verificationOverrides[res.id]
+      const override = isSportsPublisherFeedRecord(res) ? undefined : verificationOverrides[res.id]
       if (override) {
         return {
           ...res,
@@ -635,6 +636,45 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [libraryState.items])
 
   const updateSourceConfig = useCallback((resourceId: string, updates: Partial<MediaResource>, notes?: string) => {
+    if (committedLibrary.current.profileId !== profileId) return false
+    const current = committedLibrary.current.value
+    const previousResource = current.customResources[resourceId] ?? current.items[resourceId]?.customResource
+    if (previousResource && isSportsPublisherFeedRecord(previousResource)) {
+      const item = current.items[resourceId]
+      if (!item) return false
+      const replacement = updates.url?.trim() ? publisherFeedUrl(updates.url) : previousResource.url
+      if (!replacement) return false
+      const changedEndpoint = replacement !== previousResource.url
+      if (changedEndpoint && Object.values(current.items).some((other) => {
+        const resource = current.customResources[other.resourceId] ?? other.customResource
+        return other.resourceId !== resourceId && resource && isSportsPublisherFeedRecord(resource) &&
+          publisherFeedUrl(resource.url) === replacement
+      })) return false
+      const nextResource: MediaResource = {
+        ...previousResource, name: updates.name?.trim() || previousResource.name,
+        provider: updates.provider?.trim() || previousResource.provider,
+        url: replacement, discoveryUrl: replacement, playbackUrl: undefined, playbackType: undefined,
+        ...(changedEndpoint ? { verificationStatus: 'discovered', lastVerified: 'Not checked' } : {}),
+      }
+      const nextItem = {
+        ...item, customResource: nextResource, notes: notes ?? item.notes,
+        ...(changedEndpoint ? { checkStatus: undefined, lastChecked: undefined } : {}),
+      }
+      const now = Date.now()
+      const merge = (previous: PersonalMediaLibraryState): PersonalMediaLibraryState => ({
+        ...previous, items: { ...previous.items, [resourceId]: nextItem },
+        customResources: { ...previous.customResources, [resourceId]: nextResource }, lastUpdated: now,
+      })
+      const next = merge(current)
+      try {
+        localStorage.setItem(getPersonalLibraryStorageKey(profileId), JSON.stringify(next))
+      } catch {
+        return false
+      }
+      committedLibrary.current = { profileId, value: next }
+      setLibraryState(merge)
+      return true
+    }
     setLibraryState((prev) => {
       const nextCustom = { ...prev.customResources }
       const custom = nextCustom[resourceId]
@@ -659,11 +699,11 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         lastUpdated: Date.now(),
       }
     })
-  }, [])
+  }, [profileId, setLibraryState])
 
   const verifyResourceNow = useCallback(async (resourceId: string) => {
     const res = allResources.find((r) => r.id === resourceId)
-    if (!res) return
+    if (!res || isSportsPublisherFeedRecord(res)) return
 
     if (!isTauri()) {
       setVerificationOverrides((prev) => ({

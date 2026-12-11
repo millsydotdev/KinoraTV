@@ -53,6 +53,13 @@ export interface MediaResource {
   epgUrl?: string
 }
 
+export const SPORTS_PUBLISHER_FEED = 'sports-publisher-feed'
+
+/** Category/type/tag identify Sports publisher records even if an imported record carries old playback fields. */
+export function isSportsPublisherFeedRecord(resource: Pick<MediaResource, 'category' | 'resourceType' | 'tags'>): boolean {
+  return resource.category === 'sports' && resource.resourceType === 'rss' && resource.tags?.includes(SPORTS_PUBLISHER_FEED)
+}
+
 export interface PersonalResourceItem {
   resourceId: string
   addedAt: number

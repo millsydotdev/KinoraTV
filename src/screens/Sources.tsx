@@ -2108,7 +2108,7 @@ export function AddSource() {
         {step === 2 && customPreview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />{isPublisherFeed && publisherPreview ? `Feed connected: ${publisherPreview.count} readable ${publisherPreview.count === 1 ? 'article' : 'articles'}` : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'HLS playlist reachable. Playback has not been tested.' : 'Resource configured (not yet connectivity-tested)'}</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />{isPublisherFeed && publisherPreview ? `${isSportsFeed ? 'Feed readable' : 'Feed connected'}: ${publisherPreview.count} ${isSportsFeed ? '' : 'readable '}${publisherPreview.count === 1 ? 'article' : 'articles'}` : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'HLS playlist reachable. Playback has not been tested.' : 'Resource configured (not yet connectivity-tested)'}</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>

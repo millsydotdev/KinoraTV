@@ -75,6 +75,15 @@ describe('publisher-only Sports RSS/Atom', () => {
       await act(async () => state.toggleSourceEnabled(id))
       expect(state.mySources[0]?.enabled).toBe(false)
       expect(state.saveSportsPublisherFeed(sports)).toBe('exists')
+      await act(async () => { expect(state.updateSourceConfig(id, { name: 'Renamed source' })).toBe(true) })
+      expect(state.mySources[0]?.resource.url).toBe(endpoint)
+      expect(state.mySources[0]?.resource.verificationStatus).toBe('verified')
+      expect(state.updateSourceConfig(id, { url: 'https://user:secret@publisher.example/feed' })).toBe(false)
+      expect(state.mySources[0]?.resource.url).toBe(endpoint)
+      await act(async () => { expect(state.updateSourceConfig(id, { url: 'https://publisher.example/new.xml?edition=local' })).toBe(true) })
+      expect(state.mySources[0]?.resource).toMatchObject({ url: 'https://publisher.example/new.xml?edition=local',
+        discoveryUrl: 'https://publisher.example/new.xml?edition=local', verificationStatus: 'discovered', lastVerified: 'Not checked' })
+      expect(state.mySources[0]?.enabled).toBe(false)
       const original = localStorage.getItem(key)
       fail((name, value) => {
         if (name === key) throw new Error('Synthetic storage refusal')

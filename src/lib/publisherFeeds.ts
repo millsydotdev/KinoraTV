@@ -1,4 +1,5 @@
-import type { MediaResource } from '../data/personalLibrary'
+import { isSportsPublisherFeedRecord, type MediaResource } from '../data/personalLibrary'
+export { SPORTS_PUBLISHER_FEED } from '../data/personalLibrary'
 import { fetchFeedXml } from './native'
 
 export interface PublisherArticle {
@@ -78,10 +79,8 @@ export async function loadPublisherFeed(address: string, signal?: AbortSignal): 
   return parsePublisherFeed(raw, url)
 }
 
-export const SPORTS_PUBLISHER_FEED = 'sports-publisher-feed'
-
 export function isSportsPublisherFeed(resource: Pick<MediaResource, 'category' | 'resourceType' | 'tags' | 'playbackUrl' | 'playbackType'>): boolean {
-  return resource.category === 'sports' && resource.resourceType === 'rss' && resource.tags?.includes(SPORTS_PUBLISHER_FEED)
+  return isSportsPublisherFeedRecord(resource)
     && !resource.playbackUrl && !resource.playbackType
 }
 
