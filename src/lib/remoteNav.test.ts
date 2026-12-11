@@ -323,6 +323,8 @@ describe('Kinora Universal Spatial Navigation', () => {
 
     const cleanup = initGlobalRemoteNav()
     window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 100 }))
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 500 }))
     expect(getLastInputSource()).toBe('remote')
 
     expect(document.activeElement).toBe(target)

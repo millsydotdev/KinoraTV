@@ -649,19 +649,36 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
   }
 
   window.addEventListener('keydown', onKeyDown, { capture: false })
-  const onPointerDown = (event: PointerEvent) => {
-    if (!event.isTrusted) return
+  const reportPointer = (event: PointerEvent) => {
+    const touch = event.pointerType === 'touch'
     reportInputActivity({
       action: null,
-      source: event.pointerType === 'touch' ? 'touch' : 'pointer',
+      source: touch ? 'touch' : 'pointer',
       profile: getEffectiveInputProfile(),
-      deviceLabel: event.pointerType === 'touch' ? 'Touch' : 'Pointer',
-      rawInput: 'pointerdown',
+      deviceLabel: touch ? 'Touch' : 'Pointer',
+      rawInput: event.type,
     })
     clearRemoteFocus()
   }
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.isTrusted) reportPointer(event)
+  }
+  // A real mouse/pen movement can dismiss hardware-only decoration without a click or focus loss.
+  // Ignore hover jitter and avoid reporting every pixel after the pointer has already taken over.
+  let hoverOrigin: { x: number; y: number } | undefined
+  const onPointerMove = (event: PointerEvent) => {
+    if (!event.isTrusted || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return
+    const source = getLastInputSource()
+    if (source !== 'remote' && source !== 'gamepad') return
+    const { clientX: x, clientY: y } = event
+    hoverOrigin ??= { x, y }
+    if (Math.hypot(x - hoverOrigin.x, y - hoverOrigin.y) < 4 && Math.hypot(event.movementX, event.movementY) < 4) return
+    reportPointer(event)
+  }
   window.addEventListener('pointerdown', onPointerDown, { capture: true })
+  window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true })
   const onInputDeviceChanged = (event: Event) => {
+    hoverOrigin = undefined
     const source = (event as CustomEvent<{ source?: InputSourceKind }>).detail?.source
     if (source !== 'remote' && source !== 'gamepad') clearRemoteFocus()
   }
@@ -676,6 +693,7 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
   return () => {
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('pointerdown', onPointerDown, { capture: true })
+    window.removeEventListener('pointermove', onPointerMove, { capture: true })
     window.removeEventListener('kinora:input-device-changed', onInputDeviceChanged)
     window.removeEventListener('blur', onBlur)
   }
