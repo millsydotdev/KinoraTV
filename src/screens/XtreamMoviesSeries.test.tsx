@@ -753,7 +753,7 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(Array.from(host.querySelectorAll('a')).map((a) => decodeURIComponent(a.pathname))).toContain('/watch/episode:xt:src-2:301/provider-b-episode-7')
   })
 
-  it('renders multi-source stream variants in MovieDetail when title exists across providers', async () => {
+  it('offers only enabled sources in MovieDetail even when disabled variants are cached', async () => {
     const multiCat: any = {
       ...sampleCatalogue,
       movies: [
@@ -770,6 +770,7 @@ describe('Phase 3: Movies and Series Experience', () => {
           artworkKey: 'xtream:vod:999',
           year: 2024,
         },
+        { ...sampleCatalogue.movies[0], id: 'disabled-103', sourceId: 'src-3', name: 'Alpha Horizon [4K UHD]' },
       ],
     }
 
@@ -803,6 +804,10 @@ describe('Phase 3: Movies and Series Experience', () => {
                   server: null,
                   enabled: true,
                 },
+                {
+                  id: 'src-3', name: 'Disabled Source', addedAt: 1, lastSuccess: 1, movies: 1,
+                  series: 0, liveChannels: 0, connected: true, server: null, enabled: false,
+                },
               ]}
               initialXtreamCatalogue={multiCat}
             >
@@ -819,6 +824,7 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.textContent).toContain('Available across 2 server sources')
     expect(host.textContent).toContain('Primary Source - HD')
     expect(host.textContent).toContain('Switch to Mirror Source - 4K')
+    expect(host.textContent).not.toContain('Switch to Disabled Source')
   })
 
   it.each([

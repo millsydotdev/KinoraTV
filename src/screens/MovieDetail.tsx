@@ -595,8 +595,9 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   }, [store.xtreamSources])
 
   const variants = useMemo(() => {
-    return findAlternateVodVariants(movie.name, movie.year, store.xtreamCatalogue.movies, sourceNames)
-  }, [movie.name, movie.year, store.xtreamCatalogue.movies, sourceNames])
+    const enabledIds = new Set(store.xtreamSources.filter((entry) => entry.enabled).map((entry) => entry.id))
+    return findAlternateVodVariants(movie.name, movie.year, store.xtreamCatalogue.movies.filter((item) => enabledIds.has(item.sourceId)), sourceNames)
+  }, [movie.name, movie.year, store.xtreamCatalogue.movies, store.xtreamSources, sourceNames])
 
   return (
     <article className="detail">
