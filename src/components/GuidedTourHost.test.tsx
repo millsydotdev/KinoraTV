@@ -227,14 +227,14 @@ describe('guided tour', () => {
     await click('Finish tour')
   })
 
-  it('persists a distinct deferred status when choosing Remind me later and resumes from that step', async () => {
+  it('persists a distinct deferred status when choosing Continue later and resumes from that step', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
     await mountAt('/help')
     await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
     await settle()
     await click('Next')
     expect(document.body.textContent).toContain('Step 2 of 5')
-    await click('Remind me later')
+    await click('Continue later')
 
     expect(document.querySelector('[role="region"][aria-label="Guided tour"]')).toBeNull()
     const saved = JSON.parse(localStorage.getItem('kinora.guided_tour.v2.default.appearance') ?? '{}')

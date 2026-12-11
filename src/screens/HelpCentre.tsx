@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
-import { HELP_ARTICLES, searchHelpArticles, type HelpArticle } from '../lib/onboardingLearning'
+import { HELP_ARTICLES, getGuidedTour, loadGuidedTourProgress, searchHelpArticles, type HelpArticle } from '../lib/onboardingLearning'
+import type { OnboardingInterest } from '../lib/onboarding'
 import { useStore } from '../state/store'
 import './HelpCentre.css'
 
@@ -28,13 +29,22 @@ const QUICK_HELP = [
   { label: 'Diagnostics', route: '/settings/data', icon: 'activity' },
 ] as const
 
-function GuideRow({ article, setupDone, profileId, onLeaveViaGuide }: { article: HelpArticle; setupDone: boolean; profileId: string; onLeaveViaGuide: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+function GuideRow({ article, setupDone, profileId, setupInterests, onLeaveViaGuide }: { article: HelpArticle; setupDone: boolean; profileId: string; setupInterests: OnboardingInterest[]; onLeaveViaGuide: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const titleId = `help-guide-${article.id}`
   const descriptionId = `${titleId}-summary`
   const canStart = article.action !== 'tour' || setupDone
+  const tour = canStart && article.action === 'tour' && article.tourId ? getGuidedTour(article.tourId, setupInterests) : undefined
+  const progress = tour ? loadGuidedTourProgress(
+    profileId, tour.id, tour.id === 'first-run' ? setupInterests.join(',') : undefined, tour.steps.map((step) => step.id ?? ''),
+  ) : null
+  const step = tour && progress && ['in_progress', 'paused', 'deferred'].includes(progress.status) ? tour.steps[progress.step] : undefined
+  const resumeTitle = step ? `Resume ${article.title.replace(/^Guided tour: /, '')} tour` : article.title
+  const resumeDetail = step && tour && progress ? `Step ${progress.step + 1} of ${tour.steps.length}: ${step.title}` : null
+  const accessibleDetails = resumeDetail ? `${titleId}-step ${descriptionId}` : descriptionId
   const copy = (
     <span className="help-guide-copy">
-      <span className="help-guide-title" id={titleId}>{article.title}</span>
+      <span className="help-guide-title" id={titleId}>{resumeTitle}</span>
+      {resumeDetail && <span className="help-guide-step" id={`${titleId}-step`}>{resumeDetail}</span>}
       <span className="help-guide-summary" id={descriptionId}>{article.summary}</span>
     </span>
   )
@@ -49,7 +59,7 @@ function GuideRow({ article, setupDone, profileId, onLeaveViaGuide }: { article:
       {copy}{!canStart && <span className="help-guide-note">Available after setup</span>}
     </div>
   }
-  return <button type="button" className="help-guide-row" aria-labelledby={titleId} aria-describedby={descriptionId} onClick={() => {
+  return <button type="button" className="help-guide-row" aria-labelledby={titleId} aria-describedby={accessibleDetails} onClick={() => {
     if (article.action === 'whats-new') window.dispatchEvent(new CustomEvent('kinora:open-whats-new'))
     else window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: article.tourId, profileId } }))
   }}>
@@ -58,13 +68,21 @@ function GuideRow({ article, setupDone, profileId, onLeaveViaGuide }: { article:
 }
 
 export function HelpCentre() {
-  const { activeProfile, setupDone } = useStore()
+  const { activeProfile, setupDone, setupInterests } = useStore()
   const { key } = useLocation()
   const entryKey = `${activeProfile.id}:${key}`
-  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} />
+  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} setupInterests={setupInterests} />
 }
 
-function HelpCentreEntry({ entryKey, profileId, setupDone }: { entryKey: string; profileId: string; setupDone: boolean }) {
+function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests }: { entryKey: string; profileId: string; setupDone: boolean; setupInterests: OnboardingInterest[] }) {
+  const [, refreshTourStatus] = useState(0)
+  useEffect(() => {
+    const onProgress = (event: Event) => {
+      if ((event as CustomEvent<{ profileId?: string }>).detail?.profileId === profileId) refreshTourStatus((value) => value + 1)
+    }
+    window.addEventListener('kinora:guided-tour-progress-changed', onProgress)
+    return () => window.removeEventListener('kinora:guided-tour-progress-changed', onProgress)
+  }, [profileId])
   // This is bounded, in-memory history state only. Queries never enter a URL or storage.
   const [query, setQuery] = useState(() => recentHelpViews.get(entryKey)?.query ?? '')
   const [topic, setTopic] = useState<Topic>(() => recentHelpViews.get(entryKey)?.topic ?? 'All topics')
@@ -150,7 +168,7 @@ function HelpCentreEntry({ entryKey, profileId, setupDone }: { entryKey: string;
                 <h3 id={groupId} className={!searching && topic === group ? 'sr-only' : undefined}>{group}</h3>
                 <ul className="help-guide-list">
                   {articles.filter((article) => article.section === group).map((article) => <li key={article.id}>
-                    <GuideRow article={article} setupDone={setupDone} profileId={profileId} onLeaveViaGuide={onLeaveViaGuide} />
+                    <GuideRow article={article} setupDone={setupDone} profileId={profileId} setupInterests={setupInterests} onLeaveViaGuide={onLeaveViaGuide} />
                   </li>)}
                 </ul>
               </section>

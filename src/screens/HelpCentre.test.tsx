@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/store'
+import { saveGuidedTourProgress } from '../lib/onboardingLearning'
 import { HelpCentre } from './HelpCentre'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -134,6 +135,28 @@ describe('Help and Learning Centre actions', () => {
     expect(link.getAttribute('href')).toBe(path)
     await act(async () => link.click())
     expect(document.querySelector('output')?.textContent).toBe(path)
+  })
+
+  it('shows the exact saved tour step only for the active profile and refreshes its affordance', async () => {
+    saveGuidedTourProgress('default', 'live-tv', { step: 1, stepId: 'try-channel', status: 'deferred' })
+    saveGuidedTourProgress('guest', 'appearance', { step: 1, stepId: 'appearance-environment', status: 'paused' })
+    await mount()
+    const launch = document.getElementById('help-guide-tour-live-tv')
+    expect(launch?.textContent).toBe('Resume Live TV tour')
+    expect(document.getElementById('help-guide-tour-live-tv-step')?.textContent).toBe('Step 2 of 2: Try a channel')
+    expect(document.getElementById('help-guide-tour-appearance')?.textContent).toBe('Guided tour: Appearance and accessibility')
+    const callback = vi.fn()
+    window.addEventListener('kinora:start-tour', callback)
+    await click('Resume Live TV tour')
+    expect(callback.mock.calls[0]?.[0].detail).toEqual({ tourId: 'live-tv', profileId: 'default' })
+    window.removeEventListener('kinora:start-tour', callback)
+
+    await act(async () => {
+      saveGuidedTourProgress('default', 'live-tv', { step: 1, stepId: 'try-channel', status: 'completed' })
+      window.dispatchEvent(new CustomEvent('kinora:guided-tour-progress-changed', { detail: { profileId: 'default' } }))
+    })
+    expect(launch?.textContent).toBe('Guided tour: Live TV')
+    expect(document.getElementById('help-guide-tour-live-tv-step')).toBeNull()
   })
 
   it('hands version history and tour actions to their owning flows', async () => {

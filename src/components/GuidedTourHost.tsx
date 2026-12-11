@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { getGuidedTour, GUIDED_TOURS, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
+import { getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
 import './GuidedTourHost.css'
@@ -238,6 +238,7 @@ export function GuidedTourHost() {
 
   const close = () => {
     pendingRouteRef.current = null
+    if (tourId) window.dispatchEvent(new CustomEvent('kinora:guided-tour-progress-changed', { detail: { profileId: ownerProfileId } }))
     setTourId(null)
     setTarget(null)
     requestAnimationFrame(() => {
@@ -308,9 +309,12 @@ export function GuidedTourHost() {
         </div>
         <div className="guided-tour-secondary-actions">
           <button type="button" className="btn btn-ghost" onClick={pause}>Pause tour</button>
-          <button type="button" className="btn btn-ghost" onClick={defer}>Remind me later</button>
+          <button type="button" className="btn btn-ghost" onClick={defer}>Continue later</button>
           <button type="button" className="btn btn-ghost" onClick={dismiss}>End tour</button>
         </div>
+        {HELP_ARTICLES.some((article) => article.action === 'tour' && article.tourId === tourId) && (
+          <p className="guided-tour-resume-note">Find saved tours in Help &amp; Learning.</p>
+        )}
       </div>
     </aside>
   )

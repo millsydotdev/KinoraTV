@@ -160,6 +160,7 @@ a.help-guide-row:hover, button.help-guide-row:hover { background: var(--surface-
 .help-guide-row:hover .help-guide-title { text-decoration: underline; text-underline-offset: 3px; }
 .help-guide-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .help-guide-title { font-weight: 700; }
+.help-guide-step { color: var(--text); font-size: .84em; font-weight: 600; }
 .help-guide-summary { max-width: 74ch; color: var(--text-2); line-height: 1.44; font-size: .9em; }
 .help-guide-icon, .help-guide-note { color: var(--text-2); }
 .help-guide-note { max-width: 12ch; font-size: .8em; }
