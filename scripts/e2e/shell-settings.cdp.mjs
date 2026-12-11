@@ -392,10 +392,10 @@ try {
     if (!active) return null
     const bounds = popup.getBoundingClientRect()
     const result = active.getBoundingClientRect()
-    return { scroll: popup.scrollTop, top: bounds.top, bottom: bounds.bottom, activeTop: result.top, activeBottom: result.bottom, viewport: innerHeight }
+    return { scroll: popup.scrollTop, top: bounds.top, bottom: bounds.bottom, activeTop: result.top, activeBottom: result.bottom, viewport: innerHeight, headerBottom: document.querySelector('.page-header').getBoundingClientRect().bottom }
   })()`), 'keyboard result at 200%')
   assert.ok(searchPlacement.scroll > 0, 'ArrowUp brings the last match into the list scrollport')
-  assert.ok(searchPlacement.top >= 0 && searchPlacement.bottom <= searchPlacement.viewport, 'the whole popup remains inside the viewport at 200%')
+  assert.ok(searchPlacement.top >= searchPlacement.headerBottom && searchPlacement.bottom <= searchPlacement.viewport, 'the whole popup remains inside the viewport at 200%')
   assert.ok(searchPlacement.activeTop >= searchPlacement.top && searchPlacement.activeBottom <= searchPlacement.bottom + 1, 'the selected result is visible')
   assert.equal(await evaluate('window.scrollY'), searchScroll, 'moving in search results does not scroll the app')
   await screenshot('shell-settings-zoom200-keyboard-search.png')

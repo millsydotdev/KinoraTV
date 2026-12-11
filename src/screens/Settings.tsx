@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
@@ -188,7 +188,9 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
       const viewportTop = visual?.offsetTop ?? 0
       const viewportHeight = visual?.height ?? window.innerHeight
       const spaceBelow = viewportTop + viewportHeight - input.bottom - 16
-      const spaceAbove = input.top - viewportTop - 16
+      const headerBottom = search.closest('main')?.querySelector('.page-header')?.getBoundingClientRect().bottom ?? viewportTop
+      const topInset = Math.max(viewportTop, headerBottom)
+      const spaceAbove = input.top - topInset - 16
       const contentHeight = popup.firstElementChild?.scrollHeight ?? popup.scrollHeight
       const desiredHeight = Math.min(320, viewportHeight * 0.45, contentHeight + 12)
       const showAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow
@@ -291,6 +293,10 @@ export function Settings() {
   const { section: routeSection } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const contentRef = useRef<HTMLDivElement>(null)
+  const focusContent = navigationType === 'PUSH' && location.state?.focusSettingsContent === true
   const highlight = params.get('highlight')
   const querySection = params.get('section')
   const activeSectionId = routeSection || querySection || 'appearance'
@@ -307,6 +313,10 @@ export function Settings() {
       }
     }
   }, [routeSection, querySection, highlight, navigate])
+
+  useLayoutEffect(() => {
+    if (focusContent && !highlight) contentRef.current?.focus()
+  }, [focusContent, highlight, location.key])
 
   const [settingsSearch, setSettingsSearch] = useState('')
   const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
@@ -365,7 +375,7 @@ export function Settings() {
                         type="button"
                         className={`settings-nav-btn ${isActive ? 'is-active' : ''}`}
                         aria-current={isActive ? 'page' : undefined}
-                        onClick={() => navigate(`/settings/${section.id}`)}
+                        onClick={(event) => navigate(`/settings/${section.id}`, { state: event.detail === 0 ? { focusSettingsContent: true } : undefined })}
                       >
                         <Icon name={section.icon} size={18} className="settings-nav-icon" />
                         <span className="settings-nav-label">{section.label}</span>
@@ -379,7 +389,7 @@ export function Settings() {
           </nav>
 
           {/* COLUMN 2: Center Stage Configuration */}
-          <div className="settings-center-col">
+          <div ref={contentRef} className="settings-center-col" role="region" aria-label={activeSectionMeta?.label ?? 'Settings options'} tabIndex={-1} data-preserve-route-focus>
             <Section id={activeSectionId} />
           </div>
         </div>

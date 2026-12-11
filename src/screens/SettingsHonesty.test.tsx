@@ -313,6 +313,20 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('This media folder is no longer available.')
   }, 20_000)
 
+  it('moves keyboard activation of a Settings category into its content landmark', async () => {
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    const category = [...document.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')]
+      .find((button) => button.textContent?.trim() === 'Local Media Library')!
+    expect(category).toBeTruthy()
+    await act(async () => {
+      category.focus()
+      category.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+    })
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Local Media Library')
+    expect(document.activeElement?.classList.contains('settings-center-col')).toBe(true)
+  }, 20_000)
+
   it('offers manual folder entry without waiting for a stalled native picker', async () => {
     let finishPicker!: (result: { status: 'selected'; path: string }) => void
     vi.mocked(native.selectLocalMediaFolder).mockImplementationOnce(() => new Promise((resolve) => { finishPicker = resolve }))
