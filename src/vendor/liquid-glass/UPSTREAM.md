@@ -10,14 +10,15 @@ The official [search registry item](https://liquidglass.onemorethink.dev/r/searc
 | dom-snapshot.ts | 41067e82dd83ea55aaa61f021c62382840ad27ae |
 | engine.ts | 8353db268bf810d2866ed0ca669f2b914a29c991 |
 | glass-layer.tsx | 680ea18f4cbf37756cab07d23ff86b7b2083727c |
+| glass-card.tsx | bba543f616c83c5b87cd221e4b141b61980e7dd8 |
 | glass-search.tsx (reference only) | 990ed1f63d1888bde38cdbe60389344997cd56f7 |
 
 ## Reproducing the vendored files
 
-Copy the three optical source files and the LICENSE directly from the pinned commit. Emit their JavaScript without modifying application type-checking policy (Kinora's compiler is TypeScript 7.0.2, source files gathered into one directory):
+Copy the four optical source files and the LICENSE directly from the pinned commit. Emit their JavaScript without modifying application type-checking policy (Kinora's compiler is TypeScript 7.0.2, source files gathered into one directory):
 
-    node node_modules/typescript/bin/tsc --ignoreConfig --target es2022 --module esnext --moduleResolution bundler --jsx react-jsx --skipLibCheck --removeComments --outDir ./out dom-snapshot.ts engine.ts glass-layer.tsx
+    node node_modules/typescript/bin/tsc --ignoreConfig --target es2022 --module esnext --moduleResolution bundler --jsx react-jsx --skipLibCheck --removeComments --outDir ./out dom-snapshot.ts engine.ts glass-layer.tsx glass-card.tsx
 
 Remove the emitted _jsx(GlassStyles, {}), child from GlassLayer. The kit injects an inline style element by default; Kinora's packaged policy only accepts external styles. For glass-layer.css, copy the GLASS_CSS template, substitute the literal TEMPO_CSS from engine.js, trim leading/trailing whitespace, and append a newline. The stylesheet is bundled normally; no CSP or build hooks are changed. glass-layer.d.ts is the local declaration for the props this app uses.
 
-The adapter enables a single non-live layer only for full-optical, mouse/keyboard desktop-style use. Its background capture is limited to the header search container; it does not capture films, artwork, or the app-wide DOM. Native search, list, form submission, modal and focus logic stay in Kinora. Unsupported rendering, GPU context loss, touch, TV, reduced motion/transparency and non-full modes retain native/CSS search.
+The adapters enable non-live layers only for full-optical, mouse/keyboard desktop-style use. Search background capture is limited to the header search container; it does not capture films, artwork, or the app-wide DOM. Native search, list, form submission, modal and focus logic stay in Kinora. Unsupported rendering, GPU context loss, touch, TV, reduced motion/transparency and non-full modes retain native/CSS surfaces. The Now Playing metadata uses the complete GlassCard in documented tinted mode (no backdrop capture); the official card registry item has no extra dependencies and also matches the pinned source.

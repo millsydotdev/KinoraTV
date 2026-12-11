@@ -26,13 +26,14 @@ const SEARCH_OPTICS = {
   cursorLight: false,
 } satisfies GlassLayerOptions['optics']
 
-/** The original form owns search, keyboard behavior and accessibility; this is decoration only. */
-export function OpticalSearchLayer() {
+/** Keep one lightweight capability policy across surfaces using the upstream engine. */
+export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded') {
   const [glass, setGlass] = useState<{ tint: number; blur: number } | null>(null)
   useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
+    if (typeof window.matchMedia !== 'function' || typeof MutationObserver === 'undefined') return
     const root = document.documentElement
     const fallback = window.matchMedia('(forced-colors: active), (prefers-contrast: more), (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (hover: none), (pointer: coarse)')
+    if (typeof fallback.addEventListener !== 'function') return
     const update = () => {
       const compatible = !fallback.matches
         && root.dataset.materialTier === 'full'
@@ -44,8 +45,8 @@ export function OpticalSearchLayer() {
         setGlass(null)
         return
       }
-      const searchOpacity = parseFloat(root.style.getPropertyValue('--material-search-opacity-effective'))
-      const searchBlur = parseFloat(root.style.getPropertyValue('--material-search-blur-effective'))
+      const searchOpacity = parseFloat(root.style.getPropertyValue('--material-' + surface + '-opacity-effective'))
+      const searchBlur = parseFloat(root.style.getPropertyValue('--material-' + surface + '-blur-effective'))
       // Preserve configured material differences within the upstream search pill's optical scale.
       const tint = Number.isFinite(searchOpacity) ? Math.min(0.86, 0.60 + 0.0026 * searchOpacity) : 0.74
       const blur = Number.isFinite(searchBlur) ? Math.min(8, searchBlur * 3.5 / 18) : 3.5
@@ -59,8 +60,13 @@ export function OpticalSearchLayer() {
       attributes.disconnect()
       fallback.removeEventListener('change', update)
     }
-  }, [])
+  }, [surface])
+  return glass
+}
 
+/** The native form still owns search, keyboard behavior and accessibility. */
+export function OpticalSearchLayer() {
+  const glass = useOpticalLayerSettings('search')
   return glass ? (
     <Suspense fallback={null}>
       <GlassLayer

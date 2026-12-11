@@ -1,11 +1,33 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
 import { AudioVisualizer } from './AudioVisualizer'
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { deriveAudioBadges } from '../lib/qualityBadges'
+import { useOpticalLayerSettings } from './OpticalSearchLayer'
+import type { GlassCardOptions } from '../vendor/liquid-glass/glass-card'
 import './AudioNowPlayingModal.css'
+
+const GlassCard = lazy<ComponentType<GlassCardOptions>>(() => import('../vendor/liquid-glass/glass-card').then(
+  (module) => ({ default: module.GlassCard }),
+  () => ({ default: (props) => <div className={props.className} data-material-surface="audioExpanded">{props.children}</div> }),
+))
+const METADATA_CLASS = 'anp-meta material-surface force-dark rounded-anp-card'
+const CARD_OPTICS = { cursorLight: false }
+
+function NowPlayingMetadata({ children }: { children: ReactNode }) {
+  const optical = useOpticalLayerSettings('audioExpanded')
+  const fallback = <div className={METADATA_CLASS} data-material-surface="audioExpanded">{children}</div>
+  if (!optical) return fallback
+  return (
+    <Suspense fallback={fallback}>
+      <GlassCard className={METADATA_CLASS} data-material-surface="audioExpanded" material="tinted" live={false} optics={CARD_OPTICS}>
+        {children}
+      </GlassCard>
+    </Suspense>
+  )
+}
 
 export interface AudioNowPlayingModalProps {
   isOpen: boolean
@@ -199,7 +221,7 @@ export function AudioNowPlayingModal({
         )}
 
         {/* Track Metadata */}
-        <div className="anp-meta material-surface" data-material-surface="audioExpanded">
+        <NowPlayingMetadata>
           <h2 className="anp-title">{track.name}</h2>
           <div className="anp-provider">{track.provider}</div>
           {(() => {
@@ -213,7 +235,7 @@ export function AudioNowPlayingModal({
               </div>
             )
           })()}
-        </div>
+        </NowPlayingMetadata>
 
         {/* Equalizer Presets */}
         <div className="anp-eq-container" role="radiogroup" aria-label="Equalizer preset">
