@@ -104,6 +104,7 @@ export function LiveTV() {
   const utilityBarRef = useRef<HTMLDivElement>(null)
   const timeMenuRef = useRef<HTMLDivElement>(null)
   const timeTriggerRef = useRef<HTMLButtonElement>(null)
+  const liveToolsTriggerRef = useRef<HTMLButtonElement>(null)
   const [timePopoverPlacement, setTimePopoverPlacement] = useState<{ left: number; width: number; maxHeight: number; above: boolean } | null>(null)
 
   useLayoutEffect(() => {
@@ -828,6 +829,7 @@ export function LiveTV() {
       if (e.defaultPrevented) return
       const t = e.target as HTMLElement
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || document.querySelector('dialog[open]')) return
+      if (catchupModalOpen && !(e.altKey && e.key.toLowerCase() === 'u')) return
       if (e.key === 'PageUp') { e.preventDefault(); step(-1) }
       if (e.key === 'PageDown') { e.preventDefault(); step(1) }
       if ((e.key === 'p' || e.key === 'P' || (e.altKey && e.key === 'ArrowLeft')) && prevChannelRef.current) {
@@ -1596,6 +1598,7 @@ export function LiveTV() {
                 className={`now-btn live-toolbar-extra${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
                 aria-expanded={openMenu === 'tools'}
                 aria-haspopup="true"
+                ref={liveToolsTriggerRef}
                 aria-label="Live TV tools"
                 onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
               >
@@ -1657,6 +1660,7 @@ export function LiveTV() {
                     role="menuitem"
                     className="live-menu-item"
                     onClick={() => {
+                      liveToolsTriggerRef.current?.focus()
                       setOpenMenu(null)
                       setCatchupModalOpen(true)
                     }}

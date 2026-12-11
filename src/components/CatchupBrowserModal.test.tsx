@@ -105,7 +105,13 @@ describe('CatchupBrowserModal UI Component', () => {
       searchInput.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    expect(host.textContent).toContain('No Catch-up Broadcasts Found')
+    expect(host.textContent).toContain('No matches')
+    expect(host.textContent).not.toContain('Evening News Hour')
+    const clear = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Clear search')
+    expect(clear).toBeDefined()
+    act(() => clear?.click())
+    expect(host.textContent).toContain('Evening News Hour')
+    expect(document.activeElement).toBe(searchInput)
 
     act(() => root.unmount())
     host.remove()
@@ -176,4 +182,56 @@ describe('CatchupBrowserModal UI Component', () => {
     act(() => root.unmount())
     host.remove()
   })
+
+  it('does not offer day filters or request EPG for unsupported channels', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const requestGuideDay = vi.fn()
+    const store = {
+      ...mockStore,
+      channels: [{ ...testChannel, tvArchive: 0, tvArchiveDuration: 0 }],
+      requestGuideDay,
+    } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
+
+    act(() => root.render(
+      <MemoryRouter>
+        <StoreContext.Provider value={store}>
+          <CatchupBrowserModal open onClose={() => undefined} />
+        </StoreContext.Provider>
+      </MemoryRouter>,
+    ))
+
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('No connected channels offer catch-up')
+    expect(host.querySelector('[role="tablist"]')).toBeNull()
+    expect(requestGuideDay).not.toHaveBeenCalled()
+    act(() => root.unmount())
+  })
+
+  it('provides an exact retry for failed listings instead of claiming an empty day', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const requestGuideDay = vi.fn()
+    const store = {
+      ...mockStore, schedule: () => [], guideDayFailed: () => true, requestGuideDay,
+    } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
+
+    act(() => root.render(
+      <MemoryRouter>
+        <StoreContext.Provider value={store}>
+          <CatchupBrowserModal open onClose={() => undefined} />
+        </StoreContext.Provider>
+      </MemoryRouter>,
+    ))
+
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Guide data could not be loaded')
+    const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Retry guide')
+    expect(retry).toBeDefined()
+    act(() => retry?.click())
+    expect(requestGuideDay).toHaveBeenLastCalledWith(expect.any(Number), [testChannel.id], true)
+    expect(document.activeElement?.getAttribute('aria-selected')).toBe('true')
+    act(() => root.unmount())
+  })
+
 })
