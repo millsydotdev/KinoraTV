@@ -605,6 +605,10 @@
   gap: 8px;
 }
 
+.artwork-catalogue-picker > * { min-width: 0; }
+.artwork-catalogue-status { margin: 0; font-size: 0.8rem; }
+.artwork-catalogue-picker .artwork-target-row { white-space: normal; overflow-wrap: anywhere; }
+
 .artwork-text-input {
   width: 100%;
   background: var(--surface-input, rgba(0, 0, 0, 0.4));

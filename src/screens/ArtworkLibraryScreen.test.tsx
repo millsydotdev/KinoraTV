@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -67,12 +67,12 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     clearCustomArtworksForTesting()
   })
 
-  const mount = async () => {
+  const mount = async (seeds: Pick<ComponentProps<typeof StoreProvider>, 'initialDemo' | 'initialXtreamSources' | 'initialXtreamCatalogue'> = {}) => {
     await act(async () => {
       root.render(
         <MemoryRouter>
           <ToastProvider>
-            <StoreProvider>
+            <StoreProvider {...seeds}>
               <ArtworkLibraryScreen />
             </StoreProvider>
           </ToastProvider>
@@ -90,6 +90,106 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
       await new Promise((r) => setTimeout(r, 30))
     })
   }
+
+  const buttonContaining = (text: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes(text))!
+  const click = (button: HTMLButtonElement) => act(async () => { button.click() })
+  const chooseTarget = (id: string) => act(async () => {
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Choose a movie"]')!
+    select.value = id
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const startArtwork = async () => {
+    await click(buttonContaining('Upload & Assign Artwork'))
+    await selectFileInModal(makeDisposablePng('poster.png'))
+    const category = Array.from(host.querySelectorAll<HTMLButtonElement>('.artwork-type-btn')).find((button) => button.textContent?.includes('Movie Poster'))!
+    await click(category)
+  }
+
+  it('searches by title without turning search text into an assignment', async () => {
+    await mount({ initialDemo: true })
+    await startArtwork()
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Find a movie by title or ID"]')!
+    expect(search).not.toBeNull()
+    await act(async () => { setInputValue(search, 'Movie that is not in Kinora') })
+    expect(host.textContent).toContain('No catalogue matches')
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(listCustomArtworks()).toHaveLength(0)
+    await act(async () => { setInputValue(search, 'Low Orbit') })
+    expect(host.querySelector('[aria-label="Choose a movie"] option[value="movie:low-orbit"]')?.textContent).toContain('Sample catalogue')
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(listCustomArtworks()).toHaveLength(0)
+    await chooseTarget('movie:low-orbit')
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(listCustomArtworks()).toEqual([expect.objectContaining({ contentId: 'movie:low-orbit', title: 'Low Orbit' })])
+  })
+
+  it('lets users select the intended provider when titles match and excludes disabled sources', async () => {
+    const sources = ['One', 'Two', 'Disabled'].map((name, i) => ({
+      id: `source-${i}`, name, addedAt: 0, lastSuccess: null, movies: 1, series: 0,
+      enabled: i !== 2, connected: false, server: null,
+    }))
+    await mount({ initialXtreamSources: sources, initialXtreamCatalogue: {
+      movies: sources.map((source, i) => ({
+        sourceId: source.id, id: `${i + 10}`, kind: 'movie', name: 'Shared Title', year: 2024,
+        categoryId: null, plot: null, extension: 'mp4', artworkKey: '',
+      })),
+    } })
+    await startArtwork()
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Find a movie by title or ID"]')!
+    await act(async () => { setInputValue(search, 'Shared Title') })
+    const labels = Array.from(host.querySelectorAll('[aria-label="Choose a movie"] option'), (option) => option.textContent)
+    expect(labels).toEqual(['Select an exact catalogue match', 'Shared Title · 2024 · One', 'Shared Title · 2024 · Two'])
+    await chooseTarget('movie:xt:source-1:11')
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(listCustomArtworks()).toEqual([expect.objectContaining({ contentId: 'movie:xt:source-1:11', title: 'Shared Title' })])
+  })
+
+  it('keeps TV series selections separate from movie targets', async () => {
+    await mount({ initialDemo: true })
+    await startArtwork()
+    await click(buttonContaining('TV Series'))
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Find a TV series by title or ID"]')!
+    expect(search).not.toBeNull()
+    await act(async () => { setInputValue(search, 'The Ninth Ward') })
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Choose a TV series"]')!
+    expect(select.querySelector('option[value="series:ninth-ward"]')).not.toBeNull()
+    await act(async () => {
+      select.value = 'series:ninth-ward'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(listCustomArtworks()).toEqual([expect.objectContaining({
+      contentId: 'series:ninth-ward', title: 'The Ninth Ward', artworkType: 'series-poster',
+    })])
+  })
+
+  it('allows only an existing canonical ID when pasting a custom movie target', async () => {
+    await mount({ initialDemo: true })
+    await startArtwork()
+    await click(buttonContaining('Custom ID'))
+    const target = host.querySelector<HTMLInputElement>('.artwork-custom-inputs input')!
+    await act(async () => { setInputValue(target, 'Low Orbit') })
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(host.querySelector('.artwork-modal-error')?.textContent).toContain('exact catalogue ID')
+    expect(listCustomArtworks()).toHaveLength(0)
+    await act(async () => { setInputValue(target, 'movie:low-orbit') })
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(listCustomArtworks()).toEqual([expect.objectContaining({ contentId: 'movie:low-orbit', title: 'Low Orbit' })])
+  })
+
+  it('does not overwrite a valid existing title assignment from the Add flow', async () => {
+    const original = saveCustomArtwork({
+      contentId: 'movie:low-orbit', title: 'Low Orbit', artworkType: 'movie-backdrop', aspectRatio: '16:9',
+      dataUrl: `data:image/png;base64,${TINY_PNG_BASE64}`, fileName: 'existing.png', fileSize: 96,
+      width: 640, height: 360, mimeType: 'image/png',
+    })
+    await mount({ initialDemo: true })
+    await startArtwork()
+    await chooseTarget('movie:low-orbit')
+    await click(buttonContaining('Save & Assign Artwork'))
+    expect(host.querySelector('.artwork-modal-error')?.textContent).toContain('This title already has custom artwork')
+    expect(listCustomArtworks()).toEqual([original])
+  })
 
   it('keeps the upload dialog and user inputs open on storage quota failure, then succeeds on retry', async () => {
     await mount()

@@ -2,7 +2,13 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { PageHeader } from '../components/PageHeader'
 import { Icon } from '../components/Icon'
 import { useToast } from '../components/Toast'
-import { useStore } from '../state/store'
+import { useStore, type XtreamCatalogueState, type XtreamSource } from '../state/store'
+import { useLocalMedia } from '../state/localMedia'
+import { movies, series } from '../data/catalog'
+import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
+import { localMovieRef, localSeriesRef, movieRef, seriesRef } from '../data/refs'
+import { filterKidSafeTitles } from '../lib/kidsMode'
+import type { LocalLibrary, LocalMediaCatalogue } from '../lib/native'
 import {
   listCustomArtworks,
   saveCustomArtwork,
@@ -23,6 +29,68 @@ const ARTWORK_TYPES: { id: CustomArtworkType; label: string; ratio: CustomArtwor
   { id: 'episode-still', label: 'Episode Still', ratio: '16:9' },
   { id: 'epg-programme-artwork', label: 'EPG Programme Artwork', ratio: '16:9' },
 ]
+
+type AssignmentKind = 'channel' | 'movie' | 'series' | 'custom'
+type CatalogueKind = 'movie' | 'series'
+type CatalogueTarget = { kind: CatalogueKind; ref: string; title: string; source: string; year?: string | number | null; edition?: string | null }
+const ASSIGNMENT_KINDS: { id: AssignmentKind; label: string }[] = [
+  { id: 'channel', label: 'TV Channel' }, { id: 'movie', label: 'Movie' },
+  { id: 'series', label: 'TV Series' }, { id: 'custom', label: 'Custom ID' },
+]
+const MAX_ARTWORK_MATCHES = 50
+
+function mediaArtworkKind(type: CustomArtworkType): CatalogueKind | undefined {
+  if (type === 'movie-poster' || type === 'movie-backdrop') return 'movie'
+  if (type === 'series-poster' || type === 'series-backdrop') return 'series'
+}
+
+function catalogueArtworkTargets({ includeSamples, kids, catalogue, libraries, xtreamSources, providerMovies, providerSeries }: {
+  includeSamples: boolean
+  kids: boolean
+  catalogue: LocalMediaCatalogue
+  libraries: LocalLibrary[]
+  xtreamSources: XtreamSource[]
+  providerMovies: XtreamCatalogueState['movies']
+  providerSeries: XtreamCatalogueState['series']
+}): CatalogueTarget[] {
+  const publicMovies = new Set(OPEN_MOVIES.map(({ id }) => id))
+  const publicSeries = new Set(OPEN_SERIES.map(({ id }) => id))
+  const rows: CatalogueTarget[] = [
+    ...filterKidSafeTitles(includeSamples ? movies : OPEN_MOVIES, kids).map(({ id, title, year }) => ({
+      kind: 'movie' as const, ref: movieRef(id), title, year, source: publicMovies.has(id) ? 'Public catalogue' : 'Sample catalogue',
+    })),
+    ...filterKidSafeTitles(includeSamples ? series : OPEN_SERIES, kids).map(({ id, title, years }) => ({
+      kind: 'series' as const, ref: seriesRef(id), title, year: years, source: publicSeries.has(id) ? 'Public catalogue' : 'Sample catalogue',
+    })),
+  ]
+  // Only existing app inventory is read. A match never causes a source or artwork request.
+  const sourceNames = new Map(xtreamSources.filter((source) => source.enabled).map((source) => [source.id, source.name]))
+  const addProvider = (kind: CatalogueKind, list: XtreamCatalogueState['movies']) => {
+    for (const row of list) {
+      if (!sourceNames.has(row.sourceId)) continue
+      const id = `xt:${row.sourceId}:${row.id}`
+      rows.push({ kind, ref: kind === 'movie' ? movieRef(id) : seriesRef(id), title: row.name, year: row.year, source: sourceNames.get(row.sourceId) || 'Connected source' })
+    }
+  }
+  addProvider('movie', providerMovies)
+  addProvider('series', providerSeries)
+
+  if (!kids) {
+    // Local imports do not have a rating to use for a child-profile title picker.
+    const libraryNames = new Map(libraries.map((library) => [library.id, library.name]))
+    const localLabel = (libraryId: string) => libraryNames.has(libraryId) ? `Local: ${libraryNames.get(libraryId)}` : 'Local library'
+    for (const row of catalogue.movies) rows.push({ kind: 'movie', ref: localMovieRef(row.id), title: row.title, year: row.year, edition: row.edition, source: localLabel(row.libraryId) })
+    for (const row of catalogue.series) rows.push({ kind: 'series', ref: localSeriesRef(row.id), title: row.title, year: row.year, source: localLabel(row.libraryId) })
+  }
+
+  const byRef = new Map<string, CatalogueTarget>()
+  for (const row of rows) if (row.title.trim() && !byRef.has(row.ref)) byRef.set(row.ref, row)
+  return [...byRef.values()].sort((left, right) => left.title.localeCompare(right.title) || left.source.localeCompare(right.source) || left.ref.localeCompare(right.ref))
+}
+
+function targetLabel(target: CatalogueTarget): string {
+  return [target.title, target.year, target.source, target.edition].filter(Boolean).join(' · ')
+}
 
 export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const toast = useToast()
@@ -367,6 +435,14 @@ function ArtworkUploadModal({
   const store = useStore()
   const toast = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const hasExplicitChoice = useRef(false)
+  const { catalogue, libraries } = useLocalMedia()
+  const { demoTitles, isKidsMode, xtreamSources, xtreamCatalogue } = store
+  const includeSamples = demoTitles || (typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1')
+  const targets = useMemo(() => replacing ? [] : catalogueArtworkTargets({
+    includeSamples, kids: isKidsMode, catalogue, libraries, xtreamSources,
+    providerMovies: xtreamCatalogue.movies, providerSeries: xtreamCatalogue.series,
+  }), [replacing, includeSamples, isKidsMode, catalogue, libraries, xtreamSources, xtreamCatalogue.movies, xtreamCatalogue.series])
 
   const [fileData, setFileData] = useState<{
     width: number
@@ -391,11 +467,50 @@ function ArtworkUploadModal({
   )
 
   const [artworkType, setArtworkType] = useState<CustomArtworkType>(replacing?.artworkType ?? 'channel-logo')
-  const [targetKind, setTargetKind] = useState<'channel' | 'movie' | 'series' | 'custom'>('channel')
+  const [targetKind, setTargetKind] = useState<AssignmentKind>('channel')
+  const [targetQuery, setTargetQuery] = useState('')
   const [selectedTargetId, setSelectedTargetId] = useState('')
   const [customTitle, setCustomTitle] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const isCatalogueTarget = targetKind === 'movie' || targetKind === 'series'
+  const roleKind = mediaArtworkKind(artworkType)
+  const targetNoun = targetKind === 'movie' ? 'movie' : 'TV series'
+  const hasCatalogueRows = isCatalogueTarget && targets.some((row) => row.kind === targetKind)
+  const query = targetQuery.trim().toLowerCase()
+  const matches = isCatalogueTarget ? targets.filter((row) => row.kind === targetKind &&
+    (!query || [row.ref, targetLabel(row)].some((value) => value.toLowerCase().includes(query)))) : []
+  const shown = matches.slice(0, MAX_ARTWORK_MATCHES)
+  const selectedRow = isCatalogueTarget ? shown.find((row) => row.ref === selectedTargetId) : undefined
+  const labelCounts = new Map<string, number>()
+  for (const row of matches) {
+    const label = targetLabel(row)
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1)
+  }
+
+  function resetTarget(next: AssignmentKind) {
+    if (next === targetKind) return
+    setTargetKind(next)
+    setSelectedTargetId('')
+    setCustomTitle('')
+    setTargetQuery('')
+  }
+
+  function chooseCategory(nextType: CustomArtworkType) {
+    hasExplicitChoice.current = true
+    setArtworkType(nextType)
+    resetTarget(mediaArtworkKind(nextType) ?? (nextType === 'channel-logo' ? 'channel' : 'custom'))
+    setErrorMsg(null)
+  }
+
+  function chooseTargetKind(next: AssignmentKind) {
+    hasExplicitChoice.current = true
+    if (next === 'channel') setArtworkType('channel-logo')
+    if (next === 'movie' || next === 'series') setArtworkType(`${next}-${artworkType.endsWith('-backdrop') ? 'backdrop' : 'poster'}`)
+    resetTarget(next)
+    setErrorMsg(null)
+  }
 
   const handleFileChange = async (file: File) => {
     setErrorMsg(null)
@@ -407,8 +522,8 @@ function ArtworkUploadModal({
         fileName: file.name,
         fileSize: file.size,
       })
-      // Only new assignments suggest a role. Replacing the file keeps its existing target and role.
-      if (replacing) return
+      // Suggest once, never after an explicit choice or when replacing a saved image.
+      if (replacing || fileData || hasExplicitChoice.current) return
       if (processed.aspectRatio === '1:1') {
         setArtworkType('channel-logo')
         setTargetKind('channel')
@@ -435,12 +550,28 @@ function ArtworkUploadModal({
     let contentId = replacing?.contentId ?? selectedTargetId.trim()
     let title = replacing?.title ?? customTitle.trim()
 
-    if (!replacing && targetKind === 'channel') {
-      const ch = store.channels.find((c) => c.id === contentId || c.tvgId === contentId)
-      if (ch) {
-        title = title || ch.name
-        contentId = ch.id
+    if (!replacing && roleKind) {
+      const match = targets.find((row) => row.kind === roleKind && row.ref === contentId)
+      if (!match) {
+        setErrorMsg(targetKind === 'custom' ? 'Paste an exact catalogue ID for this artwork category.' : 'Choose an exact title from the catalogue results.')
+        return
       }
+      contentId = match.ref
+      title = match.title
+      if (listCustomArtworks().some((record) => record.contentId === contentId)) {
+        setErrorMsg('This title already has custom artwork. Use Replace to change its image, or Restore Auto before assigning a different category.')
+        return
+      }
+    }
+
+    if (!replacing && targetKind === 'channel') {
+      const channel = store.channels.find((item) => item.id === contentId)
+      if (!channel) {
+        setErrorMsg('Choose a channel from the available list.')
+        return
+      }
+      contentId = channel.id
+      title = channel.name
     }
 
     if (!contentId) {
@@ -577,7 +708,8 @@ function ArtworkUploadModal({
                       key={t.id}
                       type="button"
                       className={`artwork-type-btn ${artworkType === t.id ? 'is-active' : ''}`}
-                      onClick={() => setArtworkType(t.id)}
+                      aria-pressed={artworkType === t.id}
+                      onClick={() => chooseCategory(t.id)}
                     >
                       <span className="artwork-type-label">{t.label}</span>
                       <span className="artwork-type-ratio faint">{t.ratio}</span>
@@ -590,45 +722,29 @@ function ArtworkUploadModal({
               <div className="artwork-modal-section">
                 <label className="artwork-modal-label">3. Target Assignment</label>
                 <div className="artwork-targets-tabs">
-                  <button
-                    type="button"
-                    className={`artwork-target-tab ${targetKind === 'channel' ? 'is-active' : ''}`}
-                    onClick={() => setTargetKind('channel')}
-                  >
-                    TV Channel
-                  </button>
-                  <button
-                    type="button"
-                    className={`artwork-target-tab ${targetKind === 'movie' ? 'is-active' : ''}`}
-                    onClick={() => setTargetKind('movie')}
-                  >
-                    Movie
-                  </button>
-                  <button
-                    type="button"
-                    className={`artwork-target-tab ${targetKind === 'series' ? 'is-active' : ''}`}
-                    onClick={() => setTargetKind('series')}
-                  >
-                    TV Series
-                  </button>
-                  <button
-                    type="button"
-                    className={`artwork-target-tab ${targetKind === 'custom' ? 'is-active' : ''}`}
-                    onClick={() => setTargetKind('custom')}
-                  >
-                    Custom ID
-                  </button>
+                  {ASSIGNMENT_KINDS.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`artwork-target-tab ${targetKind === id ? 'is-active' : ''}`}
+                      aria-pressed={targetKind === id}
+                      onClick={() => chooseTargetKind(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
                 {targetKind === 'channel' && (
                   <div className="artwork-select-wrap">
                     <select
                       className="artwork-select"
+                      aria-label="Choose a TV channel"
                       value={selectedTargetId}
                       onChange={(e) => {
+                        hasExplicitChoice.current = true
                         setSelectedTargetId(e.target.value)
-                        const ch = store.channels.find((c) => c.id === e.target.value)
-                        if (ch) setCustomTitle(ch.name)
+                        setErrorMsg(null)
                       }}
                     >
                       <option value="">Select a TV Channel ({store.channels.length} available)...</option>
@@ -645,33 +761,65 @@ function ArtworkUploadModal({
                   <div className="artwork-custom-inputs">
                     <input
                       type="text"
+                      aria-label={roleKind ? 'Exact catalogue ID' : 'Target content ID'}
                       className="artwork-text-input"
-                      placeholder="Target Content ID (e.g. channel:bbc-one or movie:dune-part-two)"
+                      placeholder={roleKind ? 'Paste the exact ID shown in the catalogue' : 'Target Content ID (e.g. channel:bbc-one)'}
                       value={selectedTargetId}
-                      onChange={(e) => setSelectedTargetId(e.target.value)}
+                      onChange={(e) => {
+                        hasExplicitChoice.current = true
+                        setSelectedTargetId(e.target.value)
+                        setErrorMsg(null)
+                      }}
                     />
-                    <input
+                    {!roleKind && <input
                       type="text"
+                      aria-label="Display title"
                       className="artwork-text-input"
                       placeholder="Display Title (e.g. BBC One)"
                       value={customTitle}
                       onChange={(e) => setCustomTitle(e.target.value)}
-                    />
+                    />}
                   </div>
                 )}
 
-                {(targetKind === 'movie' || targetKind === 'series') && (
-                  <div className="artwork-custom-inputs">
+                {isCatalogueTarget && (
+                  <div className="artwork-custom-inputs artwork-catalogue-picker">
                     <input
-                      type="text"
+                      type="search"
+                      aria-label={`Find a ${targetNoun} by title or ID`}
                       className="artwork-text-input"
-                      placeholder={`Enter ${targetKind === 'movie' ? 'Movie' : 'Series'} ID or Title`}
-                      value={selectedTargetId}
+                      placeholder={`Find a ${targetNoun} by title or ID`}
+                      value={targetQuery}
                       onChange={(e) => {
-                        setSelectedTargetId(e.target.value)
-                        setCustomTitle(e.target.value)
+                        hasExplicitChoice.current = true
+                        setTargetQuery(e.target.value)
+                        setSelectedTargetId('')
+                        setErrorMsg(null)
                       }}
                     />
+                    {shown.length > 0 && <select
+                      className="artwork-select"
+                      aria-label={`Choose a ${targetNoun}`}
+                      value={selectedTargetId}
+                      onChange={(e) => {
+                        hasExplicitChoice.current = true
+                        setSelectedTargetId(e.target.value)
+                        setErrorMsg(null)
+                      }}
+                    >
+                      <option value="">Select an exact catalogue match</option>
+                      {shown.map((row) => {
+                        const label = targetLabel(row)
+                        return <option key={row.ref} value={row.ref}>{(labelCounts.get(label) ?? 0) > 1 ? `${label} · ${row.ref}` : label}</option>
+                      })}
+                    </select>}
+                    <p className="faint artwork-catalogue-status" aria-live="polite">
+                      {!hasCatalogueRows ? 'No titles available in this catalogue.'
+                        : shown.length === 0 ? 'No catalogue matches. Try another title or ID.'
+                        : matches.length > shown.length ? `Showing the first ${shown.length} of ${matches.length} matches. Narrow your search by title or ID.`
+                        : 'Select the exact title. Check its year and source if names match.'}
+                    </p>
+                    {selectedRow && <div className="artwork-target-row faint">Target: <code>{selectedRow.ref}</code></div>}
                   </div>
                 )}
               </div>
