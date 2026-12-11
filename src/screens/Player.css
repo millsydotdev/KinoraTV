@@ -608,7 +608,8 @@
   gap: 4px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.02);
+  /* Keep the navigation readable on bright video even with a translucent drawer. */
+  background: color-mix(in srgb, var(--material-local-tint) 72%, transparent);
   overflow-x: auto;
 }
 
@@ -641,6 +642,16 @@
   background: color-mix(in oklab, var(--accent) 20%, transparent);
   border-color: color-mix(in oklab, var(--accent) 55%, transparent);
   color: #ffffff;
+}
+
+@media (forced-colors: active) {
+  .player-drawer-tabs { background: Canvas; border-bottom-color: CanvasText; }
+  .player-drawer-tab.is-active {
+    border-color: Highlight;
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
 }
 
 .player-drawer-body {
