@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
@@ -81,7 +81,23 @@ export function Recordings() {
   const [ruleSaveError, setRuleSaveError] = useState(false)
   const ruleFormTitle = editingRule ? 'Edit Series Recording Rule' : 'New Series Recording Rule'
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
-  const [diagnosticTarget, setDiagnosticTarget] = useState<Recording | null>(null)
+  const [manualDiagnosticId, setManualDiagnosticId] = useState<string | null>(null)
+  const [routeParams, setRouteParams] = useSearchParams()
+  const linkedDiagnosticId = routeParams.get('diagnostic')
+  const diagnosticId = linkedDiagnosticId ?? manualDiagnosticId
+  const diagnosticCloseRef = useRef<HTMLButtonElement>(null)
+  const dismissDiagnostics = useCallback(() => {
+    setManualDiagnosticId(null)
+    if (linkedDiagnosticId !== null) {
+      const next = new URLSearchParams(routeParams)
+      next.delete('diagnostic')
+      setRouteParams(next, { replace: true })
+      requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }))
+    }
+  }, [linkedDiagnosticId, routeParams, setRouteParams])
+  useEffect(() => {
+    if (diagnosticId !== null) diagnosticCloseRef.current?.focus({ preventScroll: true })
+  }, [diagnosticId])
   const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null)
   const deleteLock = useRef(false)
   const [deleteFailure, setDeleteFailure] = useState<{ id: string; title: string } | null>(null)
@@ -105,6 +121,9 @@ export function Recordings() {
   const nativeDvr = isTauri()
   const isCheckingDvr = nativeDvr && store.dvrAvailability === 'checking'
   const cannotReadDvr = nativeDvr && store.dvrAvailability === 'unavailable'
+  const linkedAuthority = linkedDiagnosticId === null || (nativeDvr && store.dvrAvailability === 'available')
+  const diagnosticRecording = diagnosticId !== null && linkedAuthority ? recordings.find(rec => rec.id === diagnosticId) : undefined
+  const diagnosticTarget = diagnosticRecording?.status === 'failed' ? diagnosticRecording : undefined
   const unknownDeleteStatus = deleteFailure && (isCheckingDvr || cannotReadDvr) ? deleteFailure.id : null
   const pendingDvrUpdates = recordings.some((rec) => rec.status === 'scheduled' || rec.status === 'recording')
   const refreshInFlight = useRef(false)
@@ -132,12 +151,12 @@ export function Recordings() {
   }, [nativeDvr, pendingDvrUpdates, cannotReadDvr, refreshDvr])
 
   useEffect(() => {
-    if (!ruleModalOpen && !deleteTarget && !diagnosticTarget) return
+    if (!ruleModalOpen && !deleteTarget && diagnosticId === null) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.preventDefault()
       e.stopPropagation()
-      if (diagnosticTarget) setDiagnosticTarget(null)
+      if (diagnosticId !== null) dismissDiagnostics()
       else if (deleteTarget) {
         if (!deleteLock.current) setDeleteTarget(null)
       }
@@ -145,7 +164,7 @@ export function Recordings() {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [ruleModalOpen, deleteTarget, diagnosticTarget])
+  }, [ruleModalOpen, deleteTarget, diagnosticId, dismissDiagnostics])
 
   const executeDelete = async (rec: Recording) => {
     if (deleteLock.current) return
@@ -580,7 +599,7 @@ export function Recordings() {
                       <button
                         type="button"
                         className="rec-badge status-failed rec-badge-action"
-                        onClick={() => setDiagnosticTarget(rec)}
+                        onClick={() => setManualDiagnosticId(rec.id)}
                         title="Click to view failure diagnostics"
                       >
                         <Icon name="warning" size={11} /> failed (Diagnostics)
@@ -873,47 +892,63 @@ export function Recordings() {
         </div>
       )}
 
-      {diagnosticTarget && (
+      {diagnosticId !== null && (
         <div
           className="series-rule-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Recording Failure Diagnostics"
-          onClick={() => setDiagnosticTarget(null)}
+          onClick={dismissDiagnostics}
         >
           <div className="series-rule-modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Icon name="warning" size={20} /> Recording Diagnostics
               </h3>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => setDiagnosticTarget(null)} aria-label="Close diagnostics">
+              <button type="button" className="btn btn-ghost btn-small" onClick={dismissDiagnostics} ref={diagnosticCloseRef} aria-label="Close diagnostics">
                 <Icon name="close" size={16} />
               </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.875rem' }}>
-              <p style={{ margin: 0 }}>
-                <strong>Title:</strong> {diagnosticTarget.title}
+            {diagnosticTarget ? <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.875rem' }}>
+                <p style={{ margin: 0 }}>
+                  <strong>Title:</strong> {diagnosticTarget.title}
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>Channel:</strong> {diagnosticTarget.channelName}
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>Recorded:</strong> {formatDateTime(diagnosticTarget.startTime)}
+                </p>
+              </div>
+              <div className="recording-diagnostic-box">
+                <strong className="recording-diagnostic-heading">
+                  Diagnostic Failure Reason:
+                </strong>
+                <span style={{ fontSize: '0.875rem', color: 'var(--text)' }}>
+                  {diagnosticTarget.errorMessage || 'No specific error message was recorded by the recording backend.'}
+                </span>
+              </div>
+              <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
+                Recommended Recovery: Check source connectivity in Sources, review DVR quota and free disk space, and confirm your provider allows concurrent recording streams.
               </p>
-              <p style={{ margin: 0 }}>
-                <strong>Channel:</strong> {diagnosticTarget.channelName}
-              </p>
-              <p style={{ margin: 0 }}>
-                <strong>Recorded:</strong> {formatDateTime(diagnosticTarget.startTime)}
-              </p>
-            </div>
-            <div className="recording-diagnostic-box">
-              <strong className="recording-diagnostic-heading">
-                Diagnostic Failure Reason:
-              </strong>
-              <span style={{ fontSize: '0.875rem', color: 'var(--text)' }}>
-                {diagnosticTarget.errorMessage || 'No specific error message was recorded by the recording backend.'}
-              </span>
-            </div>
-            <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
-              Recommended Recovery: Check source connectivity in Sources, review DVR quota and free disk space, and confirm your provider allows concurrent recording streams.
-            </p>
+            </> : (
+              <div role={cannotReadDvr ? 'alert' : 'status'}>
+                {!nativeDvr ? 'Open this diagnostics link in the Kinora desktop app.'
+                  : isCheckingDvr ? 'Checking the recording’s current status…'
+                    : cannotReadDvr ? 'Could not verify the recording’s diagnostics.'
+                      : diagnosticRecording ? 'This recording is no longer marked as failed.'
+                        : 'This recording is no longer listed.'}
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setDiagnosticTarget(null)}>
+              {linkedDiagnosticId !== null && cannotReadDvr && (
+                <button type="button" className="btn btn-secondary" onClick={() => { void refreshDvr() }}>Retry diagnostics</button>
+              )}
+              {linkedDiagnosticId !== null && diagnosticTarget?.filePath && Number.isFinite(diagnosticTarget.durationSecs) && diagnosticTarget.durationSecs > 0 && (
+                <button type="button" className="btn btn-primary" onClick={() => handlePlay(diagnosticTarget)}>Watch saved portion</button>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={dismissDiagnostics}>
                 Close
               </button>
             </div>

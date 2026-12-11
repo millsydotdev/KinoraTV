@@ -923,7 +923,8 @@ describe('Live TV with a guide', () => {
 
     expect(text()).toContain('Recording failed: Fixture recording failure')
     expect([...document.querySelectorAll('a')].some((link) =>
-      link.textContent?.includes('View recording diagnostics') && link.getAttribute('href') === '/recordings',
+      link.textContent?.includes('View recording diagnostics') &&
+      link.getAttribute('href') === `/recordings?diagnostic=${encodeURIComponent(failed.id)}`,
     )).toBe(true)
   })
 

@@ -2748,7 +2748,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             {previousAttempt.status === 'failed'
               ? `Recording failed${previousAttempt.errorMessage ? `: ${previousAttempt.errorMessage}` : '.'}`
               : 'Scheduled recording was cancelled.'}
-            {previousAttempt.status === 'failed' && <Link to="/recordings" className="text-link">View recording diagnostics</Link>}
+            {previousAttempt.status === 'failed' && <Link to={`/recordings?diagnostic=${encodeURIComponent(previousAttempt.id)}`} className="text-link">View recording diagnostics</Link>}
           </div>
         )}
         {channel && !canRecord && (!existingRec || !canManageRecording) && (
