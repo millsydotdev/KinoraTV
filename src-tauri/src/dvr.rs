@@ -272,14 +272,60 @@ fn safe_name(input: &str) -> String {
     }
 }
 
-type ActiveCaptures = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
+#[derive(Default)]
+struct CaptureStop {
+    cancelled: AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+impl CaptureStop {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.wake.notify_one();
+    }
+
+    async fn cancelled(&self) {
+        if !self.is_cancelled() {
+            self.wake.notified().await;
+        }
+    }
+}
+
+/// Drop held upstream work at user Stop or the capture deadline. Do not append
+/// a response completed during the same tick as either boundary.
+async fn capture_request<T>(
+    stop: &CaptureStop,
+    end_time: i64,
+    request: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let remaining = end_time.saturating_sub(now_secs());
+    if remaining <= 0 || stop.is_cancelled() {
+        return None;
+    }
+    let result = tokio::select! {
+        biased;
+        _ = stop.cancelled() => None,
+        result = tokio::time::timeout(Duration::from_secs(remaining as u64), request) => result.ok(),
+    };
+    if stop.is_cancelled() || now_secs() >= end_time {
+        None
+    } else {
+        result
+    }
+}
+
+type ActiveCaptures = Arc<Mutex<HashMap<String, Arc<CaptureStop>>>>;
 
 /// Scheduler must not finalize a capture while its worker is deciding whether
 /// the recording completed or has a recoverable partial file.
 struct CaptureLease {
     captures: ActiveCaptures,
     recording_id: String,
-    stop_flag: Arc<AtomicBool>,
+    stop_flag: Arc<CaptureStop>,
 }
 
 impl Drop for CaptureLease {
@@ -655,7 +701,7 @@ impl DvrEngine {
             .unwrap_or_else(|p| p.into_inner())
             .remove(recording_id)
         {
-            flag.store(true, Ordering::Relaxed);
+            flag.cancel();
         }
         self.scheduled_urls
             .lock()
@@ -730,7 +776,7 @@ impl DvrEngine {
         if captures.contains_key(recording_id) {
             return None;
         }
-        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::new(CaptureStop::default());
         captures.insert(recording_id.to_owned(), stop_flag.clone());
         Some(CaptureLease {
             captures: self.active_captures.clone(),
@@ -761,7 +807,7 @@ impl DvrEngine {
         recording_id: String,
         initial_url: Url,
         end_time: i64,
-        stop_flag: Arc<AtomicBool>,
+        stop_flag: Arc<CaptureStop>,
     ) {
         let policy = fetch::Policy::default();
         let client = match fetch::guarded_client(&policy) {
@@ -779,18 +825,25 @@ impl DvrEngine {
         let mut consecutive_errors: u32 = 0;
         let mut total_bytes: u64 = 0;
 
-        while !stop_flag.load(Ordering::Relaxed) && now_secs() < end_time {
-            let fetched = match fetch::fetch_media(
-                &client,
-                &media_url,
-                &policy,
-                None,
-                Duration::from_secs(15),
-                MAX_HLS_PLAYLIST_BYTES,
-                &budget,
+        while !stop_flag.is_cancelled() && now_secs() < end_time {
+            let Some(response) = capture_request(
+                &stop_flag,
+                end_time,
+                fetch::fetch_media(
+                    &client,
+                    &media_url,
+                    &policy,
+                    None,
+                    Duration::from_secs(15),
+                    MAX_HLS_PLAYLIST_BYTES,
+                    &budget,
+                ),
             )
             .await
-            {
+            else {
+                break;
+            };
+            let fetched = match response {
                 Ok(f) => f,
                 Err(_) => {
                     consecutive_errors += 1;
@@ -857,32 +910,39 @@ impl DvrEngine {
             };
             let mut appended_any = false;
             for segment in segments.into_iter().skip(start_at) {
-                if stop_flag.load(Ordering::Relaxed) || now_secs() >= end_time {
+                if stop_flag.is_cancelled() || now_secs() >= end_time {
                     break;
                 }
                 let seg_key = segment.capture_key();
                 if seen.iter().any(|s| s == &seg_key) {
                     continue;
                 }
-                match fetch::fetch_media(
-                    &client,
-                    &segment.url,
-                    &policy,
-                    None,
-                    Duration::from_secs(20),
-                    MAX_HLS_SEGMENT_BYTES,
-                    &budget,
+                let Some(response) = capture_request(
+                    &stop_flag,
+                    end_time,
+                    fetch::fetch_media(
+                        &client,
+                        &segment.url,
+                        &policy,
+                        None,
+                        Duration::from_secs(20),
+                        MAX_HLS_SEGMENT_BYTES,
+                        &budget,
+                    ),
                 )
                 .await
-                {
+                else {
+                    break;
+                };
+                match response {
                     Ok(seg) => {
                         let seg_len = seg.body.len() as u64;
                         if total_bytes.saturating_add(seg_len) > MAX_RECORDING_BYTES {
-                            stop_flag.store(true, Ordering::Relaxed);
+                            stop_flag.cancel();
                             break;
                         }
                         if !self.store_capture_segment(&recording_id, &seg.body, segment.duration) {
-                            stop_flag.store(true, Ordering::Relaxed);
+                            stop_flag.cancel();
                             break;
                         }
                         total_bytes = total_bytes.saturating_add(seg_len);
@@ -902,7 +962,7 @@ impl DvrEngine {
                                 &recording_id,
                                 "Recording stopped: stream segments could not be downloaded.",
                             );
-                            stop_flag.store(true, Ordering::Relaxed);
+                            stop_flag.cancel();
                         }
                         // A retry must land before any later segment is appended,
                         // even for a closed playlist that won't list new media.
@@ -914,12 +974,12 @@ impl DvrEngine {
             if appended_any {
                 let _ = self.save_recordings_internal();
             }
-            if (is_endlist && pending_segment.is_none()) || stop_flag.load(Ordering::Relaxed) {
+            if (is_endlist && pending_segment.is_none()) || stop_flag.is_cancelled() {
                 break;
             }
             let wait_ms = ((target_dur / 2.0).clamp(2.0, 6.0) * 1000.0) as u64;
             let mut slept = 0u64;
-            while slept < wait_ms && !stop_flag.load(Ordering::Relaxed) && now_secs() < end_time {
+            while slept < wait_ms && !stop_flag.is_cancelled() && now_secs() < end_time {
                 let step = 500u64.min(wait_ms - slept);
                 tokio::time::sleep(Duration::from_millis(step)).await;
                 slept += step;
@@ -3105,6 +3165,101 @@ mod tests {
             .unwrap();
         assert_eq!(completed.status, RecordingStatus::Completed);
         assert_eq!(completed.duration_secs, 6);
+    }
+
+    #[test]
+    fn capture_cancellation_drops_held_upstream_and_deadline_does_not_start_new_work() {
+        tauri::async_runtime::block_on(async {
+            let stop = CaptureStop::default();
+            let (started, observe) = tokio::sync::oneshot::channel();
+            struct DropProbe<'a>(&'a AtomicBool);
+            impl Drop for DropProbe<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let dropped = AtomicBool::new(false);
+            let held = capture_request(&stop, now_secs() + 60, async {
+                let _probe = DropProbe(&dropped);
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+            });
+            let (reply, ()) = tokio::join!(held, async {
+                observe.await.unwrap();
+                stop.cancel();
+            });
+            assert_eq!(reply, None);
+            assert!(dropped.load(Ordering::Relaxed));
+
+            let unstarted = AtomicBool::new(true);
+            let passed_deadline = capture_request(&CaptureStop::default(), now_secs(), async {
+                unstarted.store(false, Ordering::Relaxed);
+            })
+            .await;
+            assert_eq!(passed_deadline, None);
+            assert!(unstarted.load(Ordering::Relaxed));
+            assert_eq!(
+                capture_request(
+                    &CaptureStop::default(),
+                    now_secs() + 30,
+                    std::future::ready(7)
+                )
+                .await,
+                Some(7)
+            );
+        });
+    }
+
+    #[test]
+    fn stop_finalizes_saved_footage_and_blocks_a_late_upstream_write() {
+        let temp = TempDir::new("capture-stop-finalization");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+            )
+            .unwrap();
+        let lease = engine.claim_capture(&rec.id).unwrap();
+        let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+        let folder = playlist.parent().unwrap();
+        let existing = fs::read(folder.join("segment_0.ts")).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            let (started, observe) = tokio::sync::oneshot::channel();
+            let (release, upstream) = tokio::sync::oneshot::channel();
+            let receive = async {
+                let response = capture_request(&lease.stop_flag, now_secs() + 60, async {
+                    let _ = started.send(());
+                    upstream.await.ok()
+                })
+                .await
+                .flatten();
+                if let Some(segment) = response {
+                    let _ = engine.store_capture_segment(&rec.id, segment, 4.0);
+                }
+                response
+            };
+            let (late, stopped) = tokio::join!(receive, async {
+                observe.await.unwrap();
+                let stopped = engine.stop_recording(&rec.id).unwrap();
+                let _ = release.send(b"late segment".as_slice());
+                stopped
+            });
+            assert_eq!(late, None);
+            assert_eq!(stopped.status, RecordingStatus::Completed);
+            assert_eq!(stopped.duration_secs, rec.duration_secs);
+        });
+        assert_eq!(fs::read(folder.join("segment_0.ts")).unwrap(), existing);
+        assert!(!folder.join("segment_3.ts").exists());
+        assert!(fs::read_to_string(playlist)
+            .unwrap()
+            .contains("#EXT-X-ENDLIST"));
     }
 
     #[test]
