@@ -57,6 +57,20 @@ describe('Help and Learning Centre actions', () => {
     expect(document.body.textContent).toContain('Ctrl+B or Cmd+B')
   })
 
+  it('returns keyboard focus to Help search after clearing it', async () => {
+    await mount()
+    const input = document.querySelector<HTMLInputElement>('#help-centre-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'keyboard')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const clear = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Clear search')!
+    clear.focus()
+    await click('Clear search')
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+  })
+
   it('hands version history and tour actions to their owning flows', async () => {
     const versionEvents: Event[] = []
     const tourEvents: Event[] = []

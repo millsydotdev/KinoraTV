@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -9,6 +9,7 @@ import './HelpCentre.css'
 export function HelpCentre() {
   const store = useStore()
   const [query, setQuery] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
   const articles = useMemo(() => searchHelpArticles(query), [query])
   const groups = [...new Set(articles.map(({ section }) => section))]
 
@@ -22,8 +23,8 @@ export function HelpCentre() {
           <label htmlFor="help-centre-search">Search Help and Learning</label>
           <div className="help-centre-search">
             <Icon name="search" size={18} aria-hidden="true" />
-            <input id="help-centre-search" className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Try “XMLTV guide” or “backup”" />
-            {query && <button type="button" className="btn btn-ghost btn-small" onClick={() => setQuery('')}>Clear search</button>}
+            <input ref={searchInput} id="help-centre-search" className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Try “XMLTV guide” or “backup”" />
+            {query && <button type="button" className="btn btn-ghost btn-small" onClick={() => { setQuery(''); searchInput.current?.focus() }}>Clear search</button>}
           </div>
           <p className="help-centre-result-count" role="status" aria-live="polite">{articles.length} {articles.length === 1 ? 'guide' : 'guides'} found</p>
         </div>
