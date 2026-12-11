@@ -1751,8 +1751,16 @@ function useStoreValue(
     deleteCollection: (id: string) => setLibrary((l) => ({ ...l, collections: l.collections.filter((c) => c.id !== id) })),
     toggleInCollection: (id: string, ref: Ref) =>
       setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: toggleIn(c.items, ref) } : c)) })),
-    addCollectionItem: (id: string, ref: Ref) =>
-      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id && !c.items.includes(ref) ? { ...c, items: [...c.items, ref] } : c)) })),
+    addCollectionItem: (id: string, ref: Ref, position?: number) =>
+      setLibrary((l) => ({
+        ...l,
+        collections: l.collections.map((c) => {
+          if (c.id !== id || c.items.includes(ref)) return c
+          const items = [...c.items]
+          items.splice(position ?? items.length, 0, ref)
+          return { ...c, items }
+        }),
+      })),
     removeCollectionItem: (id: string, ref: Ref) =>
       setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: c.items.filter((item) => item !== ref) } : c)) })),
     reorderCollectionItems: (id: string, items: Ref[]) =>

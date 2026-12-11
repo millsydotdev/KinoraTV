@@ -823,7 +823,15 @@ function Collections() {
         ) : (
           <ItemGrid
             items={items}
-            onRemove={(r) => { store.toggleInCollection(open.id, r.ref); toast(`Removed ${r.title} from ${open.name}`, { label: 'Undo', run: () => store.toggleInCollection(open.id, r.ref) }) }}
+            onRemove={(r) => {
+              const position = open.items.indexOf(r.ref)
+              if (position < 0) return
+              store.removeCollectionItem(open.id, r.ref)
+              toast(`Removed ${r.title} from ${open.name}`, {
+                label: 'Undo',
+                run: () => store.addCollectionItem(open.id, r.ref, position),
+              })
+            }}
             onReorder={(fromIdx, toIdx) => {
               const fromRef = items[fromIdx]?.ref
               const toRef = items[toIdx]?.ref
