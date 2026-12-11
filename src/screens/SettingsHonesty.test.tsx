@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
-import { ProfileProvider } from '../state/profiles'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
 import { LocalMediaTab } from './LocalMediaTab'
@@ -462,6 +462,78 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.library.v2')!)).toEqual({ ...previous, watchlist })
     expect(localStorage.getItem('kinora.library.v2.sibling-fixture')).toBe(other)
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).reduceTransparency).toBe(false)
+  })
+
+  it.each(['route', 'profile', 'profile round trip', 'superseded'] as const)('does not apply a late JSON restore after %s changes', async (change) => {
+    const original = { favourites: [], watchlist: ['movie:retained'], watched: [], history: [], progress: {}, collections: [], reminders: [], recentSearches: [] }
+    const sibling = { ...original, watchlist: ['movie:sibling'] }
+    localStorage.setItem('kinora.library.v2', JSON.stringify(original))
+    localStorage.setItem('kinora.library.v2.sibling-fixture', JSON.stringify(sibling))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'sibling-fixture', name: 'Sibling', avatarColor: '#123456', avatarIcon: 'star', isKids: false, createdAt: 2 },
+    ]))
+    function SessionControls() {
+      const navigate = useNavigate()
+      const profiles = useProfiles()
+      return <>
+        <button type="button" onClick={() => navigate('/help')}>Leave restore screen</button>
+        <button type="button" onClick={() => profiles.switchProfile('sibling-fixture')}>Switch fixture profile</button>
+        <button type="button" onClick={() => profiles.switchProfile('default')}>Return to fixture profile</button>
+      </>
+    }
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ProfileProvider><ToastProvider><StoreProvider initialDemo={false}>
+            <SessionControls />
+            <Routes>
+              <Route path="/settings/:section" element={<Settings />} />
+              <Route path="/help" element={<p>Help fixture</p>} />
+            </Routes>
+          </StoreProvider></ToastProvider></ProfileProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+
+    let releaseDelayed: undefined | (() => Promise<void>)
+    const readAsText = FileReader.prototype.readAsText
+    vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader, file, encoding) {
+      if ((file as File).name === 'fixture-delayed.json') {
+        releaseDelayed = () => new Promise<void>((resolve) => {
+          this.addEventListener('loadend', () => resolve(), { once: true })
+          readAsText.call(this, file, encoding)
+        })
+        return
+      }
+      readAsText.call(this, file, encoding)
+    })
+    const choose = async (ref: string, delayed = false) => {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+      const backup = new File([JSON.stringify({ library: { watchlist: [ref] } })], delayed ? 'fixture-delayed.json' : 'fixture-current.json')
+      Object.defineProperty(input, 'files', { configurable: true, value: [backup] })
+      await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    }
+
+    await choose('movie:old-callback', true)
+    expect(releaseDelayed).toBeTypeOf('function')
+    if (change === 'superseded') {
+      await choose('movie:new-restore')
+      await vi.waitFor(() => expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).watchlist).toEqual(['movie:new-restore']))
+    } else {
+      const targetLabel = change === 'route' ? 'Leave restore screen' : 'Switch fixture profile'
+      const button = [...document.querySelectorAll('button')].find((item) => item.textContent === targetLabel)!
+      await act(async () => button.click())
+      if (change === 'profile round trip') {
+        const back = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Return to fixture profile')!
+        await act(async () => back.click())
+      }
+    }
+    await act(async () => { await releaseDelayed?.() })
+
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2')!)).toEqual(change === 'superseded' ? { ...original, watchlist: ['movie:new-restore'] } : original)
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2.sibling-fixture')!)).toEqual(sibling)
   })
 
   it('reports when profile-scoped backup preferences cannot be saved', async () => {

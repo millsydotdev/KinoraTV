@@ -3324,6 +3324,8 @@ function DataSection() {
   const toast = useToast()
   const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void | Promise<void> }>(null)
   const importFileInput = useRef<HTMLInputElement>(null)
+  const currentBackupReader = useRef<FileReader | null>(null)
+  const backupProfileId = store.activeProfile.id
   const [cacheStatus, setCacheStatus] = useState('Not measured')
   const [params] = useSearchParams()
   const restoreRequested = params.get('restore') === 'encrypted'
@@ -3356,6 +3358,12 @@ function DataSection() {
       active = false
     }
   }, [])
+
+  useLayoutEffect(() => () => {
+    const reader = currentBackupReader.current
+    currentBackupReader.current = null
+    if (reader && reader.readyState === FileReader.LOADING) reader.abort()
+  }, [backupProfileId])
 
   const exportData = () => {
     try {
@@ -3435,7 +3443,18 @@ function DataSection() {
 
   const handleImportFile = (file: File) => {
     const reader = new FileReader()
+    const originatingPath = window.location.pathname
+    const previousReader = currentBackupReader.current
+    currentBackupReader.current = reader
+    if (previousReader && previousReader.readyState === FileReader.LOADING) previousReader.abort()
+    const finishRead = () => {
+      if (currentBackupReader.current !== reader) return false
+      currentBackupReader.current = null
+      // History changes before the previous screen unmounts during a lazy route transition.
+      return window.location.pathname === originatingPath
+    }
     reader.onload = (e) => {
+      if (!finishRead()) return
       let parsed: unknown
       try {
         const text = e.target?.result as string
@@ -3524,9 +3543,18 @@ function DataSection() {
       }
       toast(rollbackSucceeded ? failure : `${failure} Earlier data could not all be restored; retry from your backup.`)
     }
-    reader.onerror = () => toast('Could not read the selected backup file. Try again.')
-    reader.onabort = () => toast('Backup file reading was cancelled. Select the file and try again.')
-    reader.readAsText(file)
+    const readFailed = () => {
+      if (finishRead()) toast('Could not read the selected backup file. Try again.')
+    }
+    reader.onerror = readFailed
+    reader.onabort = () => {
+      if (finishRead()) toast('Backup file reading was cancelled. Select the file and try again.')
+    }
+    try {
+      reader.readAsText(file)
+    } catch {
+      readFailed()
+    }
   }
 
   const ask = (title: string, body: string, action: string, run: () => void | Promise<void>) => setConfirm({ title, body, action, run })
