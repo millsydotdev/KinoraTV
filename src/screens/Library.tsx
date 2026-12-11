@@ -518,8 +518,8 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const kindLabel: Record<Kind, string> = { all: 'All', channel: 'Channels', movie: 'Movies', series: 'TV Shows' }
   const remove = (r: Resolved) => {
     const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
-    toggle(r.ref)
-    toast(`Removed ${r.title}`, { label: 'Undo', run: () => toggle(r.ref) })
+    toggle(r.ref, 'remove')
+    toast(`Removed ${r.title}`, { label: 'Undo', run: () => toggle(r.ref, 'add') })
   }
   const channels = items.filter((r) => r.kind === 'channel')
   const others = items.filter((r) => r.kind !== 'channel')
@@ -611,17 +611,12 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
             onClick={() => {
               const count = visibleSelection.length
               const savedList = visibleSelection
-              savedList.forEach((r) => {
-                const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
-                toggle(r)
-              })
+              const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
+              savedList.forEach((r) => toggle(r, 'remove'))
               toast(`Removed ${count} item${count === 1 ? '' : 's'} from ${list}`, {
                 label: 'Undo',
                 run: () => {
-                  savedList.forEach((r) => {
-                    const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
-                    toggle(r)
-                  })
+                  savedList.forEach((r) => toggle(r, 'add'))
                   toast(`Restored ${count} item${count === 1 ? '' : 's'} to ${list}`)
                 },
               })

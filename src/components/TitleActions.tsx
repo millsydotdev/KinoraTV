@@ -91,8 +91,11 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
           aria-pressed={inList}
           aria-label={compact ? (inList ? 'Remove from watchlist' : 'Add to watchlist') : undefined}
           onClick={() => {
-            store.toggleWatchlist(ref)
-            toast(inList ? `Removed ${title.title} from your watchlist` : `Added ${title.title} to your watchlist`, { label: 'Undo', run: () => store.toggleWatchlist(ref) })
+            store.toggleWatchlist(ref, inList ? 'remove' : 'add')
+            toast(inList ? `Removed ${title.title} from your watchlist` : `Added ${title.title} to your watchlist`, {
+              label: 'Undo',
+              run: () => store.toggleWatchlist(ref, inList ? 'add' : 'remove'),
+            })
           }}
         >
           <Icon name={inList ? 'check' : 'plus'} size={18} />
