@@ -312,13 +312,16 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
           ) : (
             <div className="downloads-list">
               {filteredItems.map((item) => {
+                const totalKnown = item.totalBytes > 0
                 const progress = calculateProgress(item.downloadedBytes, item.totalBytes)
+                const amount = formatBytes(item.downloadedBytes)
                 const pendingAction = pendingActions.get(item.id)
                 const tone = pendingAction ? 'faint' : statusTone(item.status)
                 const isDownloading = item.status === 'downloading'
                 const isPaused = item.status === 'paused'
                 const isFailed = item.status === 'failed'
                 const isCompleted = item.status === 'completed'
+                const showsTransferProgress = isDownloading || isPaused || item.status === 'queued'
 
                 return (
                   <div key={item.id} className="download-row">
@@ -345,22 +348,32 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         </span>
                       </div>
 
-                      {!isCompleted && item.status !== 'failed' && (
+                      {showsTransferProgress && (
                         <div className="download-progress-container">
-                          <div className="download-progress-bar">
+                          {(totalKnown || isDownloading) && (
                             <div
-                              className="download-progress-fill"
-                              style={{ width: `${progress}%` }}
-                            />
-                          </div>
+                              className="download-progress-bar"
+                              role="progressbar"
+                              aria-label={`Download progress for ${item.title}`}
+                              aria-valuenow={totalKnown ? progress : undefined}
+                              aria-valuetext={totalKnown
+                                ? `${amount} of ${formatBytes(item.totalBytes)}`
+                                : `${amount} downloaded; total size unknown`}
+                            >
+                              <div
+                                className={`download-progress-fill${totalKnown ? '' : ' download-progress-fill-indeterminate'}`}
+                                style={totalKnown ? { width: `${progress}%` } : undefined}
+                              />
+                            </div>
+                          )}
                           <div className="download-stats-line">
-                            <span>
-                              {formatBytes(item.downloadedBytes)} of{' '}
-                              {item.totalBytes > 0 ? formatBytes(item.totalBytes) : 'Unknown'} ({progress}%)
-                            </span>
+                            <span>{totalKnown
+                              ? `${amount} of ${formatBytes(item.totalBytes)} (${progress}%)`
+                              : `${amount} downloaded · total size unknown`}</span>
                             {isDownloading && item.speedBps > 0 && (
                               <span>
-                                {formatSpeed(item.speedBps)} · ETA: {formatEta(item.etaSeconds)}
+                                {formatSpeed(item.speedBps)}
+                                {totalKnown && item.etaSeconds !== null && ` · ETA: ${formatEta(item.etaSeconds)}`}
                               </span>
                             )}
                           </div>

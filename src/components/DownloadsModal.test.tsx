@@ -206,6 +206,35 @@ describe('DownloadsModal', () => {
     expect(host.textContent).not.toContain('Severance S01E01')
   })
 
+  it('reports actual bytes and switches between unknown, known and completed transfer progress', async () => {
+    vi.useFakeTimers()
+    const transferring = mockItems[0]!
+    const unknown = { ...transferring, totalBytes: 0, etaSeconds: null }
+    const paused = { ...mockItems[2]!, totalBytes: 0 }
+    const done = { ...transferring, status: 'completed' as const, downloadedBytes: transferring.totalBytes }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([unknown, paused])
+      .mockResolvedValueOnce([transferring, paused])
+      .mockResolvedValueOnce([done, paused])
+
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    const progress = () => host.querySelector('[role="progressbar"][aria-label="Download progress for Interstellar"]')
+    expect(progress()?.hasAttribute('aria-valuenow')).toBe(false)
+    expect(progress()?.getAttribute('aria-valuetext')).toContain('476.84 MB downloaded; total size unknown')
+    expect(progress()?.querySelector('.download-progress-fill-indeterminate')).not.toBeNull()
+    const pausedRow = [...host.querySelectorAll('.download-row')].find((row) => row.textContent?.includes('Severance S01E01'))
+    expect(pausedRow?.textContent).toContain('143.05 MB downloaded · total size unknown')
+    expect(pausedRow?.querySelector('[role="progressbar"]')).toBeNull()
+
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(progress()?.getAttribute('aria-valuenow')).toBe('25')
+    expect(progress()?.querySelector('.download-progress-fill-indeterminate')).toBeNull()
+
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(progress()).toBeNull()
+    expect(host.textContent).toContain('Ready for offline playback')
+  })
+
   it('keeps a failed transfer in Queue with its error and Retry action', async () => {
     vi.useFakeTimers()
     const failed = { ...mockItems[0]!, status: 'failed' as const, errorMessage: 'Connection interrupted' }

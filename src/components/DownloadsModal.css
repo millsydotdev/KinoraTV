@@ -243,6 +243,30 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   transition: width 200ms var(--ease);
 }
 
+.download-progress-fill-indeterminate {
+  width: 28%;
+  animation: download-progress-sweep 1.25s var(--ease) infinite alternate;
+}
+
+@keyframes download-progress-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(257%); }
+}
+
+:root[data-motion="reduce"] .download-progress-fill-indeterminate {
+  width: 100%;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 12px);
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .download-progress-fill-indeterminate {
+    width: 100%;
+    background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 12px);
+    animation: none;
+  }
+}
+
 .download-stats-line {
   display: flex;
   align-items: center;
