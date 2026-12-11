@@ -1,3 +1,6 @@
+// @vitest-environment happy-dom
+import { act, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
@@ -65,5 +68,37 @@ describe('QuickSearchModal Spotlight Search Suite', () => {
 
     expect(html).toContain('quick-search-empty')
     expect(html).toContain('No matches found for &quot;NonExistentTitleX99Z&quot;')
+  })
+
+  it('closes with Escape from a category and returns focus to the opener', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const Example = () => {
+      const [open, setOpen] = useState(false)
+      return <>
+        <button id="quick-search-trigger" onClick={() => setOpen(true)}>Open</button>
+        <QuickSearchModal open={open} onClose={() => setOpen(false)} />
+      </>
+    }
+    try {
+      await act(async () => root.render(<MemoryRouter><StoreProvider><Example /></StoreProvider></MemoryRouter>))
+      const trigger = host.querySelector<HTMLButtonElement>('#quick-search-trigger')!
+      trigger.focus()
+      await act(async () => trigger.click())
+      expect(document.activeElement).toBe(host.querySelector('.quick-search-input'))
+
+      const category = host.querySelector<HTMLButtonElement>('[role="tab"]')!
+      category.focus()
+      await act(async () => {
+        category.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(host.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { useStore } from '../state/store'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import { movies, series } from '../data/catalog'
 import {
   executeMatrixSearch,
@@ -58,6 +59,8 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
   const [selectedIndex, setSelectedIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialogRef, open)
 
   // Build matrix searchable items (channels, live On Now EPG, movies, series, VOD/server media)
   const matrixItems = useMemo<MatrixItem[]>(() => {
@@ -306,7 +309,6 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
     if (open) {
       setQuery(initialQuery)
       setSelectedIndex(0)
-      window.setTimeout(() => inputRef.current?.focus(), 60)
     }
   }, [open, initialQuery])
 
@@ -352,15 +354,19 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
         onClose()
         navigate(`/search?q=${encodeURIComponent(query.trim())}`)
       }
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      onClose()
     }
   }
 
   return (
     <div
+      ref={dialogRef}
       className="quick-search-backdrop"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
