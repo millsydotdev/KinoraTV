@@ -2,8 +2,9 @@
 // Supports schema v3 containers with pre-flight inspection, cross-device migration, and selective restore.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import { ToastContext } from './Toast'
 import { StoreContext, type Library, type Prefs } from '../state/store'
 import {
@@ -89,6 +90,20 @@ export function EncryptedBackupModal({
   })
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const reviewHeadingRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!open || !dialog) return
+    if (!dialog.open) dialog.showModal()
+    dialog.querySelector<HTMLElement>('[data-autofocus="true"]')?.focus()
+    return () => { if (dialog.open) dialog.close() }
+  }, [open, mode])
+  useFocusTrap(dialogRef, open)
+  useLayoutEffect(() => {
+    if (open && mode === 'restore' && wizardStep === 2) reviewHeadingRef.current?.focus()
+  }, [open, mode, wizardStep])
 
   useEffect(() => {
     if (open) {
@@ -102,15 +117,6 @@ export function EncryptedBackupModal({
       setInspectionReport(null)
     }
   }, [open, mode])
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
 
   if (!open) return null
 
@@ -414,16 +420,24 @@ export function EncryptedBackupModal({
   }
 
   return (
-    <div
-      className="enc-backup-modal-backdrop"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="enc-backup-title"
+    <dialog
+      ref={dialogRef}
+      className="enc-backup-modal"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onClose()
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget || busy) return
+        const bounds = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+          event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
+      }}
     >
-      <div className="enc-backup-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="enc-backup-modal-content">
         <div className="enc-backup-header">
-          <div className="enc-backup-title" id="enc-backup-title">
+          <div className="enc-backup-title" id={titleId}>
             <Icon name={mode === 'export' ? 'lock' : 'shield'} size={20} />
             <span>
               {mode === 'export'
@@ -436,6 +450,7 @@ export function EncryptedBackupModal({
             className="enc-backup-close"
             onClick={onClose}
             aria-label="Close dialog"
+            disabled={busy}
           >
             <Icon name="close" size={16} />
           </button>
@@ -459,7 +474,7 @@ export function EncryptedBackupModal({
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
                   placeholder="Enter a secure passphrase..."
-                  autoFocus
+                  data-autofocus="true"
                   required
                 />
               </div>
@@ -479,7 +494,7 @@ export function EncryptedBackupModal({
                 />
               </div>
 
-              {errorMsg && <div className="enc-backup-error">{errorMsg}</div>}
+              {errorMsg && <div role="alert" className="enc-backup-error">{errorMsg}</div>}
             </div>
 
             <div className="enc-backup-footer">
@@ -541,12 +556,12 @@ export function EncryptedBackupModal({
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
                   placeholder="Enter the passphrase used during export..."
-                  autoFocus
+                  data-autofocus="true"
                   required
                 />
               </div>
 
-              {errorMsg && <div className="enc-backup-error">{errorMsg}</div>}
+              {errorMsg && <div role="alert" className="enc-backup-error">{errorMsg}</div>}
             </div>
 
             <div className="enc-backup-footer">
@@ -570,7 +585,7 @@ export function EncryptedBackupModal({
         ) : (
           <div>
             <div className="enc-backup-body">
-              <div className="enc-wizard-step">Step 2 of 2: Pre-Flight Review & Migration</div>
+              <div ref={reviewHeadingRef} tabIndex={-1} className="enc-wizard-step">Step 2 of 2: Pre-Flight Review & Migration</div>
 
               {inspectionReport?.compatibility.warnings.length ? (
                 <div className="enc-warning-box">
@@ -717,7 +732,7 @@ export function EncryptedBackupModal({
                 </label>
               </div>
 
-              {errorMsg && <div className="enc-backup-error">{errorMsg}</div>}
+              {errorMsg && <div role="alert" className="enc-backup-error">{errorMsg}</div>}
             </div>
 
             <div className="enc-backup-footer">
@@ -741,6 +756,6 @@ export function EncryptedBackupModal({
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   )
 }

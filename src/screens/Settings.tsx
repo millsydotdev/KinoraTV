@@ -3183,6 +3183,7 @@ function DataSection() {
   const [params] = useSearchParams()
   const restoreRequested = params.get('restore') === 'encrypted'
   const [encModalMode, setEncModalMode] = useState<'export' | 'restore' | null>(() => restoreRequested ? 'restore' : null)
+  const restoreTriggerRef = useRef<HTMLButtonElement>(null)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
   const [traktModalOpen, setTraktModalOpen] = useState(false)
   const [platformMode, setPlatformModeState] = useState<PlatformMode>('standalone')
@@ -3398,7 +3399,7 @@ function DataSection() {
           </button>
         </Row>
         <Row title="Restore Encrypted Vault" hint="Restore complete configuration and library state from a password-protected .kinorabackup file.">
-          <button type="button" className="btn btn-ghost btn-small" onClick={() => setEncModalMode('restore')}>
+          <button type="button" ref={restoreTriggerRef} className="btn btn-ghost btn-small" onClick={() => setEncModalMode('restore')}>
             <Icon name="shield" size={16} />Restore Encrypted
           </button>
         </Row>
@@ -3986,12 +3987,17 @@ function DataSection() {
         open={encModalMode !== null}
         onClose={() => {
           setEncModalMode(null)
-          if (restoreRequested) navigate('/settings/data', { replace: true })
+          if (restoreRequested) {
+            const nextParams = new URLSearchParams(params)
+            nextParams.delete('restore')
+            const search = nextParams.toString()
+            navigate(`/settings/data${search ? `?${search}` : ''}`, { replace: true })
+            requestAnimationFrame(() => restoreTriggerRef.current?.focus())
+          }
         }}
         mode={encModalMode ?? 'export'}
         onRestoreSuccess={() => {
           if (restoreRequested && store.setupStatus === 'paused') store.finishSetup()
-          if (restoreRequested) navigate('/settings/data', { replace: true })
         }}
       />
       <RemoteControlModal

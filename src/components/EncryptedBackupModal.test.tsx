@@ -70,6 +70,33 @@ describe('EncryptedBackupModal UI Component', () => {
     host.remove()
   })
 
+  it('keeps keyboard focus inside the restore modal and handles native Cancel', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const onClose = vi.fn()
+    act(() => root.render(
+      <StoreContext.Provider value={mockStore}>
+        <EncryptedBackupModal open={true} onClose={onClose} mode="restore" />
+      </StoreContext.Provider>,
+    ))
+
+    const dialog = host.querySelector<HTMLDialogElement>('dialog')!
+    expect(dialog.open).toBe(true)
+    const closeButton = dialog.querySelector<HTMLButtonElement>('.enc-backup-close')!
+    const cancel = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Cancel')!
+    cancel.focus()
+    cancel.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Tab' }))
+    expect(document.activeElement).toBe(closeButton)
+    closeButton.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Tab', shiftKey: true }))
+    expect(document.activeElement).toBe(cancel)
+    dialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    act(() => root.unmount())
+    host.remove()
+  })
+
   it('progresses to step 2 review and migration options upon successful inspection', async () => {
     const encModule = await import('../lib/encryptedBackup')
     const samplePayload: KinoraBackupPayload = {

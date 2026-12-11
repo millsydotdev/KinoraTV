@@ -1,25 +1,21 @@
-.enc-backup-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal, 200);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
+.enc-backup-modal::backdrop {
   background-color: rgb(0 0 0 / 0.78);
   backdrop-filter: blur(var(--glass-blur-scrim));
 }
 
 .enc-backup-modal {
-  width: 100%;
-  max-width: 540px;
-  display: flex;
-  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(540px, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background-color: var(--panel, #12141a);
   border: 1px solid var(--border, #2a2e3d);
   border-radius: var(--radius-lg, 12px);
   box-shadow: 0 16px 40px rgb(0 0 0 / 0.6);
-  overflow: hidden;
 }
 
 .enc-backup-header {
@@ -43,14 +39,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-sm, 6px);
   border: none;
   background: transparent;
   color: var(--fg-dim, #9ca3af);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .enc-backup-close:hover {
