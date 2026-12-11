@@ -3419,6 +3419,7 @@ function DataSection() {
   const toast = useToast()
   const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void | Promise<void> }>(null)
   const importFileInput = useRef<HTMLInputElement>(null)
+  const portableImportFileInput = useRef<HTMLInputElement>(null)
   const currentBackupReader = useRef<FileReader | null>(null)
   const backupProfileId = store.activeProfile.id
   const [cacheStatus, setCacheStatus] = useState('Not measured')
@@ -4039,7 +4040,7 @@ function DataSection() {
         <Row title="Export Settings (.json)" hint="Download your preferences, theme customizations, channel numbers, and player calibrations as a portable JSON file.">
           <button
             type="button"
-            className="btn btn-secondary btn-small"
+            className="btn btn-secondary"
             onClick={() => {
               let streamOffsets = {}
               try {
@@ -4069,127 +4070,128 @@ function DataSection() {
           </button>
         </Row>
         <Row title="Import Settings" hint="Restore preferences, channel customizations and library data from a previously exported Kinora JSON backup.">
-          <label className="btn btn-ghost btn-small" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <button type="button" className="btn btn-secondary" onClick={() => portableImportFileInput.current?.click()}>
             <Icon name="folder" size={16} />Import Settings
-            <input
-              type="file"
-              accept=".json,application/json"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (!file) return
-                const reader = new FileReader()
-                reader.onload = (ev) => {
-                  try {
-                    const parsed = JSON.parse(ev.target?.result as string)
-                    if (!parsed || typeof parsed !== 'object') {
-                      toast('Invalid settings backup: not a valid JSON document')
-                      return
-                    }
-                    const doc = parsed as Record<string, any>
-                    if (typeof doc.version === 'number' && doc.version > 2) {
-                      toast(`Invalid settings backup: unsupported schema version ${doc.version}`)
-                      return
-                    }
-
-                    const rawPrefs = doc.prefs ?? parsed
-                    if (!rawPrefs || typeof rawPrefs !== 'object') {
-                      toast('Invalid settings backup: missing preferences section')
-                      return
-                    }
-
-                    const p = rawPrefs as Record<string, unknown>
-                    const validThemes = ['dark', 'midnight', 'dim', 'slate', 'oled', 'light']
-                    const validDensities = ['compact', 'comfortable', 'spacious']
-                    const validTextSizes = ['standard', 'large']
-                    const validTimeFormats = ['24h', '12h']
-
-                    if (p.theme !== undefined && !validThemes.includes(p.theme as string)) {
-                      toast('Invalid settings backup: unknown theme value')
-                      return
-                    }
-                    if (p.density !== undefined && !validDensities.includes(p.density as string)) {
-                      toast('Invalid settings backup: unknown density value')
-                      return
-                    }
-                    if (p.textSize !== undefined && !validTextSizes.includes(p.textSize as string)) {
-                      toast('Invalid settings backup: unknown text size value')
-                      return
-                    }
-                    if (p.timeFormat !== undefined && !validTimeFormats.includes(p.timeFormat as string)) {
-                      toast('Invalid settings backup: unknown time format value')
-                      return
-                    }
-
-                    // Pre-validate library structure if present
-                    if (doc.library !== undefined) {
-                      if (!doc.library || typeof doc.library !== 'object') {
-                        toast('Invalid settings backup: corrupted library section')
-                        return
-                      }
-                      if (doc.library.favourites && !Array.isArray(doc.library.favourites)) {
-                        toast('Invalid settings backup: malformed favourites in library')
-                        return
-                      }
-                      if (doc.library.watchlist && !Array.isArray(doc.library.watchlist)) {
-                        toast('Invalid settings backup: malformed watchlist in library')
-                        return
-                      }
-                      if (doc.library.watched && !Array.isArray(doc.library.watched)) {
-                        toast('Invalid settings backup: malformed watched items in library')
-                        return
-                      }
-                      if (doc.library.history && !Array.isArray(doc.library.history)) {
-                        toast('Invalid settings backup: malformed history in library')
-                        return
-                      }
-                      if (doc.library.collections && !Array.isArray(doc.library.collections)) {
-                        toast('Invalid settings backup: malformed collections in library')
-                        return
-                      }
-                      if (doc.library.reminders && !Array.isArray(doc.library.reminders)) {
-                        toast('Invalid settings backup: malformed reminders in library')
-                        return
-                      }
-                    }
-
-                    // Pre-validation succeeded: build preferences object for single atomic update
-                    const knownKeys = Object.keys(defaultPrefs) as (keyof Prefs)[]
-                    const nextPrefs: Partial<Prefs> = {}
-                    let updatedCount = 0
-                    for (const k of knownKeys) {
-                      if (k in p && p[k] !== undefined && p[k] !== null) {
-                        nextPrefs[k] = p[k] as any
-                        updatedCount++
-                      }
-                    }
-
-                    const library = doc.library && typeof doc.library === 'object' ? doc.library : undefined
-                    const userPreferences = doc.userPreferences && typeof doc.userPreferences === 'object' ? doc.userPreferences : undefined
-                    const streamOffsets = doc.streamOffsets && typeof doc.streamOffsets === 'object' ? doc.streamOffsets : undefined
-                    const extraCount = [library, userPreferences, streamOffsets].filter(Boolean).length
-                    if (updatedCount === 0 && extraCount === 0) {
-                      toast('No valid Kinora preferences found in backup file')
-                      return
-                    }
-                    const result = store.importPortableSettings({
-                      prefs: updatedCount > 0 ? nextPrefs : undefined,
-                      library,
-                      userPreferences,
-                      streamOffsets,
-                    })
-                    if (result === 'saved') toast(`Settings and library imported successfully (${updatedCount} preferences, ${extraCount} data sections restored)`)
-                    else if (result === 'rolled-back') toast('Restore failed. No backup changes were kept. Check storage and try again.')
-                    else toast('Restore failed and some earlier data could not be reverted. Check storage before retrying.')
-                  } catch {
-                    toast('Failed to parse settings backup file')
+          </button>
+          <input
+            ref={portableImportFileInput}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (!file) return
+              const reader = new FileReader()
+              reader.onload = (ev) => {
+                try {
+                  const parsed = JSON.parse(ev.target?.result as string)
+                  if (!parsed || typeof parsed !== 'object') {
+                    toast('Invalid settings backup: not a valid JSON document')
+                    return
                   }
+                  const doc = parsed as Record<string, any>
+                  if (typeof doc.version === 'number' && doc.version > 2) {
+                    toast(`Invalid settings backup: unsupported schema version ${doc.version}`)
+                    return
+                  }
+
+                  const rawPrefs = doc.prefs ?? parsed
+                  if (!rawPrefs || typeof rawPrefs !== 'object') {
+                    toast('Invalid settings backup: missing preferences section')
+                    return
+                  }
+
+                  const p = rawPrefs as Record<string, unknown>
+                  const validThemes = ['dark', 'midnight', 'dim', 'slate', 'oled', 'light']
+                  const validDensities = ['compact', 'comfortable', 'spacious']
+                  const validTextSizes = ['standard', 'large']
+                  const validTimeFormats = ['24h', '12h']
+
+                  if (p.theme !== undefined && !validThemes.includes(p.theme as string)) {
+                    toast('Invalid settings backup: unknown theme value')
+                    return
+                  }
+                  if (p.density !== undefined && !validDensities.includes(p.density as string)) {
+                    toast('Invalid settings backup: unknown density value')
+                    return
+                  }
+                  if (p.textSize !== undefined && !validTextSizes.includes(p.textSize as string)) {
+                    toast('Invalid settings backup: unknown text size value')
+                    return
+                  }
+                  if (p.timeFormat !== undefined && !validTimeFormats.includes(p.timeFormat as string)) {
+                    toast('Invalid settings backup: unknown time format value')
+                    return
+                  }
+
+                  // Pre-validate library structure if present
+                  if (doc.library !== undefined) {
+                    if (!doc.library || typeof doc.library !== 'object') {
+                      toast('Invalid settings backup: corrupted library section')
+                      return
+                    }
+                    if (doc.library.favourites && !Array.isArray(doc.library.favourites)) {
+                      toast('Invalid settings backup: malformed favourites in library')
+                      return
+                    }
+                    if (doc.library.watchlist && !Array.isArray(doc.library.watchlist)) {
+                      toast('Invalid settings backup: malformed watchlist in library')
+                      return
+                    }
+                    if (doc.library.watched && !Array.isArray(doc.library.watched)) {
+                      toast('Invalid settings backup: malformed watched items in library')
+                      return
+                    }
+                    if (doc.library.history && !Array.isArray(doc.library.history)) {
+                      toast('Invalid settings backup: malformed history in library')
+                      return
+                    }
+                    if (doc.library.collections && !Array.isArray(doc.library.collections)) {
+                      toast('Invalid settings backup: malformed collections in library')
+                      return
+                    }
+                    if (doc.library.reminders && !Array.isArray(doc.library.reminders)) {
+                      toast('Invalid settings backup: malformed reminders in library')
+                      return
+                    }
+                  }
+
+                  // Pre-validation succeeded: build preferences object for single atomic update
+                  const knownKeys = Object.keys(defaultPrefs) as (keyof Prefs)[]
+                  const nextPrefs: Partial<Prefs> = {}
+                  let updatedCount = 0
+                  for (const k of knownKeys) {
+                    if (k in p && p[k] !== undefined && p[k] !== null) {
+                      nextPrefs[k] = p[k] as any
+                      updatedCount++
+                    }
+                  }
+
+                  const library = doc.library && typeof doc.library === 'object' ? doc.library : undefined
+                  const userPreferences = doc.userPreferences && typeof doc.userPreferences === 'object' ? doc.userPreferences : undefined
+                  const streamOffsets = doc.streamOffsets && typeof doc.streamOffsets === 'object' ? doc.streamOffsets : undefined
+                  const extraCount = [library, userPreferences, streamOffsets].filter(Boolean).length
+                  if (updatedCount === 0 && extraCount === 0) {
+                    toast('No valid Kinora preferences found in backup file')
+                    return
+                  }
+                  const result = store.importPortableSettings({
+                    prefs: updatedCount > 0 ? nextPrefs : undefined,
+                    library,
+                    userPreferences,
+                    streamOffsets,
+                  })
+                  if (result === 'saved') toast(`Settings and library imported successfully (${updatedCount} preferences, ${extraCount} data sections restored)`)
+                  else if (result === 'rolled-back') toast('Restore failed. No backup changes were kept. Check storage and try again.')
+                  else toast('Restore failed and some earlier data could not be reverted. Check storage before retrying.')
+                } catch {
+                  toast('Failed to parse settings backup file')
                 }
-                reader.readAsText(file)
-                e.target.value = ''
-              }}
-            />
-          </label>
+              }
+              reader.readAsText(file)
+              e.target.value = ''
+            }}
+          />
         </Row>
       </Group>
 

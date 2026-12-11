@@ -148,6 +148,21 @@ function SettingsLocationProbe() {
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it('opens the portable backup chooser through its own visible native button', async () => {
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+    const importAction = buttons.find((button) => button.textContent?.trim() === 'Import Settings')
+    const exportAction = buttons.find((button) => button.textContent?.trim() === 'Export Settings')
+    expect(importAction?.type).toBe('button')
+    expect(importAction?.className).toBe(exportAction?.className)
+    const input = importAction?.closest('.set-row')?.querySelector<HTMLInputElement>('input[type="file"]')
+    expect(input?.hidden).toBe(true)
+    const chooser = vi.spyOn(input!, 'click').mockImplementation(() => {})
+    await act(async () => importAction!.click())
+    expect(chooser).toHaveBeenCalledTimes(1)
+    chooser.mockRestore()
+  })
+
   it('shows a storage volume label separately from its mount point', async () => {
     vi.mocked(native.inNativeShell).mockReturnValue(true)
     vi.mocked(native.getLocalLibraries).mockResolvedValue([{
