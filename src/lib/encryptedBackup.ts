@@ -6,6 +6,10 @@
 
 import { podcastStorageKey, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from './podcast/storage'
 import { clearPodcastProfileVault, inNativeShell, loadPodcastProfileVault, savePodcastProfileVault } from './native'
+import {
+  localMusicPlaylistStorageKey, mergeLocalMusicPlaylists, parseLocalMusicPlaylists,
+  readLocalMusicPlaylists, writeLocalMusicPlaylists, type LocalMusicPlaylist,
+} from './localMusicPlaylists'
 import { reloadPodcastProfile } from '../state/podcastSubscriptions'
 
 const hasNativeShell = () => typeof inNativeShell === 'function' && inNativeShell()
@@ -41,6 +45,7 @@ export interface KinoraBackupPayload {
   dvrRules?: unknown
   dvrConfig?: unknown
   localLibraries?: BackupLocalLibrary[]
+  localMusicPlaylists?: LocalMusicPlaylist[]
   mediaServers?: unknown
   podcastSubscriptions?: unknown
   podcastProgress?: unknown
@@ -127,6 +132,7 @@ export interface BackupInspectionReport {
     customArtwork: number
     dvrRules: number
     localLibraries: number
+    localMusicPlaylists?: number
     mediaServers: number
     podcastSubscriptions: number
     opdsCatalogs: number
@@ -151,6 +157,7 @@ export interface RestoreSelectionOptions {
   restoreDvr?: boolean
   restoreMediaServers?: boolean
   restorePodcasts?: boolean
+  restoreLocalMusicPlaylists?: boolean
   restoreOpds?: boolean
   restoreStalker?: boolean
 }
@@ -398,6 +405,15 @@ export function inspectBackupPayload(
 
   const dvrRules = Array.isArray(payload.dvrRules) ? payload.dvrRules.length : 0
   const localLibraries = Array.isArray(payload.localLibraries) ? payload.localLibraries.length : 0
+  let localMusicPlaylists: number | undefined
+  if (payload.localMusicPlaylists !== undefined) {
+    try {
+      localMusicPlaylists = parseLocalMusicPlaylists(payload.localMusicPlaylists).length
+      if (localMusicPlaylists > 0) warnings.push('Local music playlists contain track references, not audio files. Rescan the same music folders after restoring to make the tracks available.')
+    } catch {
+      warnings.push('This archive contains invalid local music playlists. Uncheck that section to restore the other data.')
+    }
+  }
   const mediaServers = Array.isArray(payload.mediaServers) ? payload.mediaServers.length : 0
   const podcastData = payload.podcastSubscriptions as { subscriptions?: unknown } | null
   const podcastSubscriptions = Array.isArray(payload.podcastSubscriptions)
@@ -454,6 +470,7 @@ export function inspectBackupPayload(
       customArtwork,
       dvrRules,
       localLibraries,
+      localMusicPlaylists,
       mediaServers,
       podcastSubscriptions,
       opdsCatalogs,
@@ -549,7 +566,16 @@ export async function executeTransactionalRestore<
     throw new Error(`Unsupported backup schema version (v${payload.version}). Update Kinora before restoring.`)
   }
 
+  const playlistsToRestore = options.restoreLocalMusicPlaylists !== false && payload.localMusicPlaylists !== undefined
+    ? parseLocalMusicPlaylists(payload.localMusicPlaylists)
+    : []
+  if (playlistsToRestore.length > 0 && !storage) throw new Error('Local music playlist storage is unavailable.')
+  const mergedPlaylists = playlistsToRestore.length > 0 && storage
+    ? mergeLocalMusicPlaylists(readLocalMusicPlaylists(storage, profileId), playlistsToRestore)
+    : null
+
   const managedKeys = [
+    ...(mergedPlaylists ? [localMusicPlaylistStorageKey(profileId)] : []),
     'kinora.userPreferences.v1',
     `kinora.userPreferences.v1.${profileId}`,
     'kinora.bouquet_config.v1.default',
@@ -702,6 +728,8 @@ export async function executeTransactionalRestore<
         storage.setItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId), JSON.stringify(payload.podcastProgress))
       }
     }
+
+    if (mergedPlaylists && storage) writeLocalMusicPlaylists(storage, profileId, mergedPlaylists)
 
     if (options.restoreOpds !== false && storage) {
       if (payload.opdsCatalogs) {

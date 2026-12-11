@@ -306,6 +306,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
         { id: 'lib-1', name: 'Cinema', folders: ['/media/cinema'], mediaType: 'movies' },
         { id: 'music-fixture', name: 'Music', folders: ['/fixture/audio'], mediaType: 'music', autoScan: true },
       ],
+      localMusicPlaylists: [{ id: 'lp_exported', name: 'Evening', trackIds: ['la_2', 'la_1'] }],
       dvrConfig: { storagePath: '/media/dvr', maxGb: 100 },
       dvrRules: [{ id: 'rule-1', query: 'Horizon' }],
     }
@@ -313,7 +314,12 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     const encrypted = await encryptBackupPayload(sourcePayload, 'FreshProfilePass2026!')
     const decrypted = await decryptBackupPayload(encrypted, 'FreshProfilePass2026!')
 
-    const freshKv = new Map<string, string>()
+    expect(inspectBackupPayload(decrypted).itemCounts.localMusicPlaylists).toBe(1)
+    const existingLocalPlaylist = { id: 'lp_existing', name: 'Morning', trackIds: ['la_3'] }
+    const freshKv = new Map<string, string>([
+      ['kinora.local_music_playlists.v1.profile-fresh', JSON.stringify([existingLocalPlaylist])],
+      ['kinora.local_music_playlists.v1.other', JSON.stringify([existingLocalPlaylist])],
+    ])
     const freshStorage = {
       getItem: (k: string) => freshKv.get(k) ?? null,
       setItem: (k: string, v: string) => { freshKv.set(k, v) },
@@ -369,6 +375,10 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       mediaType: 'music', folders: ['/fixture/audio'], autoScan: false,
     })
     expect(freshLocalLibs[0]?.name).toBe('Cinema')
+    expect(JSON.parse(freshKv.get('kinora.local_music_playlists.v1.profile-fresh')!)).toEqual([
+      existingLocalPlaylist, ...sourcePayload.localMusicPlaylists!,
+    ])
+    expect(JSON.parse(freshKv.get('kinora.local_music_playlists.v1.other')!)).toEqual([existingLocalPlaylist])
     expect(freshDvrConfig).toEqual({ storagePath: '/media/dvr', maxGb: 100 })
     expect(freshDvrRules).toEqual([{ id: 'rule-1', query: 'Horizon' }])
     expect(JSON.parse(freshKv.get('kinora.podcast.subscriptions.v1.profile-fresh')!)).toEqual(sourcePayload.podcastSubscriptions)
@@ -380,6 +390,49 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       'pdf:handbook': { chapterIndex: 4, totalChapters: 12, percent: 42 },
     })
     expect(JSON.parse(freshKv.get('kinora.media_servers.v1')!)[0].authToken).toBe('[PROTECTED]')
+  })
+
+  it('leaves pre-existing playlists unchanged when deselected and rolls back a selected playlist restore on a later write failure', async () => {
+    const playlistKey = 'kinora.local_music_playlists.v1.profile-a'
+    const original = JSON.stringify([{ id: 'lp_old', name: 'Original', trackIds: ['la_1'] }])
+    const kv = new Map([[playlistKey, original]])
+    const incoming: KinoraBackupPayload = {
+      ...samplePayload,
+      localMusicPlaylists: [{ id: 'lp_new', name: 'Restored', trackIds: ['la_2'] }],
+      opdsCatalogs: [{ id: 'fixture' }],
+    }
+    const commonOptions: RestoreSelectionOptions = {
+      restorePrefs: false, restoreLibrary: false, restoreSources: false, restoreBouquets: false,
+      restoreSmartCollections: false, restorePersonalMedia: false,
+    }
+    let playlistWasWritten = false
+    const adapters = {
+      profileId: 'profile-a',
+      progressStorageKey: 'progress',
+      aiVoiceStorageKey: 'voice',
+      storage: {
+        getItem: (key: string) => kv.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          if (key === 'kinora.opds.catalogs.v1') throw new Error('Simulated storage failure')
+          if (key === playlistKey && value !== original) playlistWasWritten = true
+          kv.set(key, value)
+        },
+        removeItem: (key: string) => { kv.delete(key) },
+      },
+      getPrefs: () => ({}), getLibrary: () => ({}),
+      importPrefs: () => {}, importLibrary: () => {},
+      loadSources: async () => null, saveSources: async () => {},
+      getLocalLibraries: async () => [], saveLocalLibrary: async () => {}, deleteLocalLibrary: async () => {},
+      checkLocalPathsExist: async () => [],
+      dvrGetConfig: async () => null, dvrSaveConfig: async () => {},
+      dvrGetRules: async () => [], dvrSaveRule: async () => {}, dvrDeleteRule: async () => {},
+    }
+    await executeTransactionalRestore(incoming, { ...commonOptions, restoreLocalMusicPlaylists: false, restoreOpds: false }, adapters)
+    expect(playlistWasWritten).toBe(false)
+    expect(kv.get(playlistKey)).toBe(original)
+    await expect(executeTransactionalRestore(incoming, commonOptions, adapters)).rejects.toThrow('Simulated storage failure')
+    expect(playlistWasWritten).toBe(true)
+    expect(kv.get(playlistKey)).toBe(original)
   })
 
   it('flags and refuses incompatible future backup schema versions before mutating state', async () => {

@@ -10,16 +10,18 @@ export interface LocalMusicPlaylist {
 
 const TRACK_ID = /^la_[A-Za-z0-9]{1,32}$/
 const LIST_ID = /^lp_[A-Za-z0-9-]{1,64}$/
-const key = (profileId: string) => `kinora.local_music_playlists.v1.${profileId}`
+export const localMusicPlaylistStorageKey = (profileId: string) => `kinora.local_music_playlists.v1.${profileId}`
 
 export function playlistName(value: string) {
   return value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_PLAYLIST_NAME)
 }
 
 export function readLocalMusicPlaylists(storage: Pick<Storage, 'getItem'>, profileId: string): LocalMusicPlaylist[] {
-  const raw = storage.getItem(key(profileId))
-  if (raw === null) return []
-  const data: unknown = JSON.parse(raw)
+  const raw = storage.getItem(localMusicPlaylistStorageKey(profileId))
+  return raw === null ? [] : parseLocalMusicPlaylists(JSON.parse(raw))
+}
+
+export function parseLocalMusicPlaylists(data: unknown): LocalMusicPlaylist[] {
   if (!Array.isArray(data) || data.length > MAX_LOCAL_PLAYLISTS) throw new Error('Invalid local playlists')
   const seen = new Set<string>()
   return data.map((item: Partial<LocalMusicPlaylist> | null) => {
@@ -35,7 +37,14 @@ export function readLocalMusicPlaylists(storage: Pick<Storage, 'getItem'>, profi
 }
 
 export function writeLocalMusicPlaylists(storage: Pick<Storage, 'setItem'>, profileId: string, lists: LocalMusicPlaylist[]) {
-  storage.setItem(key(profileId), JSON.stringify(lists))
+  storage.setItem(localMusicPlaylistStorageKey(profileId), JSON.stringify(lists))
+}
+
+export function mergeLocalMusicPlaylists(current: readonly LocalMusicPlaylist[], incoming: readonly LocalMusicPlaylist[]) {
+  const merged = new Map(current.map((playlist) => [playlist.id, playlist]))
+  for (const playlist of incoming) merged.set(playlist.id, playlist)
+  if (merged.size > MAX_LOCAL_PLAYLISTS) throw new Error('Restoring these local music playlists would exceed the playlist limit.')
+  return [...merged.values()]
 }
 
 export function reorderPlaylistTracks(ids: readonly string[], index: number, direction: -1 | 1) {

@@ -36,6 +36,7 @@ import {
   type SavedState,
   type SeriesRule,
 } from '../lib/native'
+import { readLocalMusicPlaylists } from '../lib/localMusicPlaylists'
 import { recordBackupHistory } from '../lib/encryptedBackup'
 import { AI_VOICE_CONFIG_STORAGE_KEY, loadAiVoiceConfig } from '../lib/voiceAndAgent'
 import { loadAllBookProgress, readingProgressStorageKey } from '../lib/bookParser'
@@ -85,6 +86,7 @@ export function EncryptedBackupModal({
     restoreDvr: true,
     restoreMediaServers: true,
     restorePodcasts: true,
+    restoreLocalMusicPlaylists: true,
     restoreOpds: true,
     restoreStalker: true,
   })
@@ -240,6 +242,7 @@ export function EncryptedBackupModal({
         }
       } catch {}
 
+      const localMusicPlaylists = readLocalMusicPlaylists(localStorage, profileId)
       const readingProgressData = loadAllBookProgress(profileId)
       const aiVoiceData = loadAiVoiceConfig()
 
@@ -274,6 +277,7 @@ export function EncryptedBackupModal({
         mediaServers: mediaServersData,
         podcastSubscriptions: podcastData,
         podcastProgress: podcastProgressData,
+        ...(localMusicPlaylists.length ? { localMusicPlaylists } : {}),
         opdsCatalogs: opdsData,
         readingProgress: readingProgressData,
         stalkerPortals: stalkerData,
@@ -460,7 +464,7 @@ export function EncryptedBackupModal({
           <form onSubmit={handleExport}>
             <div className="enc-backup-body">
               <p className="enc-backup-note">
-                Protect your configuration, sources, bouquets, and media library with AES-GCM 256-bit encryption. A passphrase is required to restore this file on any device.
+                Protect your configuration, sources, bouquets, and media library with AES-GCM 256-bit encryption. Local music playlists include track references, not music files. A passphrase is required to restore this file.
               </p>
 
               <div className="enc-backup-field">
@@ -630,6 +634,10 @@ export function EncryptedBackupModal({
                 </div>
               </div>
 
+              {decryptedPayload?.localMusicPlaylists !== undefined && <p className="enc-backup-note">
+                Local music playlists: {inspectionReport?.itemCounts.localMusicPlaylists ?? 'could not be read'}. Restore applies to the active profile and keeps unrelated playlists already there.
+              </p>}
+
               <label className="enc-backup-label" style={{ marginTop: '4px' }}>
                 Select Components to Restore
               </label>
@@ -714,6 +722,14 @@ export function EncryptedBackupModal({
                   />
                   <span>Podcast Subscriptions and Playback Progress</span>
                 </label>
+                {decryptedPayload?.localMusicPlaylists !== undefined && <label className="enc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={options.restoreLocalMusicPlaylists !== false}
+                    onChange={(e) => setOptions({ ...options, restoreLocalMusicPlaylists: e.target.checked })}
+                  />
+                  <span>Local Music Playlists (track references only)</span>
+                </label>}
                 <label className="enc-checkbox-row">
                   <input
                     type="checkbox"
