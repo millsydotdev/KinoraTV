@@ -18,6 +18,8 @@ export interface ParsedBook {
   author: string
   format: 'epub' | 'pdf' | 'txt' | 'html' | 'md'
   chapters: BookChapter[]
+  /** Former title-derived key; only use after comparing a cached edition byte-for-byte. */
+  legacyLocalId?: string
   /** Raw PDF bytes rendered directly to canvas via PDF.js without loosening CSP. */
   pdfBytes?: Uint8Array
   /** Legacy object URL retained only for backward compatibility with callers. */
@@ -484,29 +486,42 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
   }
 }
 
+function localBookFormat(name: string): ParsedBook['format'] | null {
+  const extension = name.toLowerCase().match(/\.([a-z]+)$/)?.[1]
+  if (extension === 'epub' || extension === 'pdf' || extension === 'txt' || extension === 'md') return extension
+  return extension === 'html' || extension === 'xhtml' || extension === 'htm' ? 'html' : null
+}
+
+async function localBookEditionId(buffer: ArrayBuffer, format: ParsedBook['format']): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', buffer)
+  return `${format}:v2:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+export async function cachedFileMatchesEdition(file: File, book: Pick<ParsedBook, 'id' | 'format'>): Promise<boolean> {
+  if (!file.size || file.size > MAX_BOOK_FILE_BYTES || localBookFormat(file.name) !== book.format) return false
+  return await localBookEditionId(await file.arrayBuffer(), book.format) === book.id
+}
+
 /** Loads a user-selected File (.epub, .pdf, .txt, .md, .html, .xhtml) into a ParsedBook. */
 export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
   const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name
-  const lower = file.name.toLowerCase()
-  const isEpub = lower.endsWith('.epub')
-  const isPdf = lower.endsWith('.pdf')
-  const isHtml = lower.endsWith('.html') || lower.endsWith('.xhtml') || lower.endsWith('.htm')
-  const isText = lower.endsWith('.txt') || lower.endsWith('.md')
-
-  if (!isEpub && !isPdf && !isHtml && !isText) {
+  const format = localBookFormat(file.name)
+  if (!format) {
     throw new Error('Kinora Reader does not support this file format.')
   }
   if (file.size > MAX_BOOK_FILE_BYTES) {
     throw new Error('Selected file exceeds the 25 MiB Reader limit.')
   }
 
-  if (isEpub) {
-    const buf = await file.arrayBuffer()
-    return parseEpubBuffer(buf, cleanTitle)
+  // A local path or a publisher title is not an edition identity. Use the
+  // bytes already needed for parsing so same-named files cannot replace each other.
+  const buffer = await file.arrayBuffer()
+  if (format === 'epub') {
+    const book = await parseEpubBuffer(buffer, cleanTitle)
+    return { ...book, id: await localBookEditionId(buffer, 'epub'), legacyLocalId: book.id }
   }
 
-  if (isPdf) {
-    const buffer = await file.arrayBuffer()
+  if (format === 'pdf') {
     const pdfBytes = new Uint8Array(buffer)
     const isPdfHeader =
       pdfBytes.length >= 5 &&
@@ -519,7 +534,8 @@ export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
       throw new Error('Selected file is not a valid PDF document (missing %PDF- header).')
     }
     return {
-      id: `pdf:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      id: await localBookEditionId(buffer, 'pdf'),
+      legacyLocalId: `pdf:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       title: cleanTitle,
       author: 'Local PDF Document',
       format: 'pdf',
@@ -528,11 +544,12 @@ export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
     }
   }
 
-  if (isHtml) {
-    const text = await file.text()
+  if (format === 'html') {
+    const text = new TextDecoder().decode(buffer)
     const extracted = extractParagraphsFromHtml(text)
     return {
-      id: `html:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      id: await localBookEditionId(buffer, 'html'),
+      legacyLocalId: `html:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       title: extracted.title || cleanTitle,
       author: 'Local HTML Document',
       format: 'html',
@@ -545,10 +562,10 @@ export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
     }
   }
 
-  const text = await file.text()
-  const format = lower.endsWith('.md') ? 'md' : 'txt'
+  const text = new TextDecoder().decode(buffer)
   return {
-    id: `${format}:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    id: await localBookEditionId(buffer, format),
+    legacyLocalId: `${format}:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     title: cleanTitle,
     author: format === 'md' ? 'Local Markdown Document' : 'Local Text Document',
     format,

@@ -1,5 +1,5 @@
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
@@ -19,7 +19,7 @@ import {
   saveBookshelfEntry,
   type BookshelfEntry,
 } from '../state/bookshelf'
-import { loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
+import { cachedFileMatchesEdition, loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
 import { getDownloads, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
 import { getOfflinePlaybackUrl, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
@@ -76,6 +76,21 @@ export function BooksScreen() {
   const shelfNeedle = shelfQuery.trim().toLocaleLowerCase()
   const visibleShelf = bookshelf.filter((entry) => !shelfNeedle ||
     [entry.title, entry.author, entry.opdsCatalogueName, entry.format].some((value) => value?.toLocaleLowerCase().includes(shelfNeedle)))
+  const shelfEditionLabels = useMemo(() => {
+    const groups = new Map<string, BookshelfEntry[]>()
+    for (const entry of bookshelf) {
+      const key = JSON.stringify([entry.title.trim().toLocaleLowerCase(), entry.format, entry.opdsCatalogueName ?? ''])
+      groups.set(key, [...(groups.get(key) ?? []), entry])
+    }
+    const labels = new Map<string, string>()
+    for (const entries of groups.values()) {
+      if (entries.length > 1) {
+        entries.sort((a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id))
+          .forEach((entry, index) => labels.set(entry.id, ` · Edition ${index + 1}`))
+      }
+    }
+    return labels
+  }, [bookshelf])
   const [unavailableBookIds, setUnavailableBookIds] = useState<string[]>([])
   const [unreadableBookIds, setUnreadableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
@@ -134,11 +149,24 @@ export function BooksScreen() {
       const parsed = await parseLocalBookFile(file)
       if (activeProfileIdRef.current !== requestProfileId) return
       const recoveryEntry = recovery?.profileId === requestProfileId ? recovery.entry : null
-      if (recoveryEntry && !sameBookTitle(recoveryEntry.title, parsed.title)) {
+      const isContentKey = /^(?:epub|pdf|txt|html|md):v2:[0-9a-f]{64}$/.test(recoveryEntry?.id ?? '')
+      if (recoveryEntry && (isContentKey ? recoveryEntry.id !== parsed.id : !sameBookTitle(recoveryEntry.title, parsed.title))) {
         toast(`That file does not match "${recoveryEntry.title}". Choose the matching book to restore its saved progress.`)
         return
       }
-      const openedBook = recoveryEntry ? { ...parsed, id: recoveryEntry.id } : parsed
+      const existing = loadBookshelf(requestProfileId)
+      let previous = recoveryEntry ?? existing.find((entry) => entry.id === parsed.id)
+      // Recover an older id only if we can verify an exact existing copy. A
+      // same-title legacy entry with a missing or different file stays untouched.
+      if (!previous && parsed.legacyLocalId) {
+        const legacy = existing.find((entry) => entry.id === parsed.legacyLocalId && entry.hasCachedFile)
+        if (legacy) {
+          const priorFile = await loadCachedBookFile(legacy.id, requestProfileId)
+          if (priorFile && await cachedFileMatchesEdition(priorFile, parsed)) previous = legacy
+        }
+      }
+      if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
+      const openedBook = previous ? { ...parsed, id: previous.id } : parsed
       const cached = await cacheBookFile(openedBook.id, file, requestProfileId)
       const now = new Date().toISOString()
       saveBookshelfEntry({
@@ -146,7 +174,7 @@ export function BooksScreen() {
         title: openedBook.title,
         author: openedBook.author,
         format: openedBook.format,
-        addedAt: recoveryEntry?.addedAt ?? now,
+        addedAt: previous?.addedAt ?? now,
         lastOpenedAt: now,
         fileName: file.name,
         hasCachedFile: cached,
@@ -487,7 +515,7 @@ export function BooksScreen() {
                     }
                   }}
                 >
-                  {item.title} ({item.percent}%){shelfHit?.opdsCatalogueName ? ` · ${shelfHit.opdsCatalogueName}` : ''}
+                  {item.title} ({item.percent}%){shelfHit?.opdsCatalogueName ? ` · ${shelfHit.opdsCatalogueName}` : ''}{shelfHit ? shelfEditionLabels.get(shelfHit.id) : ''}
                 </button>
               )
             })}
@@ -528,12 +556,12 @@ export function BooksScreen() {
                   ref={entry.id === shelfRevealId ? shelfReveal : undefined}
                   onClick={() => void handleReopenBookshelfItem(entry)}
                 >
-                  {entry.title} ({entry.format.toUpperCase()}){entry.opdsCatalogueName ? ` · ${entry.opdsCatalogueName}` : ''}
+                  {entry.title} ({entry.format.toUpperCase()}){entry.opdsCatalogueName ? ` · ${entry.opdsCatalogueName}` : ''}{shelfEditionLabels.get(entry.id)}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  aria-label={`Remove ${entry.title} from bookshelf`}
+                  aria-label={`Remove ${entry.title}${shelfEditionLabels.get(entry.id) ?? ''} from bookshelf`}
                   onClick={() => {
                     setBookshelf(removeBookshelfEntry(entry.id, profileId))
                     toast(`Removed "${entry.title}" from bookshelf`)

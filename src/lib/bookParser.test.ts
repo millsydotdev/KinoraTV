@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { deflateRawSync } from 'node:zlib'
 import { MAX_BOOK_FILE_BYTES } from './bookLimits'
 import {
+  cachedFileMatchesEdition,
   extractParagraphsFromHtml,
   extractZipEntries,
   loadAllBookProgress,
@@ -11,6 +12,28 @@ import {
   parsePlainTextToChapters,
   saveBookProgress,
 } from './bookParser'
+
+describe('local edition identity', () => {
+  it('distinguishes two same-named documents and recognizes the same bytes under another filename', async () => {
+    const a = new File(['First edition paragraphs'], 'Local Book.txt', { type: 'text/plain' })
+    const b = new File(['Second edition paragraphs'], 'Local Book.txt', { type: 'text/plain' })
+    const copy = new File(['First edition paragraphs'], 'Renamed copy.txt', { type: 'text/plain' })
+    const first = await parseLocalBookFile(a)
+    const second = await parseLocalBookFile(b)
+    expect(first.id).toMatch(/^txt:v2:[0-9a-f]{64}$/)
+    expect(first.legacyLocalId).toBe('txt:local-book')
+    expect(second.legacyLocalId).toBe(first.legacyLocalId)
+    expect(second.id).not.toBe(first.id)
+    expect((await parseLocalBookFile(copy)).id).toBe(first.id)
+    expect(await cachedFileMatchesEdition(copy, first)).toBe(true)
+    expect(await cachedFileMatchesEdition(b, first)).toBe(false)
+    const markdown = new File(['First edition paragraphs'], 'Local Book.md', { type: 'text/markdown' })
+    expect(await cachedFileMatchesEdition(markdown, first)).toBe(false)
+    expect((await parseLocalBookFile(markdown)).id).not.toBe(first.id)
+    const normalizedSameText = new File(['First edition paragraphs\n'], 'Local Book.txt')
+    expect((await parseLocalBookFile(normalizedSameText)).id).not.toBe(first.id)
+  })
+})
 
 /** Builds a minimal ZIP fixture with stored or DEFLATE entries. */
 function buildZip(files: { name: string; content: string | Uint8Array; compression?: 0 | 8; declaredUncompressedSize?: number }[]): ArrayBuffer {
