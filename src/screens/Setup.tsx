@@ -2,7 +2,7 @@
 // source index (GitHub repo, Markdown list, or JSON manifest), and XMLTV guide.
 // Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
 // the user explicitly submits an address.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
@@ -58,6 +58,19 @@ function createSetupOperationId(kind: SetupOperationKind) {
 export function Setup() {
   const store = useStore()
   const navigate = useNavigate()
+  const compactWelcomeQuery = '(max-width: 600px), (max-width: 950px) and (max-height: 500px)'
+  const [compactWelcome, setCompactWelcome] = useState(() => window.matchMedia?.(compactWelcomeQuery).matches ?? false)
+  useEffect(() => {
+    const query = window.matchMedia?.(compactWelcomeQuery)
+    if (!query) return
+    const update = () => setCompactWelcome(query.matches)
+    if (query.addEventListener) {
+      query.addEventListener('change', update)
+      return () => query.removeEventListener('change', update)
+    }
+    query.addListener?.(update)
+    return () => query.removeListener?.(update)
+  }, [compactWelcomeQuery])
   const setupBodyRef = useRef<HTMLDivElement>(null)
   const operationEpoch = useRef(0)
   const setupFetchIds = useRef(new Set<string>())
@@ -217,20 +230,27 @@ export function Setup() {
               <h1 id="setup-title">Welcome to Kinora</h1>
               <p className="setup-welcome-subtitle">Your private multi-media center</p>
               <p className="setup-welcome-description">Bring together TV, films, music, podcasts, books, and more,<br className="setup-welcome-break" /> from the sources you choose. Set it up your way and make<br className="setup-welcome-break" /> it yours.</p>
-              <fieldset className="setup-interests">
-                <legend>What do you want to use Kinora for?</legend>
-                <InterestOptions />
-              </fieldset>
-              <p className="setup-welcome-note">Optional paths. You can choose one, several, or none and change this later.<br />No Kinora account is required.</p>
-              <div className="setup-actions setup-welcome-actions">
-                <button type="button" className="btn btn-primary" onClick={() => beginSetup('easy')}>Easy Setup<Icon name="right" size={18} /></button>
-                <button type="button" className="btn btn-secondary" onClick={() => beginSetup('advanced', 'advanced')}><Icon name="adjustments" size={18} />Advanced Setup</button>
-              </div>
-              <div className="setup-secondary-actions">
-                <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={17} />Restore a backup</Link>
-                <button type="button" onClick={exploreSample}><Icon name="playOutline" size={17} />Explore sample content</button>
-                <button type="button" className="setup-defer" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}>Set up later</button>
-              </div>
+              {(compactWelcome ? ['actions', 'interests'] : ['interests', 'actions']).map((group) => group === 'interests' ? (
+                <Fragment key="interests">
+                  <fieldset className="setup-interests">
+                    <legend>What do you want to use Kinora for?</legend>
+                    <InterestOptions />
+                  </fieldset>
+                  <p className="setup-welcome-note">Optional paths. You can choose one, several, or none and change this later.<br />No Kinora account is required.</p>
+                </Fragment>
+              ) : (
+                <Fragment key="actions">
+                  <div className="setup-actions setup-welcome-actions">
+                    <button type="button" className="btn btn-primary" onClick={() => beginSetup('easy')}>Easy Setup<Icon name="right" size={18} /></button>
+                    <button type="button" className="btn btn-secondary" onClick={() => beginSetup('advanced', 'advanced')}><Icon name="adjustments" size={18} />Advanced Setup</button>
+                  </div>
+                  <div className="setup-secondary-actions">
+                    <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={17} />Restore a backup</Link>
+                    <button type="button" onClick={exploreSample}><Icon name="playOutline" size={17} />Explore sample content</button>
+                    <button type="button" className="setup-defer" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}>Set up later</button>
+                  </div>
+                </Fragment>
+              ))}
             </div>}
             {store.prefs.viewMode !== 'tv' && <button type="button" className="setup-sample-preview" onClick={exploreSample}><Icon name="play" size={15} />Sample preview</button>}
           </section>

@@ -181,6 +181,30 @@ describe('a new user', () => {
     expect(document.activeElement).toBe(document.getElementById('setup-studio-title'))
   })
 
+  it('puts paths before optional interests on a phone and restores desktop order on resize', async () => {
+    const original = window.matchMedia.bind(window)
+    const compact = Object.assign(new EventTarget(), { matches: true })
+    const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      query.includes('max-height: 500px') ? compact as unknown as MediaQueryList : original(query))
+    try {
+      await mount('/setup')
+      const actions = document.querySelector('.setup-welcome-actions')!
+      const interests = document.querySelector('.setup-welcome-copy .setup-interests')!
+      expect(actions.compareDocumentPosition(interests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      const choice = interests.querySelector<HTMLButtonElement>('[data-interest="Live TV"]')!
+      await act(async () => choice.click())
+      expect(choice.getAttribute('aria-pressed')).toBe('true')
+      await act(async () => {
+        compact.matches = false
+        compact.dispatchEvent(new Event('change'))
+      })
+      expect(interests.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(choice.getAttribute('aria-pressed')).toBe('true')
+    } finally {
+      matchMedia.mockRestore()
+    }
+  })
+
   it('keeps Welcome on dark artwork text tokens without changing the selected Light theme', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ theme: 'light', themeMode: 'light' }))
 

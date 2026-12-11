@@ -23,8 +23,10 @@ assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build fir
 mkdirSync(evidenceDir, { recursive: true })
 
 const VIEWPORTS = [
-  { label: '375x812', width: 375, height: 812, dpr: 2, mode: 'desktop' },
+  { label: '320x568', width: 320, height: 568, dpr: 1, mode: 'desktop', compactWelcome: true },
+  { label: '375x812', width: 375, height: 812, dpr: 2, mode: 'desktop', compactWelcome: true },
   { label: '768x1024', width: 768, height: 1024, dpr: 1, mode: 'desktop' },
+  { label: '844x390', width: 844, height: 390, dpr: 1, mode: 'desktop', compactWelcome: true },
   { label: '1024x768', width: 1024, height: 768, dpr: 1, mode: 'desktop' },
   { label: '1440x900', width: 1440, height: 900, dpr: 1, mode: 'desktop' },
   { label: '1920x1080-tv', width: 1920, height: 1080, dpr: 1, mode: 'tv' },
@@ -164,6 +166,7 @@ try {
         secondaryCount: secondary.length,
         actionHeights: actions.map((action) => Math.round(action.getBoundingClientRect().height)),
         actionBottoms: actions.map((action) => action.getBoundingClientRect().bottom),
+        actionsBeforeInterests: !!(document.querySelector(".setup-welcome-actions")?.compareDocumentPosition(document.querySelector(".setup-interests")) & Node.DOCUMENT_POSITION_FOLLOWING),
         firstAction: actions[0] ? rect(actions[0]) : null,
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight },
       }
@@ -181,6 +184,10 @@ try {
     console.log(`WELCOME ${viewport.label} ${viewport.mode}: h1 ${Math.round(welcome.h1.width)}x${Math.round(welcome.h1.height)} at (${Math.round(welcome.h1.left)}, ${Math.round(welcome.h1.top)}); ${welcome.actionCount} actions, heights ${welcome.actionHeights.join('/')}; page ${welcome.viewport.scrollWidth}x${welcome.viewport.scrollHeight} in ${welcome.viewport.width}x${welcome.viewport.height}`)
     await screenshot(`setup-welcome-${viewport.label}.png`)
 
+    if (viewport.compactWelcome) {
+      assert.ok(welcome.actionsBeforeInterests, `${viewport.label}: primary choices precede optional interests in focus order`)
+      assert.ok(welcome.actionBottoms.every((bottom) => bottom + 4 <= viewport.height), `${viewport.label}: both setup paths are visible without scrolling`)
+    }
     if (viewport.mode === 'tv') {
       assert.ok(welcome.actionBottoms.every((bottom) => bottom + 7 <= viewport.height), `${viewport.label}: every setup choice and its focus ring are visible without scrolling`)
       assert.ok(await evaluate(`getComputedStyle(document.querySelector('.setup--tv'), '::before').backgroundImage.includes('/onboarding/low-orbit.jpg')`), `${viewport.label}: approved artwork is still used`)
@@ -268,7 +275,7 @@ try {
   }
 
   assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
-  console.log('PASS: setup Welcome and Studio keep their actions, headings, preview columns and footer inside the viewport with no horizontal overflow at 375x812, 768x1024, 1024x768, 1440x900, 1920x1080 TV and 3840x2160 TV.')
+  console.log('PASS: setup Welcome and Studio keep their actions, headings, preview columns and footer inside the viewport with no horizontal overflow at all eight tested viewports, including compact portrait, landscape, 1080p TV and 4K TV.')
 } finally {
   try { cdp?.ws.close() } catch { /* ignore */ }
   chrome.kill('SIGTERM')

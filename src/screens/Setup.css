@@ -452,6 +452,20 @@
   .setup--tv::before { background-position: 54% center; }
   .setup-sample-preview { display: none; }
 }
+/* In a short landscape viewport, put the primary paths within the first
+   screen. The DOM uses the same action-first order as narrow phones. */
+@media (min-width: 601px) and (max-width: 950px) and (max-height: 500px) {
+  .setup--welcome .setup-head { padding-block: 10px; }
+  .setup--welcome .setup-body { padding-top: 10px; }
+  .setup-welcome-copy { gap: 8px; transform: none; }
+  .setup--welcome .setup-version { margin-bottom: 0; }
+  .setup-welcome-copy h1 { font-size: 2.45rem; }
+  .setup-welcome-subtitle { font-size: 1.3rem; }
+  .setup-welcome-description { margin-top: 0; font-size: 1rem; }
+  .setup-welcome-break { display: none; }
+  .setup-welcome-actions { margin-top: 8px; }
+  .setup-welcome-actions .btn { min-height: 48px; }
+}
 /* At Full HD and shorter 10-foot viewports, keep setup choices above the
    fold without reducing text size or changing the approved artwork. */
 @media (min-width: 901px) and (max-height: 1200px) {
