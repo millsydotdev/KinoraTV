@@ -16,6 +16,7 @@ import { useCasting } from '../lib/casting/manager'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { VirtualKeyboard } from './VirtualKeyboard'
 import { QuickSearchModal } from './QuickSearchModal'
+import { OpticalSearchLayer } from './OpticalSearchLayer'
 import './PageHeader.css'
 
 export const NavMenuContext = createContext<() => void>(() => undefined)
@@ -661,7 +662,8 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
 
   return (
     <div className="header-search-container" ref={containerRef}>
-      <form className="search-pill-form material-surface" data-material-surface="search" onSubmit={handleSubmit} role="search">
+      <form className="search-pill-form material-surface" data-material-surface="search" data-glass-host="" onSubmit={handleSubmit} role="search">
+        <OpticalSearchLayer />
         <label htmlFor="header-search-input" className="sr-only">Search</label>
         <Icon name="search" size={16} />
         <input

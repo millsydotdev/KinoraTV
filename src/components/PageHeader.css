@@ -176,6 +176,7 @@
   width: clamp(160px, 16vw, 260px);
   padding: 0 14px;
   border-radius: 999px;
+  --glass-tint: color-mix(in srgb, var(--surface-2) 92%, var(--text));
 
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
   color: var(--text-2, #b4b7bd);
@@ -189,6 +190,12 @@
   border-color: var(--accent);
   background: var(--surface-2, #14141a);
   box-shadow: 0 0 0 2px var(--focus, #ff6b73);
+}
+
+/* Upstream removes the host's shadow once WebGL paints; keep native focus independently visible. */
+.search-pill-form[data-glass-ready]:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .search-pill-input {
