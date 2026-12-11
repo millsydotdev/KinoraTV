@@ -1,0 +1,35 @@
+.bookshelf-region {
+  margin-top: 0.95rem;
+  padding: 0.9rem;
+  background: var(--surface-2);
+  border-radius: var(--radius-lg, 1rem);
+  border: 1px solid var(--line);
+}
+.bookshelf-header,
+.bookshelf-search,
+.bookshelf-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.45rem 0.7rem;
+}
+.bookshelf-header { justify-content: space-between; }
+.bookshelf-header h3 { margin-block: 0.35rem; }
+.bookshelf-header label { display: block; margin-bottom: 0.35rem; }
+.bookshelf-search input { max-width: 100%; }
+.bookshelf-count { margin: 0.65rem 0; color: var(--text-2); }
+.bookshelf-grid {
+  padding: 0;
+  margin: 0 0 0.65rem;
+  list-style: none;
+  display: grid;
+  gap: 0.45rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+.bookshelf-item {
+  min-width: 0;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.bookshelf-author { display: block; margin-top: 0.25rem; }

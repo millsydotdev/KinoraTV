@@ -1,5 +1,5 @@
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
@@ -23,6 +23,9 @@ import { loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib
 import { getDownloads, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
 import { getOfflinePlaybackUrl, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
+import './Bookshelf.css'
+
+const BOOKSHELF_PAGE_SIZE = 8
 
 const sameBookTitle = (left: string, right: string) => left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase()
 
@@ -64,6 +67,15 @@ export function BooksScreen() {
   const [activeBook, setActiveBook] = useState<ParsedBook | null>(null)
   const [readerProfileId, setReaderProfileId] = useState(profileId)
   const [bookshelf, setBookshelf] = useState<BookshelfEntry[]>(() => loadBookshelf(profileId))
+  const [shelfQuery, setShelfQuery] = useState('')
+  const [shelfLimit, setShelfLimit] = useState(BOOKSHELF_PAGE_SIZE)
+  const shelfId = useId()
+  const shelfSearch = useRef<HTMLInputElement | null>(null)
+  const [shelfRevealId, setShelfRevealId] = useState<string | null>(null)
+  const shelfReveal = useRef<HTMLButtonElement | null>(null)
+  const shelfNeedle = shelfQuery.trim().toLocaleLowerCase()
+  const visibleShelf = bookshelf.filter((entry) => !shelfNeedle ||
+    [entry.title, entry.author, entry.opdsCatalogueName, entry.format].some((value) => value?.toLocaleLowerCase().includes(shelfNeedle)))
   const [unavailableBookIds, setUnavailableBookIds] = useState<string[]>([])
   const [unreadableBookIds, setUnreadableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
@@ -89,6 +101,9 @@ export function BooksScreen() {
 
   useEffect(() => {
     setBookshelf(loadBookshelf(profileId))
+    setShelfQuery('')
+    setShelfLimit(BOOKSHELF_PAGE_SIZE)
+    setShelfRevealId(null)
     setUnavailableBookIds([])
     setUnreadableBookIds([])
     recoveryTargetRef.current = null
@@ -96,6 +111,13 @@ export function BooksScreen() {
     setActiveBook(null)
     setReaderProfileId(profileId)
   }, [profileId])
+
+  useEffect(() => {
+    if (shelfRevealId) {
+      shelfReveal.current?.focus()
+      setShelfRevealId(null)
+    }
+  }, [shelfRevealId])
 
   const recentProgress = Object.values(loadAllBookProgress(profileId))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -473,14 +495,37 @@ export function BooksScreen() {
         )}
 
         {bookshelf.length > 0 && (
-          <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>
-            <span>My Bookshelf ({bookshelf.length}):</span>
-            {bookshelf.slice(0, 8).map((entry) => (
-              <div key={entry.id} style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+          <section className="bookshelf-region material-surface" aria-labelledby={`${shelfId}-title`}>
+            <div className="bookshelf-header">
+              <h3 id={`${shelfId}-title`}>My Bookshelf ({bookshelf.length})</h3>
+              <div>
+                <label htmlFor={`${shelfId}-search`}>Search bookshelf</label>
+                <div className="bookshelf-search">
+                  <input ref={shelfSearch} id={`${shelfId}-search`} className="input" type="search" maxLength={160}
+                    placeholder="Title, author, catalogue or format"
+                    value={shelfQuery} onChange={(event) => {
+                      setShelfQuery(event.target.value)
+                      setShelfLimit(BOOKSHELF_PAGE_SIZE)
+                    }} />
+                  {shelfQuery && <button type="button" className="btn btn-secondary btn-small" onClick={() => {
+                    setShelfQuery('')
+                    setShelfLimit(BOOKSHELF_PAGE_SIZE)
+                    shelfSearch.current?.focus()
+                  }}>Clear bookshelf search</button>}
+                </div>
+              </div>
+            </div>
+            <p aria-live="polite" className="bookshelf-count">
+              {visibleShelf.length ? `Showing ${Math.min(visibleShelf.length, shelfLimit)} of ${visibleShelf.length} ${shelfNeedle ? 'matching' : 'saved'} books` : 'No saved books match that search.'}
+            </p>
+            <ul className="bookshelf-grid">
+            {visibleShelf.slice(0, shelfLimit).map((entry) => (
+              <li key={entry.id} className="bookshelf-item">
+                <span className="bookshelf-item-actions">
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
+                  ref={entry.id === shelfRevealId ? shelfReveal : undefined}
                   onClick={() => void handleReopenBookshelfItem(entry)}
                 >
                   {entry.title} ({entry.format.toUpperCase()}){entry.opdsCatalogueName ? ` · ${entry.opdsCatalogueName}` : ''}
@@ -492,11 +537,13 @@ export function BooksScreen() {
                   onClick={() => {
                     setBookshelf(removeBookshelfEntry(entry.id, profileId))
                     toast(`Removed "${entry.title}" from bookshelf`)
+                    shelfSearch.current?.focus()
                   }}
                 >
                   x
                 </button>
                 </span>
+                <span className="faint bookshelf-author">{entry.author}</span>
                 {unavailableBookIds.includes(entry.id) && (
                   <div
                     role="status"
@@ -537,9 +584,14 @@ export function BooksScreen() {
                     </span>
                   </div>
                 )}
-              </div>
+              </li>
             ))}
-          </div>
+            </ul>
+            {visibleShelf.length > shelfLimit && <button type="button" className="btn btn-secondary" onClick={() => {
+              setShelfRevealId(visibleShelf[shelfLimit]?.id ?? null)
+              setShelfLimit((previous) => previous + BOOKSHELF_PAGE_SIZE)
+            }}>Show more saved books ({visibleShelf.length - shelfLimit} remaining)</button>}
+          </section>
         )}
 
         {opdsOpen && (

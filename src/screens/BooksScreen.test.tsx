@@ -127,6 +127,26 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     vi.unstubAllGlobals()
   })
 
+  it('can reveal and reopen a saved book beyond the initial shelf page', async () => {
+    shelf.set('profile-reader', Array.from({ length: 12 }, (_, index) => ({
+      id: `twelve-book-${index}`, title: `Stored volume ${index + 1}`, author: 'Reader Fixture',
+      format: 'txt', addedAt: '2026-12-10T00:00:00Z', lastOpenedAt: '2026-12-10T00:00:00Z',
+      hasCachedFile: index === 8,
+    })))
+    cachedFiles.set('profile-reader:twelve-book-8', new File(['Ninth book content'], 'ninth.txt', { type: 'text/plain' }))
+    await mount()
+    const bookButton = () => [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Stored volume 9 (TXT)'))
+    expect(bookButton()).toBeUndefined()
+    const more = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Show more saved books'))
+    await act(async () => { more?.click() })
+    expect(bookButton()).not.toBeUndefined()
+    expect(document.activeElement).toBe(bookButton())
+    await act(async () => { bookButton()?.click() })
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('twelve-book-8')
+  })
+
   it('caches an opened OPDS text book and reopens it with the same progress key after remount', async () => {
     await mount()
     await act(async () => {
