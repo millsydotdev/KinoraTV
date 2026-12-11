@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { channels as demoChannels, scheduleFor } from '../data/channels'
 import { BroadcastHub } from './BroadcastHub'
+import type { Programme } from '../data/types'
+import type { BroadcastHubLevel } from '../lib/playerOverlayController'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -73,6 +75,50 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
       tuneBtn.click()
     })
     expect(onTuneChannel).toHaveBeenCalledWith(second)
+  })
+
+  it('opens the exact programme across midnight even without reminder support and focuses its title', async () => {
+    const active = demoChannels[0]!
+    const now = Date.parse('2026-12-11T23:46:00Z')
+    const current: Programme = { id: 'before-midnight', channelId: active.id,
+      title: 'Last Light at the Coast', start: now - 600_000, stop: now + 780_000,
+      desc: 'Current programme information', category: 'Entertainment', episode: null }
+    const upcoming: Programme = { ...current, id: 'after-midnight',
+      title: 'After Midnight Special', start: now + 840_000, stop: now + 3_540_000,
+      desc: 'Exact next day programme information' }
+    const openGuide = vi.fn()
+    const tune = vi.fn()
+
+    function Fixture() {
+      const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('now-next')
+      return <BroadcastHub level={level} activeChannel={active} channels={[active]}
+        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h"
+        programmeAt={() => current} nextProgramme={() => upcoming} scheduleFor={() => [current]}
+        onTuneChannel={tune} onOpenFullGuide={openGuide} onOpenSources={vi.fn()}
+        onSetLevel={setLevel} onClose={vi.fn()} />
+    }
+    await act(async () => root.render(<Fixture />))
+
+    const next = host.querySelector('.bh-slot-next')
+    const details = next?.querySelector('.bh-next-details') as HTMLButtonElement
+    expect(next?.textContent).toContain(upcoming.title)
+    expect(next?.textContent).not.toContain('Set Reminder')
+    expect(details).not.toBeNull()
+    await act(async () => details.click())
+
+    const info = host.querySelector('[data-testid="bh-level-synopsis"]')
+    const title = info?.querySelector('h3')
+    expect(title?.textContent).toBe(upcoming.title)
+    expect(info?.textContent).toContain(upcoming.desc)
+    expect(info?.textContent).not.toContain(current.title)
+    expect(document.activeElement).toBe(title)
+    expect(info?.querySelector('.bh-synopsis-art')).toBeNull()
+
+    const fullGuide = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Full Guide')
+    expect(fullGuide).toBeDefined()
+    await act(async () => fullGuide?.click())
+    expect(openGuide).toHaveBeenCalledWith(active, upcoming, '')
+    expect(tune).not.toHaveBeenCalled()
   })
 
   it('offers Stop only on a preview channel that is recording and hides unavailable actions', async () => {

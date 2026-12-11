@@ -41,6 +41,13 @@
   width: min(980px, calc(100% - 36px));
 }
 
+.broadcast-hub:is(.is-expanded, .is-level-now-next) {
+  max-height: calc(100dvh - var(--measured-bottom-hud-h, 126px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 @keyframes bh-slide-up {
   from { opacity: 0; transform: translate(-50%, 12px); }
   to { opacity: 1; transform: translate(-50%, 0); }
@@ -205,11 +212,10 @@
 
 /* Levels 2-6 Header */
 .bh-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .bh-identity {
@@ -217,7 +223,6 @@
   align-items: center;
   gap: 11px;
   min-width: 0;
-  flex: 1 1 280px;
 }
 
 .bh-icon-pill,
@@ -358,18 +363,21 @@
 }
 
 .bh-mode-tabs {
-  display: inline-flex;
-  align-items: center;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  width: min(100%, 34rem);
   gap: 2px;
   padding: 3px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--geometry-radius-control, 10px);
 }
 
 .bh-tab {
-  height: 26px;
-  padding: 0 10px;
+  min-height: 36px;
+  padding: 0.25em 0.3em;
+  line-height: 1.16;
+  overflow-wrap: anywhere;
   border-radius: 7px;
   background: transparent;
   border: 0;
@@ -392,20 +400,26 @@
 /* L2: Now & Next */
 .bh-now-next-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  border-block: 1px solid var(--line-strong);
 }
 
 .bh-slot {
-  padding: 11px 13px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: clamp(0.65rem, 1.8vw, 1rem) 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 7px;
+  justify-content: start;
+  gap: 0.5rem;
   min-width: 0;
+}
+
+.bh-slot-now {
+  padding-inline-end: 1rem;
+}
+
+.bh-slot-next {
+  border-inline-start: 1px solid var(--line-strong);
+  padding-inline-start: 1rem;
 }
 
 .bh-slot-media-row {
@@ -441,27 +455,26 @@
 }
 
 .bh-slot-title {
-  font-size: 0.88rem;
+  margin: 0;
+  font-size: calc(1.08rem * var(--type-scale-heading, 1));
   font-weight: 700;
-  color: #ffffff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.24;
+  color: #f8fafc;
+  overflow-wrap: anywhere;
 }
 
 .bh-slot-time {
-  margin-left: auto;
-  font-size: 0.73rem;
-  color: #9ca3af;
-  white-space: nowrap;
+  font-size: 0.78rem;
+  color: #cbd5e1;
 }
 
 .bh-slot-snippet {
   margin: 0;
-  font-size: 0.76rem;
-  color: #9ca3af;
+  font-size: 0.81rem;
+  color: #cbd5e1;
+  line-height: 1.38;
   display: -webkit-box;
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -469,6 +482,7 @@
 .bh-next-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 2px;
 }
@@ -509,33 +523,22 @@
 /* L3: Programme Info */
 .bh-synopsis-layout {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
-  gap: 14px;
-  padding: 12px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  padding-block: clamp(0.65rem, 1.8vw, 1rem);
+  border-block: 1px solid var(--line-strong);
+}
+
+.bh-synopsis-layout.has-art {
+  grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
 }
 
 .bh-synopsis-art {
   aspect-ratio: 16 / 9;
-  border-radius: 10px;
+  border-radius: var(--geometry-radius-artwork, 10px);
   overflow: hidden;
   background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.bh-art-fallback {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  font-size: 0.75rem;
-  color: #94a3b8;
-  background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.08), rgba(8, 10, 16, 0.9));
+  border: 1px solid var(--line-strong);
 }
 
 .bh-synopsis-body {
@@ -546,9 +549,17 @@
 }
 
 .bh-synopsis-title {
-  font-size: 1rem;
+  margin: 0;
+  font-size: calc(1.42rem * var(--type-scale-heading, 1));
   font-weight: 750;
-  color: #ffffff;
+  line-height: 1.2;
+  color: #f8fafc;
+  overflow-wrap: anywhere;
+}
+
+.bh-synopsis-title:focus {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
+  outline-offset: 3px;
 }
 
 .bh-synopsis-meta-row {
@@ -563,10 +574,7 @@
   font-size: 0.82rem;
   line-height: 1.5;
   color: #cbd5e1;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .bh-upcoming-strip {
@@ -1128,9 +1136,24 @@
     gap: 10px;
   }
   .bh-now-next-grid,
-  .bh-synopsis-layout,
+  .bh-synopsis-layout.has-art,
   .bh-context-grid {
     grid-template-columns: 1fr;
+  }
+  .bh-slot-now {
+    padding-inline-end: 0;
+  }
+  .bh-slot-next {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--line-strong);
+  }
+  .bh-header-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .bh-id-top {
+    flex-wrap: wrap;
   }
   .bh-list-row-main {
     grid-template-columns: 28px 1fr;
@@ -1138,4 +1161,23 @@
   .bh-list-row-next {
     display: none;
   }
+}
+
+
+@media (pointer: coarse) {
+  .broadcast-hub:is(.is-expanded, .is-level-now-next) :is(.bh-tab, .bh-mini-action, .bh-tune-btn, .bh-seg-btn) {
+    min-height: 44px;
+  }
+  .broadcast-hub:is(.is-expanded, .is-level-now-next) :is(.bh-icon-pill, .bh-close-btn) {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+:root[data-mode='tv'] .broadcast-hub:is(.is-expanded, .is-level-now-next) :is(.bh-tab, .bh-mini-action, .bh-tune-btn, .bh-seg-btn) {
+  min-height: 48px;
+}
+:root[data-mode='tv'] .broadcast-hub:is(.is-expanded, .is-level-now-next) :is(.bh-icon-pill, .bh-close-btn) {
+  width: 48px;
+  height: 48px;
 }
