@@ -21,8 +21,9 @@ import {
   type OpdsFeedResult,
 } from '../lib/opds'
 import { getOpdsCatalogs, markOpdsCatalogValidated, saveOpdsCatalog } from '../state/opdsCatalogs'
-import { fetchMetadata, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
-import { extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
+import { inNativeShell, startDownload, type DownloadItem } from '../lib/native'
+import type { ParsedBook } from '../lib/bookParser'
+import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
 import './OpdsCatalogModal.css'
 
 export interface OpdsCatalogModalProps {
@@ -30,7 +31,7 @@ export interface OpdsCatalogModalProps {
   onClose: () => void
   onCatalogConnected?: () => void
   initialCatalogUrl?: string
-  onOpenBook?: (book: ParsedBook, sourceFile?: File) => void
+  onOpenBook?: (book: ParsedBook, sourceFile?: File, catalogueName?: string) => void
   onDownloadStarted?: (entry: OpdsEntry, download: DownloadItem) => void
 }
 
@@ -40,7 +41,12 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [currentUrl, setCurrentUrl] = useState<string>(
     initialCatalogUrl || catalogs[0]?.url || 'https://standardebooks.org/opds/all',
   )
-  const [history, setHistory] = useState<string[]>([])
+  const scopeFor = (url: string): OpdsEditionSource => ({
+    url,
+    label: getOpdsCatalogs().find((item) => item.url === url)?.name || 'OPDS Catalogue',
+  })
+  const [editionSource, setEditionSource] = useState(() => scopeFor(currentUrl))
+  const [history, setHistory] = useState<Array<{ url: string; editionSource: OpdsEditionSource }>>([])
   const [feedResult, setFeedResult] = useState<OpdsFeedResult | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [feedLoadError, setFeedLoadError] = useState<string | null>(null)
@@ -53,9 +59,11 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const feedRequestGenerationRef = useRef(0)
   const failedHistoryActionRef = useRef<'push' | 'pop' | 'keep'>('keep')
   const failedCatalogIdRef = useRef<string | undefined>(undefined)
+  const failedEditionSourceRef = useRef<OpdsEditionSource | undefined>(undefined)
 
-  const loadFeed = async (url: string, historyAction: 'push' | 'pop' | 'keep' = 'push', catalogId?: string): Promise<boolean> => {
+  const loadFeed = async (url: string, historyAction: 'push' | 'pop' | 'keep' = 'push', catalogId?: string, scopeOverride?: OpdsEditionSource): Promise<boolean> => {
     const generation = ++feedRequestGenerationRef.current
+    const scope = scopeOverride ?? (catalogId ? scopeFor(url) : editionSource)
     setIsLoading(true)
     setFeedLoadError(null)
     setAcquisitionError(null)
@@ -71,13 +79,14 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
         }
       }
       if (historyAction === 'push' && currentUrl && currentUrl !== url) {
-        setHistory((prev) => [...prev, currentUrl])
+        setHistory((prev) => [...prev, { url: currentUrl, editionSource }])
       } else if (historyAction === 'pop') {
         setHistory((prev) => prev.slice(0, -1))
       }
       failedHistoryActionRef.current = 'keep'
       failedCatalogIdRef.current = undefined
       setCurrentUrl(url)
+      setEditionSource(scope)
       setFeedResult(res)
       return true
     } catch (error) {
@@ -97,6 +106,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       setFailedUrl(url)
       failedHistoryActionRef.current = historyAction
       failedCatalogIdRef.current = catalogId
+      failedEditionSourceRef.current = scope
       return false
     } finally {
       if (generation === feedRequestGenerationRef.current) setIsLoading(false)
@@ -106,7 +116,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   useEffect(() => {
     if (open) {
       const startUrl = initialCatalogUrl || currentUrl
-      void loadFeed(startUrl, 'keep')
+      void loadFeed(startUrl, 'keep', undefined, initialCatalogUrl ? scopeFor(startUrl) : editionSource)
     }
   }, [open, initialCatalogUrl])
 
@@ -114,8 +124,8 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
 
   const handleBack = () => {
     if (history.length === 0) return
-    const prevUrl = history[history.length - 1]
-    if (prevUrl) loadFeed(prevUrl, 'pop')
+    const previous = history[history.length - 1]
+    if (previous) loadFeed(previous.url, 'pop', undefined, previous.editionSource)
   }
 
   const handleSearch = (e: React.FormEvent) => {
@@ -177,29 +187,10 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
 
       if ((isHtml || isPlain) && onOpenBook) {
         try {
-          const raw = await fetchMetadata(href)
-          if (raw && raw.trim().length > 0) {
-            const chapters = isHtml
-              ? (() => {
-                  const parsed = extractParagraphsFromHtml(raw)
-                  return parsed.paragraphs.length > 0
-                    ? [{ title: parsed.title || entry.title, content: parsed.paragraphs }]
-                    : []
-                })()
-              : parsePlainTextToChapters(raw, entry.title)
-            if (chapters.length > 0) {
-              const bookFormat = isHtml ? 'html' : isMarkdown ? 'md' : 'txt'
-              onOpenBook({
-                id: `opds-${entry.id}`,
-                title: entry.title,
-                author: entry.authors.join(', ') || 'OPDS Catalogue',
-                format: bookFormat,
-                chapters,
-              }, new File([raw], `${entry.title}.${bookFormat}`, { type: isHtml ? 'text/html' : 'text/plain' }))
-              onClose()
-              return
-            }
-          }
+          const { book, file } = await readOpdsTextEdition(editionSource, entry, href, isHtml ? 'html' : isMarkdown ? 'md' : 'txt')
+          onOpenBook(book, file, editionSource.label)
+          onClose()
+          return
         } catch {
           // Keep the catalogue open and offer a retry below.
         }
@@ -321,7 +312,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
         {feedLoadError && failedUrl && (
           <div className="opds-feed-error" role="alert">
             <span>{feedLoadError} Retry or keep browsing the last loaded page.</span>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading} onClick={() => void loadFeed(failedUrl, failedHistoryActionRef.current, failedCatalogIdRef.current)}>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading} onClick={() => void loadFeed(failedUrl, failedHistoryActionRef.current, failedCatalogIdRef.current, failedEditionSourceRef.current)}>
               Retry
             </button>
           </div>

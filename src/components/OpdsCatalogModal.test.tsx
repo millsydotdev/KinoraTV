@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
 import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
 
-const { fetchOpdsCatalogue, fetchMetadata, loadCachedArtwork, startDownload, toast, catalogs, markOpdsCatalogValidated } = vi.hoisted(() => ({
+const { fetchOpdsCatalogue, fetchFeedXml, loadCachedArtwork, startDownload, toast, catalogs, markOpdsCatalogValidated } = vi.hoisted(() => ({
   fetchOpdsCatalogue: vi.fn(),
-  fetchMetadata: vi.fn(),
+  fetchFeedXml: vi.fn(),
   loadCachedArtwork: vi.fn(),
   startDownload: vi.fn(),
   toast: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock('../state/opdsCatalogs', () => ({
   saveOpdsCatalog: () => true,
 }))
 vi.mock('../lib/native', () => ({
-  fetchMetadata,
+  fetchFeedXml,
   inNativeShell: () => true,
   loadCachedArtwork,
   startDownload,
@@ -74,7 +74,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     fetchOpdsCatalogue.mockReset()
-    fetchMetadata.mockReset()
+    fetchFeedXml.mockReset()
     loadCachedArtwork.mockReset().mockResolvedValue(null)
     startDownload.mockReset()
     loadCachedArtwork.mockReset().mockResolvedValue('data:image/jpeg;base64,fixture')
@@ -96,7 +96,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockImplementation(async (url: string) => url.endsWith('page-2')
       ? feed('page-2', [textBook])
       : firstPage)
-    fetchMetadata.mockResolvedValue('# Chapter One\n\nThe complete fixture text.')
+    fetchFeedXml.mockResolvedValue('# Chapter One\n\nThe complete fixture text.')
     startDownload.mockResolvedValue({ id: 'download-1', status: 'queued' })
     const onOpenBook = vi.fn()
     const onDownloadStarted = vi.fn()
@@ -122,8 +122,8 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     await act(async () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn')).find((button) => button.textContent?.includes('Text edition'))?.click()
     })
-    expect(fetchMetadata).toHaveBeenCalledWith('https://books.example.test/book.txt')
-    expect(onOpenBook).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(onOpenBook).toHaveBeenCalledOnce())
+    expect(fetchFeedXml).toHaveBeenCalledWith('https://books.example.test/book.txt', 'text/plain')
     const [openedBook, sourceFile] = onOpenBook.mock.calls[0] as [ { title: string; format: string }, File ]
     expect(openedBook).toMatchObject({ title: 'Book text', format: 'txt' })
     expect(sourceFile.name).toBe('Book text.txt')
@@ -318,7 +318,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(host.textContent).toContain('Kindle edition')
     expect(host.querySelector('.opds-acq-btn')).toBeNull()
     expect(startDownload).not.toHaveBeenCalled()
-    expect(fetchMetadata).not.toHaveBeenCalled()
+    expect(fetchFeedXml).not.toHaveBeenCalled()
   })
 
   it('loads OPDS covers through guarded artwork and shows a labelled fallback when unavailable', async () => {
@@ -341,7 +341,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('text-retry', [entry('text', [
       { rel: 'acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' },
     ])]))
-    fetchMetadata.mockRejectedValueOnce(new Error('Fixture fetch failed')).mockResolvedValueOnce('The recovered text.')
+    fetchFeedXml.mockRejectedValueOnce(new Error('Fixture fetch failed')).mockResolvedValueOnce('The recovered text.')
     const onOpenBook = vi.fn()
 
     await act(async () => {
@@ -353,35 +353,36 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     })
 
     expect(startDownload).not.toHaveBeenCalled()
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open the text edition of Book text in Kinora Reader.')
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open the text edition of Book text in Kinora Reader.'))
     const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry edition')
     expect(retry).not.toBeUndefined()
     await act(async () => retry?.click())
     expect(startDownload).not.toHaveBeenCalled()
-    expect(onOpenBook).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(onOpenBook).toHaveBeenCalledOnce())
   })
 
   it('keeps an unreadable XHTML acquisition in the catalogue and retries it without opening an external page', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('html-retry', [entry('xhtml', [
       { rel: 'acquisition', href: 'https://books.example.test/book.xhtml', type: 'application/xhtml+xml', title: 'XHTML edition' },
     ])]))
-    fetchMetadata.mockResolvedValueOnce('<script>not book text</script>').mockResolvedValueOnce('<p>Readable catalogue prose.</p>')
+    fetchFeedXml.mockResolvedValueOnce('<script>not book text</script>').mockResolvedValueOnce('<p>Readable catalogue prose.</p>')
     const onOpenBook = vi.fn()
     const openWindow = vi.spyOn(window, 'open')
     try {
       await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} onOpenBook={onOpenBook} />))
       await vi.waitFor(() => expect(host.textContent).toContain('XHTML edition'))
       await act(async () => host.querySelector<HTMLButtonElement>('.opds-acq-btn')?.click())
-      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open the HTML edition')
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open the HTML edition'))
       expect(openWindow).not.toHaveBeenCalled()
       expect(startDownload).not.toHaveBeenCalled()
       expect(onOpenBook).not.toHaveBeenCalled()
       const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry edition')
       await act(async () => retry?.click())
-      expect(onOpenBook).toHaveBeenCalledWith(
+      await vi.waitFor(() => expect(onOpenBook).toHaveBeenCalledWith(
         expect.objectContaining({ format: 'html', chapters: [expect.objectContaining({ content: ['Readable catalogue prose.'] })] }),
         expect.any(File),
-      )
+        expect.any(String),
+      ))
     } finally {
       openWindow.mockRestore()
     }

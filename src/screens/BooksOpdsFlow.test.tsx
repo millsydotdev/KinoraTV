@@ -10,9 +10,8 @@ import { loadAllBookProgress } from '../lib/bookParser'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { fetchFeedXml, fetchMetadata, loadCachedArtwork, startDownload, cachedFiles } = vi.hoisted(() => ({
+const { fetchFeedXml, loadCachedArtwork, startDownload, cachedFiles } = vi.hoisted(() => ({
   fetchFeedXml: vi.fn(),
-  fetchMetadata: vi.fn(),
   loadCachedArtwork: vi.fn(),
   startDownload: vi.fn(),
   cachedFiles: new Map<string, File>(),
@@ -25,7 +24,6 @@ vi.mock('../lib/native', async (importOriginal) => {
     inNativeShell: () => true,
     isTauri: () => true,
     fetchFeedXml,
-    fetchMetadata,
     loadCachedArtwork,
     startDownload,
     getDownloads: vi.fn().mockResolvedValue([]),
@@ -106,17 +104,14 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     localStorage.clear()
     cachedFiles.clear()
     // Seed a single public OPDS fixture catalogue for deterministic browsing
-    localStorage.setItem('kinora.opds_catalogs.v1', JSON.stringify([
+    localStorage.setItem('kinora.opds.catalogs.v1', JSON.stringify([
       { id: 'fixture-opds', name: 'Fixture OPDS', url: 'https://opds.example.test/page-1.xml', isDefault: true },
     ]))
     fetchFeedXml.mockReset().mockImplementation(async (url: string) => {
-      if (url.includes('page-2.xml')) return buildOpdsPage2Xml()
-      return buildOpdsPage1Xml()
-    })
-    fetchMetadata.mockReset().mockImplementation(async (url: string) => {
       if (url.includes('broken.txt')) throw new Error('HTTP 503 Unavailable')
       if (url.includes('voyage.txt')) return MULTI_CHAPTER_BOOK
-      return 'Short sample text.'
+      if (url.includes('page-2.xml')) return buildOpdsPage2Xml()
+      return buildOpdsPage1Xml()
     })
     loadCachedArtwork.mockReset().mockResolvedValue(null)
     startDownload.mockReset().mockResolvedValue(null)

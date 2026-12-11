@@ -7,6 +7,7 @@ import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
 import { useProfiles } from '../state/profiles'
 import { fetchOpdsCatalogue, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
+import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
 import { getOpdsCatalogs, markOpdsCatalogValidated, removeOpdsCatalog, saveOpdsCatalog } from '../state/opdsCatalogs'
 import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
 import {
@@ -17,8 +18,8 @@ import {
   saveBookshelfEntry,
   type BookshelfEntry,
 } from '../state/bookshelf'
-import { loadAllBookProgress, parseLocalBookFile, extractParagraphsFromHtml, parsePlainTextToChapters, type ParsedBook } from '../lib/bookParser'
-import { fetchMetadata, getDownloads, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
+import { loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
+import { getDownloads, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
 import { getOfflinePlaybackUrl, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
 
@@ -43,6 +44,8 @@ export function BooksScreen() {
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>(() => catalogs[0]?.id ?? '')
   const [opdsBooks, setOpdsBooks] = useState<OpdsEntry[]>([])
+  const [inlineEditionSource, setInlineEditionSource] = useState<OpdsEditionSource | null>(null)
+  const inlineFeedGeneration = useRef(0)
   const [opdsVisibleCount, setOpdsVisibleCount] = useState(24)
   const [opdsFeedTitle, setOpdsFeedTitle] = useState<string>('')
   const [opdsCurrentUrl, setOpdsCurrentUrl] = useState<string | null>(null)
@@ -218,8 +221,7 @@ export function BooksScreen() {
       const { item, file } = downloaded
       const parsed = await parseLocalBookFile(file)
       const existing = loadBookshelf(requestProfileId)
-      const recoveryEntry = existing.find((entry) => entry.id === `download:${item.id}`)
-        ?? existing.find((entry) => unavailableBookIds.includes(entry.id) && sameBookTitle(entry.title, parsed.title))
+      const recoveryEntry = existing.find((entry) => entry.id === `download:${item.id}` || entry.downloadId === item.id)
       const id = recoveryEntry?.id ?? `download:${item.id}`
       const cached = await cacheBookFile(id, file, requestProfileId)
       const now = new Date().toISOString()
@@ -273,13 +275,13 @@ export function BooksScreen() {
     setSearchParams(next, { replace: true })
   }, [profileId, searchParams, setSearchParams])
 
-  const handleOpenOpdsBook = async (book: ParsedBook, sourceFile?: File) => {
+  const handleOpenOpdsBook = async (book: ParsedBook, sourceFile?: File, catalogueName?: string) => {
     const requestProfileId = profileId
     const recovery = recoveryTargetRef.current
     recoveryTargetRef.current = null
-    const recoveryEntry = recovery?.profileId === requestProfileId && sameBookTitle(recovery.entry.title, book.title)
+    const recoveryEntry = recovery?.profileId === requestProfileId && recovery.entry.id === book.id
       ? recovery.entry
-      : null
+      : loadBookshelf(requestProfileId).find((entry) => entry.id === book.id)
     const openedBook = recoveryEntry ? { ...book, id: recoveryEntry.id } : book
     const hasCachedFile = sourceFile ? await cacheBookFile(openedBook.id, sourceFile, requestProfileId) : false
     const now = new Date().toISOString()
@@ -292,6 +294,7 @@ export function BooksScreen() {
       lastOpenedAt: now,
       fileName: sourceFile?.name,
       hasCachedFile,
+      opdsCatalogueName: catalogueName ?? recoveryEntry?.opdsCatalogueName,
     }, requestProfileId)
     const persisted = loadBookshelf(requestProfileId).some((entry) => entry.id === openedBook.id)
     if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
@@ -333,6 +336,7 @@ export function BooksScreen() {
     const target = catalog ?? catalogs.find((c) => c.id === selectedCatalogId) ?? catalogs[0]
     const requestUrl = pageUrl ?? target?.url
     if (!requestUrl) return false
+    const generation = ++inlineFeedGeneration.current
     if (target) setSelectedCatalogId(target.id)
     setOpdsCurrentUrl(requestUrl)
     setOpdsOpen(true)
@@ -340,6 +344,8 @@ export function BooksScreen() {
     setOpdsError(null)
     try {
       const feed = await fetchOpdsCatalogue(requestUrl)
+      if (generation !== inlineFeedGeneration.current) return false
+      setInlineEditionSource({ url: target?.url ?? requestUrl, label: target?.name || feed.title || 'OPDS Catalogue' })
       setOpdsFeedTitle(feed.title || target?.name || 'OPDS Catalogue')
       setOpdsBooks(feed.entries)
       setOpdsVisibleCount(24)
@@ -357,13 +363,15 @@ export function BooksScreen() {
       }
       return true
     } catch (err) {
+      if (generation !== inlineFeedGeneration.current) return false
+      setInlineEditionSource(null)
       setOpdsBooks([])
       setOpdsNextPageUrl(null)
       setOpdsPrevPageUrl(null)
       setOpdsError(err instanceof Error ? err.message : 'Could not fetch OPDS catalogue.')
       return false
     } finally {
-      setOpdsLoading(false)
+      if (generation === inlineFeedGeneration.current) setOpdsLoading(false)
     }
   }
 
@@ -439,7 +447,7 @@ export function BooksScreen() {
           <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>
             <span>Reading progress:</span>
             {recentProgress.map((item) => {
-              const shelfHit = bookshelf.find((b) => b.title.toLowerCase() === item.title.toLowerCase())
+              const shelfHit = bookshelf.find((b) => b.id === item.bookKey)
               return (
                 <button
                   key={item.bookKey}
@@ -456,7 +464,7 @@ export function BooksScreen() {
                     }
                   }}
                 >
-                  {item.title} ({item.percent}%)
+                  {item.title} ({item.percent}%){shelfHit?.opdsCatalogueName ? ` · ${shelfHit.opdsCatalogueName}` : ''}
                 </button>
               )
             })}
@@ -474,7 +482,7 @@ export function BooksScreen() {
                   className="btn btn-secondary btn-small"
                   onClick={() => void handleReopenBookshelfItem(entry)}
                 >
-                  {entry.title} ({entry.format.toUpperCase()})
+                  {entry.title} ({entry.format.toUpperCase()}){entry.opdsCatalogueName ? ` · ${entry.opdsCatalogueName}` : ''}
                 </button>
                 <button
                   type="button"
@@ -619,31 +627,12 @@ export function BooksScreen() {
                       const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
                       if (isHtml || isPlain) {
                         try {
-                          const raw = await fetchMetadata(epubOrPdf.href)
-                          if (raw && raw.trim()) {
-                            const chapters = isHtml
-                              ? (() => {
-                                  const p = extractParagraphsFromHtml(raw)
-                                  return p.paragraphs.length > 0
-                                    ? [{ title: p.title || book.title, content: p.paragraphs }]
-                                    : parsePlainTextToChapters(raw, book.title)
-                                })()
-                              : parsePlainTextToChapters(raw, book.title)
-                            if (chapters.length > 0) {
-                              const format = isHtml ? 'html' : (lowerHref.endsWith('.md') ? 'md' : 'txt')
-                              await handleOpenOpdsBook(
-                                {
-                                  id: `opds-${book.id}`,
-                                  title: book.title,
-                                  author: book.authors.join(', ') || 'OPDS Catalogue',
-                                  format,
-                                  chapters,
-                                },
-                                new File([raw], `${book.title}.${format}`, { type: isHtml ? 'text/html' : 'text/plain' }),
-                              )
-                              return
-                            }
-                          }
+                          if (!inlineEditionSource) return
+                          const { book: parsed, file } = await readOpdsTextEdition(
+                            inlineEditionSource, book, epubOrPdf.href, isHtml ? 'html' : lowerHref.endsWith('.md') ? 'md' : 'txt',
+                          )
+                          await handleOpenOpdsBook(parsed, file, inlineEditionSource.label)
+                          return
                         } catch {
                           // Fall through to retry/fallback feedback below
                         }
@@ -753,7 +742,7 @@ export function BooksScreen() {
           setOpdsModalOpen(false)
           setCatalogs(getOpdsCatalogs())
         }}
-        onOpenBook={(book, sourceFile) => { void handleOpenOpdsBook(book, sourceFile) }}
+        onOpenBook={(book, sourceFile, catalogueName) => { void handleOpenOpdsBook(book, sourceFile, catalogueName) }}
       />
     </>
   )

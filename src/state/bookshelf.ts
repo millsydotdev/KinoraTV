@@ -15,6 +15,7 @@ export interface BookshelfEntry {
   fileName?: string
   hasCachedFile?: boolean
   opdsHref?: string
+  opdsCatalogueName?: string
   downloadId?: string
 }
 
@@ -30,6 +31,7 @@ function isBookshelfEntry(value: unknown): value is BookshelfEntry {
     && (entry.fileName === undefined || typeof entry.fileName === 'string')
     && (entry.hasCachedFile === undefined || typeof entry.hasCachedFile === 'boolean')
     && (entry.opdsHref === undefined || typeof entry.opdsHref === 'string')
+    && (entry.opdsCatalogueName === undefined || typeof entry.opdsCatalogueName === 'string')
     && (entry.downloadId === undefined || typeof entry.downloadId === 'string')
 }
 
