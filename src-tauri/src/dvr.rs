@@ -732,14 +732,24 @@ impl DvrEngine {
     }
 
     /// A downloaded segment is not a successful recording until it reaches disk.
-    fn store_capture_segment(&self, recording_id: &str, bytes: &[u8], duration: f64) -> bool {
-        if self.append_segment(recording_id, bytes, duration).is_ok() {
-            return true;
-        }
-        self.mark_recording_failed(
-            recording_id,
-            "Could not save the next recording segment. Check DVR storage and free space.",
-        );
+    fn store_capture_segment(
+        &self,
+        recording_id: &str,
+        bytes: &[u8],
+        duration: f64,
+        source_target: Option<f64>,
+    ) -> bool {
+        let reason =
+            match self.append_segment_with_target(recording_id, bytes, duration, source_target) {
+                Ok(_) => return true,
+                Err(error) if error.code == ErrorCode::UnsupportedStream => {
+                    "Recording stopped: the source exceeded the saved playlist's segment duration."
+                }
+                Err(_) => {
+                    "Could not save the next recording segment. Check DVR storage and free space."
+                }
+            };
+        self.mark_recording_failed(recording_id, reason);
         false
     }
 
@@ -892,8 +902,10 @@ impl DvrEngine {
                 }
             }
 
-            let (target_dur, segments, is_endlist) =
+            let (declared_target, segments, is_endlist) =
                 parse_hls_media_segments(&manifest_text, &base_url);
+            let target_dur = declared_target.unwrap_or(6.0);
+            let capture_target = capture_playlist_target(declared_target, &segments);
             let Some(start_at) = capture_resume_index(&segments, pending_segment.as_ref()) else {
                 // Do not append a later segment while an earlier one is missing.
                 // A later playlist may re-advertise it with a refreshed address.
@@ -941,7 +953,12 @@ impl DvrEngine {
                             stop_flag.cancel();
                             break;
                         }
-                        if !self.store_capture_segment(&recording_id, &seg.body, segment.duration) {
+                        if !self.store_capture_segment(
+                            &recording_id,
+                            &seg.body,
+                            segment.duration,
+                            Some(capture_target),
+                        ) {
                             stop_flag.cancel();
                             break;
                         }
@@ -1162,6 +1179,16 @@ impl DvrEngine {
         segment_bytes: &[u8],
         duration_secs: f64,
     ) -> Result<u64, IngestError> {
+        self.append_segment_with_target(recording_id, segment_bytes, duration_secs, None)
+    }
+
+    fn append_segment_with_target(
+        &self,
+        recording_id: &str,
+        segment_bytes: &[u8],
+        duration_secs: f64,
+        source_target: Option<f64>,
+    ) -> Result<u64, IngestError> {
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let rec = recs
             .iter_mut()
@@ -1194,6 +1221,36 @@ impl DvrEngine {
                 ))
             }
         };
+        let target = content
+            .lines()
+            .find_map(|line| line.strip_prefix("#EXT-X-TARGETDURATION:"))
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .ok_or_else(|| {
+                IngestError::new(
+                    ErrorCode::Storage,
+                    "Recorded playlist has no valid target duration.",
+                )
+            })?;
+        let target = if rec.duration_secs == 0 {
+            let advertised = source_target
+                .filter(|duration| duration.is_finite() && *duration > 0.0 && *duration <= 86_400.0)
+                .map(|duration| duration.ceil() as u64)
+                .unwrap_or(target);
+            advertised.max(duration_secs.ceil() as u64)
+        } else {
+            // The player can already have opened this live playlist. HLS target
+            // duration must remain stable after it becomes available.
+            target
+        };
+        let duration_text = format!("{duration_secs:.3}");
+        let printed_duration = duration_text.parse::<f64>().unwrap_or(duration_secs);
+        if printed_duration.round() as u64 > target {
+            return Err(IngestError::new(
+                ErrorCode::UnsupportedStream,
+                "The source exceeded the recording playlist's segment duration.",
+            ));
+        }
         let next_index = |index: u64| {
             index.checked_add(1).ok_or_else(|| {
                 IngestError::new(
@@ -1214,11 +1271,16 @@ impl DvrEngine {
         };
         let segment_name = |index| format!("segment_{index}.ts");
         let update_for = |name: &str| {
-            let mut lines: Vec<&str> = content.lines().collect();
-            lines.retain(|line| *line != "#EXT-X-ENDLIST");
-            let mut updated = lines.join("\n");
-            updated.push('\n');
-            updated.push_str(&format!("#EXTINF:{duration_secs:.1},\n{name}\n"));
+            let mut updated = String::with_capacity(content.len() + 64);
+            for line in content.lines().filter(|line| *line != "#EXT-X-ENDLIST") {
+                if line.starts_with("#EXT-X-TARGETDURATION:") {
+                    updated.push_str(&format!("#EXT-X-TARGETDURATION:{target}"));
+                } else {
+                    updated.push_str(line);
+                }
+                updated.push('\n');
+            }
+            updated.push_str(&format!("#EXTINF:{duration_text},\n{name}\n"));
             updated
         };
         let next_duration = rec
@@ -2290,8 +2352,20 @@ fn capture_resume_index(
     }
 }
 
-fn parse_hls_media_segments(manifest: &str, base: &Url) -> (f64, Vec<CaptureSegment>, bool) {
-    let mut target_duration = 6.0f64;
+fn capture_playlist_target(declared: Option<f64>, segments: &[CaptureSegment]) -> f64 {
+    // The source is required to declare a target by RFC 8216. With incomplete
+    // metadata, set a conservative initial target from the first window.
+    segments
+        .iter()
+        .map(|segment| segment.duration)
+        .fold(declared.unwrap_or(10.0), f64::max)
+}
+
+fn parse_hls_media_segments(
+    manifest: &str,
+    base: &Url,
+) -> (Option<f64>, Vec<CaptureSegment>, bool) {
+    let mut target_duration = None;
     // An invalid EXTINF still consumes a sequence when its URI is encountered.
     let mut pending_duration: Option<Option<f64>> = None;
     let mut segments = Vec::new();
@@ -2309,8 +2383,8 @@ fn parse_hls_media_segments(manifest: &str, base: &Url) -> (f64, Vec<CaptureSegm
         }
         if let Some(val) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
             if let Ok(d) = val.trim().parse::<f64>() {
-                if d.is_finite() && d > 0.0 {
-                    target_duration = d;
+                if d.is_finite() && d > 0.0 && d <= 86_400.0 {
+                    target_duration = Some(d);
                 }
             }
             continue;
@@ -2765,6 +2839,55 @@ mod tests {
     }
 
     #[test]
+    fn recording_uses_source_target_before_first_segment_and_never_changes_it_mid_capture() {
+        let temp = TempDir::new("native-live-target");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_live_hls_recording(
+                "source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+                Some("https://example.com/channel.m3u8".into()),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+        engine
+            .append_segment_with_target(&rec.id, b"first", 4.0, Some(10.0))
+            .unwrap();
+        assert!(fs::read_to_string(&playlist)
+            .unwrap()
+            .contains("#EXT-X-TARGETDURATION:10"));
+        engine
+            .append_segment_with_target(&rec.id, b"second", 10.0, Some(10.0))
+            .unwrap();
+        engine
+            .append_segment_with_target(&rec.id, b"fractional valid", 10.49, Some(10.0))
+            .unwrap();
+        let saved = fs::read(&playlist).unwrap();
+        assert!(String::from_utf8_lossy(&saved).contains("#EXTINF:10.490,"));
+        assert!(!engine.store_capture_segment(&rec.id, b"exceeds", 10.51, Some(11.0)));
+        assert_eq!(fs::read(&playlist).unwrap(), saved);
+        assert!(!playlist.parent().unwrap().join("segment_3.ts").exists());
+        assert_eq!(engine.get_recordings()[0].duration_secs, 24);
+        assert_eq!(engine.get_recordings()[0].status, RecordingStatus::Failed);
+
+        let base = Url::parse("https://example.com/live/playlist.m3u8").unwrap();
+        let (declared, window, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXTINF:5.3,\nfirst.ts\n#EXTINF:12.4,\nsecond.ts\n",
+            &base,
+        );
+        assert_eq!(declared, None);
+        assert_eq!(capture_playlist_target(declared, &window), 12.4);
+        let (declared, window, _) =
+            parse_hls_media_segments("#EXTM3U\n#EXTINF:3.8,\nfirst.ts\n", &base);
+        assert_eq!(capture_playlist_target(declared, &window), 10.0);
+    }
+
+    #[test]
     fn append_never_reuses_an_older_gap_or_overwrites_an_orphan_segment() {
         let temp = TempDir::new("dvr-segment-order");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
@@ -2881,7 +3004,7 @@ mod tests {
         let manifest = fs::read(&playlist).unwrap();
         fs::create_dir(media_dir.join("playlist.m3u8.tmp")).unwrap();
 
-        assert!(!engine.store_capture_segment(&rec.id, b"later segment", 6.0));
+        assert!(!engine.store_capture_segment(&rec.id, b"later segment", 6.0, None));
         let failed = engine.get_recordings().remove(0);
         assert_eq!(failed.status, RecordingStatus::Failed);
         assert!(failed
@@ -3132,7 +3255,7 @@ mod tests {
         };
         let padded = create("already-recording", now - 600, now - 180);
         engine.tick(now - 240).unwrap();
-        assert!(engine.store_capture_segment(&padded.id, b"recorded programme", 6.0));
+        assert!(engine.store_capture_segment(&padded.id, b"recorded programme", 6.0, None));
         let missed = create("missed", now - 600, now - 180);
         let still_on = create("still-on", now - 60, now + 600);
         engine.tick(now).unwrap();
@@ -3241,7 +3364,7 @@ mod tests {
                 .await
                 .flatten();
                 if let Some(segment) = response {
-                    let _ = engine.store_capture_segment(&rec.id, segment, 4.0);
+                    let _ = engine.store_capture_segment(&rec.id, segment, 4.0, None);
                 }
                 response
             };
@@ -4120,7 +4243,7 @@ mod tests {
             seg002.ts\n\
             #EXT-X-ENDLIST\n";
         let (target, segs, ended) = parse_hls_media_segments(media, &picked);
-        assert_eq!(target, 6.0);
+        assert_eq!(target, Some(6.0));
         assert!(ended);
         assert_eq!(segs.len(), 2);
         assert_eq!(
