@@ -356,6 +356,14 @@ export function dropSourceRefs(l: Library, sourceId: string, remap: ReadonlyMap<
 /** How long to wait for the saved-sources file before starting without it (and without saving over it). */
 const RESTORE_TIMEOUT_MS = 5000
 
+type PlaylistRemovalResult = 'saved' | 'session' | 'failed'
+type PlaylistRemoval = {
+  id: string
+  actorId: string
+  started: boolean
+  resolve: (result: PlaylistRemovalResult) => void
+}
+
 const toggleIn = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [item, ...list])
 
 type Epg = { key: string; matches: Map<string, GuideMatch>; days: Map<number, Map<string, Programme[]>>; failed: Map<number, Set<string>> }
@@ -679,6 +687,9 @@ function useStoreValue(
   const [storageNotice, setStorageNotice] = useState<StorageNotice | 'save-failed' | null>(null)
   const canSave = useRef(false)
   const lastSaved = useRef('')
+  const [playlistRemoval, setPlaylistRemoval] = useState<PlaylistRemoval | null>(null)
+  const pendingPlaylistRemoval = useRef<PlaylistRemoval | null>(null)
+  const applyPlaylistRemoval = useRef<(id: string, actor: string | null) => void>(() => {})
   // XMLTV guides (definitions and hand-picked matches); their programmes are held by Rust.
   const [guides, setGuides] = useState<GuideSource[]>(initialGuides)
   const [mappings, setMappings] = useState<Mapping[]>(initialMappings)
@@ -868,6 +879,36 @@ function useStoreValue(
         enabled: enabled !== false,
       })),
     }
+    if (playlistRemoval) {
+      // Keep the shared config intact in memory until the same serial writer
+      // that owns ordinary source saves acknowledges this removal.
+      if (playlistRemoval.started) return
+      playlistRemoval.started = true
+      const { id, actorId, resolve } = playlistRemoval
+      const withoutPlaylist: SavedState = {
+        ...saved,
+        sources: saved.sources.filter((source) => source.id !== id),
+        guides: saved.guides.map((guide) => ({ ...guide, playlists: guide.playlists.filter((playlist) => playlist !== id) })),
+        mappings: saved.mappings.filter((mapping) => !mapping.channel.startsWith(`${id}~`)),
+      }
+      const finish = (result: PlaylistRemovalResult) => {
+        pendingPlaylistRemoval.current = null
+        setPlaylistRemoval(null)
+        resolve(result)
+      }
+      void saveSources(withoutPlaylist).then(() => {
+        lastSaved.current = fingerprintJson(JSON.stringify(withoutPlaylist))
+        applyPlaylistRemoval.current(id, actorId)
+        setStorageNotice((notice) => notice === 'save-failed' ? null : notice)
+        finish('saved')
+      }, () => {
+        setStorageNotice('save-failed')
+        finish('failed')
+      })
+      // Edits made while this save runs stay in live state. Finishing the
+      // intent re-runs this effect with them, rather than replaying a stale draft.
+      return
+    }
     const fingerprint = fingerprintJson(JSON.stringify(saved))
     if (fingerprint === lastSaved.current) return
     lastSaved.current = fingerprint
@@ -875,7 +916,7 @@ function useStoreValue(
       () => setStorageNotice((n) => (n === 'save-failed' ? null : n)),
       () => setStorageNotice('save-failed'),
     )
-  }, [playlists, guides, mappings, xtreamSources, restored])
+  }, [playlists, guides, mappings, xtreamSources, restored, playlistRemoval])
 
   const xtreamChannels = useMemo(() => {
     const list: Channel[] = []
@@ -1439,33 +1480,61 @@ function useStoreValue(
         setPlaylists((l) => l.map((s) => (s.id === id ? { ...s, label: fileLabel(file.name) } : s)))
         return run(id, () => readPlaylistFile(file))
       },
-      removePlaylist: (id: string) => {
-        const targetSource = playlists.find((s) => s.id === id)
-        if (targetSource?.url && targetSource.label === 'Stalker Portal') {
-          removeStalkerVodForPortal(targetSource.url)
+      removePlaylist: (id: string): Promise<PlaylistRemovalResult> => {
+        if (!playlists.some((source) => source.id === id) || pendingPlaylistRemoval.current) return Promise.resolve('failed')
+        if (!inNativeShell()) {
+          applyPlaylistRemoval.current(id, null)
+          return Promise.resolve('session')
         }
-        const remaining = playlists.filter((s) => s.id !== id)
-        const remainingRaw = activeChannels(remaining, demoActive ? demoChannels : [])
-        const remainingSources = [
-          ...remaining.map((p) => ({ id: p.id, name: p.name, origin: p.origin })),
-          ...xtreamSources.map((x) => ({ id: x.id, name: x.name, origin: 'xtream' })),
-        ]
-        const remainingCombined = combineChannels(remainingRaw, remainingSources, matches)
-        const remap = new Map<string, string>()
-        for (const channel of channels) {
-          const members = channel.memberIds ?? [channel.id]
-          const survivor = remainingCombined.find((candidate) => (candidate.memberIds ?? [candidate.id]).some((member) => members.includes(member)))
-          if (!survivor) continue
-          for (const member of members) if (member.startsWith(`${id}~`)) remap.set(member, survivor.id)
-          if (channel.id.startsWith(`${id}~`)) remap.set(channel.id, survivor.id)
-        }
-        setPlaylists((l) => removeSource(l, id))
-        setRealLib((l) => dropSourceRefs(l, id, remap))
-        setGuides((l) => l.map((g) => (g.playlists.includes(id) ? { ...g, playlists: g.playlists.filter((p) => p !== id) } : g)))
-        setMappings((l) => l.filter((m) => !m.channel.startsWith(`${id}~`)))
+        if (!restored || !canSave.current) return Promise.resolve('failed')
+        return new Promise((resolve) => {
+          const intent: PlaylistRemoval = { id, actorId: profileId, started: false, resolve }
+          pendingPlaylistRemoval.current = intent
+          setPlaylistRemoval(intent)
+        })
       },
     }
-  }, [channels, demoActive, matches, playlists, setRealLib])
+  }, [playlists, profileId, restored])
+
+  // The acknowledgement (or explicitly session-only browser removal) applies
+  // to the latest live lists, including unrelated edits made during the save.
+  applyPlaylistRemoval.current = (id, actorId) => {
+    if (actorId) {
+      const target = playlists.find((source) => source.id === id)
+      if (target?.url && target.label === 'Stalker Portal') removeStalkerVodForPortal(target.url)
+      const remaining = playlists.filter((source) => source.id !== id)
+      const remainingRaw = activeChannels(remaining, demoActive ? demoChannels : [])
+      const remainingSources = [
+        ...remaining.map((source) => ({ id: source.id, name: source.name, origin: source.origin })),
+        ...xtreamSources.map((source) => ({ id: source.id, name: source.name, origin: 'xtream' })),
+      ]
+      const remainingCombined = combineChannels(remainingRaw, remainingSources, matches)
+      const remap = new Map<string, string>()
+      for (const channel of rawChannels) {
+        const members = channel.memberIds ?? [channel.id]
+        const survivor = remainingCombined.find((candidate) => (candidate.memberIds ?? [candidate.id]).some((member) => members.includes(member)))
+        if (!survivor) continue
+        for (const member of members) if (member.startsWith(`${id}~`)) remap.set(member, survivor.id)
+        if (channel.id.startsWith(`${id}~`)) remap.set(channel.id, survivor.id)
+      }
+      setRealLibState((state) => {
+        if (!liveProfileIds.current.has(actorId)) return state
+        const currentActor = state.profileId === actorId
+        const before = currentActor ? state.value : loadProfileLibrary(actorId)
+        const next = dropSourceRefs(before, id, remap)
+        try {
+          const key = actorId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${actorId}`
+          localStorage.setItem(key, JSON.stringify(next))
+        } catch {
+          return state
+        }
+        return currentActor ? { profileId: actorId, value: next } : state
+      })
+    }
+    setPlaylists((current) => removeSource(current, id))
+    setGuides((current) => current.map((guide) => guide.playlists.includes(id) ? { ...guide, playlists: guide.playlists.filter((playlist) => playlist !== id) } : guide))
+    setMappings((current) => current.filter((mapping) => !mapping.channel.startsWith(`${id}~`)))
+  }
   const xtreamActions = useMemo(() => {
     const replaceCatalogue = (sourceId: string, catalogue: XtreamCatalogue) => {
       setKnownProviderCatalogues((current) => current.has(sourceId) ? current : new Set([...current, sourceId]))

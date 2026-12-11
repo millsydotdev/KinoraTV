@@ -297,16 +297,19 @@ describe('refreshing and removing', () => {
 
   it('removes a source only after confirmation, and its channels with it', async () => {
     const other = createSource('pl-other', { name: 'Second list', origin: 'file', url: null, label: 'second.m3u' }, report(entry('tvg:z', 'Zulu Extra')), Date.now())
+    const originalRefs = ['channel:pl-seed~tvg_3a_a', 'movie:glasshouse']
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ favourites: originalRefs }))
     await mount('/sources', [seeded(), other])
     await openSource()
     await click(button('Remove'))
-    expect(text()).toContain('My lineup and its 2 channels will be removed from Live TV, and from your favourites, history and collections.')
+    expect(text()).toContain('My lineup and its 2 channels will be hidden for this browser session. Saved Library items will not change.')
     await click(button('Keep it'))
     expect(text()).toContain('My lineup')
     await openSource()
     await click(button('Remove'))
     await click(button('Remove source'))
-    expect(text()).toContain('Removed My lineup and its channels')
+    expect(text()).toContain('Hidden My lineup for this session. Saved Library items were not changed.')
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2')!)).toMatchObject({ favourites: originalRefs })
     expect([...document.querySelectorAll('.source-main strong')].map((e) => e.textContent)).not.toContain('My lineup')
     await navigate('/live?view=channels')
     expect(cardNames()).toEqual(['Zulu Extra'])

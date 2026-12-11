@@ -7,14 +7,15 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { IngestError, type PlaylistChannel, type PlaylistReport, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StorageNotice } from '../lib/native'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LiveTV } from './LiveTV'
 import { Player } from './Player'
 import { Settings } from './Settings'
 import { AddSource, Sources } from './Sources'
 
 const native = vi.hoisted(() => ({
-  inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
+  inNativeShell: vi.fn(() => true), clearPodcastProfileVault: vi.fn(), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(),
 }))
@@ -66,6 +67,13 @@ function deferred<T>() {
 let root: Root | null = null
 let host: HTMLDivElement
 let go: NavigateFunction
+let storeProbe: ReturnType<typeof useStore>
+let profilesProbe: ReturnType<typeof useProfiles>
+function ProfileAndStoreProbe() {
+  storeProbe = useStore()
+  profilesProbe = useProfiles()
+  return null
+}
 function Navigator() {
   go = useNavigate()
   return null
@@ -77,8 +85,9 @@ async function mount(path: string) {
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={[path]}>
-        <StoreProvider>
+        <ProfileProvider><StoreProvider>
           <ToastProvider>
+            <ProfileAndStoreProbe />
             <Navigator />
             <Routes>
               <Route path="/sources" element={<Sources />} />
@@ -88,7 +97,7 @@ async function mount(path: string) {
               <Route path="/settings/:section" element={<Settings />} />
             </Routes>
           </ToastProvider>
-        </StoreProvider>
+        </StoreProvider></ProfileProvider>
       </MemoryRouter>,
     )
   })
@@ -116,6 +125,7 @@ beforeEach(() => {
   localStorage.clear()
   for (const fn of Object.values(native)) fn.mockReset()
   native.inNativeShell.mockReturnValue(true)
+  native.clearPodcastProfileVault.mockResolvedValue(true)
   native.saveSources.mockResolvedValue(undefined)
   native.loadSources.mockResolvedValue(loaded([]))
   native.fetchPlaylist.mockResolvedValue(fresh)
@@ -238,6 +248,68 @@ describe('saving', () => {
     const library = JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}')
     expect(library.favourites).toEqual([`channel:${channelId('pl-url1', 'tvg:one')}`, 'movie:harbour-lights'])
     expect(library.history).toEqual([])
+  })
+
+  it('retains the playlist and exact Library refs on native rejection and confirms cleanup only after retry', async () => {
+    const ref = `channel:${channelId('pl-file1', 'tvg:local')}`
+    const key = 'kinora.library.v2'
+    localStorage.setItem(key, JSON.stringify({ favourites: [ref, 'movie:harbour-lights'], history: [{ ref, at: 1 }] }))
+    native.loadSources.mockResolvedValue(loaded([savedFileSource]))
+    await mount('/sources')
+    const before = localStorage.getItem(key)
+    const pending = deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click([...document.querySelectorAll('.source-main')].find((row) => row.textContent?.includes('File lineup'))!)
+    await click(button('Remove'))
+    await click(button('Remove source'))
+    await settle()
+    expect(text()).toContain('Saving this change')
+    expect(localStorage.getItem(key)).toBe(before)
+    expect([...document.querySelectorAll('.source-main')].some((row) => row.textContent?.includes('File lineup'))).toBe(true)
+    expect(text()).not.toContain('Removed File lineup and its channels')
+    await act(async () => pending.reject(new Error('Fixture write denied')))
+    await settle()
+    expect(text()).toContain('Could not save the removal. The playlist and saved items are unchanged.')
+    expect(localStorage.getItem(key)).toBe(before)
+    await click(button('Retry removal'))
+    await settle()
+    expect(lastSave()).toEqual([])
+    expect(text()).toContain('Removed File lineup and its channels')
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ favourites: ['movie:harbour-lights'], history: [] })
+  })
+
+  it.each([false, true])('keeps later source edits and acts only on the originating profile (deleted: %s)', async (deleteActor) => {
+    const ref = `channel:${channelId('pl-file1', 'tvg:local')}`
+    const profile = (id: string, name: string) => ({ id, name, avatarColor: '#2266ee', avatarIcon: 'user', isKids: false, createdAt: 1 })
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([profile('default', 'Default'), profile('actor-fixture', 'Original actor')]))
+    localStorage.setItem('kinora.active_profile.v1', 'actor-fixture')
+    localStorage.setItem('kinora.library.v2.actor-fixture', JSON.stringify({ favourites: [ref] }))
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ favourites: [ref, 'movie:harbour-lights'] }))
+    native.loadSources.mockResolvedValue(loaded([savedFileSource]))
+    await mount('/sources')
+    const pending = deferred<void>()
+    native.saveSources.mockClear()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    let result: ReturnType<typeof storeProbe.removePlaylist>
+    await act(async () => { result = storeProbe.removePlaylist(savedFileSource.id) })
+    expect(lastSave()).toEqual([])
+    await act(async () => {
+      storeProbe.addPlaylist({ name: 'Later file', origin: 'file', url: null, label: 'later.m3u' }, report(entry('tvg:later', 'Later channel')))
+      profilesProbe.switchProfile('default')
+    })
+    if (deleteActor) await act(async () => { expect(await profilesProbe.deleteProfile('actor-fixture')).toBe(true) })
+    await settle()
+    const siblingBefore = localStorage.getItem('kinora.library.v2')
+    expect(native.saveSources).toHaveBeenCalledTimes(1)
+    await act(async () => { pending.resolve() })
+    await settle()
+    expect(await result!).toBe('saved')
+    expect(lastSave().map((source) => source.name)).toEqual(['Later file'])
+    expect(localStorage.getItem('kinora.library.v2')).toBe(siblingBefore)
+    expect(profilesProbe.activeProfile.id).toBe('default')
+    const previousBytes = localStorage.getItem('kinora.library.v2.actor-fixture')
+    if (deleteActor) expect(previousBytes).toBeNull()
+    else expect(JSON.parse(previousBytes!)).toMatchObject({ favourites: [] })
   })
 
   it('a saved file written by a newer Kinora is left alone: a notice, and no saves', async () => {
