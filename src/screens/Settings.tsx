@@ -3175,6 +3175,8 @@ function ProfilesSection() {
 
 function DataSection() {
   const store = useStore()
+  const canResumeSetup = store.setupStatus === 'paused' || store.setupStatus === 'deferred' || store.setupStatus === 'in_progress'
+  const needsSetupRecovery = store.setupStatus === 'recovery_required'
   const navigate = useNavigate()
   const toast = useToast()
   const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void | Promise<void> }>(null)
@@ -3923,8 +3925,21 @@ function DataSection() {
       </Group>
 
       <Group title="Setup and samples">
-        <Row title="Run setup again" hint="Choose channels and a guide step by step. Nothing you already have is removed.">
-          <Link to="/setup" className="btn btn-ghost btn-small" onClick={() => store.restartSetup()}>Open setup</Link>
+        <Row
+          title={needsSetupRecovery ? 'Setup recovery' : canResumeSetup ? 'Continue setup' : 'Run setup'}
+          hint={needsSetupRecovery
+            ? 'Review the saved setup record without replacing it.'
+            : canResumeSetup
+              ? 'Return to your current setup without clearing your saved progress.'
+              : 'Choose your sources and preferences step by step. Existing media stays in your library.'}
+        >
+          <Link
+            to="/setup"
+            className="btn btn-ghost btn-small"
+            onClick={() => {
+              if (store.setupStatus === 'completed' || store.setupStatus === 'cancelled') store.restartSetup()
+            }}
+          >{needsSetupRecovery ? 'Review setup recovery' : canResumeSetup ? 'Resume setup' : 'Open setup'}</Link>
         </Row>
         {store.playlists.length === 0 && (
           <Row title="Sample mode" hint="Fills Kinora with fictional films, series and channels so you can look around. Nothing streams. Your real library is kept apart, and sample mode ends when you add a source.">

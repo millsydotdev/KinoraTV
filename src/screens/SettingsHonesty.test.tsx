@@ -1236,6 +1236,25 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(bodyText).not.toContain('All Rights Reserved')
   })
 
+  it('does not replace setup checkpoints or unreadable setup records when opening setup', async () => {
+    const checkpoint = JSON.stringify({
+      version: 2, status: 'paused', step: 'appearance', path: 'advanced', interests: ['live-tv'],
+      completedSteps: ['channels'], unresolvedRequirements: [], pendingOperations: [],
+    })
+    for (const [payload, label] of [[checkpoint, 'Resume setup'], ['{unreadable', 'Review setup recovery']] as const) {
+      localStorage.setItem('kinora.onboarding.v2', payload)
+      await renderSettingsLocalMediaFlow('/settings/data')
+      const resume = [...document.querySelectorAll<HTMLAnchorElement>('a')].find((link) => link.textContent?.trim() === label)!
+      expect(resume).toBeTruthy()
+      const before = localStorage.getItem('kinora.onboarding.v2')
+      await act(async () => resume.click())
+      expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
+      expect(localStorage.getItem('kinora.onboarding.v2')).toBe(before)
+      await act(async () => root!.unmount())
+      root = createRoot(host!)
+    }
+  }, 20_000)
+
   it('opens the encrypted restore inspection from the onboarding handoff URL', async () => {
     await act(async () => {
       root!.render(
