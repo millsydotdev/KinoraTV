@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -20,6 +20,7 @@ const MAX_DOWNLOAD_SIZE_BYTES: u64 = 50 * 1024 * 1024 * 1024; // 50 GB
 
 const RESUME_VALIDATOR_FILE: &str = ".resume-etag";
 const MAX_VALIDATOR_BYTES: u64 = 1_024;
+const MAX_OFFLINE_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 
 const DOWNLOAD_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -46,8 +47,6 @@ fn strong_etag(value: &str) -> Option<&str> {
 }
 
 fn read_resume_validator(path: &Path) -> Option<String> {
-    use std::io::Read;
-
     let mut value = String::new();
     fs::File::open(path)
         .ok()?
@@ -84,6 +83,26 @@ fn validate_content_range(
     let length = end.checked_sub(start)?.checked_add(1)?;
     (start == expected_start && end < total && content_length.is_none_or(|len| len == length))
         .then_some(total)
+}
+
+fn offline_byte_range(value: &str, file_len: u64) -> Option<(u64, u64)> {
+    let last = file_len.checked_sub(1)?;
+    let (start, end) = value.trim().strip_prefix("bytes=")?.split_once('-')?;
+    if start.is_empty() {
+        let suffix = end.parse::<u64>().ok()?.min(MAX_OFFLINE_RANGE_BYTES);
+        return (suffix > 0).then_some((file_len.saturating_sub(suffix), last));
+    }
+
+    let start = start.parse::<u64>().ok()?;
+    let requested_end = if end.is_empty() {
+        last
+    } else {
+        end.parse::<u64>().ok()?
+    };
+    let end = requested_end
+        .min(last)
+        .min(start.saturating_add(MAX_OFFLINE_RANGE_BYTES - 1));
+    (start <= end).then_some((start, end))
 }
 
 fn checked_download_progress(current: u64, chunk: u64, total: u64) -> Option<u64> {
@@ -1041,17 +1060,23 @@ impl DownloadEngine {
             }
         };
 
-        if !file_path.exists() {
-            return DownloadReply {
-                status: 404,
-                headers: headers_cors,
-                body: b"File Not Found".to_vec(),
-            };
-        }
-
-        let bytes = match fs::read(&file_path) {
-            Ok(b) => b,
-            Err(_) => {
+        let mut file = match fs::File::open(&file_path) {
+            Ok(file) => file,
+            Err(error) => {
+                return DownloadReply {
+                    status: if error.kind() == std::io::ErrorKind::NotFound {
+                        404
+                    } else {
+                        500
+                    },
+                    headers: headers_cors,
+                    body: b"File Not Available".to_vec(),
+                };
+            }
+        };
+        let file_len = match file.metadata() {
+            Ok(metadata) if metadata.is_file() => metadata.len(),
+            _ => {
                 return DownloadReply {
                     status: 500,
                     headers: headers_cors,
@@ -1078,47 +1103,62 @@ impl DownloadEngine {
         res_headers.push(("Content-Type", mime.to_string()));
         res_headers.push(("Accept-Ranges", "bytes".to_string()));
 
-        // Range handling
-        if !ranges.is_empty() {
-            if let Some(r_str) = ranges.first() {
-                if let Some(rest) = r_str.strip_prefix("bytes=") {
-                    if let Some((start_s, end_s)) = rest.split_once('-') {
-                        let total_len = bytes.len();
-                        let start: usize = start_s.parse().unwrap_or(0);
-                        let end: usize = if end_s.is_empty() {
-                            total_len.saturating_sub(1)
-                        } else {
-                            end_s
-                                .parse()
-                                .unwrap_or(total_len.saturating_sub(1))
-                                .min(total_len.saturating_sub(1))
-                        };
-
-                        if start <= end && start < total_len {
-                            let slice = if method == "HEAD" {
-                                Vec::new()
-                            } else {
-                                bytes[start..=end].to_vec()
-                            };
-                            res_headers.push((
-                                "Content-Range",
-                                format!("bytes {}-{}/{}", start, end, total_len),
-                            ));
-                            res_headers.push(("Content-Length", (end - start + 1).to_string()));
-                            return DownloadReply {
-                                status: 206,
-                                headers: res_headers,
-                                body: slice,
-                            };
-                        }
-                    }
-                }
-            }
+        // HEAD must not allocate the movie. The Range modifier applies to GET only.
+        if method == "HEAD" {
+            res_headers.push(("Content-Length", file_len.to_string()));
+            return DownloadReply {
+                status: 200,
+                headers: res_headers,
+                body: Vec::new(),
+            };
         }
 
-        res_headers.push(("Content-Length", bytes.len().to_string()));
-        let body = if method == "HEAD" { Vec::new() } else { bytes };
+        if !ranges.is_empty() {
+            let range = (ranges.len() == 1)
+                .then(|| offline_byte_range(ranges[0], file_len))
+                .flatten();
+            let Some((start, end)) = range else {
+                res_headers.push(("Content-Range", format!("bytes */{file_len}")));
+                res_headers.push(("Content-Length", "0".to_string()));
+                return DownloadReply {
+                    status: 416,
+                    headers: res_headers,
+                    body: Vec::new(),
+                };
+            };
+            let length = end - start + 1;
+            let mut body = vec![0; length as usize];
+            if file
+                .seek(SeekFrom::Start(start))
+                .and_then(|_| file.read_exact(&mut body))
+                .is_err()
+            {
+                return DownloadReply {
+                    status: 500,
+                    headers: res_headers,
+                    body: b"Could Not Read Download Segment".to_vec(),
+                };
+            }
+            res_headers.push(("Content-Range", format!("bytes {start}-{end}/{file_len}")));
+            res_headers.push(("Content-Length", length.to_string()));
+            return DownloadReply {
+                status: 206,
+                headers: res_headers,
+                body,
+            };
+        }
 
+        // The Tauri custom scheme requires an owned response body. Preserve full GET
+        // compatibility; HEAD and Range use bounded reads without materializing the whole file.
+        let mut body = Vec::new();
+        if file.read_to_end(&mut body).is_err() {
+            return DownloadReply {
+                status: 500,
+                headers: res_headers,
+                body: b"Read Error".to_vec(),
+            };
+        }
+        res_headers.push(("Content-Length", body.len().to_string()));
         DownloadReply {
             status: 200,
             headers: res_headers,
@@ -1930,6 +1970,75 @@ mod tests {
         let bad_path = format!("/downloads/{}/../secret.txt", item.id);
         let bad_res = engine.serve("GET", &bad_path, None, &[]).await;
         assert_eq!(bad_res.status, 403);
+    }
+
+    #[tokio::test]
+    async fn probes_and_seeks_do_not_load_a_large_offline_movie() {
+        const LOGICAL_SIZE: u64 = 1024 * 1024 * 1024;
+        let temp = TempDir::new("large-offline-seek");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let item = engine
+            .queue_download(
+                "https://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let dir = temp.path().join("downloads").join(&item.id);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("video.mp4");
+        let mut sparse = fs::File::create(&path).unwrap();
+        // Sparse fixture: metadata describes a 1 GiB movie, only a few bytes are stored.
+        sparse.set_len(LOGICAL_SIZE).unwrap();
+        sparse.seek(SeekFrom::End(-5)).unwrap();
+        sparse.write_all(b"TAIL!").unwrap();
+        drop(sparse);
+        engine.mark_completed(&item.id, &path.to_string_lossy(), LOGICAL_SIZE);
+        let route = format!("/downloads/{}/video.mp4", item.id);
+        let header = |reply: DownloadReply, name| {
+            reply
+                .headers
+                .into_iter()
+                .find(|(key, _)| *key == name)
+                .unwrap()
+                .1
+        };
+
+        let head = engine.serve("HEAD", &route, None, &[]).await;
+        assert_eq!(head.status, 200);
+        assert!(head.body.is_empty());
+        assert_eq!(header(head, "Content-Length"), LOGICAL_SIZE.to_string());
+
+        let tail = engine.serve("GET", &route, None, &["bytes=-5"]).await;
+        assert_eq!(tail.status, 206);
+        assert_eq!(tail.body, b"TAIL!");
+        assert_eq!(
+            header(tail, "Content-Range"),
+            format!(
+                "bytes {}-{}/{LOGICAL_SIZE}",
+                LOGICAL_SIZE - 5,
+                LOGICAL_SIZE - 1
+            )
+        );
+
+        let part = engine.serve("GET", &route, None, &["bytes=0-"]).await;
+        assert_eq!(part.status, 206);
+        assert_eq!(part.body.len() as u64, MAX_OFFLINE_RANGE_BYTES);
+        assert_eq!(
+            header(part, "Content-Range"),
+            format!("bytes 0-{}/{LOGICAL_SIZE}", MAX_OFFLINE_RANGE_BYTES - 1)
+        );
+
+        let range = format!("bytes={LOGICAL_SIZE}-");
+        let invalid = engine.serve("GET", &route, None, &[&range]).await;
+        assert_eq!(invalid.status, 416);
+        assert!(invalid.body.is_empty());
+        assert_eq!(
+            header(invalid, "Content-Range"),
+            format!("bytes */{LOGICAL_SIZE}")
+        );
     }
 
     #[test]
