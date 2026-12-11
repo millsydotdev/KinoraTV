@@ -6,6 +6,11 @@ export type HdrFormat = 'HDR' | 'HDR10' | 'HDR10+' | 'Dolby Vision' | 'HLG'
 export type AudioFormat =
   | 'Dolby Atmos'
   | 'Dolby Audio'
+  | 'AC-3'
+  | 'E-AC-3'
+  | 'Object audio'
+  | '6 channels'
+  | '8 channels'
   | '5.1'
   | '7.1'
   | 'DTS:X'
@@ -47,6 +52,7 @@ interface TechnicalBadgeProps {
   compact?: boolean
   className?: string
   title?: string
+  context?: 'source' | 'stream'
 }
 
 const FORMAT_TOOLTIPS: Partial<Record<TechnicalFormat, string>> = {
@@ -66,6 +72,11 @@ const FORMAT_TOOLTIPS: Partial<Record<TechnicalFormat, string>> = {
   HLG: 'Hybrid Log-Gamma broadcast HDR',
   'Dolby Atmos': 'Dolby Atmos spatial audio',
   'Dolby Audio': 'Dolby Digital / Digital Plus audio',
+  'AC-3': 'AC-3 audio codec',
+  'E-AC-3': 'Enhanced AC-3 audio codec',
+  'Object audio': 'Object-audio metadata',
+  '6 channels': 'Up to 6 audio channels declared; speaker layout not reported',
+  '8 channels': 'Up to 8 audio channels declared; speaker layout not reported',
   '5.1': '5.1 channel surround audio',
   '7.1': '7.1 channel surround audio',
   'DTS:X': 'DTS:X object-based surround audio',
@@ -91,8 +102,9 @@ const FORMAT_TOOLTIPS: Partial<Record<TechnicalFormat, string>> = {
 
 function getBadgeClass(format: TechnicalFormat): string {
   switch (format) {
-    case '4K':
     case '8K':
+      return 'tech-badge-res-8k'
+    case '4K':
     case 'UHD':
       return 'tech-badge-res-4k'
     case '1440p':
@@ -117,6 +129,11 @@ function getBadgeClass(format: TechnicalFormat): string {
     case 'DTS-HD':
     case 'DTS:X':
       return 'tech-badge-audio-dts'
+    case 'AC-3':
+    case 'E-AC-3':
+    case 'Object audio':
+    case '6 channels':
+    case '8 channels':
     case '5.1':
     case '7.1':
     case 'Lossless':
@@ -148,15 +165,20 @@ function getBadgeClass(format: TechnicalFormat): string {
   }
 }
 
-export function TechnicalBadge({ format, compact = false, className = '', title }: TechnicalBadgeProps) {
+const STATUS_FORMATS = new Set<TechnicalFormat>(['Live', 'Catch-up', 'Rec', 'Backup', 'HLS', 'Direct', 'Local'])
+
+export function TechnicalBadge({ format, compact = false, className = '', title, context = 'source' }: TechnicalBadgeProps) {
   const specificClass = getBadgeClass(format)
   const compactClass = compact ? 'tech-badge-compact' : ''
-  const tooltip = title ?? FORMAT_TOOLTIPS[format]
+  const prefix = context === 'stream' ? 'Current stream' : 'Source metadata'
+  const detail = title ?? FORMAT_TOOLTIPS[format] ?? format
+  const tooltip = STATUS_FORMATS.has(format) ? detail : `${prefix}: ${detail}`
   return (
     <span
       className={`tech-badge ${specificClass} ${compactClass} ${className}`.trim()}
+      role="img"
       title={tooltip}
-      aria-label={`Technical format: ${format}`}
+      aria-label={tooltip}
     >
       {format}
     </span>

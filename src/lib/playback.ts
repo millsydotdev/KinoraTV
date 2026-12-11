@@ -115,7 +115,14 @@ export function playbackText(s: PlaybackState): string {
   return 'Loading stream…'
 }
 
-export interface Track { id: number; label: string; lang: string | null }
+export interface Track {
+  id: number
+  label: string
+  lang: string | null
+  /** A selected rendition declaration, never a decoded speaker layout or device capability. */
+  audioCodec?: string
+  audioChannels?: string
+}
 export interface LevelInfo {
   id: number
   height: number
@@ -646,6 +653,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
               id: idx,
               label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
               lang: t.lang ?? null,
+              audioCodec: t.codec ?? undefined,
             })),
             audioId,
             subtitles: textInfos.map((t, idx) => ({
@@ -742,7 +750,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       const showTracks = () => {
         if (!live) return
         setTracks({
-          audio: player.audioTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
+          audio: player.audioTracks.map((t) => ({
+            id: t.id,
+            label: trackLabel(t),
+            lang: t.lang ?? null,
+            // hls.js can infer a codec from an entire group; only CHANNELS is rendition-specific.
+            audioChannels: t.channels,
+          })),
           audioId: player.audioTrack,
           subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
           subtitleId: player.subtitleTrack,

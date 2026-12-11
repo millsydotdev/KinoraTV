@@ -47,6 +47,11 @@ describe('qualityBadges', () => {
     it('maps real pixel dimensions accurately across all tiers', () => {
       expect(resolutionFromDimensions(7680, 4320)).toBe('8K')
       expect(resolutionFromDimensions(3840, 2160)).toBe('4K')
+      expect(resolutionFromDimensions(2160, 3840)).toBe('4K')
+      expect(resolutionFromDimensions(7680, 2160)).toBe('4K')
+      expect(resolutionFromDimensions(7680, 720)).toBe('720p')
+      expect(resolutionFromDimensions(0, 4320)).toBeNull()
+      expect(resolutionFromDimensions(Infinity, 0)).toBeNull()
       expect(resolutionFromDimensions(2560, 1440)).toBe('1440p')
       expect(resolutionFromDimensions(1920, 1080)).toBe('1080p')
       expect(resolutionFromDimensions(1280, 720)).toBe('720p')
@@ -66,22 +71,23 @@ describe('qualityBadges', () => {
       expect(codecFromString('unknown')).toBeNull()
     })
 
-    it('detects Dolby Vision, HDR10+, HDR10, HLG, and generic HDR', () => {
+    it('distinguishes a generic PQ HDR signal from named HDR formats', () => {
       expect(hdrFromMetadata('dvh1.05.06', 'PQ', null)).toBe('Dolby Vision')
-      expect(hdrFromMetadata('hvc1.2.4.L150.B0', 'PQ', null)).toBe('HDR10')
+      expect(hdrFromMetadata('hvc1.2.4.L150.B0', 'PQ', null)).toBe('HDR')
       expect(hdrFromMetadata('hvc1.2.4.L150.B0', 'HLG', null)).toBe('HLG')
       expect(hdrFromMetadata(null, null, 'Feature Film HDR10+')).toBe('HDR10+')
       expect(hdrFromMetadata(null, 'SDR', 'Plain Broadcast')).toBeNull()
     })
 
     it('detects audio codecs and surround layouts honestly', () => {
-      expect(audioFromMetadata('ec-3+joc')).toBe('Dolby Atmos')
-      expect(audioFromMetadata('ec-3')).toBe('Dolby Audio')
+      expect(audioFromMetadata('ec-3+joc')).toBe('Object audio')
+      expect(audioFromMetadata('ec-3')).toBe('E-AC-3')
+      expect(audioFromMetadata('mp4a.69')).toBeNull()
       expect(audioFromMetadata('mp4a.40.2')).toBe('AAC')
       expect(audioFromMetadata('opus')).toBe('Opus')
       expect(audioFromMetadata(null, ['English (5.1 Surround)'])).toBe('5.1')
-      expect(audioFromMetadata(null, ['English (Dolby Atmos)'])).toBe('Dolby Atmos')
-      expect(audioFromMetadata(null, ['Mono'])).toBeNull()
+      expect(audioFromMetadata(null, ['English (Dolby Atmos)'])).toBe('Object audio')
+      expect(audioFromMetadata(null, ['Mono'])).toBe('Mono')
     })
 
     it('detects high framerates only when >= 48fps', () => {
@@ -97,8 +103,8 @@ describe('qualityBadges', () => {
     it('prefers live detected video dimensions and HLS manifest telemetry over channel name tags', () => {
       const tracks: Tracks = {
         audio: [
-          { id: 0, label: 'English', lang: 'en' },
-          { id: 1, label: 'French', lang: 'fr' },
+          { id: 0, label: 'English', lang: 'en', audioCodec: 'ec-3', audioChannels: '6' },
+          { id: 1, label: 'French', lang: 'fr', audioCodec: 'mp4a.40.2', audioChannels: '2' },
         ],
         audioId: 0,
         subtitles: [{ id: 0, label: 'English CC', lang: 'en' }],
@@ -127,7 +133,30 @@ describe('qualityBadges', () => {
         hasRealStream: true,
       })
 
-      expect(badges).toEqual(['4K', 'HLG', '50fps', 'HEVC', 'Dolby Audio', 'Multi-Audio', 'CC'])
+      expect(badges).toEqual(['4K', 'HLG', '50fps', 'HEVC', 'E-AC-3', '6 channels', 'Multi-Audio', 'Subtitles'])
+      expect(deriveLiveStreamBadges({ tracks: { ...tracks, audioId: 1 }, hasRealStream: true }))
+        .toEqual(['4K', 'HLG', '50fps', 'HEVC', 'AAC', 'Stereo', 'Multi-Audio', 'Subtitles'])
+      expect(deriveLiveStreamBadges({ tracks: { ...tracks, audioId: -1 }, hasRealStream: true }))
+        .toEqual(['4K', 'HLG', '50fps', 'HEVC', 'Multi-Audio', 'Subtitles'])
+    })
+
+    it('prefers the rendered level to a pending request and labels JOC separately from output', () => {
+      const tracks: Tracks = {
+        ...EMPTY_TRACKS,
+        audio: [{ id: 1, label: 'English', lang: 'en', audioCodec: 'ec-3', audioChannels: '16/JOC' }],
+        audioId: 1,
+        levels: [{ id: 0, height: 1080, width: 1920 }, { id: 1, height: 4320, width: 7680 }],
+        levelId: 1,
+        activeLevelId: 0,
+      }
+      expect(deriveLiveStreamBadges({ tracks, hasRealStream: true })).toEqual(['1080p', 'E-AC-3', 'Object audio'])
+      expect(deriveLiveStreamBadges({ tracks, hasRealStream: false, videoWidth: 7680, videoHeight: 4320 })).toEqual([])
+      expect(deriveLiveStreamBadges({ tracks: { ...tracks, activeLevelId: -1 }, hasRealStream: true }))
+        .not.toContain('8K')
+      const unknownCodec = { ...tracks, audio: [{ ...tracks.audio[0]!, audioCodec: undefined }] }
+      expect(deriveLiveStreamBadges({ tracks: unknownCodec, hasRealStream: true })).toEqual(['1080p', 'Object audio'])
+      const ambiguousCodec = { ...EMPTY_TRACKS, levels: [{ id: 0, height: 720, width: 1280, audioCodec: 'ec-3,mp4a.40.2' }], activeLevelId: 0 }
+      expect(deriveLiveStreamBadges({ tracks: ambiguousCodec, hasRealStream: true })).toEqual(['720p'])
     })
 
     it('never invents 4K, HDR, Atmos, or HEVC on plain streams with no metadata', () => {
@@ -160,20 +189,10 @@ describe('qualityBadges', () => {
       expect(deriveChannelBadges(sdChannel)).toEqual([])
     })
 
-    it('extracts advertised technical metadata and catch-up without a scheduled Live badge', () => {
-      const ch = makeChannel({
-        name: 'UK: Sky Sports Main Event 4K HDR 50fps [HEVC] [5.1]',
-        hd: true,
-        tvArchive: 1,
-      })
-      expect(deriveChannelBadges(ch)).toEqual([
-        '4K',
-        'HDR',
-        '50fps',
-        'HEVC',
-        '5.1',
-        'Catch-up',
-      ])
+    it('displays the provider flag and catch-up without parsing an untrusted channel name', () => {
+      const ch = makeChannel({ name: 'UK: Sports 4K HDR 50fps [HEVC] [5.1]', hd: true, tvArchive: 1 })
+      expect(deriveChannelBadges(ch)).toEqual(['HD', 'Catch-up'])
+      expect(deriveChannelBadges(makeChannel({ name: 'Community 8K Dolby Atmos' }))).toEqual([])
       expect(deriveChannelBadges(ch, null, { canCatchup: true })).toContain('Catch-up')
     })
 
@@ -190,17 +209,21 @@ describe('qualityBadges', () => {
   describe('deriveMediaBadges', () => {
     it('returns empty array when no real quality indicators are present', () => {
       expect(deriveMediaBadges({ title: 'The Quiet Archivist' })).toEqual([])
-      expect(deriveMediaBadges({ title: 'Classic Film', audio: ['Mono'] })).toEqual([])
+      expect(deriveMediaBadges({ title: 'Classic Film 4K Dolby Atmos HEVC' })).toEqual([])
     })
 
     it('detects resolution, HDR, codec, audio, and optional subtitle/multi-audio indicators', () => {
       const badges = deriveMediaBadges({
-        title: 'Solaris 2160p HDR10 HEVC',
+        title: 'Solaris',
+        width: 3840,
+        height: 2160,
+        videoRange: 'PQ',
+        videoCodec: 'HEVC',
         audio: ['English (Dolby Atmos)', 'French (5.1)'],
         subtitles: ['English', 'French'],
         includeIndicators: true,
       })
-      expect(badges).toEqual(['4K', 'HDR10', 'HEVC', 'Dolby Atmos', 'Multi-Audio', 'Subtitles'])
+      expect(badges).toEqual(['4K', 'HDR', 'HEVC', 'Object audio', '5.1', 'Multi-Audio', 'Subtitles'])
     })
   })
 

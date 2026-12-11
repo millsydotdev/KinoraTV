@@ -22,25 +22,16 @@ const render = (node: ReactNode) =>
 
 describe('Streaming UI Correction Regression Suite', () => {
   describe('Technical Format Badge Integrity', () => {
-    it('detects 4K and UHD correctly', () => {
-      expect(getTechnicalBadges({ title: 'Interstellar 4K Ultra HD' })).toContain('4K')
-      expect(getTechnicalBadges({ title: 'Planet Earth UHD 2160p' })).toContain('4K')
+    it('shows 4K/8K only from declared dimensions, not marketing text', () => {
+      expect(getTechnicalBadges({ width: 3840, height: 2160 })).toEqual(['4K'])
+      expect(getTechnicalBadges({ width: 7680, height: 4320 })).toEqual(['8K'])
+      expect(getTechnicalBadges({ title: 'Interstellar 8K Ultra HD' })).toEqual([])
     })
 
-    it('detects HDR and Dolby Vision correctly', () => {
-      expect(getTechnicalBadges({ title: 'Dune Part Two 4K HDR' })).toEqual(
-        expect.arrayContaining(['4K', 'HDR'])
-      )
-      expect(getTechnicalBadges({ title: 'Blade Runner 2049 DV' })).toContain('HDR')
-    })
-
-    it('detects Dolby Atmos and 5.1 surround from audio specifications', () => {
-      expect(getTechnicalBadges({ audio: ['English (Dolby Atmos)'] })).toContain('Dolby Atmos')
-      expect(getTechnicalBadges({ audio: ['English (5.1 Surround)'] })).toContain('5.1')
-    })
-
-    it('returns empty array when metadata contains no format indicators (no fake badges)', () => {
-      expect(getTechnicalBadges({ title: 'Silent Archive Title', audio: ['Mono'] })).toEqual([])
+    it('shows HDR and audio metadata without claiming an observed output', () => {
+      expect(getTechnicalBadges({ videoRange: 'PQ', width: 3840, height: 2160 })).toEqual(['4K', 'HDR'])
+      expect(getTechnicalBadges({ audio: ['English (Dolby Atmos)', 'English (5.1 Surround)'] }))
+        .toEqual(['Object audio', '5.1'])
       expect(getTechnicalBadges({})).toEqual([])
     })
   })

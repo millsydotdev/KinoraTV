@@ -3,13 +3,12 @@
  *
  * Every badge returned by this module is derived strictly from real detected
  * stream telemetry (<video> dimensions, HLS manifest levels, track lists,
- * AudioContext sample rate) or explicit item metadata. It never invents or
- * hardcodes fake 4K, HDR, Dolby, codec, or bitrate badges.
+ * AudioContext sample rate) or explicitly supplied source metadata. A player
+ * badge describes the selected stream, not audio output or device certification.
  */
 
 import type { Channel, Programme } from '../data/types'
 import type { AudioTrackState } from '../state/mediaLibrary'
-import { parseChannelMetadata } from './cleanTitle'
 import type { LevelInfo, Tracks } from './playback'
 import type {
   AudioFormat,
@@ -59,15 +58,20 @@ export function resolutionFromDimensions(
   width?: number | null,
   height?: number | null,
 ): ResolutionFormat | null {
-  const w = typeof width === 'number' && Number.isFinite(width) ? width : 0
-  const h = typeof height === 'number' && Number.isFinite(height) ? height : 0
-  if (w <= 0 && h <= 0) return null
+  const widthPixels = typeof width === 'number' && Number.isSafeInteger(width) && width > 0 ? width : 0
+  const heightPixels = typeof height === 'number' && Number.isSafeInteger(height) && height > 0 ? height : 0
+  if (!widthPixels && !heightPixels) return null
 
-  if (h >= 4320 || w >= 7680) return '8K'
-  if (h >= 2160 || w >= 3840) return '4K'
-  if (h >= 1440 || w >= 2560) return '1440p'
-  if (h >= 1080 || w >= 1920) return '1080p'
-  if (h >= 720 || w >= 1280) return '720p'
+  // UHD classes need both axes; a cropped or incomplete value does not establish the class.
+  const long = Math.max(widthPixels, heightPixels)
+  const short = Math.min(widthPixels, heightPixels)
+  if (long >= 7680 && short >= 4320) return '8K'
+  if (long >= 3840 && short >= 2160) return '4K'
+  const tierHeight = short || heightPixels
+  if (tierHeight >= 1440 && tierHeight < 2160) return '1440p'
+  if (tierHeight >= 1080 && tierHeight < 1440) return '1080p'
+  if (tierHeight >= 720 && tierHeight < 1080) return '720p'
+  if (tierHeight >= 2160 || !tierHeight) return null
   return 'SD'
 }
 
@@ -102,7 +106,8 @@ export function hdrFromMetadata(
     return 'Dolby Vision'
   }
   if (/\bhdr10\+/i.test(label)) return 'HDR10+'
-  if (range === 'PQ' || /\bhdr10\b/i.test(label)) return 'HDR10'
+  if (/\bhdr10\b/i.test(label)) return 'HDR10'
+  if (range === 'PQ') return 'HDR'
   if (range === 'HLG' || /\bhlg\b/i.test(label)) return 'HLG'
   if (/\bhdr\b/i.test(label)) return 'HDR'
   return null
@@ -118,20 +123,19 @@ export function audioFromMetadata(
   const listText = (audioList ?? []).join(' ')
   const combined = `${codec} ${listText} ${text ?? ''}`
 
-  if (/\batmos\b/i.test(combined) || (codec.includes('ec-3') && codec.includes('joc'))) {
-    return 'Dolby Atmos'
-  }
-  if (/\bdts[:\s-]*x\b/i.test(combined)) return 'DTS:X'
+  if (/\bdolby\s+atmos\b/i.test(combined) || /^(?:eac3|ec-3)[+ .-]joc$/i.test(codec)) return 'Object audio'
+  if (/\bdts[:\s-]*x\b/i.test(combined)) return 'Object audio'
   if (/\bdts[\s-]*hd\b/i.test(combined)) return 'DTS-HD'
   if (/\bdts\b/i.test(combined) || /\bdtsc|dtse|dtsh|dtsl\b/i.test(codec)) return 'DTS'
   if (/\b7\.1\b/i.test(combined)) return '7.1'
   if (/\b5\.1\b/i.test(combined)) return '5.1'
-  if (/\b(?:ec-3|ac-3|eac3|ac3|dolby\s*digital|dolby\s*audio)\b/i.test(combined)) {
-    return 'Dolby Audio'
-  }
+  if (/\b(?:ec-3|eac3|dolby\s+digital\s+plus)\b/i.test(combined)) return 'E-AC-3'
+  if (/\b(?:ac-3|ac3|dolby\s+digital)\b/i.test(combined)) return 'AC-3'
+  if (/\b(?:stereo|2\.0)\b/i.test(listText)) return 'Stereo'
+  if (/\b(?:mono|1\.0)\b/i.test(listText)) return 'Mono'
   if (/\b(?:flac|alac|lossless|truehd|pcm)\b/i.test(combined)) return 'Lossless'
   if (codec.includes('opus') || /\bopus\b/i.test(listText)) return 'Opus'
-  if (codec.includes('mp4a') || /\baac\b/i.test(listText)) return 'AAC'
+  if (/^mp4a\.40\.(?:2|5|29)$/.test(codec) || /\baac\b/i.test(combined)) return 'AAC'
   if (codec.includes('mp3') || /\bmp3\b/i.test(listText)) return 'MP3'
   return null
 }
@@ -151,134 +155,74 @@ function pushUnique(list: TechnicalFormat[], badge: TechnicalFormat | null | und
   }
 }
 
-/** Resolves the currently active HLS level (manual override or ABR active level). */
-export function resolveActiveLevel(tracks?: Tracks | null): LevelInfo | null {
-  if (!tracks || tracks.levels.length === 0) return null
-  if (tracks.levelId >= 0 && tracks.levels[tracks.levelId]) {
-    return tracks.levels[tracks.levelId]!
-  }
-  if (
-    typeof tracks.activeLevelId === 'number' &&
-    tracks.activeLevelId >= 0 &&
-    tracks.levels[tracks.activeLevelId]
-  ) {
-    return tracks.levels[tracks.activeLevelId]!
-  }
-  return null
+/** The active level may lag a manual request; do not read the requested level as current. */
+export function resolveRenderedLevel(tracks?: Tracks | null): LevelInfo | null {
+  return typeof tracks?.activeLevelId === 'number' && tracks.activeLevelId >= 0
+    ? tracks.levels[tracks.activeLevelId] ?? null
+    : null
 }
 
-/**
- * Derives real, live technical quality badges for the active Player stream.
- * Prefers live detected <video> dimensions and active HLS level metadata over
- * static channel/title tags.
- */
-export function deriveLiveStreamBadges(input: LiveStreamBadgeInput): TechnicalFormat[] {
-  const badges: TechnicalFormat[] = []
-  const activeLevel = resolveActiveLevel(input.tracks)
+function selectedChannelCount(raw?: string): number | null {
+  const match = raw?.trim().match(/^(1|2|6|8)$/)
+  return match ? Number(match[1]) : null
+}
 
+function selectedAudioBadges(tracks: Tracks, activeLevel: LevelInfo | null): TechnicalFormat[] {
+  const selected = tracks.audio.find((track) => track.id === tracks.audioId)
+  // The variant can advertise the main group's codec. Do not copy it to a different rendition.
+  const advertisedCodec = tracks.audio.length ? selected?.audioCodec : activeLevel?.audioCodec
+  const codec = advertisedCodec?.includes(',') ? undefined : advertisedCodec
+  const count = selectedChannelCount(selected?.audioChannels)
+  const formats: TechnicalFormat[] = []
+  pushUnique(formats, audioFromMetadata(codec))
+  if (/^[1-9]\d*\/JOC$/.test(selected?.audioChannels ?? '')) {
+    pushUnique(formats, 'Object audio')
+  }
+  // A manifest channel count does not establish the location of a subwoofer or speaker layout.
+  if (count === 1) pushUnique(formats, 'Mono')
+  if (count === 2) pushUnique(formats, 'Stereo')
+  if (count === 6) pushUnique(formats, '6 channels')
+  if (count === 8) pushUnique(formats, '8 channels')
+  return formats
+}
+
+/** Derive descriptive facts from measured pixels and the currently active stream manifest. */
+export function deriveLiveStreamBadges(input: LiveStreamBadgeInput): TechnicalFormat[] {
+  if (!input.hasRealStream) return []
+  const badges: TechnicalFormat[] = []
+  const activeLevel = resolveRenderedLevel(input.tracks)
   if (input.isRecording) pushUnique(badges, 'Rec')
   if (input.isCatchup) pushUnique(badges, 'Catch-up')
 
-  // 1. Resolution: live <video> pixels -> active HLS level -> channel/title metadata
-  const detectedRes =
-    resolutionFromDimensions(input.videoWidth, input.videoHeight) ??
-    resolutionFromDimensions(activeLevel?.width, activeLevel?.height)
+  const hasVideoPixels = (input.videoWidth ?? 0) > 0 && (input.videoHeight ?? 0) > 0
+  pushUnique(badges, hasVideoPixels
+    ? resolutionFromDimensions(input.videoWidth, input.videoHeight)
+    : resolutionFromDimensions(activeLevel?.width, activeLevel?.height))
+  pushUnique(badges, hdrFromMetadata(activeLevel?.videoCodec, activeLevel?.videoRange))
+  pushUnique(badges, framerateFromNumber(activeLevel?.frameRate))
+  pushUnique(badges, codecFromString(activeLevel?.videoCodec))
 
-  const parsedChannel = input.channel ? parseChannelMetadata(input.channel.name) : null
-  const fallbackRes = input.hasRealStream
-    ? null
-    : (parsedChannel?.resolution as ResolutionFormat | undefined) ??
-      (input.channel?.hd ? 'HD' : null) ??
-      parseResolutionFromText(input.title ?? '')
-
-  pushUnique(badges, detectedRes ?? fallbackRes)
-
-  // 2. HDR: live HLS videoRange/codec -> channel/title metadata
-  const detectedHdr = hdrFromMetadata(
-    activeLevel?.videoCodec,
-    activeLevel?.videoRange,
-    activeLevel || input.hasRealStream ? null : `${input.channel?.name ?? ''} ${input.title ?? ''}`,
-  )
-  pushUnique(badges, detectedHdr)
-
-  // 3. Framerate: live HLS level -> channel tag
-  const detectedFps =
-    framerateFromNumber(activeLevel?.frameRate) ??
-    (!input.hasRealStream && (parsedChannel?.framerate === '60fps' || parsedChannel?.framerate === '50fps')
-      ? parsedChannel.framerate
-      : null)
-  pushUnique(badges, detectedFps)
-
-  // 4. Video codec: live HLS level -> channel tag
-  const detectedCodec =
-    codecFromString(activeLevel?.videoCodec) ??
-    (!input.hasRealStream ? parsedChannel?.codec ?? null : null)
-  pushUnique(badges, detectedCodec)
-
-  // 5. Audio codec/format: live HLS level -> channel metadata
-  const detectedAudio =
-    audioFromMetadata(activeLevel?.audioCodec, null, activeLevel || input.hasRealStream ? null : `${input.channel?.name ?? ''} ${input.title ?? ''}`) ??
-    (!input.hasRealStream ? parsedChannel?.audio ?? null : null)
-  pushUnique(badges, detectedAudio)
-
-  // 6. Live track availability indicators
-  if (input.tracks && input.tracks.audio.length > 1) {
-    pushUnique(badges, 'Multi-Audio')
+  if (input.tracks) {
+    for (const format of selectedAudioBadges(input.tracks, activeLevel)) pushUnique(badges, format)
+    if (input.tracks.audio.length > 1) pushUnique(badges, 'Multi-Audio')
+    if (input.tracks.subtitles.length > 0) pushUnique(badges, 'Subtitles')
   }
-  if (input.tracks && input.tracks.subtitles.length > 0) {
-    pushUnique(badges, 'CC')
-  }
-
   return badges
-}
-
-/** Parses resolution strictly from explicit text tokens. Never guesses. */
-export function parseResolutionFromText(text: string): ResolutionFormat | null {
-  if (!text) return null
-  if (/\b(?:8k|4320p)\b/i.test(text)) return '8K'
-  if (/\b(?:4k|2160p|uhd)\b/i.test(text)) return '4K'
-  if (/\b(?:1440p|qhd)\b/i.test(text)) return '1440p'
-  if (/\b(?:1080p|1080i|fhd)\b/i.test(text)) return '1080p'
-  if (/\b(?:720p|720i)\b/i.test(text)) return '720p'
-  if (/\bhd\b/i.test(text)) return 'HD'
-  if (/\b(?:sd|576p|480p|576i|480i)\b/i.test(text)) return 'SD'
-  return null
 }
 
 /**
  * Derives honest quality and status badges for a Live TV channel and optional
- * programme. Never forces HD when the channel has no HD flag or tag.
+ * programme. Never forces HD when the channel has no structured HD flag.
  */
 export function deriveChannelBadges(
   channel?: Channel | null,
-  programme?: Programme | null,
+  _programme?: Programme | null,
   opts?: { canCatchup?: boolean },
 ): TechnicalFormat[] {
   const badges: TechnicalFormat[] = []
 
-  const parsed = channel ? parseChannelMetadata(channel.name) : null
-  const combinedText = `${channel?.name ?? ''} ${programme?.title ?? ''}`
-
-  const res =
-    (parsed?.resolution as ResolutionFormat | undefined) ??
-    parseResolutionFromText(programme?.title ?? '') ??
-    (channel?.hd ? 'HD' : null)
-  pushUnique(badges, res)
-
-  const hdr = parsed?.hdr ?? hdrFromMetadata(null, null, combinedText)
-  pushUnique(badges, hdr)
-
-  const fps =
-    parsed?.framerate === '60fps' || parsed?.framerate === '50fps'
-      ? parsed.framerate
-      : null
-  pushUnique(badges, fps)
-
-  const codec = parsed?.codec ?? codecFromString(combinedText)
-  pushUnique(badges, codec)
-
-  const audio = parsed?.audio ?? audioFromMetadata(null, null, combinedText)
-  pushUnique(badges, audio)
+  // Provider flags are catalogue claims, not measurements; programme and channel titles are names.
+  if (channel?.hd) pushUnique(badges, 'HD')
 
   if (opts?.canCatchup || channel?.tvArchive === 1) {
     pushUnique(badges, 'Catch-up')
@@ -294,29 +238,14 @@ export function deriveChannelBadges(
  */
 export function deriveMediaBadges(item: MediaBadgeInput): TechnicalFormat[] {
   const badges: TechnicalFormat[] = []
-  const text = `${item.title ?? ''} ${item.name ?? ''} ${item.filename ?? ''}`.trim()
+  pushUnique(badges, resolutionFromDimensions(item.width, item.height))
+  pushUnique(badges, hdrFromMetadata(item.videoCodec, item.videoRange))
+  pushUnique(badges, codecFromString(item.videoCodec))
+  pushUnique(badges, framerateFromNumber(item.frameRate))
 
-  // 1. Resolution
-  const res =
-    resolutionFromDimensions(item.width, item.height) ??
-    parseResolutionFromText(text)
-  pushUnique(badges, res)
-
-  // 2. HDR
-  const hdr = hdrFromMetadata(item.videoCodec, item.videoRange, text)
-  pushUnique(badges, hdr)
-
-  // 3. Video codec
-  const codec = codecFromString(item.videoCodec) ?? codecFromString(text)
-  pushUnique(badges, codec)
-
-  // 4. Framerate
-  const fps = framerateFromNumber(item.frameRate)
-  pushUnique(badges, fps)
-
-  // 5. Audio
-  const audio = audioFromMetadata(item.audioCodec, item.audio, text)
-  pushUnique(badges, audio)
+  // These are the video's declared audio options, not the currently selected track or output.
+  for (const label of item.audio ?? []) pushUnique(badges, audioFromMetadata(null, [label]))
+  pushUnique(badges, audioFromMetadata(item.audioCodec))
 
   // 6. Optional accessibility / multi-track indicators (used on detail pages)
   if (item.includeIndicators) {

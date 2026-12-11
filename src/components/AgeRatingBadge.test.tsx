@@ -23,81 +23,31 @@ describe('AgeRatingBadge', () => {
     host.remove()
   })
 
-  const bbfcCases: [string, string][] = [
-    ['U', '/assets/ratings/bbfc/u.svg'],
-    ['PG', '/assets/ratings/bbfc/pg.svg'],
-    ['12A', '/assets/ratings/bbfc/12a.svg'],
-    ['12', '/assets/ratings/bbfc/12.svg'],
-    ['15', '/assets/ratings/bbfc/15.svg'],
-    ['18', '/assets/ratings/bbfc/18.svg'],
-  ]
-
-  for (const [rating, expectedSrc] of bbfcCases) {
-    it(`renders official BBFC asset for ${rating}`, async () => {
-      await act(async () => {
-        root.render(<AgeRatingBadge rating={rating} system="bbfc" />)
-      })
-      const img = host.querySelector('img')
-      expect(img).not.toBeNull()
-      expect(img?.getAttribute('src')).toBe(expectedSrc)
-      expect(img?.className).toContain('age-rating-bbfc')
-    })
-  }
-
-  const mpaCases: [string, string][] = [
-    ['G', '/assets/ratings/mpa/g.svg'],
-    ['PG', '/assets/ratings/mpa/pg.svg'],
-    ['PG-13', '/assets/ratings/mpa/pg-13.svg'],
-    ['R', '/assets/ratings/mpa/r.svg'],
-    ['NC-17', '/assets/ratings/mpa/nc-17.svg'],
-  ]
-
-  for (const [rating, expectedSrc] of mpaCases) {
-    it(`renders official MPA asset for ${rating}`, async () => {
-      await act(async () => {
-        root.render(<AgeRatingBadge rating={rating} system="mpa" />)
-      })
-      const img = host.querySelector('img')
-      expect(img).not.toBeNull()
-      expect(img?.getAttribute('src')).toBe(expectedSrc)
-      expect(img?.className).toContain('age-rating-mpa')
-    })
-  }
-
-  it('renders TV parental guidelines as accessible badge text', async () => {
-    await act(async () => {
-      root.render(<AgeRatingBadge rating="TV-14" />)
-    })
-    const span = host.querySelector('.age-rating-tv')
-    expect(span).not.toBeNull()
-    expect(span?.textContent).toBe('TV-14')
-  })
-
-  it('omits ambiguous PG when the classification system is not supplied', async () => {
-    await act(async () => {
-      root.render(<AgeRatingBadge rating="PG" />)
-    })
+  it.each(['U', 'PG', '12A', '12', '15', '18'])('does not render explicitly identified BBFC %s without a licence', (rating) => {
+    act(() => root.render(<AgeRatingBadge rating={rating} system="bbfc" />))
     expect(host.innerHTML).toBe('')
   })
 
-  it('does not infer an official BBFC mark from an unsourced classification value', async () => {
-    await act(async () => {
-      root.render(<AgeRatingBadge rating="12A" />)
-    })
+  it.each([[' pg ', 'PG'], ['15', '15'], ['nc-17', 'NC-17'], ['TV-14', 'TV-14'], ['TV-Y7-FV', 'TV-Y7-FV']])(
+    'renders source rating %s as neutral and accessible text',
+    (rating, display) => {
+      act(() => root.render(<AgeRatingBadge rating={rating} />))
+      const badge = host.querySelector('.age-rating-badge')
+      expect(badge?.textContent).toBe(display)
+      expect(badge?.getAttribute('aria-label')).toBe(`Source rating: ${display}`)
+      expect(badge?.getAttribute('title')).toBe(`Source rating: ${display}`)
+      expect(host.querySelector('img, svg')).toBeNull()
+      expect(host.textContent).not.toMatch(/BBFC|MPA|certified/i)
+    },
+  )
+
+  it.each(['12A', 'TV-999', 'UNRATED-CUSTOM', '', '8.9', '15+', 'TV MA?'])('does not invent a rating for %s', (rating) => {
+    act(() => root.render(<AgeRatingBadge rating={rating} />))
     expect(host.innerHTML).toBe('')
   })
 
-  it('omits TV-prefixed strings that are not official TV Parental Guidelines ratings', async () => {
-    await act(async () => {
-      root.render(<AgeRatingBadge rating="TV-999" />)
-    })
-    expect(host.innerHTML).toBe('')
-  })
-
-  it('omits unverified or unknown classifications instead of fabricating badges', async () => {
-    await act(async () => {
-      root.render(<AgeRatingBadge rating="UNRATED-CUSTOM" />)
-    })
+  it('does not treat a TV code as an MPA movie rating', () => {
+    act(() => root.render(<AgeRatingBadge rating="TV-14" system="mpa" />))
     expect(host.innerHTML).toBe('')
   })
 })

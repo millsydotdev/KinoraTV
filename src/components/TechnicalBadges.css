@@ -36,6 +36,22 @@
   border-color: var(--text-3);
 }
 
+/* These are Kinora labels, not manufacturer certification logos. */
+.tech-badge-res-8k {
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--text-3);
+  font-weight: 800;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tech-badge,
+  .tech-badge:hover {
+    transition: none;
+    transform: none;
+  }
+}
+
 /* Resolution Tiers */
 .tech-badge-res-4k {
   background: var(--surface-3);

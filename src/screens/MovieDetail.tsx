@@ -15,7 +15,7 @@ import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
-import { deriveMediaBadges } from '../lib/qualityBadges'
+import { deriveMediaBadges, resolutionFromDimensions } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { ArtworkLightboxModal } from '../components/ArtworkLightboxModal'
 import { CollectionDialog } from '../components/CollectionDialog'
@@ -1030,7 +1030,8 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
   const isFav = store.library.favourites.includes(ref)
   const inWatchlist = store.library.watchlist.includes(ref)
   const watchPath = `/watch/${encodeURIComponent(ref)}`
-  const resBadge = item.height && item.height >= 2160 ? '4K' : item.height && item.height >= 1080 ? '1080p' : item.height && item.height >= 720 ? '720p' : null
+  const sourceBadges = deriveMediaBadges(item)
+  const resBadge = resolutionFromDimensions(item.width, item.height)
 
   const handleDownload = async () => {
     if (downloading) return
@@ -1114,10 +1115,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                 {item.year && <span className="pill">{item.year}</span>}
                 {runtimeMins && <span className="pill">{runtimeLabel(runtimeMins)}</span>}
                 {item.rating && <AgeRatingBadge rating={item.rating} />}
-                {resBadge && <TechnicalBadge format={resBadge} />}
-                {item.videoCodec && <span className="pill">{item.videoCodec.toUpperCase()}</span>}
-                {item.audioCodec && <span className="pill">{item.audioCodec.toUpperCase()}</span>}
-                {item.videoRange && item.videoRange.toUpperCase() !== 'SDR' && <span className="pill">{item.videoRange.toUpperCase()}</span>}
+                {sourceBadges.map((badge) => <TechnicalBadge key={badge} format={badge} />)}
               </div>
               {item.overview && <p className="detail-synopsis" style={{ marginTop: 14 }}>{item.overview}</p>}
               {progress !== null && progress > 0 && (

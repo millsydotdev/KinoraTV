@@ -23,7 +23,7 @@ import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
-import { deriveLiveStreamBadges, formatBitrate, resolveActiveLevel } from '../lib/qualityBadges'
+import { deriveLiveStreamBadges, formatBitrate, resolveRenderedLevel } from '../lib/qualityBadges'
 import { PlayerRecoveryStage, type RecoveryPhase } from '../components/PlayerRecoveryStage'
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
 import { StreamTelemetry } from '../components/StreamTelemetry'
@@ -2068,10 +2068,7 @@ export function Player() {
                   videoWidth: videoRef.current?.videoWidth,
                   videoHeight: videoRef.current?.videoHeight,
                   tracks: playback.tracks,
-                  channel: channelItem ?? null,
-                  title: heading,
-                  isLive: item.kind === 'channel',
-                  hasRealStream,
+                  hasRealStream: hasRealStream && playback.ready,
                 })
                 const showSubLine = item.kind !== 'movie' && Boolean(sub) && !isHubExpanded
                 if (!showSubLine && item.kind !== 'channel' && liveQualityBadges.length === 0) return null
@@ -2112,7 +2109,7 @@ export function Player() {
                     {liveQualityBadges.length > 0 && !isHubExpanded && (
                       <TechnicalBadgeGroup>
                         {liveQualityBadges.slice(0, 4).map((b) => (
-                          <TechnicalBadge key={b} format={b} compact />
+                          <TechnicalBadge key={b} format={b} compact context="stream" />
                         ))}
                       </TechnicalBadgeGroup>
                     )}
@@ -3552,30 +3549,29 @@ export function Player() {
           {activeDrawer === 'diagnostics' && (
           <div className="player-drawer-body">
             {(() => {
-              const activeLevel = resolveActiveLevel(playback.tracks)
+              const activeLevel = hasRealStream && playback.ready ? resolveRenderedLevel(playback.tracks) : null
               const diagBadges = deriveLiveStreamBadges({
                 videoWidth: videoRef.current?.videoWidth,
                 videoHeight: videoRef.current?.videoHeight,
                 tracks: playback.tracks,
-                channel: channelItem ?? null,
-                title: heading,
-                isLive: item.kind === 'channel',
-                hasRealStream,
+                hasRealStream: hasRealStream && playback.ready,
               })
               const bitrateText = formatBitrate(activeLevel?.bitrate)
               const fpsText = activeLevel?.frameRate ? `${Math.round(activeLevel.frameRate)} fps` : null
-              const codecText = [activeLevel?.videoCodec, activeLevel?.audioCodec].filter(Boolean).join(' / ')
+              const currentAudio = playback.tracks.audio.find((track) => track.id === playback.tracks.audioId)
+              const manifestAudio = playback.tracks.audio.length ? currentAudio?.audioCodec : activeLevel?.audioCodec
+              const codecText = [activeLevel?.videoCodec, manifestAudio?.includes(',') ? undefined : manifestAudio].filter(Boolean).join(' / ')
               return (
                 <>
                   {diagBadges.length > 0 ? (
                     <TechnicalBadgeGroup className="diag-badge-strip">
                       {diagBadges.map((b) => (
-                        <TechnicalBadge key={b} format={b} />
+                        <TechnicalBadge key={b} format={b} context="stream" />
                       ))}
                     </TechnicalBadgeGroup>
                   ) : (
                     <p className="faint" style={{ fontSize: '0.8125rem', marginBottom: 14 }}>
-                      Quality badges appear automatically once stream dimensions or manifest codecs are detected.
+                      Quality badges appear when the current stream reports video dimensions or format metadata. They do not describe the device's output.
                     </p>
                   )}
 

@@ -1,68 +1,19 @@
-/* Genuine Official Age Rating Badges CSS */
-.age-rating-mark {
-  display: inline-block;
-  height: 20px;
-  width: auto;
-  vertical-align: middle;
-  object-fit: contain;
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
-  user-select: none;
-  flex-shrink: 0;
-}
-
-.age-rating-bbfc {
-  height: 24px;
-  width: 24px;
-}
-
-.age-rating-mpa {
-  height: 21px;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: #f5f6f8;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.35);
-  filter: none;
-}
-
-[data-theme='light'] .age-rating-mpa {
-  background: #ffffff;
-  box-shadow: inset 0 0 0 1px rgba(20, 30, 50, 0.16);
-}
-
-.force-dark .age-rating-mpa,
-.card-media .age-rating-mpa,
-.home-hero-cinematic .age-rating-mpa {
-  background: #f5f6f8;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18), 0 1px 4px rgba(0, 0, 0, 0.5);
-}
-
+/* Neutral Kinora label; does not resemble an authority's classification mark. */
 .age-rating-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 4px;
-  font-size: 0.6875rem;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.01em;
-  text-align: center;
-  user-select: none;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-}
-
-/* TV Parental Guidelines */
-.age-rating-tv {
+  flex-shrink: 0;
+  min-width: 1.25rem;
+  min-height: 1.25rem;
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s, 4px);
   background: var(--surface-3);
   color: var(--text);
-  border: 1px solid var(--line-strong);
-}
-
-.force-dark .age-rating-tv,
-.card-media .age-rating-tv {
-  background: rgb(var(--scrim) / 0.72);
-  color: #f1f5f9;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 0.6875rem;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
 }

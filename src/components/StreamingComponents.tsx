@@ -682,28 +682,7 @@ export function StreamingEmptyState({
   )
 }
 
-/**
- * Genuine technical badge derivation from real title/metadata fields.
- * Never hardcodes fake 4K/HDR badges.
- */
-export function getTechnicalBadges(item: {
-  name?: string
-  title?: string
-  audio?: string[]
-  extension?: string
-  year?: number | string | null
-}): string[] {
-  const derived = deriveMediaBadges({
-    title: item.title,
-    name: item.name,
-    audio: item.audio,
-    extension: item.extension,
-  })
-  const result: string[] = [...derived]
-  // Preserve HDR tag alongside Dolby Vision for consumers checking HDR support.
-  if (result.includes('Dolby Vision') && !result.includes('HDR')) {
-    result.push('HDR')
-  }
-  return result
+/** Technical properties declared by the source, never inferred from the displayed title. */
+export function getTechnicalBadges(item: Parameters<typeof deriveMediaBadges>[0]): string[] {
+  return deriveMediaBadges(item)
 }
-
