@@ -41,3 +41,21 @@
   display: grid;
   overflow-wrap: anywhere;
 }
+
+.local-music-browse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.8rem;
+}
+
+.local-music-browse h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-music-browse button[aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 700;
+}
