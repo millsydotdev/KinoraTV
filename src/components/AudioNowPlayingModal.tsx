@@ -36,6 +36,7 @@ export interface AudioNowPlayingModalProps {
   onClose: () => void
   track: AudioTrackState
   isPlaying: boolean
+  playbackStatus?: 'Connecting' | 'Buffering' | 'Playing' | 'Paused' | 'Unavailable'
   volume: number
   onTogglePlay: () => void
   onVolumeChange: (vol: number) => void
@@ -79,6 +80,7 @@ export function AudioNowPlayingModal({
   onClose,
   track,
   isPlaying,
+  playbackStatus = isPlaying ? 'Playing' : 'Paused',
   volume,
   onTogglePlay,
   onVolumeChange,
@@ -165,7 +167,7 @@ export function AudioNowPlayingModal({
                 <div className="anp-identity-copy">
                   <div className="anp-eyebrow">
                     <span className={radio ? 'anp-live-badge' : 'anp-media-badge'}>{mediaLabel}</span>
-                    <span className="anp-play-state" data-playing={isPlaying || undefined}>{isPlaying ? 'Playing' : 'Paused'}</span>
+                    <span className="anp-play-state" role="status" data-playing={playbackStatus === 'Playing' || undefined}>{playbackStatus}</span>
                   </div>
                   <h2 className="anp-title">{track.name}</h2>
                   {provider && <p className="anp-provider">{provider}</p>}
@@ -215,7 +217,7 @@ export function AudioNowPlayingModal({
                   ) : analyserNode ? (
                     <>
                       <span className="sr-only" role="status">Audio analysis active</span>
-                      <AudioVisualizer analyserNode={analyserNode} isPlaying={isPlaying} height={100} showControls={true} />
+                      <AudioVisualizer analyserNode={analyserNode} isPlaying={playbackStatus === 'Playing'} height={100} showControls={true} />
                     </>
                   ) : (
                     <p className="anp-visualizer-unavailable" role="status">Audio analysis unavailable for this {radio ? 'stream' : 'track'}.</p>

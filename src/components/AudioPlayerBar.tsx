@@ -129,14 +129,14 @@ export function AudioPlayerBar({
   stopVideoRef.current = stopPlayback
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const sourceReadyRef = useRef(false)
+  const sourceReadyRef = useRef<{ profileId: string; id: string; streamUrl: string; element: HTMLAudioElement } | null>(null)
   const barRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<number | null>(null)
   const engineCleanupRef = useRef<(() => void) | null>(null)
   const dashPlaybackRef = useRef(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirmedRadio, setConfirmedRadio] = useState<AudioTrackState | null>(null)
+  const [confirmedAudio, setConfirmedAudio] = useState<AudioTrackState | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
   const [playbackPhase, setPlaybackPhase] = useState<'connecting' | 'buffering' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
@@ -170,7 +170,7 @@ export function AudioPlayerBar({
   }, [])
 
   const handlePlayFailure = useCallback(() => {
-    setConfirmedRadio(null)
+    setConfirmedAudio(null)
     setLoading(false)
     setPlaybackPhase(null)
     if (playIntentRef.current) {
@@ -356,12 +356,12 @@ export function AudioPlayerBar({
   const inlineAnalyser = analyserNode && analyserNode.context === runningAnalysisContext && !nowPlayingExpanded
     ? analyserNode
     : undefined
+  const playbackConfirmed = Boolean(isPlaying && track && confirmedAudio?.id === track.id && confirmedAudio.streamUrl === track.streamUrl)
   useEffect(() => {
     if (!radioTrack) return
-    const confirmed = Boolean(isPlaying && confirmedRadio?.id === radioTrack.id && confirmedRadio.streamUrl === radioTrack.streamUrl)
-    if (confirmed && inlineAnalyser) onRadioPlayback?.(radioTrack, true, inlineAnalyser)
-    else onRadioPlayback?.(radioTrack, confirmed)
-  }, [radioTrack, isPlaying, confirmedRadio, inlineAnalyser, onRadioPlayback])
+    if (playbackConfirmed && inlineAnalyser) onRadioPlayback?.(radioTrack, true, inlineAnalyser)
+    else onRadioPlayback?.(radioTrack, playbackConfirmed)
+  }, [radioTrack, playbackConfirmed, inlineAnalyser, onRadioPlayback])
 
   const releaseActiveSession = useCallback(() => {
     if (engineCleanupRef.current) {
@@ -500,7 +500,8 @@ export function AudioPlayerBar({
 
   // Load audio track and enforce audio/video mutual exclusion
   useEffect(() => {
-    sourceReadyRef.current = false
+    sourceReadyRef.current = null
+    setConfirmedAudio(null)
     if (!track) {
       releaseActiveSession()
       setError(null)
@@ -549,14 +550,13 @@ export function AudioPlayerBar({
     }
     dashPlaybackRef.current = false
     setError(null)
-    setConfirmedRadio(null)
     setLoading(true)
     setPlaybackPhase('connecting')
 
     const failDash = (message: string) => {
       if (!active) return
-      sourceReadyRef.current = false
-      setConfirmedRadio(null)
+      sourceReadyRef.current = null
+      setConfirmedAudio(null)
       setLoading(false)
       setPlaybackPhase(null)
       setError(message)
@@ -602,7 +602,8 @@ export function AudioPlayerBar({
         } else if (transport === 'hls') {
           const destroyHls = await attachHlsMedia(el, src, (msg) => {
             if (active) {
-              sourceReadyRef.current = false
+              sourceReadyRef.current = null
+              setConfirmedAudio(null)
               setLoading(false)
               setPlaybackPhase(null)
               setError(msg)
@@ -622,7 +623,7 @@ export function AudioPlayerBar({
           el.src = src
         }
 
-        sourceReadyRef.current = true
+        sourceReadyRef.current = { profileId, id: currentTrack.id, streamUrl: currentTrack.streamUrl, element: el }
         if (playIntentRef.current) {
           try {
             if (audioCtxRef.current?.state === 'suspended') {
@@ -656,9 +657,10 @@ export function AudioPlayerBar({
 
     return () => {
       active = false
+      sourceReadyRef.current = null
       releaseActiveSession()
     }
-  }, [track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearFailedPlayIntent, retryAttempt])
+  }, [profileId, track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearFailedPlayIntent, retryAttempt])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
@@ -761,12 +763,17 @@ export function AudioPlayerBar({
 
   if (!track) return null
 
+  const status = error ? 'Unavailable'
+    : playbackConfirmed ? 'Playing'
+    : !isPlaying ? 'Paused'
+    : playbackPhase === 'buffering' ? 'Buffering' : 'Connecting'
   const modalNode = nowPlayingExpanded ? (
     <AudioNowPlayingModal
       isOpen={nowPlayingExpanded}
       onClose={() => setNowPlayingExpanded(false)}
       track={track}
       isPlaying={isPlaying}
+      playbackStatus={status}
       volume={volume}
       onTogglePlay={handleTogglePlay}
       onVolumeChange={onVolumeChange}
@@ -798,36 +805,37 @@ export function AudioPlayerBar({
         <audio
           ref={audioRef}
           onWaiting={() => {
-            setConfirmedRadio(null)
+            setConfirmedAudio(null)
             setLoading(true)
             setPlaybackPhase('buffering')
           }}
           onStalled={() => {
-            setConfirmedRadio(null)
+            setConfirmedAudio(null)
             setLoading(true)
             setPlaybackPhase('buffering')
           }}
-          onPlaying={() => {
-            if (radioTrack && playIntentRef.current && sourceReadyRef.current) setConfirmedRadio(radioTrack)
+          onPlaying={(event) => {
+            const ready = sourceReadyRef.current
+            if (!ready || ready.element !== event.currentTarget || ready.profileId !== profileId ||
+                ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
+            if (playIntentRef.current) setConfirmedAudio(track)
             setLoading(false)
             setPlaybackPhase(null)
             setError(null)
-            if (audioRef.current) {
-              audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
-            }
+            event.currentTarget.playbackRate = isOnDemandAudio ? playbackRate : 1
           }}
           onError={() => {
             // DASH owns its own safe decoder and manifest error messages.
             if (dashPlaybackRef.current) return
-            setConfirmedRadio(null)
-            sourceReadyRef.current = false
+            setConfirmedAudio(null)
+            sourceReadyRef.current = null
             setLoading(false)
             setPlaybackPhase(null)
             setError('Unable to connect to audio stream.')
             clearFailedPlayIntent()
           }}
           onPause={(event) => {
-            setConfirmedRadio(null)
+            setConfirmedAudio(null)
             if (!playIntentRef.current) {
               savePausedAudiobookPosition(event.currentTarget)
               setPlaybackPhase(null)
@@ -876,7 +884,7 @@ export function AudioPlayerBar({
           }}
           onCanPlay={(event) => restoreAudiobookPosition(event.currentTarget)}
           onEnded={() => {
-            setConfirmedRadio(null)
+            setConfirmedAudio(null)
             if (repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
               setCurrentTime(0)

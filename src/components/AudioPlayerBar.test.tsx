@@ -183,6 +183,49 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
   })
 
+  it('shows matching engine playback status without changing the pending Pause control', async () => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'confirmed-audio', mediaType: 'music' }
+    const replacement = { ...track, streamUrl: 'https://radio.example.com/other.mp3' }
+    const toggle = vi.fn()
+    const render = (active: AudioTrackState, isPlaying: boolean) => act(async () => root.render(
+      <AudioPlayerBar track={active} isPlaying={isPlaying} volume={0.8} onTogglePlay={toggle}
+        onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    const emit = (event: string) => act(async () => { host.querySelector('audio')!.dispatchEvent(new Event(event)) })
+    const status = () => document.querySelector('.anp-play-state')
+    const transport = () => document.querySelector<HTMLButtonElement>('.anp-btn-play')
+
+    await render(track, true)
+    await settle()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.audio-player-info')!.click() })
+    expect(status()?.textContent).toBe('Connecting')
+    expect(transport()?.getAttribute('aria-label')).toBe('Pause')
+    await emit('waiting')
+    expect(status()?.textContent).toBe('Buffering')
+    expect(transport()?.getAttribute('aria-label')).toBe('Pause')
+    await emit('playing')
+    expect(status()?.textContent).toBe('Playing')
+
+    let finishReplacement!: (opened: { url: string; session: number; format: 'direct' }) => void
+    native.openStream.mockReturnValueOnce(new Promise((resolve) => { finishReplacement = resolve }))
+    await render(replacement, true)
+    await settle()
+    expect(status()?.textContent).toBe('Connecting')
+    await emit('playing') // A late event as the old source is being replaced must not confirm the new source.
+    expect(status()?.textContent).toBe('Connecting')
+    expect(status()?.hasAttribute('data-playing')).toBe(false)
+    await act(async () => { finishReplacement({ url: 'kstream://localhost/audio-handle-2', session: 43, format: 'direct' }) })
+    await settle()
+    await emit('playing')
+    expect(status()?.textContent).toBe('Playing')
+    await render(replacement, false)
+    await emit('pause')
+    expect(status()?.textContent).toBe('Paused')
+    expect(transport()?.getAttribute('aria-label')).toBe('Play')
+    await emit('error')
+    expect(status()?.textContent).toBe('Unavailable')
+  })
+
   it('reports the same radio analyzer only while its existing audio context is running', async () => {
     const report = vi.fn()
     const context = Object.assign(new EventTarget(), { state: 'suspended' })
