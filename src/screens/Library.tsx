@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, type Ref } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { DropdownSelect } from '../components/design-system'
 import { resolve, type Resolved } from '../data/refs'
@@ -642,12 +642,12 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   )
 }
 
-function CollectionCards({ collections, onOpen }: { collections: Collection[]; onOpen: (id: string) => void }) {
+function CollectionCards({ collections, onOpen, listRef }: { collections: Collection[]; onOpen: (id: string) => void; listRef?: Ref<HTMLUListElement> }) {
   return (
-    <ul className="collection-cards">
+    <ul ref={listRef} className="collection-cards">
       {collections.map((c) => (
         <li key={c.id}>
-          <button type="button" className="card collection-card" onClick={() => onOpen(c.id)}>
+          <button type="button" className="card collection-card" data-collection-card={c.id} data-preserve-route-focus onClick={() => onOpen(c.id)}>
             <CollectionCoverMontage items={c.items} />
             <strong>{c.name}</strong>
             <span className="faint">{c.items.length} {c.items.length === 1 ? 'title' : 'titles'}</span>
@@ -700,7 +700,29 @@ function Collections() {
     store.library.watched,
   )
 
-  const setOpen = (id: string | null) => setParams(id ? { tab: 'collections', c: id } : { tab: 'collections' })
+  const pendingCollectionFocus = useRef<{ heading: true } | { cardId: string } | null>(null)
+  const collectionHeading = useRef<HTMLHeadingElement>(null)
+  const collectionCards = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    const target = pendingCollectionFocus.current
+    if (!target) return
+    const frame = window.requestAnimationFrame(() => {
+      pendingCollectionFocus.current = null
+      if ('heading' in target) {
+        collectionHeading.current?.focus()
+      } else {
+        const opener = Array.from(collectionCards.current?.querySelectorAll<HTMLButtonElement>('[data-collection-card]') ?? [])
+          .find((card) => card.dataset.collectionCard === target.cardId)
+        opener?.focus()
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [openId])
+  const setOpen = (id: string | null, returnFocus = false) => {
+    if (id) pendingCollectionFocus.current = { heading: true }
+    else if (returnFocus && openId) pendingCollectionFocus.current = { cardId: openId }
+    setParams(id ? { tab: 'collections', c: id } : { tab: 'collections' })
+  }
   const startDialog = (d: 'new' | 'rename' | 'delete') => { setName(d === 'rename' && open ? open.name : ''); setError(''); setDialog(d) }
   const submitName = () => {
     const n = name.trim()
@@ -741,8 +763,8 @@ function Collections() {
     return (
       <>
         <div className="collection-head">
-          <button type="button" className="text-link" onClick={() => setOpen(null)}><Icon name="back" size={16} />All collections</button>
-          <h2 className="title-l">{open.name}</h2>
+          <button type="button" className="text-link" onClick={() => setOpen(null, true)}><Icon name="back" size={16} />All collections</button>
+          <h2 ref={collectionHeading} tabIndex={-1} data-preserve-route-focus className="title-l">{open.name}</h2>
           <p className="faint">{items.length} {items.length === 1 ? 'title' : 'titles'} · created {relative(open.createdAt, now)}</p>
           <div className="title-actions">
             <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('rename')}><Icon name="edit" size={16} />Rename</button>
@@ -899,7 +921,7 @@ function Collections() {
           Group titles your own way, such as “Rainy Sunday” or “Watch with Dad”.
         </StateBlock>
       ) : (
-        <CollectionCards collections={store.library.collections} onOpen={setOpen} />
+        <CollectionCards collections={store.library.collections} onOpen={setOpen} listRef={collectionCards} />
       )}
       {nameDialog}
       <SmartCollectionModal

@@ -244,8 +244,18 @@ try {
   console.log(`MEASURE list: ${JSON.stringify(cards.filter((card) => card.name === 'Rainy Sunday'))}`)
   await screenshot('collections-list-1440x900.png')
 
-  // 4. Open it, remove one film, and rename it.
-  await clickContains('.collection-card', 'Rainy Sunday')
+  // 4. Enter opens the collection heading; Back returns keyboard focus to its card.
+  const pressEnter = async () => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, session)
+  }
+  await evaluate(`[...document.querySelectorAll('.collection-card')].find((card) => card.textContent.includes('Rainy Sunday')).focus()`)
+  await pressEnter()
+  await waitFor(() => evaluate('document.activeElement?.matches(".collection-head h2")'), 'keyboard focus on the saved collection heading')
+  await evaluate(`document.querySelector('.collection-head .text-link').focus()`)
+  await pressEnter()
+  await waitFor(() => evaluate('document.activeElement?.matches(".collection-card") && document.activeElement.textContent.includes("Rainy Sunday")'), 'keyboard focus back on the same collection card')
+  await pressEnter()
   await waitFor(() => evaluate('document.querySelector(".collection-head h2")?.textContent?.trim() === "Rainy Sunday"'), 'the collection detail')
   const detailCount = await evaluate(`document.querySelector('.collection-head .faint')?.textContent?.replace(/\\s+/g, ' ').trim() ?? null`)
   assert.match(detailCount ?? '', /^2 titles/, 'collections: the detail counts two titles')
