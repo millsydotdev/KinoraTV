@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
 import { attachHlsMedia } from '../lib/playback'
 import { attachDashAudio, isDashAudioManifest, isLocalDashPreview } from '../lib/dashAudio'
+import { clearMediaSessionPositionState, updateMediaSessionPositionState } from '../lib/mediaSession'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useOptionalUIState } from '../state/uiState'
 import { Icon } from './Icon'
@@ -715,6 +716,41 @@ export function AudioPlayerBar({
     }
     return () => { active = false }
   }, [queuedMusicReplay, isPlaying, profileId, track?.mediaType, track?.id, track?.streamUrl, handlePlayFailure])
+
+  useEffect(() => {
+    const el = audioRef.current
+    if (!el || error || !track?.mediaType || track.mediaType === 'radio' || typeof navigator === 'undefined' ||
+        typeof navigator.mediaSession?.setPositionState !== 'function') return
+    let published = false
+    const clearPosition = () => {
+      if (!published) return
+      published = false
+      clearMediaSessionPositionState()
+    }
+    const updatePosition = () => {
+      const ready = sourceReadyRef.current
+      if (!ready || ready.element !== el || ready.profileId !== profileId || ready.id !== track.id ||
+          ready.streamUrl !== track.streamUrl || el.error || !el.seekable?.length ||
+          !Number.isFinite(el.duration) || el.duration <= 0 || !Number.isFinite(el.currentTime) ||
+          !Number.isFinite(el.playbackRate) || el.playbackRate <= 0) {
+        clearPosition()
+        return
+      }
+      updateMediaSessionPositionState(el.currentTime, el.duration, el.playbackRate)
+      published = true
+    }
+    const positionEvents = ['loadedmetadata', 'durationchange', 'canplay', 'timeupdate', 'ratechange', 'seeked', 'pause']
+    const clearEvents = ['emptied', 'error']
+    positionEvents.forEach((event) => el.addEventListener(event, updatePosition))
+    clearEvents.forEach((event) => el.addEventListener(event, clearPosition))
+    updatePosition()
+    return () => {
+      positionEvents.forEach((event) => el.removeEventListener(event, updatePosition))
+      clearEvents.forEach((event) => el.removeEventListener(event, clearPosition))
+      // Do not clear another player's timeline when audio never published this one.
+      clearPosition()
+    }
+  }, [error, profileId, track?.id, track?.streamUrl, track?.mediaType])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {

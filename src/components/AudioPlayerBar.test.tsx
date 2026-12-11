@@ -262,6 +262,83 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(podcastProgress.save).not.toHaveBeenCalled()
   })
 
+  it('publishes only the attached finite audio timeline and clears it before a new source owns the session', async () => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'finite-timeline', mediaType: 'music' }
+    const replacement = { ...track, streamUrl: 'https://music.example/replacement.ogg' }
+    const setPositionState = vi.fn()
+    const session = { setPositionState, setActionHandler: vi.fn(), playbackState: 'none' }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    const render = (active: AudioTrackState | null, profileId = 'default') => act(async () => root.render(
+      <AudioPlayerBar track={active} isPlaying profileId={profileId}
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    try {
+      await render(track)
+      await settle()
+      const audio = host.querySelector('audio')!
+      const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
+      Object.defineProperty(audio, 'duration', { value: 60, configurable: true })
+      Object.defineProperty(audio, 'seekable', { value: { length: 0 }, configurable: true })
+      audio.currentTime = 9
+      await emit('timeupdate')
+      expect(setPositionState).not.toHaveBeenCalled()
+      Object.defineProperty(audio, 'seekable', { value: { length: 1 }, configurable: true })
+      await emit('canplay')
+      expect(setPositionState).toHaveBeenLastCalledWith({ duration: 60, position: 9, playbackRate: 1 })
+      audio.playbackRate = 1.25
+      await emit('ratechange')
+      audio.currentTime = 17
+      await emit('seeked')
+      await emit('pause')
+      expect(setPositionState).toHaveBeenLastCalledWith({ duration: 60, position: 17, playbackRate: 1.25 })
+      expect(session.setActionHandler).toHaveBeenCalledWith('seekto', expect.any(Function))
+
+      let finishReplacement!: (opened: { url: string; session: number; format: 'direct' }) => void
+      native.openStream.mockReturnValueOnce(new Promise((resolve) => { finishReplacement = resolve }))
+      await render(replacement, 'profile-new')
+      await settle()
+      expect(setPositionState).toHaveBeenLastCalledWith()
+      const calls = setPositionState.mock.calls.length
+      await emit('timeupdate')
+      expect(setPositionState).toHaveBeenCalledTimes(calls)
+      await act(async () => { finishReplacement({ url: 'kstream://localhost/audio-handle-2', session: 43, format: 'direct' }) })
+      await settle()
+      audio.currentTime = 4
+      audio.playbackRate = 1.5
+      await emit('timeupdate')
+      expect(setPositionState).toHaveBeenLastCalledWith({ duration: 60, position: 4, playbackRate: 1.5 })
+      await emit('error')
+      expect(setPositionState).toHaveBeenLastCalledWith()
+      const afterError = setPositionState.mock.calls.length
+      await emit('timeupdate')
+      await render(sampleTrack)
+      await settle()
+      await emit('timeupdate')
+      await render(null)
+      expect(setPositionState).toHaveBeenCalledTimes(afterError)
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
+  it('keeps audio transport when Media Session has no position method', async () => {
+    const session = { setActionHandler: vi.fn(), playbackState: 'none' }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    try {
+      await act(async () => root.render(<AudioPlayerBar track={{ ...sampleTrack, mediaType: 'music' }} isPlaying
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+      await settle()
+      expect(host.querySelector('[aria-label="Pause audio"]')).not.toBeNull()
+      expect(session.setActionHandler).toHaveBeenCalledWith('play', expect.any(Function))
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
   it('reports the same radio analyzer only while its existing audio context is running', async () => {
     const report = vi.fn()
     const context = Object.assign(new EventTarget(), { state: 'suspended' })
