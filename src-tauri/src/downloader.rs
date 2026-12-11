@@ -1008,6 +1008,22 @@ impl DownloadEngine {
         self.persist();
     }
 
+    fn reconcile_offline_file(&self, observed: &DownloadItem) {
+        let Some(dir) = &self.data_dir else { return };
+        let updated = {
+            let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(current) = items.iter_mut().find(|current| &**current == observed) else {
+                // A new download, cancellation or other change owns the current state.
+                return;
+            };
+            Self::restore_item(current, dir);
+            current.status == DownloadStatus::Failed
+        };
+        if updated {
+            self.persist();
+        }
+    }
+
     /// Serves downloaded files to the player via kstream://localhost/downloads/<id>/<file>.
     pub async fn serve(
         &self,
@@ -1085,6 +1101,14 @@ impl DownloadEngine {
             }
         };
 
+        if item.status != DownloadStatus::Completed {
+            return DownloadReply {
+                status: 404,
+                headers: headers_cors,
+                body: b"Download Not Complete".to_vec(),
+            };
+        }
+
         let file_path = match item.file_path {
             Some(ref p) => PathBuf::from(p),
             None => {
@@ -1099,6 +1123,15 @@ impl DownloadEngine {
         let mut file = match fs::File::open(&file_path) {
             Ok(file) => file,
             Err(error) => {
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && file_path
+                        .parent()
+                        .is_some_and(|directory| fs::read_dir(directory).is_ok())
+                {
+                    // A readable item directory confirms absence of this file. If the directory
+                    // itself is unavailable, leave metadata alone rather than assume deletion.
+                    self.reconcile_offline_file(&item);
+                }
                 return DownloadReply {
                     status: if error.kind() == std::io::ErrorKind::NotFound {
                         404
@@ -1120,6 +1153,15 @@ impl DownloadEngine {
                 };
             }
         };
+
+        if file_len == 0 || file_len != item.downloaded_bytes {
+            self.reconcile_offline_file(&item);
+            return DownloadReply {
+                status: 404,
+                headers: headers_cors,
+                body: b"Download Incomplete".to_vec(),
+            };
+        }
 
         let mime = if file_name.ends_with(".mp4") {
             "video/mp4"
@@ -2030,6 +2072,80 @@ mod tests {
         let bad_path = format!("/downloads/{}/../secret.txt", item.id);
         let bad_res = engine.serve("GET", &bad_path, None, &[]).await;
         assert_eq!(bad_res.status, 403);
+    }
+
+    #[tokio::test]
+    async fn offline_play_reconciles_confirmed_missing_media_without_a_restart() {
+        let temp = TempDir::new("offline-file-missing");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let item = engine
+            .queue_download(
+                "https://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let directory = temp.path().join("downloads").join(&item.id);
+        fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("video.mp4");
+        fs::write(&file, b"video").unwrap();
+        engine.mark_completed(&item.id, &file.to_string_lossy(), 5);
+        let route = format!("/downloads/{}/video.mp4", item.id);
+        assert_eq!(engine.serve("HEAD", &route, None, &[]).await.status, 200);
+        fs::remove_file(&file).unwrap();
+
+        assert_eq!(
+            engine
+                .serve("GET", &route, None, &["bytes=0-1"])
+                .await
+                .status,
+            404
+        );
+        let retryable = engine.get(&item.id).unwrap();
+        assert_eq!(retryable.status, DownloadStatus::Failed);
+        assert_eq!(retryable.downloaded_bytes, 0);
+        assert!(retryable
+            .error_message
+            .unwrap()
+            .contains("Retry the download"));
+        let saved: Vec<DownloadItem> = serde_json::from_slice(
+            &fs::read(temp.path().join("downloads").join(DOWNLOADS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved[0].status, DownloadStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn offline_probe_preserves_state_when_the_storage_directory_is_unavailable() {
+        let temp = TempDir::new("offline-storage-unavailable");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let item = engine
+            .queue_download(
+                "https://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let directory = temp.path().join("downloads").join(&item.id);
+        fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("video.mp4");
+        fs::write(&file, b"video").unwrap();
+        engine.mark_completed(&item.id, &file.to_string_lossy(), 5);
+
+        let unmounted = temp.path().join("temporarily-unavailable");
+        fs::rename(&directory, &unmounted).unwrap();
+        let route = format!("/downloads/{}/video.mp4", item.id);
+        assert_eq!(engine.serve("HEAD", &route, None, &[]).await.status, 404);
+        assert_eq!(
+            engine.get(&item.id).unwrap().status,
+            DownloadStatus::Completed
+        );
+        fs::rename(unmounted, directory).unwrap();
+        assert_eq!(engine.serve("GET", &route, None, &[]).await.body, b"video");
     }
 
     #[tokio::test]
