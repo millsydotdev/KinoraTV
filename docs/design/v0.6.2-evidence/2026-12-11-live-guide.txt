@@ -1,0 +1,15 @@
+MEASURE guide render: 14 channel rows, 158 programme blocks, ready 1667 ms after navigation started
+MEASURE guide channels: ["Northlight One","Northlight Two","Meridian News","Pitchside","Pitchside Extra"]
+MEASURE guide programmes: ["The Ninth Ward, Northlight One, 00:00 to 01:00","Northlight Evening News, Northlight One, 01:00 to 01:30","Brightside, Northlight One, 01:30 to 02:30, scheduled now"]
+MEASURE guide day: "DAYFri 11 Dec (Today)", now indicator true
+MEASURE guide next day: "DAYSat 12 Dec (Tomorrow)", 169 programme blocks, first "Kingsmoor, Northlight One, 00:00 to 01:00"
+MEASURE guide previous day: back to "DAYFri 11 Dec (Today)"
+MEASURE guide search "news": 1 of 14 rows, ["Meridian News"]
+MEASURE guide details: clicked "The Ninth Ward, Northlight One, 00:00 to 01:00", panel title "The Ninth Ward"
+MEASURE guide details close: Back to guide closes the panel
+MEASURE guide chips: ["All","Favourites"]
+MEASURE guide Favourites: 0 rows, empty state "No favourite channels set yet", body "Press the heart button in a channel row to add it here. Favourites are saved on this device.", action "Show all channels"
+MEASURE guide All: 14 rows restored
+MEASURE guide category drawer: "Channel Categories and Bouquets", 10 entries ["All14","Favourites","Entertainment3","News2","Sports2","Documentary2"]
+MEASURE guide phone 375x812: horizontal overflow 0 px, 14 rows, 173 programme blocks
+PASS: the guide renders channel rows and programme blocks, day stepping changes the schedule and returns, the search filters the rows, a programme opens its details panel and Back to guide closes it, the Favourites chip empties the guide with a named empty state and All restores it, the category drawer opens and closes, and the guide keeps its rows at phone width.
