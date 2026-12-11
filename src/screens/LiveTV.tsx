@@ -2366,7 +2366,8 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
   const canCatchup = ended && catchupAvailability === 'available'
   const replayAvailability = onNow ? startOverAvailability : catchupAvailability
   const dvrChannelReady = Boolean(channel?.sourceId && (channel.streamUrl || channel.xtreamStreamId))
-  const canRecord = Boolean(dvrChannelReady && inNativeShell() && store.dvrAvailability === 'available' && store.dvrConfig)
+  const canManageRecording = inNativeShell() && store.dvrAvailability === 'available'
+  const canRecord = Boolean(dvrChannelReady && canManageRecording && store.dvrConfig)
   const dvrUnavailableMessage = !dvrChannelReady
     ? 'Recording unavailable for this channel.'
     : !inNativeShell()
@@ -2514,7 +2515,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             {previousAttempt.status === 'failed' && <Link to="/recordings" className="text-link">View recording diagnostics</Link>}
           </div>
         )}
-        {channel && !canRecord && (
+        {channel && !canRecord && (!existingRec || !canManageRecording) && (
           <span className="faint" role="status">
             {dvrUnavailableMessage}
             {inNativeShell() && store.dvrAvailability === 'unavailable' && (
@@ -2545,64 +2546,41 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <Icon name="rotateCw" size={16} />{startOverAvailability === 'unknown' ? 'Try Start Over' : 'Start Over'}
           </Link>
         )}
-        {onNow && channel && canRecord && (
-          existingRec?.status === 'recording' ? (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={dvrBusy}
-              onClick={() => void runDvrAction(() => store.stopRecording(existingRec.id), `Stopped recording "${p.title}"`)}
-            >
-              <Icon name="close" size={16} />Stop Recording
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={dvrBusy}
-              onClick={() => void runDvrAction(() => store.startRecording(channel.id, channel.name, p.title, {
-                  channelLogo: channel.logoUrl,
-                  programmeId: p.id,
-                  description: p.desc,
-                  durationSecs: Math.max(60, Math.round((p.stop - now) / 1000)),
-                }), `Recording "${p.title}" on ${channel.name}`)}
-            >
-              <Icon name="record" size={16} />Record Now
-            </button>
-          )
+        {canManageRecording && existingRec?.status === 'recording' && (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
+            onClick={() => void runDvrAction(() => store.stopRecording(existingRec.id), `Stopped recording "${p.title}"`)}>
+            <Icon name="close" size={16} />Stop Recording
+          </button>
         )}
-        {!onNow && !ended && channel && canRecord && (
-          existingRec?.status === 'scheduled' ? (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={dvrBusy}
-              onClick={() => void runDvrAction(() => store.cancelRecording(existingRec.id), `Cancelled scheduled recording for "${p.title}"`)}
-            >
-              <Icon name="close" size={16} />Cancel Recording
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={dvrBusy}
-              onClick={() => void runDvrAction(() => store.scheduleRecording(
-                  channel.id,
-                  channel.name,
-                  p.title,
-                  Math.floor(p.start / 1000),
-                  Math.floor(p.stop / 1000),
-                  {
-                    channelLogo: channel.logoUrl,
-                    programmeId: p.id,
-                    description: p.desc,
-                  },
-                ), `Scheduled recording for "${p.title}"`)}
-            >
-              <Icon name="record" size={16} />Schedule Recording
-            </button>
-          )
+        {canManageRecording && existingRec?.status === 'scheduled' && (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
+            onClick={() => void runDvrAction(() => store.cancelRecording(existingRec.id), `Cancelled scheduled recording for "${p.title}"`)}>
+            <Icon name="close" size={16} />Cancel Recording
+          </button>
         )}
+        {!existingRec && !ended && channel && canRecord && (onNow ? (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
+            onClick={() => void runDvrAction(() => store.startRecording(channel.id, channel.name, p.title, {
+              channelLogo: channel.logoUrl,
+              programmeId: p.id,
+              description: p.desc,
+              durationSecs: Math.max(60, Math.round((p.stop - now) / 1000)),
+            }), `Recording "${p.title}" on ${channel.name}`)}>
+            <Icon name="record" size={16} />Record Now
+          </button>
+        ) : (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
+            onClick={() => void runDvrAction(() => store.scheduleRecording(
+              channel.id,
+              channel.name,
+              p.title,
+              Math.floor(p.start / 1000),
+              Math.floor(p.stop / 1000),
+              { channelLogo: channel.logoUrl, programmeId: p.id, description: p.desc },
+            ), `Scheduled recording for "${p.title}"`)}>
+            <Icon name="record" size={16} />Schedule Recording
+          </button>
+        ))}
         {!ended && channel && canRecord && (
           <button
             type="button"

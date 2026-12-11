@@ -596,6 +596,37 @@ describe('Live TV with a guide', () => {
     expect(activeStore.getRecordingForProgramme(p.id, channel.id, p.start)?.id).toBe(legacy.id)
   })
 
+  it('uses actual DVR status on both sides of the broadcast window, including padding', async () => {
+    await mount('/live')
+    const channel = activeStore.findChannel(channelId('tvg:one'))!
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    const names = ['Earlier Show', 'Current Show', 'Next Show']
+    const fixture = names.map((title): Recording => {
+      const p = activeStore.schedule(channel, day.getTime()).find((item) => item.title === title)!
+      return {
+        id: 'recording-' + title, channelId: channel.id, channelName: channel.name, channelLogo: null,
+        programmeId: p.id, title, description: null,
+        startTime: Math.floor(p.start / 1000), endTime: Math.floor(p.stop / 1000), durationSecs: 3600,
+        paddingStartMins: 35, paddingEndMins: 35, status: title === 'Current Show' ? 'scheduled' : 'recording',
+        errorMessage: null, filePath: null, fileSizeBytes: 0, isProtected: false, seriesRuleId: null,
+        createdAt: Math.floor(now / 1000),
+      }
+    })
+    native.dvrGetRecordings.mockResolvedValueOnce(fixture)
+    await act(async () => activeStore.refreshDvrState())
+    const select = (title: string) => click([...row('Channel One').querySelectorAll('.prog')]
+      .find((item) => item.textContent?.includes(title))!)
+    await select('Next Show')
+    expect(button('Stop Recording')).toBeTruthy()
+    expect(button('Schedule Recording')).toBeUndefined()
+    await select('Earlier Show')
+    expect(button('Stop Recording')).toBeTruthy()
+    await select('Current Show')
+    expect(button('Cancel Recording')).toBeTruthy()
+    expect(button('Record Now')).toBeUndefined()
+  })
+
   it('announces a scheduled recording in the guide programme label', async () => {
     await mount('/live')
     const channel = activeStore.findChannel(channelId('tvg:one'))!
