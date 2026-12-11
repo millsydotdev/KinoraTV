@@ -1101,12 +1101,13 @@ function useStoreValue(
     }))
   }, [clientSync.status, clientSync.channels])
 
+  const useClientLineup = clientSync.status === 'connected' && clientChannels.length > 0
   const rawChannels = useMemo(() => {
-    if (clientSync.status === 'connected' && clientChannels.length > 0) {
+    if (useClientLineup) {
       return clientChannels
     }
     return demoActive ? playlistChannels : combineChannels(allChannels, allSources, matches)
-  }, [clientSync.status, clientChannels, demoActive, playlistChannels, allChannels, allSources, matches])
+  }, [useClientLineup, clientChannels, demoActive, playlistChannels, allChannels, allSources, matches])
   const channels = useMemo(
     () => isKidsMode ? filterKidSafeChannels(rawChannels, true) : rawChannels,
     [rawChannels, isKidsMode],
@@ -1122,6 +1123,27 @@ function useStoreValue(
     return index
   }, [channels])
   const findChannel = useCallback((id: string): Channel | undefined => channelIndex.get(id), [channelIndex])
+
+  const orderGuideChannelsBySource = useCallback((candidates: Channel[]): Channel[] => {
+    if (candidates.length < 2 || demoActive || useClientLineup) return candidates
+    const remaining = new Map<string, Channel>()
+    for (const channel of candidates) remaining.set(channel.id, channel)
+    const ordered: Channel[] = []
+    // Use the first raw member's slot even if guide matching changes the canonical channel.
+    // Project the existing filtered objects; do not repeat channel deduplication or clone rows.
+    for (const rawChannel of allChannels) {
+      const canonicalId = channelIndex.get(rawChannel.id)?.id
+      if (canonicalId === undefined) continue
+      const candidate = remaining.get(canonicalId)
+      if (!candidate) continue
+      ordered.push(candidate)
+      remaining.delete(canonicalId)
+      if (remaining.size === 0) break
+    }
+    // Keep unrecognised entries in the order provided instead of dropping them.
+    for (const candidate of remaining.values()) ordered.push(candidate)
+    return ordered
+  }, [allChannels, channelIndex, demoActive, useClientLineup])
 
   useEffect(() => {
     if (channels.length > 0 && clientSync.status !== 'connected') {
@@ -2096,6 +2118,7 @@ function useStoreValue(
     /** Total raw channel entries across all imported playlists before cross-playlist deduplication. */
     totalPlaylistEntries: (playlists.length > 0 ? playlistChannels.length : 0) + xtreamChannels.length + clientChannels.length,
     findChannel,
+    orderGuideChannelsBySource,
     getPreferredServer,
     setPreferredServer: userPreferences.setPreferredServer,
     resetPreferredServer: userPreferences.resetPreferredServer,

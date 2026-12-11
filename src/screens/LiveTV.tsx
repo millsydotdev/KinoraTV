@@ -159,7 +159,7 @@ export function LiveTV() {
   }
   const rawChannels = store.channels
   const channels = useMemo(() => filterKidSafeChannels(rawChannels, isKidsMode), [rawChannels, isKidsMode])
-  const { prefs, library, findChannel, channelMode, requestGuideDay } = store
+  const { prefs, library, findChannel, channelMode, requestGuideDay, orderGuideChannelsBySource } = store
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const compactCol = useMedia('(max-width: 640px)')
@@ -421,8 +421,11 @@ export function LiveTV() {
     : baseVisible
 
   const visible = useMemo(() => {
+    if (view === 'guide' && sortMode === 'default' && group !== 'Recently Watched') {
+      return orderGuideChannelsBySource(filtered)
+    }
     return sortChannels(filtered, sortMode, favIds)
-  }, [filtered, sortMode, favIds])
+  }, [filtered, sortMode, favIds, group, orderGuideChannelsBySource, view])
 
   // How many of `visible` to render; back to one page whenever the view or category changes.
   const [paged, setPaged] = useState({ key: '', count: 0 })

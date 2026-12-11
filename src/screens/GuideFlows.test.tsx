@@ -341,6 +341,73 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it('keeps the deep Guide Source Order viewport anchored when listings arrive', async () => {
+    const total = 1010
+    const channels = Array.from({ length: total }, (_, i) => ({
+      ...entry(`tvg:deep-${i}`, `deep-${i}`, `Fixture ${String((i + 11) % total).padStart(4, '0')}`), chno: total - i,
+    }))
+    const duplicate = { ...channels[0]!, key: 'tvg:replica-of-first', streamUrl: 'https://backup.example/1.m3u8' }
+    const restored = [...channels, duplicate]
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [{ ...playlist, channels: restored }] })
+    native.fetchPlaylist.mockResolvedValue({ ...fresh, channels: restored })
+    const release = deferred<void>()
+    const getAnswer = answerWith((p) => p.title)
+    const midnight = new Date(now).setHours(0, 0, 0, 0)
+    const dayStartMins = (midnight - now) / MIN
+    listings = Object.fromEntries(channels.flatMap(({ tvgId }, i) => {
+      const id = tvgId!
+      return i < 100 || (i >= 400 && i < 600)
+        ? [[id, { id, programmes: [show(`Programme ${i}.`, dayStartMins, dayStartMins + 1440)] }]]
+        : []
+    }))
+    native.guideProgrammes.mockImplementation(async (queries: GuideQuery[], from: number, to: number) => {
+      if (queries.some((q) => q.ids.includes('deep-500'))) await release.promise
+      return getAnswer(queries, from, to)
+    })
+
+    await mount('/live')
+    const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    Object.defineProperties(guide, { clientHeight: { value: 640 }, clientWidth: { value: 1280 } })
+    const guideRow = (index: number) => document.querySelector(`.guide-row[aria-rowindex="${index + 2}"]`)
+    const scrollToRow = async (index: number) => {
+      await act(async () => {
+        guide.scrollTop = index * Number.parseInt(guide.style.getPropertyValue('--row-h'), 10)
+        guide.dispatchEvent(new Event('scroll'))
+      })
+      await settle()
+    }
+    const idAt = (index: number) => guideRow(index)?.id
+    const guideId = (index: number) => `guide-row-${channelId(`tvg:deep-${index}`)}`
+    await scrollToRow(500)
+    expect(idAt(500)).toBe(guideId(500))
+    expect(guideRow(500)?.textContent).not.toContain('Programme 500.')
+    await act(async () => release.resolve(undefined))
+    await settle()
+    expect(idAt(500)).toBe(guideId(500))
+    expect(guideRow(500)?.textContent).toContain('Programme 500.')
+    expect(idAt(499)).toBe(guideId(499))
+    expect(document.querySelector('.guide-inner')?.getAttribute('aria-rowcount')).toBe(String(total + 1))
+    expect(activeStore.findChannel(channelId('tvg:replica-of-first'))?.id).toBe(channelId('tvg:deep-0'))
+
+    await scrollToRow(0)
+    await click(document.querySelector('[aria-label="Open channel filters"]')!)
+    const sort = document.querySelector<HTMLSelectElement>('[aria-label="Sort channels"]')!
+    async function choose(value: string) {
+      await act(async () => {
+        sort.value = value
+        sort.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await settle()
+    }
+    expect(idAt(0)).toBe(guideId(0))
+    await choose('number')
+    expect(idAt(0)).toBe(guideId(1009))
+    await choose('name-asc')
+    expect(idAt(0)).toBe(guideId(999))
+    await choose('default')
+    expect(idAt(0)).toBe(guideId(0))
+  })
+
   it('loads matching listings across both sides of a virtual page boundary for each guide day', async () => {
     const channels = Array.from({ length: 310 }, (_, i) => ({
       ...entry(`tvg:lineup-${i}`, `lineup-${i}`, `Lineup ${i}`), chno: i + 1,
