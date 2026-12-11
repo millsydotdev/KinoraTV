@@ -529,7 +529,7 @@ export interface TransactionalRestoreAdapters<TPrefs, TLibrary, TPersonalMedia, 
   getLibrary: () => TLibrary
   importLibrary: (library: TLibrary) => void | boolean
   exportPersonalMedia?: () => TPersonalMedia | undefined
-  importPersonalMedia?: (media: TPersonalMedia) => void
+  importPersonalMedia?: (media: TPersonalMedia) => void | boolean
   loadSources: () => Promise<TSavedState | null>
   saveSources: (saved: TSavedState) => Promise<void>
   getLocalLibraries: () => Promise<TransactionalRestoreLocalLib[]>
@@ -606,7 +606,6 @@ export async function executeTransactionalRestore<
   // 1. Snapshot all in-memory, localStorage, and native Rust stores before any mutation
   const prevPrefs = structuredClone(adapters.getPrefs())
   const prevLibrary = structuredClone(adapters.getLibrary())
-  const prevPersonalMedia = adapters.exportPersonalMedia ? structuredClone(adapters.exportPersonalMedia()) : undefined
   const prevStorage = new Map<string, string | null>()
   if (storage) {
     for (const k of managedKeys) {
@@ -633,7 +632,6 @@ export async function executeTransactionalRestore<
   const mutatedDvrRuleIds = new Set<string>()
   let prefsMutated = false
   let libraryMutated = false
-  let personalMediaMutated = false
   let podcastVaultMutated = false
 
   try {
@@ -652,11 +650,6 @@ export async function executeTransactionalRestore<
       if (profileId === 'default') {
         storage.setItem('kinora.userPreferences.v1', JSON.stringify(payload.userPreferences))
       }
-    }
-
-    if (options.restorePersonalMedia && payload.personalMedia && adapters.importPersonalMedia) {
-      adapters.importPersonalMedia(payload.personalMedia as TPersonalMedia)
-      personalMediaMutated = true
     }
 
     if (options.restoreBouquets && payload.bouquets && storage) {
@@ -769,6 +762,14 @@ export async function executeTransactionalRestore<
         storage.setItem('kinora.whats_new_seen.v1', JSON.stringify(payload.whatsNewSeen))
       }
     }
+
+    // The personal shelf importer merges and writes its active-profile key before
+    // publishing. Do it last so a later backup section never needs to undo that merge.
+    if (options.restorePersonalMedia && payload.personalMedia) {
+      if (!adapters.importPersonalMedia || adapters.importPersonalMedia(payload.personalMedia as TPersonalMedia) === false) {
+        throw new Error('Could not restore the selected personal media library.')
+      }
+    }
   } catch (err: unknown) {
     let rollbackComplete = true
     const recover = async (restore: () => unknown) => {
@@ -809,14 +810,6 @@ export async function executeTransactionalRestore<
         ? clearPodcastProfileVault(profileId)
         : savePodcastProfileVault(profileId, prevNativePodcastData))
       await recover(() => reloadPodcastProfile(profileId))
-    }
-
-    if (personalMediaMutated) {
-      // This importer only merges. It cannot prove newly added entries were removed.
-      rollbackComplete = false
-      if (prevPersonalMedia !== undefined && adapters.importPersonalMedia) {
-        await recover(() => adapters.importPersonalMedia?.(prevPersonalMedia))
-      }
     }
 
     if (prefsMutated) await recover(() => adapters.importPrefs(prevPrefs))

@@ -4283,7 +4283,7 @@ function DataSection() {
         }}
         mode={encModalMode ?? 'export'}
         onRestoreSuccess={() => {
-          if (restoreRequested && store.setupStatus === 'paused') store.finishSetup()
+          if (restoreRequested && store.setupStatus === 'paused') return store.finishSetup()
         }}
       />
       <RemoteControlModal

@@ -48,7 +48,7 @@ export interface EncryptedBackupModalProps {
   open: boolean
   onClose: () => void
   mode: 'export' | 'restore'
-  onRestoreSuccess?: () => void
+  onRestoreSuccess?: () => boolean | void
 }
 
 export function EncryptedBackupModal({
@@ -380,11 +380,8 @@ export function EncryptedBackupModal({
         importPrefs: (p) => store.importPrefs(p),
         getLibrary: () => store.library,
         importLibrary: (l) => store.importLibrary(l),
-        exportPersonalMedia: store.mediaLibrary
-          ? () => store.mediaLibrary.exportPersonalLibrary()
-          : undefined,
         importPersonalMedia: store.mediaLibrary
-          ? (m) => store.mediaLibrary.importPersonalLibrary(m)
+          ? (m) => store.mediaLibrary.importPersonalLibrary(m).success
           : undefined,
         loadSources: async () => {
           const loaded = await loadSources()
@@ -413,8 +410,10 @@ export function EncryptedBackupModal({
         decryptedPayload.deviceInfo?.version ?? APP_VERSION,
         `Restored backup from ${decryptedPayload.exportedAt.slice(0, 10)}`,
       )
-      toast('Encrypted backup restored and migrated successfully.')
-      onRestoreSuccess?.()
+      const setupSaved = onRestoreSuccess?.()
+      toast(setupSaved === false
+        ? 'Encrypted backup restored, but Setup could not save completion. Resume Setup to finish; do not restore again.'
+        : 'Encrypted backup restored and migrated successfully.')
       onClose()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Restore failed.'

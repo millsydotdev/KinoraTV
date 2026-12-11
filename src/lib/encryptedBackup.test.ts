@@ -437,6 +437,51 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     expect(kv.get(playlistKey)).toBe(original)
   })
 
+  it('checks the selected shelf write last and reverts earlier sections if it refuses', async () => {
+    const events: string[] = []
+    const saved: Record<string, string> = {}
+    const selected = { ...samplePayload, personalMedia: 'generated-shelf', whatsNewSeen: ['fixture'] }
+    let failEarlier = true
+    let keepPersonal = false
+    const adapters = {
+      profileId: 'profile-a', progressStorageKey: 'progress', aiVoiceStorageKey: 'voice',
+      storage: {
+        getItem: (key: string) => saved[key] ?? null,
+        setItem: (key: string, value: string) => {
+          if (key === 'kinora.whats_new_seen.v1' && failEarlier) throw new Error('Fixture write refused')
+          saved[key] = value
+        },
+        removeItem: (key: string) => { delete saved[key] },
+      },
+      getPrefs: () => ({ theme: 'original' }),
+      importPrefs: () => { events.push('prefs') },
+      getLibrary: () => ({}), importLibrary: () => {},
+      importPersonalMedia: () => { events.push('personal'); return keepPersonal },
+      loadSources: async () => null, saveSources: async () => {},
+      getLocalLibraries: async () => [], saveLocalLibrary: async () => {}, deleteLocalLibrary: async () => {},
+      checkLocalPathsExist: async () => [], dvrGetConfig: async () => null, dvrSaveConfig: async () => {},
+      dvrGetRules: async () => [], dvrSaveRule: async () => {}, dvrDeleteRule: async () => {},
+    }
+    const options: RestoreSelectionOptions = {
+      restorePrefs: true, restoreLibrary: false, restoreSources: false, restoreBouquets: false,
+      restoreSmartCollections: false, restorePersonalMedia: true,
+    }
+    await expect(executeTransactionalRestore(selected, options, adapters)).rejects.toMatchObject({ rollbackComplete: true })
+    expect(events).toEqual(['prefs', 'prefs'])
+    failEarlier = false
+    events.length = 0
+    await expect(executeTransactionalRestore(selected, options, adapters)).rejects.toMatchObject({
+      message: 'Could not restore the selected personal media library.', rollbackComplete: true,
+    })
+    expect(events).toEqual(['prefs', 'personal', 'prefs'])
+    expect(saved).toEqual({})
+    keepPersonal = true
+    events.length = 0
+    await executeTransactionalRestore(selected, options, adapters)
+    expect(events).toEqual(['prefs', 'personal'])
+    expect(saved['kinora.whats_new_seen.v1']).toBe('["fixture"]')
+  })
+
   it('reports an incomplete rollback while restoring other independent stores', async () => {
     const activeBouquets = 'kinora.bouquet_config.v1.profile-a'
     const siblingBouquets = 'kinora.bouquet_config.v1.profile-b'
