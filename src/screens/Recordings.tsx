@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
 import { StateBlock } from '../components/ui'
 import { recordingRef } from '../data/refs'
-import type { Recording, SeriesRule } from '../lib/native'
+import { isTauri, type Recording, type SeriesRule } from '../lib/native'
 import { useStore } from '../state/store'
 import './Recordings.css'
 
@@ -87,6 +87,33 @@ export function Recordings() {
 
   const recordings = store.recordings
   const rules = store.seriesRules
+  const nativeDvr = isTauri()
+  const isCheckingDvr = nativeDvr && store.dvrAvailability === 'checking'
+  const cannotReadDvr = nativeDvr && store.dvrAvailability === 'unavailable'
+  const pendingDvrUpdates = recordings.some((rec) => rec.status === 'scheduled' || rec.status === 'recording')
+  const refreshInFlight = useRef(false)
+  const refreshDvr = useCallback(async () => {
+    if (!nativeDvr || refreshInFlight.current) return
+    refreshInFlight.current = true
+    try {
+      await store.refreshDvrState()
+    } finally {
+      refreshInFlight.current = false
+    }
+  }, [nativeDvr, store.refreshDvrState])
+
+  useEffect(() => {
+    if (!nativeDvr) return
+    const refreshVisible = () => {
+      if (!document.hidden) void refreshDvr()
+    }
+    document.addEventListener('visibilitychange', refreshVisible)
+    const refreshInterval = pendingDvrUpdates && !cannotReadDvr ? window.setInterval(refreshVisible, 15000) : undefined
+    return () => {
+      document.removeEventListener('visibilitychange', refreshVisible)
+      if (refreshInterval !== undefined) window.clearInterval(refreshInterval)
+    }
+  }, [nativeDvr, pendingDvrUpdates, cannotReadDvr, refreshDvr])
 
   useEffect(() => {
     if (!ruleModalOpen && !deleteTarget && !diagnosticTarget) return
@@ -254,6 +281,7 @@ export function Recordings() {
               type="button"
               className="btn btn-primary"
               onClick={() => setRuleModalOpen(true)}
+              disabled={cannotReadDvr}
             >
               <Icon name="plus" size={16} /> New Series Rule
             </button>
@@ -270,7 +298,7 @@ export function Recordings() {
 
       <div className="page recordings-screen">
       <div className={`dvr-storage-banner ${storage?.isLowDisk ? 'is-low-disk' : ''}`} data-testid="dvr-storage-banner">
-        {storage ? (
+        {storage && !cannotReadDvr ? (
           <div className="dvr-storage-metrics">
             <div className="dvr-storage-row">
               <span>
@@ -296,8 +324,16 @@ export function Recordings() {
           </div>
         ) : (
           <div className="dvr-storage-metrics" role="status">
-            <strong>Actual disk capacity is unavailable in this browser preview.</strong>
-            <span>{store.prefs.demoMode ? 'Recording entries are sample data. Open Kinora desktop to inspect local DVR storage.' : 'Open Kinora desktop to inspect local DVR storage.'}</span>
+            <strong>{nativeDvr
+              ? isCheckingDvr ? 'Checking DVR status…' : 'Could not refresh DVR status or storage.'
+              : 'Actual disk capacity is unavailable in this browser preview.'}</strong>
+            <span>{nativeDvr
+              ? cannotReadDvr
+                ? 'Any entries shown are from the last successful check. Refresh before changing recordings.'
+                : 'Reading local recording and storage details.'
+              : store.prefs.demoMode
+                ? 'Recording entries are sample data. Open Kinora desktop to inspect local DVR storage.'
+                : 'Open Kinora desktop to inspect local DVR storage.'}</span>
           </div>
         )}
         <button
@@ -310,6 +346,12 @@ export function Recordings() {
       </div>
 
       <div className="recordings-toolbar">
+        {nativeDvr && (
+          <button type="button" className="btn btn-secondary btn-small" disabled={isCheckingDvr}
+            onClick={() => { void refreshDvr() }}>
+            {isCheckingDvr ? 'Refreshing recordings…' : 'Refresh recordings'}
+          </button>
+        )}
         <div className="recordings-tabs" role="tablist" aria-label="Recording filters">
           <Chip active={tab === 'all'} onClick={() => setTab('all')}>
             All ({counts.all})
@@ -343,7 +385,7 @@ export function Recordings() {
         </div>
       </div>
 
-      {tab === 'rules' ? (
+      {(isCheckingDvr || cannotReadDvr) && (tab === 'rules' ? rules.length === 0 : recordings.length === 0) ? null : tab === 'rules' ? (
         filteredRules.length === 0 ? (
           <EmptyState
             icon="record"
@@ -385,6 +427,7 @@ export function Recordings() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
+                      disabled={cannotReadDvr}
                       onClick={() => handleToggleRule(rule)}
                     >
                       <Icon name={rule.isActive ? 'pause' : 'play'} size={14} />
@@ -393,6 +436,7 @@ export function Recordings() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
+                      disabled={cannotReadDvr}
                       onClick={() => handleDeleteRule(rule)}
                     >
                       <Icon name="trash" size={14} /> Delete Rule
@@ -484,6 +528,7 @@ export function Recordings() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
+                    disabled={cannotReadDvr}
                     onClick={() => handleStop(rec)}
                   >
                     <Icon name="close" size={14} /> Stop
@@ -494,7 +539,7 @@ export function Recordings() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
-                    disabled={Boolean(cancellingRecordingId)}
+                    disabled={cannotReadDvr || Boolean(cancellingRecordingId)}
                     aria-busy={cancellingRecordingId === rec.id}
                     onClick={() => handleCancel(rec)}
                   >
@@ -506,6 +551,7 @@ export function Recordings() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
+                    disabled={cannotReadDvr}
                     onClick={() => handleProtect(rec)}
                   >
                     <Icon name="lock" size={14} /> {rec.isProtected ? 'Unprotect' : 'Protect'}
@@ -515,6 +561,7 @@ export function Recordings() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
+                  disabled={cannotReadDvr}
                   onClick={() => handleDelete(rec)}
                   aria-label={`Delete ${rec.title}`}
                 >

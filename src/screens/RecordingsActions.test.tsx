@@ -9,7 +9,8 @@ import { Recordings } from './Recordings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+const { toast, isTauri } = vi.hoisted(() => ({ toast: vi.fn(), isTauri: vi.fn(() => false) }))
+vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), isTauri }))
 vi.mock('../components/Toast', () => ({ useToast: () => toast }))
 vi.mock('../components/PageHeader', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 
@@ -53,15 +54,48 @@ function storeWith(recordings: Recording[]) {
     findChannel: vi.fn(),
     cancelRecording: vi.fn(),
     deleteRecording: vi.fn(),
+    refreshDvrState: vi.fn(),
   }
 }
 
 afterEach(() => {
   document.body.replaceChildren()
   toast.mockReset()
+  isTauri.mockReturnValue(false)
+  vi.useRealTimers()
 })
 
 describe('Recordings action recovery', () => {
+  it('reports a native DVR read failure instead of a browser empty state and offers retry', async () => {
+    isTauri.mockReturnValue(true)
+    const store = { ...storeWith([]), dvrAvailability: 'unavailable' }
+    store.refreshDvrState.mockResolvedValue(undefined)
+    const { host, unmount } = mount(store)
+    expect(host.textContent).toContain('Could not refresh DVR status or storage.')
+    expect(host.textContent).not.toContain('No recordings in this view')
+    expect(host.textContent).not.toContain('browser preview')
+    const button = [...host.querySelectorAll('button')].find((el) => el.textContent?.includes('Refresh recordings'))!
+    await act(async () => button.click())
+    expect(store.refreshDvrState).toHaveBeenCalledOnce()
+    unmount()
+  })
+
+  it('refreshes a pending schedule without overlapping requests and stops when the screen closes', async () => {
+    isTauri.mockReturnValue(true)
+    vi.useFakeTimers()
+    const store = { ...storeWith([recording]), dvrAvailability: 'available' }
+    let done!: () => void
+    const refresh = new Promise<void>((resolve) => { done = resolve })
+    store.refreshDvrState.mockReturnValue(refresh)
+    const { unmount } = mount(store)
+    await act(async () => vi.advanceTimersByTime(30_000))
+    expect(store.refreshDvrState).toHaveBeenCalledOnce()
+    await act(async () => done())
+    unmount()
+    await act(async () => vi.advanceTimersByTime(15_000))
+    expect(store.refreshDvrState).toHaveBeenCalledOnce()
+  })
+
   it('labels a reached recording quota separately from low free disk space', () => {
     const store = storeWith([{ ...recording, status: 'completed', fileSizeBytes: 1024 }])
     Object.assign(store, {
