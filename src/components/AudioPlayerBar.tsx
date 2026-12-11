@@ -9,6 +9,7 @@ import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
+import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import './AudioPlayerBar.css'
 
 const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
@@ -220,6 +221,26 @@ export function AudioPlayerBar({
         saveEpisodePlaybackProgress(progressTrackId(track), Math.round(clamped * 1000), false, profileId)
       }
     }
+  }
+
+  const audiobookBookmarkElement = () => {
+    const audio = audioRef.current
+    return audio && audiobookResumeKey && resumedTrackIdRef.current === audiobookResumeKey &&
+      sourceReadyRef.current ? audio : null
+  }
+  const readAudiobookBookmarkPosition = () => {
+    const audio = audiobookBookmarkElement()
+    return audio && !audio.ended && isAudiobookPositionSeekable(audio, audio.currentTime)
+      ? Math.floor(audio.currentTime * 1000)
+      : null
+  }
+  const jumpToAudiobookBookmark = (seconds: number) => {
+    const audio = audiobookBookmarkElement()
+    if (!audio || !isAudiobookPositionSeekable(audio, seconds)) return false
+    try {
+      handleSeek(seconds)
+      return true
+    } catch { return false }
   }
 
   const handleSkip = (deltaSec: number) => {
@@ -713,6 +734,9 @@ export function AudioPlayerBar({
       playbackRate={playbackRate}
       onCycleSpeed={handleCycleSpeed}
       onUpdateLyrics={onUpdateLyrics}
+      audiobookBookmarks={track.mediaType === 'audiobook' ? {
+        profileId, readPosition: readAudiobookBookmarkPosition, jumpTo: jumpToAudiobookBookmark,
+      } : undefined}
     />
   ) : null
 

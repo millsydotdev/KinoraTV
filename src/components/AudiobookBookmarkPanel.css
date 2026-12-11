@@ -1,0 +1,24 @@
+.audiobook-bookmarks {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 0.75rem);
+  padding: 0.75rem;
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.audiobook-bookmarks summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-block-size: 2rem;
+}
+.audiobook-bookmarks label { display: block; }
+.audiobook-bookmark-actions,
+.audiobook-bookmark-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.45rem 0.75rem;
+}
+.audiobook-bookmark-actions > div { min-width: 0; }
+.audiobook-bookmark-actions input { max-width: 100%; }
+.audiobook-bookmark-list { list-style: none; padding: 0; }
+.audiobook-bookmark-list li { padding-block: 0.45rem; border-block-start: 1px solid var(--line); justify-content: space-between; }

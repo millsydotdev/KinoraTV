@@ -7,6 +7,7 @@ import type { AudioTrackState } from '../state/mediaLibrary'
 import { deriveAudioBadges } from '../lib/qualityBadges'
 import { useOpticalLayerSettings } from './OpticalSearchLayer'
 import type { GlassCardOptions } from '../vendor/liquid-glass/glass-card'
+import { AudiobookBookmarkPanel, type AudiobookBookmarkControls } from './AudiobookBookmarkPanel'
 import './AudioNowPlayingModal.css'
 
 const GlassCard = lazy<ComponentType<GlassCardOptions>>(() => import('../vendor/liquid-glass/glass-card').then(
@@ -50,6 +51,7 @@ export interface AudioNowPlayingModalProps {
   playbackRate?: number
   onCycleSpeed?: () => void
   onUpdateLyrics?: (lyrics: string) => void
+  audiobookBookmarks?: AudiobookBookmarkControls
 }
 
 export type EqualizerPreset =
@@ -92,6 +94,7 @@ export function AudioNowPlayingModal({
   playbackRate = 1,
   onCycleSpeed,
   onUpdateLyrics,
+  audiobookBookmarks,
 }: AudioNowPlayingModalProps) {
   const [internalEqPreset, setInternalEqPreset] = useState<EqualizerPreset>('Flat')
   const [viewMode, setViewMode] = useState<'visualizer' | 'lyrics'>(() => (track.lyrics ? 'lyrics' : 'visualizer'))
@@ -216,6 +219,10 @@ export function AudioNowPlayingModal({
                   )}
                 </div>
               </section>
+
+              {audiobookBookmarks && track.mediaType === 'audiobook' && (
+                <AudiobookBookmarkPanel key={`${audiobookBookmarks.profileId}:${track.id}`} trackId={track.id} {...audiobookBookmarks} />
+              )}
 
               <section className="anp-sound-panel" aria-labelledby={`${viewId}-sound`}>
                 <div className="anp-panel-heading"><h3 id={`${viewId}-sound`}>Equalizer</h3></div>
