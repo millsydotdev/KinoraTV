@@ -1,6 +1,6 @@
 /**
  * Viewing Habits and Analytics Dashboard Tab for Kinora Library.
- * Displays viewing activity metrics, weekly watch time charts, format breakdowns,
+ * Displays saved viewing activity, resume positions, format breakdowns,
  * and top genres. Strictly adheres to project typography standards: zero em-dashes.
  */
 
@@ -11,11 +11,13 @@ import { calculateViewingAnalytics, type RefMetadataResolver } from '../lib/anal
 import { mediaServerManager } from '../lib/mediaServer'
 import { findStalkerVodItem } from '../lib/stalker'
 import { Icon } from '../components/Icon'
+import { relative, useNow } from '../lib/time'
 import './ViewingHabitsTab.css'
 
 export function ViewingHabitsTab() {
   const store = useStore()
   const localMedia = useLocalMedia()
+  const now = useNow()
 
   const resolver = useMemo<RefMetadataResolver>(() => {
     const channelMap = new Map(store.channels.map((c) => [c.id, c]))
@@ -87,13 +89,13 @@ export function ViewingHabitsTab() {
   }, [store.channels, store.xtreamCatalogue, localMedia.catalogue])
 
   const report = useMemo(
-    () => calculateViewingAnalytics(store.library, Date.now(), resolver),
-    [store.library, resolver],
+    () => calculateViewingAnalytics(store.library, Math.max(now, Date.now()), resolver),
+    [store.library, now, resolver],
   )
 
-  const maxDailyMins = useMemo(() => {
-    const vals = report.last7DaysDaily.map((d) => d.minutes)
-    return Math.max(60, ...vals)
+  const maxDailyRecords = useMemo(() => {
+    const vals = report.last7DaysDaily.map((d) => d.records)
+    return Math.max(1, ...vals)
   }, [report.last7DaysDaily])
 
   return (
@@ -101,46 +103,46 @@ export function ViewingHabitsTab() {
       <div className="vh-header-card">
         <h2 className="vh-header-title">Viewing Habits & Analytics</h2>
         <p className="vh-header-desc">
-          Telemetry insights, playback session metrics, and content consumption trends calculated locally from your library activity.
+          Based on the activity and resume points saved on this device. A resume point is a position in a title, not time watched.
         </p>
       </div>
 
       {/* Top Level Summary Metric Cards */}
       <div className="vh-stats-grid">
         <div className="vh-stat-card">
-          <span className="vh-stat-label">Total Watch Time</span>
-          <span className="vh-stat-value">{report.totalWatchHoursFormatted}</span>
-          <span className="vh-stat-sub">{report.totalWatchMinutes} total minutes recorded</span>
+          <span className="vh-stat-label">Saved Resume Positions</span>
+          <span className="vh-stat-value">{report.savedResumeFormatted}</span>
+          <span className="vh-stat-sub">{report.inProgressCount} {report.inProgressCount === 1 ? 'title with a resume point' : 'titles with resume points'}</span>
         </div>
 
         <div className="vh-stat-card">
-          <span className="vh-stat-label">7-Day Daily Average</span>
-          <span className="vh-stat-value">{report.averageDailyMinutesLast7Days}m</span>
-          <span className="vh-stat-sub">Minutes per active day</span>
+          <span className="vh-stat-label">7-Day Activity Average</span>
+          <span className="vh-stat-value">{report.averageDailyRecordsLast7Days}</span>
+          <span className="vh-stat-sub">Title records per calendar day</span>
         </div>
 
         <div className="vh-stat-card">
           <span className="vh-stat-label">Active Streak</span>
           <span className="vh-stat-value">{report.activeStreakDays} {report.activeStreakDays === 1 ? 'day' : 'days'}</span>
-          <span className="vh-stat-sub">Consecutive days watching</span>
+          <span className="vh-stat-sub">Consecutive days with saved activity</span>
         </div>
 
         <div className="vh-stat-card">
-          <span className="vh-stat-label">Prime Viewing Window</span>
-          <span className="vh-stat-value" style={{ fontSize: '1.15rem' }}>{report.peakViewingHourFormatted}</span>
-          <span className="vh-stat-sub">Peak activity window</span>
+          <span className="vh-stat-label">Most Active Hour</span>
+          <span className="vh-stat-value" style={{ fontSize: '1.15rem' }}>{report.peakActivityHourFormatted ?? 'No activity'}</span>
+          <span className="vh-stat-sub">Based on saved activity timestamps</span>
         </div>
 
         <div className="vh-stat-card">
-          <span className="vh-stat-label">Estimated Bandwidth</span>
-          <span className="vh-stat-value">{report.estimatedDataGbTotal} GB</span>
-          <span className="vh-stat-sub">{report.estimatedDataGbThisWeek} GB this week</span>
+          <span className="vh-stat-label">Watch Time &amp; Data</span>
+          <span className="vh-stat-value">Not measured</span>
+          <span className="vh-stat-sub">Kinora does not track elapsed playback or network usage</span>
         </div>
 
         <div className="vh-stat-card">
-          <span className="vh-stat-label">Titles Watched</span>
+          <span className="vh-stat-label">Titles Marked Watched</span>
           <span className="vh-stat-value">{report.completedCount}</span>
-          <span className="vh-stat-sub">{report.inProgressCount} currently in progress</span>
+          <span className="vh-stat-sub">Includes titles you marked manually</span>
         </div>
       </div>
 
@@ -153,17 +155,17 @@ export function ViewingHabitsTab() {
             Weekly Activity (Last 7 Days)
           </h3>
 
-          <div className="vh-bar-chart" role="region" aria-label="7-Day watch minutes bar chart">
+          <div className="vh-bar-chart" role="region" aria-label="7-day recorded activity chart">
             {report.last7DaysDaily.map((item) => {
-              const heightPct = Math.max(4, Math.round((item.minutes / maxDailyMins) * 100))
+              const heightPct = Math.round((item.records / maxDailyRecords) * 100)
               return (
                 <div key={item.date} className="vh-bar-col">
-                  <span className="vh-bar-val">{item.minutes > 0 ? `${item.minutes}m` : '0'}</span>
+                  <span className="vh-bar-val">{item.records}</span>
                   <div className="vh-bar-fill-wrap">
                     <div
                       className="vh-bar-fill"
                       style={{ height: `${heightPct}%` }}
-                      title={`${item.dayLabel} (${item.date}): ${item.minutes} minutes`}
+                      title={`${item.dayLabel} (${item.date}): ${item.records} ${item.records === 1 ? 'title record' : 'title records'}`}
                     />
                   </div>
                   <span className="vh-bar-label">{item.dayLabel}</span>
@@ -180,13 +182,14 @@ export function ViewingHabitsTab() {
             Format Breakdown
           </h3>
 
+          {report.formatBreakdown.length === 0 && <p className="faint">No saved activity to group by format.</p>}
           <div className="vh-format-list">
             {report.formatBreakdown.map((item) => (
               <div key={item.format} className="vh-format-row">
                 <div className="vh-format-meta">
                   <span className="vh-format-name">{item.format}</span>
                   <span className="vh-format-time">
-                    {item.minutes}m ({item.percentage}%)
+                    {item.count} {item.count === 1 ? 'title' : 'titles'} ({item.percentage}%)
                   </span>
                 </div>
                 <div className="vh-format-track">
@@ -207,7 +210,7 @@ export function ViewingHabitsTab() {
         <div className="vh-panel">
           <h3 className="vh-panel-heading">
             <Icon name="star" size={16} />
-            Favourite Genres
+            Genres in Saved Activity
           </h3>
 
           {report.topGenres.length === 0 ? (
@@ -226,16 +229,16 @@ export function ViewingHabitsTab() {
           )}
         </div>
 
-        {/* Top Watched Items */}
+        {/* Recently active titles */}
         <div className="vh-panel">
           <h3 className="vh-panel-heading">
             <Icon name="film" size={16} />
-            Most Watched Titles
+            Recently Active Titles
           </h3>
 
           {report.topItems.length === 0 ? (
             <p style={{ fontSize: '0.875rem', opacity: 0.6, margin: 0 }}>
-              No watched titles found in library.
+              No titles with saved activity yet.
             </p>
           ) : (
             <div className="vh-top-items-list">
@@ -246,7 +249,7 @@ export function ViewingHabitsTab() {
                     <span className="vh-top-item-title">{item.title}</span>
                     <span className="vh-top-item-cat">{item.format}</span>
                   </div>
-                  <span className="vh-top-item-time">{item.watchMinutes}m</span>
+                  <span className="vh-top-item-time">{relative(item.lastActiveAt, now)}</span>
                 </div>
               ))}
             </div>

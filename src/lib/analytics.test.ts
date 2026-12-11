@@ -20,13 +20,33 @@ describe('Viewing Habits & Analytics Engine', () => {
 
   it('handles empty library without crashing', () => {
     const report = calculateViewingAnalytics(emptyLibrary)
-    expect(report.totalWatchMinutes).toBe(0)
-    expect(report.totalWatchHoursFormatted).toBe('0m')
+    expect(report.savedResumeSeconds).toBe(0)
+    expect(report.savedResumeFormatted).toBe('None')
     expect(report.activeStreakDays).toBe(0)
     expect(report.last7DaysDaily.length).toBe(7)
     expect(report.completedCount).toBe(0)
     expect(report.inProgressCount).toBe(0)
-    expect(report.estimatedDataGbTotal).toBe(0)
+    expect(report.peakActivityHourFormatted).toBeNull()
+    expect(report.formatBreakdown).toEqual([])
+  })
+
+  it('does not treat a manually watched mark as a timed playback or activity event', () => {
+    const report = calculateViewingAnalytics({ ...emptyLibrary, watched: ['movie:low-orbit'] })
+    expect(report.completedCount).toBe(1)
+    expect(report.savedResumeSeconds).toBe(0)
+    expect(report.activeStreakDays).toBe(0)
+    expect(report.topItems).toEqual([])
+  })
+
+  it('does not assign any viewing minutes to opening a title or changing channel', () => {
+    const now = new Date(2026, 10, 23, 20, 30).getTime()
+    const report = calculateViewingAnalytics({
+      ...emptyLibrary,
+      history: [{ ref: 'movie:low-orbit', at: now }, { ref: 'channel:sample', at: now }],
+    }, now)
+    expect(report.savedResumeSeconds).toBe(0)
+    expect(report.last7DaysDaily.at(-1)?.records).toBe(2)
+    expect(report.averageDailyRecordsLast7Days).toBe(0.3)
   })
 
   it('detects correct format categories for various refs', () => {
@@ -58,8 +78,8 @@ describe('Viewing Habits & Analytics Engine', () => {
     expect(report.topGenres[0]?.genre).toBe('News')
   })
 
-  it('calculates watch minutes and format distribution from progress and history', () => {
-    const fixedNow = new Date('2026-11-23T12:00:00Z').getTime()
+  it('keeps unfinished resume positions separate from format distribution and watched marks', () => {
+    const fixedNow = new Date(2026, 10, 23, 12).getTime()
     const testLibrary: Library = {
       ...emptyLibrary,
       progress: {
@@ -83,19 +103,20 @@ describe('Viewing Habits & Analytics Engine', () => {
 
     const report = calculateViewingAnalytics(testLibrary, fixedNow)
 
-    expect(report.totalWatchMinutes).toBeGreaterThanOrEqual(90)
+    expect(report.savedResumeSeconds).toBe(1800)
+    expect(report.savedResumeFormatted).toBe('30m')
     expect(report.completedCount).toBe(1)
-    expect(report.inProgressCount).toBe(2)
-    expect(report.formatBreakdown.length).toBe(5)
+    expect(report.inProgressCount).toBe(1)
+    expect(report.formatBreakdown.length).toBe(3)
 
     const moviesFormat = report.formatBreakdown.find((f) => f.format === 'Movies')
     const liveTvFormat = report.formatBreakdown.find((f) => f.format === 'Live TV')
-    expect(moviesFormat?.minutes).toBeGreaterThan(0)
-    expect(liveTvFormat?.minutes).toBeGreaterThan(0)
-    expect(report.estimatedDataGbTotal).toBeGreaterThan(0)
+    expect(moviesFormat?.count).toBe(1)
+    expect(liveTvFormat?.count).toBe(1)
+    expect(report.last7DaysDaily.at(-1)?.records).toBe(3)
   })
 
-  it('computes 7-day daily activity array and peak viewing hour', () => {
+  it('deduplicates same-title activity on one local day and computes the observed hour', () => {
     const fixedNow = new Date(2026, 10, 23, 20, 30, 0).getTime() // 8:30 PM local time
     const testLibrary: Library = {
       ...emptyLibrary,
@@ -111,11 +132,30 @@ describe('Viewing Habits & Analytics Engine', () => {
 
     const report = calculateViewingAnalytics(testLibrary, fixedNow)
     expect(report.last7DaysDaily.length).toBe(7)
-    // The current day should have minutes recorded
+    // The activity and resume update describe the same title on the same day.
     const today = report.last7DaysDaily[report.last7DaysDaily.length - 1]
-    expect(today?.minutes).toBe(90)
-    expect(report.peakViewingHourFormatted).toContain('20:00')
+    expect(today?.records).toBe(1)
+    expect(report.peakActivityHourFormatted).toContain('20:00')
     expect(report.activeStreakDays).toBeGreaterThanOrEqual(1)
+  })
+
+  it('keeps an opened title on its original day and ignores zero positions and future dates', () => {
+    const now = new Date(2026, 10, 23, 0, 15).getTime()
+    const yesterday = new Date(2026, 10, 22, 23, 55).getTime()
+    const report = calculateViewingAnalytics({
+      ...emptyLibrary,
+      history: [{ ref: 'movie:low-orbit', at: yesterday }, { ref: 'movie:glasshouse', at: now + 60_000 }],
+      progress: {
+        'movie:low-orbit': { pos: 9, dur: 120, at: now },
+        'movie:glasshouse': { pos: 0, dur: 120, at: now },
+      },
+    }, now)
+    expect(report.last7DaysDaily.slice(-2).map((day) => [day.date, day.records])).toEqual([
+      ['2026-11-22', 1], ['2026-11-23', 1],
+    ])
+    expect(report.savedResumeFormatted).toBe('<1m')
+    expect(report.activeStreakDays).toBe(2)
+    expect(report.topItems.map((item) => item.title)).toEqual(['Low Orbit'])
   })
 
   it('resolves catalog movie and series genres', () => {

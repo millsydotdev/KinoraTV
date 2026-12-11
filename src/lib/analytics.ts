@@ -1,7 +1,7 @@
 /**
  * Viewing Habits and Analytics Engine for Kinora.
- * Computes watch time metrics, format breakdowns, genre distributions,
- * activity streaks, and estimated data bandwidth from library history and progress entries.
+ * Summarizes saved viewing activity and resume positions. Library records are not
+ * playback sessions and cannot establish elapsed watch time or network usage.
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
@@ -11,7 +11,7 @@ import { movieById, seriesById } from '../data/catalog'
 export interface DailyWatchMetric {
   date: string // YYYY-MM-DD
   dayLabel: string // Mon, Tue, etc.
-  minutes: number
+  records: number
 }
 
 export interface GenreDistribution {
@@ -20,11 +20,11 @@ export interface GenreDistribution {
   percentage: number
 }
 
-export type MediaFormatCategory = 'Live TV' | 'Movies' | 'Series' | 'Local Media' | 'Audio & Radio'
+export type MediaFormatCategory = 'Live TV' | 'Movies' | 'Series' | 'Local Media' | 'Audio & Radio' | 'Other'
 
 export interface FormatDistribution {
   format: MediaFormatCategory
-  minutes: number
+  count: number
   percentage: number
 }
 
@@ -32,22 +32,19 @@ export interface TopWatchedItem {
   ref: Ref
   title: string
   format: MediaFormatCategory
-  watchMinutes: number
-  lastWatchedAt: number
+  lastActiveAt: number
 }
 
 export interface ViewingAnalyticsReport {
-  totalWatchMinutes: number
-  totalWatchHoursFormatted: string
+  savedResumeSeconds: number
+  savedResumeFormatted: string
   last7DaysDaily: DailyWatchMetric[]
-  averageDailyMinutesLast7Days: number
-  peakViewingHourFormatted: string
+  averageDailyRecordsLast7Days: number
+  peakActivityHourFormatted: string | null
   activeStreakDays: number
   formatBreakdown: FormatDistribution[]
   topGenres: GenreDistribution[]
   topItems: TopWatchedItem[]
-  estimatedDataGbTotal: number
-  estimatedDataGbThisWeek: number
   completedCount: number
   inProgressCount: number
 }
@@ -68,7 +65,7 @@ export function detectFormatCategory(ref: Ref): MediaFormatCategory {
   if (ref.startsWith('movie:')) return 'Movies'
   if (ref.startsWith('series:') || ref.startsWith('episode:')) return 'Series'
   if (ref.startsWith('res-rad-') || ref.startsWith('audio:')) return 'Audio & Radio'
-  return 'Movies'
+  return 'Other'
 }
 
 export function resolveRefTitle(ref: Ref, resolver?: RefMetadataResolver): string {
@@ -94,9 +91,9 @@ export function resolveRefTitle(ref: Ref, resolver?: RefMetadataResolver): strin
       return s.title
     }
   } else if (kind === 'channel') {
-    return `Channel ${id}`
+    return 'Unavailable channel'
   }
-  return id || ref
+  return 'Unavailable title'
 }
 
 export function resolveRefGenres(ref: Ref, resolver?: RefMetadataResolver): string[] {
@@ -120,222 +117,115 @@ export function resolveRefGenres(ref: Ref, resolver?: RefMetadataResolver): stri
   return []
 }
 
-/**
- * Calculates comprehensive viewing analytics from a user Library state.
- */
+const localDayKey = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+const dayAtOffset = (now: Date, offset: number) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset, 12)
+
+function formatResumeTime(seconds: number): string {
+  if (seconds === 0) return 'None'
+  if (seconds < 60) return '<1m'
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`
+}
+
+/** A recorded activity is one title per local calendar day, not a playback session. */
 export function calculateViewingAnalytics(
   library: Library,
   customNow = Date.now(),
   resolver?: RefMetadataResolver,
 ): ViewingAnalyticsReport {
-  const progressEntries = Object.entries(library.progress || {})
-  const historyEntries = library.history || []
-  const watchedList = library.watched || []
+  const watched = new Set(library.watched)
+  const activityByDay = new Map<string, Map<Ref, number>>()
+  const latestByRef = new Map<Ref, number>()
+  const now = new Date(customNow)
+  let savedResumeSeconds = 0
+  let inProgressCount = 0
 
-  // Map to hold aggregated minutes per ref
-  const minutesPerRef = new Map<Ref, { minutes: number; lastAt: number }>()
+  const recordActivity = (ref: Ref, at: number) => {
+    if (!ref || !Number.isFinite(at) || at <= 0 || at > customNow) return
+    const day = localDayKey(new Date(at))
+    const records = activityByDay.get(day) ?? new Map<Ref, number>()
+    records.set(ref, Math.max(records.get(ref) ?? 0, at))
+    activityByDay.set(day, records)
+    latestByRef.set(ref, Math.max(latestByRef.get(ref) ?? 0, at))
+  }
 
-  // 1. Process progress entries
-  for (const [ref, prog] of progressEntries) {
-    if (!prog || typeof prog.pos !== 'number') continue
-    const mins = Math.max(1, Math.round(prog.pos / 60))
-    const existing = minutesPerRef.get(ref)
-    if (existing) {
-      existing.minutes = Math.max(existing.minutes, mins)
-      existing.lastAt = Math.max(existing.lastAt, prog.at || 0)
-    } else {
-      minutesPerRef.set(ref, { minutes: mins, lastAt: prog.at || customNow })
+  for (const item of library.history) recordActivity(item.ref, item.at)
+  for (const [ref, progress] of Object.entries(library.progress)) {
+    if (!Number.isFinite(progress?.pos) || progress.pos <= 0) continue
+    recordActivity(ref, progress.at)
+    if (watched.has(ref)) continue
+    const position = Number.isFinite(progress.dur) && progress.dur > 0 ? Math.min(progress.pos, progress.dur) : progress.pos
+    inProgressCount++
+    savedResumeSeconds += position
+  }
+
+  const latestItems = [...latestByRef].sort((left, right) => right[1] - left[1])
+  const formats = new Map<MediaFormatCategory, number>()
+  const genres = new Map<string, number>()
+  for (const [ref] of latestItems) {
+    const format = resolver?.(ref)?.format ?? detectFormatCategory(ref)
+    formats.set(format, (formats.get(format) ?? 0) + 1)
+    for (const genre of new Set(resolveRefGenres(ref, resolver))) {
+      genres.set(genre, (genres.get(genre) ?? 0) + 1)
     }
   }
 
-  // 2. Process history entries (for channels or short sessions)
-  for (const hist of historyEntries) {
-    if (!hist || !hist.ref) continue
-    const existing = minutesPerRef.get(hist.ref)
-    if (!existing) {
-      // Nominal estimate for history items without explicit progress
-      const defaultMins = hist.ref.startsWith('channel:') ? 25 : 45
-      minutesPerRef.set(hist.ref, { minutes: defaultMins, lastAt: hist.at || customNow })
-    } else {
-      existing.lastAt = Math.max(existing.lastAt, hist.at || 0)
-    }
-  }
-
-  // 3. Process watched entries
-  for (const ref of watchedList) {
-    const existing = minutesPerRef.get(ref)
-    if (!existing) {
-      const defaultMins = ref.startsWith('movie:') ? 100 : 45
-      minutesPerRef.set(ref, { minutes: defaultMins, lastAt: customNow })
-    }
-  }
-
-  // Total watch minutes
-  let totalWatchMinutes = 0
-  for (const [, item] of minutesPerRef) {
-    totalWatchMinutes += item.minutes
-  }
-
-  const hours = Math.floor(totalWatchMinutes / 60)
-  const remainingMins = totalWatchMinutes % 60
-  const totalWatchHoursFormatted = hours > 0 ? `${hours}h ${remainingMins}m` : `${remainingMins}m`
-
-  // Format Breakdown
-  const formatMinutesMap: Record<MediaFormatCategory, number> = {
-    'Live TV': 0,
-    Movies: 0,
-    Series: 0,
-    'Local Media': 0,
-    'Audio & Radio': 0,
-  }
-
-  for (const [ref, item] of minutesPerRef) {
-    const cat = detectFormatCategory(ref)
-    formatMinutesMap[cat] += item.minutes
-  }
-
-  const formatBreakdown: FormatDistribution[] = (Object.keys(formatMinutesMap) as MediaFormatCategory[]).map(
-    (format) => ({
-      format,
-      minutes: formatMinutesMap[format],
-      percentage: totalWatchMinutes > 0 ? Math.round((formatMinutesMap[format] / totalWatchMinutes) * 100) : 0,
-    }),
-  )
-
-  // Genre breakdown
-  const genreCountMap = new Map<string, number>()
-  for (const [ref] of minutesPerRef) {
-    const genres = resolveRefGenres(ref, resolver)
-    for (const g of genres) {
-      genreCountMap.set(g, (genreCountMap.get(g) || 0) + 1)
-    }
-  }
-
-  let totalGenreHits = 0
-  for (const count of genreCountMap.values()) {
-    totalGenreHits += count
-  }
-
-  const topGenres: GenreDistribution[] = Array.from(genreCountMap.entries())
+  const formatBreakdown = [...formats]
+    .sort((a, b) => b[1] - a[1])
+    .map(([format, count]) => ({ format, count, percentage: Math.round(count / latestItems.length * 100) }))
+  const genreTotal = [...genres.values()].reduce((sum, count) => sum + count, 0)
+  const topGenres = [...genres]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
-    .map(([genre, count]) => ({
-      genre,
-      count,
-      percentage: totalGenreHits > 0 ? Math.round((count / totalGenreHits) * 100) : 0,
-    }))
+    .map(([genre, count]) => ({ genre, count, percentage: Math.round(count / genreTotal * 100) }))
+  const topItems = latestItems.slice(0, 5).map(([ref, lastActiveAt]) => ({
+    ref,
+    title: resolveRefTitle(ref, resolver),
+    format: resolver?.(ref)?.format ?? detectFormatCategory(ref),
+    lastActiveAt,
+  }))
 
-  // Top watched items
-  const topItems: TopWatchedItem[] = Array.from(minutesPerRef.entries())
-    .sort((a, b) => b[1].minutes - a[1].minutes)
-    .slice(0, 5)
-    .map(([ref, data]) => ({
-      ref,
-      title: resolveRefTitle(ref, resolver),
-      format: resolver?.(ref)?.format ?? detectFormatCategory(ref),
-      watchMinutes: data.minutes,
-      lastWatchedAt: data.lastAt,
-    }))
+  const last7DaysDaily = Array.from({ length: 7 }, (_, index) => {
+    const day = dayAtOffset(now, 6 - index)
+    const date = localDayKey(day)
+    return { date, dayLabel: DAY_LABELS[day.getDay()] ?? 'Day', records: activityByDay.get(date)?.size ?? 0 }
+  })
+  const weekRecords = last7DaysDaily.reduce((sum, day) => sum + day.records, 0)
+  const averageDailyRecordsLast7Days = Math.round(weekRecords / 7 * 10) / 10
 
-  // Last 7 Days Daily Breakdown
-  const last7DaysDaily: DailyWatchMetric[] = []
-  const msInDay = 86_400_000
-  const nowDate = new Date(customNow)
-
-  let thisWeekMinutes = 0
-  const activeDaysSet = new Set<string>()
-
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(nowDate.getTime() - i * msInDay)
-    const dateStr = d.toISOString().split('T')[0] || ''
-    const dayLabel = DAY_LABELS[d.getDay()] || 'Day'
-
-    const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-    const dayEnd = dayStart + msInDay
-
-    let dayMins = 0
-    for (const [, item] of minutesPerRef) {
-      if (item.lastAt >= dayStart && item.lastAt < dayEnd) {
-        dayMins += Math.min(item.minutes, 180) // Clamped daily activity contribution
-      }
-    }
-
-    if (dayMins > 0) {
-      activeDaysSet.add(dateStr)
-    }
-
-    thisWeekMinutes += dayMins
-    last7DaysDaily.push({
-      date: dateStr,
-      dayLabel,
-      minutes: dayMins,
-    })
-  }
-
-  const averageDailyMinutesLast7Days = Math.round(thisWeekMinutes / 7)
-
-  // Peak viewing hour estimation
-  const hourCounts = new Array(24).fill(0)
-  for (const hist of historyEntries) {
-    if (hist.at) {
-      const h = new Date(hist.at).getHours()
-      hourCounts[h]++
+  const hourCounts = new Array<number>(24).fill(0)
+  for (const records of activityByDay.values()) {
+    for (const at of records.values()) {
+      const hour = new Date(at).getHours()
+      hourCounts[hour] = (hourCounts[hour] ?? 0) + 1
     }
   }
-  for (const prog of Object.values(library.progress || {})) {
-    if (prog.at) {
-      const h = new Date(prog.at).getHours()
-      hourCounts[h]++
-    }
-  }
+  const maxCount = Math.max(...hourCounts)
+  const peakHour = hourCounts.indexOf(maxCount)
+  const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00`
+  const peakActivityHourFormatted = maxCount > 0 ? `${hourLabel(peakHour)} - ${hourLabel(peakHour + 1)}` : null
 
-  let maxHour = 20 // Default 8 PM
-  let maxCount = -1
-  for (let h = 0; h < 24; h++) {
-    if (hourCounts[h] > maxCount) {
-      maxCount = hourCounts[h]
-      maxHour = h
-    }
-  }
-
-  const peakViewingHourFormatted = `${String(maxHour).padStart(2, '0')}:00 - ${String((maxHour + 1) % 24).padStart(2, '0')}:00`
-
-  // Consecutive active streak (up to 30 days)
   let activeStreakDays = 0
-  for (let i = 0; i < 30; i++) {
-    const d = new Date(nowDate.getTime() - i * msInDay)
-    const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-    const dayEnd = dayStart + msInDay
-
-    const hasActivity = Array.from(minutesPerRef.values()).some(
-      (v) => v.lastAt >= dayStart && v.lastAt < dayEnd,
-    )
-
-    if (hasActivity) {
-      activeStreakDays++
-    } else if (i > 0) {
-      // Break streak once a missing day is found after today
-      break
-    }
+  for (let offset = 0; offset < 30; offset++) {
+    if (activityByDay.has(localDayKey(dayAtOffset(now, offset)))) activeStreakDays++
+    else if (offset > 0) break // An existing streak may continue later today.
   }
-
-  // Bandwidth estimation: ~2.5 GB / hour (~0.0416 GB / min) for video, ~0.002 GB / min for audio
-  const estimatedDataGbTotal = Number(((totalWatchMinutes * 0.0416)).toFixed(1))
-  const estimatedDataGbThisWeek = Number(((thisWeekMinutes * 0.0416)).toFixed(1))
 
   return {
-    totalWatchMinutes,
-    totalWatchHoursFormatted,
+    savedResumeSeconds,
+    savedResumeFormatted: formatResumeTime(savedResumeSeconds),
     last7DaysDaily,
-    averageDailyMinutesLast7Days,
-    peakViewingHourFormatted,
+    averageDailyRecordsLast7Days,
+    peakActivityHourFormatted,
     activeStreakDays,
     formatBreakdown,
     topGenres,
     topItems,
-    estimatedDataGbTotal,
-    estimatedDataGbThisWeek,
-    completedCount: watchedList.length,
-    inProgressCount: progressEntries.length,
+    completedCount: watched.size,
+    inProgressCount,
   }
 }
