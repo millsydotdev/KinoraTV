@@ -288,6 +288,23 @@ try {
   assert.match(sample.route, /^\/movies\//, 'sample content: the sample title opens')
   console.log(`MEASURE sample: route ${sample.route}, status ${sampleState?.status}, demoMode ${samplePrefs?.demoMode}`)
 
+  // The same sample action inside Advanced Studio reaches the sample itself.
+  await reset()
+  await navigate(`${origin}/setup`)
+  await waitH1('Welcome to Kinora')
+  await clickText('Advanced Setup')
+  await waitFor(() => evaluate('!!document.querySelector(".setup-studio")'), 'setup studio sample action')
+  assert.ok(await evaluate(`(() => {
+    const target = [...document.querySelectorAll('.setup-studio-paths button')].find((button) => button.querySelector('strong')?.textContent === 'Explore sample content')
+    if (!target) return false
+    target.click()
+    return true
+  })()`), 'Studio offers Explore sample content')
+  await waitFor(() => evaluate(`location.pathname === '/movies/low-orbit'`), 'advanced setup sample film route')
+  assert.equal((await setupState())?.status, 'deferred', 'Studio sample defers setup')
+  assert.equal((await prefs())?.demoMode, true, 'Studio sample enables demo mode')
+  console.log('MEASURE advanced Studio sample: opened Low Orbit, setup deferred, demo mode on')
+
   // 6. Cancel setup leaves no half-finished record.
   await reset()
   await navigate(`${origin}/setup`)

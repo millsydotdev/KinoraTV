@@ -121,6 +121,7 @@ export function Setup() {
     if (store.cancelSetup()) navigate('/', { replace: true })
   }
   const exploreSample = () => {
+    invalidateSetupOperations()
     if (!store.deferSetup()) return
     store.setPref('demoMode', true)
     navigate('/movies/low-orbit', { replace: true })
@@ -235,7 +236,7 @@ export function Setup() {
           </section>
           </>
         )}
-        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} />}
+        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} onExploreSample={exploreSample} />}
         {step === 'channels' && (
           <ChannelsStep operationEpoch={operationEpoch} setupFetchIds={setupFetchIds} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
         )}
@@ -375,7 +376,7 @@ function OnboardingHandoffStep({
   )
 }
 
-function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep }: { workflow: OnboardingWorkflowStep[]; onBack: () => void; onContinue: () => void; onFinish: () => void; onChooseStep: (id: string) => void }) {
+function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, onExploreSample }: { workflow: OnboardingWorkflowStep[]; onBack: () => void; onContinue: () => void; onFinish: () => void; onChooseStep: (id: string) => void; onExploreSample: () => void }) {
   const store = useStore()
   const navigate = useNavigate()
   return (
@@ -423,7 +424,7 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep }: 
             <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Configure every detail, including appearance, playback, sources and more.</small></span><span className="setup-studio-choice" aria-hidden="true" />
           </button>
           <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Inspect and restore a password-protected Kinora backup.</small></span><Icon name="right" size={18} /></Link>
-          <button type="button" onClick={() => { if (!store.deferSetup()) return; store.setPref('demoMode', true); navigate('/', { replace: true }) }}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
+          <button type="button" onClick={onExploreSample}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
           <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={24} /><span><strong>Set up later</strong><small>Skip setup now and go to Kinora. You can configure everything later in Settings.</small></span><Icon name="right" size={18} /></button>
         </fieldset>
         <div className="setup-studio-lower">

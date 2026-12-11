@@ -963,6 +963,17 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])
   })
 
+  it('opens sample content from within the Advanced Studio, not ordinary Home', async () => {
+    await mount('/setup')
+    await click('Advanced Setup')
+    expect(text()).toContain('Spatial Configuration Studio')
+    await click('Explore sample content')
+    expect(text()).toContain('Sample title route')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])
+  })
+
   it('offers appearance, household and device settings when no media interest is selected', async () => {
     await mount('/setup')
     await click('Easy Setup')
