@@ -990,7 +990,7 @@ function ArtworkStep({
 
       <div className="setup-actions">
         <button type="button" className="btn btn-primary" onClick={onNext} data-tour="setup-current-action">
-          Finish setup
+          Continue setup
           <Icon name="right" size={18} />
         </button>
         <button type="button" className="btn btn-ghost" onClick={onBack}>

@@ -36,8 +36,14 @@ const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
   audiobooks: { id: 'audiobooks', title: 'Audiobooks', description: 'Review the audiobook area. Audiobook sources and playback depend on supported content already available in Kinora.', destinations: [{ label: 'Open Audiobooks', to: '/audiobooks' }] },
 }
 
+const appearanceStep: OnboardingWorkflowStep = {
+  id: 'appearance',
+  title: 'Appearance and accessibility',
+  description: 'Preview a look and choose comfort settings before applying them to this profile.',
+  destinations: [{ label: 'Open Appearance settings', to: '/settings/appearance' }],
+}
+
 const generalSteps: OnboardingWorkflowStep[] = [
-  { id: 'appearance', title: 'Appearance and accessibility', description: 'Use the existing application settings to choose your theme, text scale, contrast, motion, and transparency preferences.', destinations: [{ label: 'Open Appearance settings', to: '/settings/appearance' }] },
   { id: 'household', title: 'Profiles and household', description: 'Review profile and parental-control settings. Existing profile data is kept in place.', destinations: [{ label: 'Open Profile settings', to: '/settings/profiles' }] },
   { id: 'devices', title: 'Devices and controls', description: 'Review supported casting, display, remote, and controller settings. Kinora does not discover devices until you start it from the relevant screen.', destinations: [{ label: 'Open Casting settings', to: '/settings/casting' }, { label: 'Open Remote and controller settings', to: '/settings/shortcuts' }] },
 ]
@@ -47,9 +53,16 @@ export function getOnboardingWorkflowSteps({ path, interests, completedSteps = [
   const candidates = [
     ...(interests.includes('tv') ? televisionSteps : []),
     ...selectedAreas,
+    appearanceStep,
     ...(path === 'advanced' || interests.length === 0 ? generalSteps : []),
     { id: 'done', title: 'Review and finish', description: 'Review what was configured and what remains optional.' },
   ]
   const completed = new Set([...completedSteps, ...configuredSteps])
   return candidates.map((step) => ({ ...step, completed: completed.has(step.id) }))
+}
+
+export function nextOnboardingWorkflowStep(path: OnboardingPath, interests: OnboardingInterest[], currentId: string): string {
+  const steps = getOnboardingWorkflowSteps({ path: path ?? 'advanced', interests })
+  const currentIndex = steps.findIndex(({ id }) => id === currentId)
+  return currentIndex < 0 ? 'done' : steps[currentIndex + 1]?.id ?? 'done'
 }

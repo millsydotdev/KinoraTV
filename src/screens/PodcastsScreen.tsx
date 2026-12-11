@@ -1,3 +1,4 @@
+import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
@@ -24,9 +25,9 @@ export function PodcastsScreen() {
   const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'podcasts'
   const nativeFeedAvailable = inNativeShell()
-  const setupProgressRef = useRef({ profileId, status: store.setupStatus, step: store.setupStep })
+  const setupProgressRef = useRef({ profileId, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
   const mountedRef = useRef(true)
-  setupProgressRef.current = { profileId, status: store.setupStatus, step: store.setupStep }
+  setupProgressRef.current = { profileId, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests }
   const toast = useToast()
   const opmlInputRef = useRef<HTMLInputElement>(null)
   const [feedUrl, setFeedUrl] = useState('')
@@ -44,7 +45,7 @@ export function PodcastsScreen() {
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
     if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'podcasts') {
-      store.saveSetupStep('done', { completed: 'podcasts' })
+      store.saveSetupStep(nextOnboardingWorkflowStep(current.path, current.interests, current.step), { completed: 'podcasts' })
     }
   }
 
@@ -221,7 +222,7 @@ export function PodcastsScreen() {
         onChange={handleImportOpml}
       />
       <div className="media-hero-content">
-        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('podcasts') ? 'Return to setup review' : 'Return to setup'}</Link>}
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">SPOKEN AUDIO &amp; FEEDS</span>
         <h2 className="media-hero-title">Podcasts &amp; Audio Series</h2>
         <p className="media-hero-subtitle">

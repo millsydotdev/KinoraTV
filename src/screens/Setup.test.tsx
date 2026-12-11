@@ -257,7 +257,9 @@ describe('a new user', () => {
     expect(text()).toContain('Electronic Programme Guide')
     await click('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
-    await click('Finish setup')
+    await click('Continue setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    await click('Continue without configuring')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('does not confirm playback')
     await click('Open Live TV')
@@ -391,10 +393,10 @@ describe('a new user', () => {
     await setInput('input[aria-label="Podcast RSS feed URL"]', 'https://feeds.example.test/show.xml')
     await click('Subscribe Feed')
     expect(podcast.fetchPodcastFeed).toHaveBeenCalledWith('https://feeds.example.test/show.xml')
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['podcasts'] })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'appearance', completedSteps: ['podcasts'] })
     expect(native.savePodcastProfileVault).toHaveBeenCalledWith('default', expect.stringContaining('https://feeds.example.test/show.xml'))
-    await click('Return to setup review')
-    expect(text()).toContain('Setup review')
+    await click('Return to setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
   })
 
   it('recognizes an existing profile podcast subscription as configured', async () => {
@@ -406,7 +408,7 @@ describe('a new user', () => {
 
     await mount('/setup')
 
-    expect(text()).toContain('1 of 2 complete')
+    expect(text()).toContain('1 of 3 complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('aria-label')).toContain('Podcasts: Done')
   })
@@ -423,9 +425,11 @@ describe('a new user', () => {
 
     expect(opds.fetchOpdsCatalogue).toHaveBeenCalledWith('https://books.example.test/opds')
     expect(JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1') ?? '[]')).toEqual(expect.arrayContaining([expect.objectContaining({ url: 'https://books.example.test/opds', lastValidatedAt: expect.any(Number) })]))
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['books'] })
-    await click('Return to setup review')
-    expect(text()).toContain('Setup review')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'audiobooks', completedSteps: ['books'] })
+    await click('Return to setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Audiobooks')
+    await click('Continue without configuring')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
   })
 
   it('does not treat a device-wide OPDS connection as another profile bookshelf setup', async () => {
@@ -439,7 +443,7 @@ describe('a new user', () => {
 
     await mount('/setup')
 
-    expect(text()).toContain('0 of 2 complete')
+    expect(text()).toContain('0 of 3 complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('current')
   })
 
@@ -474,8 +478,8 @@ describe('a new user', () => {
     await settle()
 
     expect(JSON.parse(localStorage.getItem('kinora.bookshelf.v1.default') ?? '[]')).toHaveLength(1)
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['books'] })
-    expect(text()).toContain('Return to setup review')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'audiobooks', completedSteps: ['books'] })
+    expect(text()).toContain('Return to setup')
   })
 
   it('adds a direct playlist URL and a custom XMLTV guide URL without hardcoded providers', async () => {
@@ -496,7 +500,9 @@ describe('a new user', () => {
     expect(text()).not.toContain('Connected Guides')
     await click('Continue')
     expect(text()).toContain('Logos & Artwork Privacy')
-    await click('Finish setup')
+    await click('Continue setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    await click('Continue without configuring')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('EPG Guides')
   })
@@ -617,7 +623,9 @@ describe('a new user', () => {
     expect(text()).toContain('Electronic Programme Guide')
     await click('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
-    await click('Finish setup')
+    await click('Continue setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    await click('Continue without configuring')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('open this setup again from Settings')
     await click('Go to Home')
@@ -720,7 +728,7 @@ describe('a new user', () => {
     expect(preview?.textContent).toContain('Live TV sources')
     expect(preview?.textContent).toContain('TV guide')
     expect(preview?.textContent).toContain('Artwork and privacy')
-    expect(preview?.textContent).not.toContain('Appearance and accessibility')
+    expect(preview?.textContent).toContain('Appearance and accessibility')
   })
 
   it('rebuilds the workflow when changing from Advanced to Easy Setup', async () => {
@@ -733,7 +741,7 @@ describe('a new user', () => {
 
     const record = JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')
     expect(record).toMatchObject({ path: 'easy', step: 'channels' })
-    expect(document.querySelector('.setup-checklist')?.textContent).not.toContain('Appearance and accessibility')
+    expect(document.querySelector('.setup-checklist')?.textContent).toContain('Appearance and accessibility')
     expect(document.querySelector('.setup-checklist')?.textContent).not.toContain('Devices and controls')
   })
 
@@ -1034,7 +1042,9 @@ describe('a new user', () => {
     await click('Return to setup')
     expect(text()).toContain('I have finished this step')
     await click('I have finished this step')
-    expect(text()).toContain('Review and finish')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    await click('Continue without configuring')
+    expect(document.querySelector('h1')?.textContent).toBe('Setup review')
   })
 
   it('cancels the current journey without recording successful completion', async () => {

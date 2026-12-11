@@ -104,9 +104,9 @@ describe('local media onboarding', () => {
     await click('Connect & Scan')
 
     expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films')
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'done', completedSteps: ['films'] })
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'appearance', completedSteps: ['films'] })
     expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local&onboarding=films')
-    await click('Return to setup review')
+    await click('Return to setup')
     expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/setup')
   })
 

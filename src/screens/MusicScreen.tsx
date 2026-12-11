@@ -40,7 +40,7 @@ export function MusicScreen() {
     <>
     <div className="media-hero-banner music-hero">
       <div className="media-hero-content">
-        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('music') ? 'Return to setup review' : 'Return to setup'}</Link>}
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">MUSIC CATALOGUES & ARCHIVES</span>
         <h2 className="media-hero-title">Music Discovery & Archives</h2>
         <p className="media-hero-subtitle">

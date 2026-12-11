@@ -51,7 +51,7 @@ export function RadioScreen() {
   const customHero = (
     <div className="media-hero-banner radio-hero">
       <div className="media-hero-content">
-        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('radio') ? 'Return to setup review' : 'Return to setup'}</Link>}
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">LIVE AUDIO & BROADCAST</span>
         <h2 className="media-hero-title">Internet Radio & Broadcasters</h2>
         <p className="media-hero-subtitle">

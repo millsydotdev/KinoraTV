@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { getOnboardingWorkflowSteps } from './onboardingWorkflow'
 
 describe('onboarding workflow', () => {
-  it('keeps Easy Setup focused on selected media and review', () => {
+  it('keeps Easy Setup focused on selected media with a short appearance step before review', () => {
     expect(getOnboardingWorkflowSteps({ path: 'easy', interests: ['tv', 'music', 'radio', 'books', 'audiobooks'] }).map(({ id }) => id)).toEqual([
-      'channels', 'guide', 'artwork', 'music', 'radio', 'books', 'audiobooks', 'done',
+      'channels', 'guide', 'artwork', 'music', 'radio', 'books', 'audiobooks', 'appearance', 'done',
     ])
   })
 
@@ -18,7 +18,7 @@ describe('onboarding workflow', () => {
 
   it('keeps stable steps visible and records completed setup work', () => {
     const steps = getOnboardingWorkflowSteps({ path: 'easy', interests: ['tv', 'podcasts'], completedSteps: ['podcasts'], configuredSteps: ['channels'] })
-    expect(steps.map(({ id }) => id)).toEqual(['channels', 'guide', 'artwork', 'podcasts', 'done'])
+    expect(steps.map(({ id }) => id)).toEqual(['channels', 'guide', 'artwork', 'podcasts', 'appearance', 'done'])
     expect(steps.find(({ id }) => id === 'channels')?.completed).toBe(true)
     expect(steps.find(({ id }) => id === 'podcasts')?.completed).toBe(true)
   })

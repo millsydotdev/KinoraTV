@@ -1,3 +1,4 @@
+import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
@@ -35,10 +36,10 @@ export function BooksScreen() {
   const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'books'
   const activeProfileIdRef = useRef(profileId)
-  const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
+  const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
   const mountedRef = useRef(true)
   activeProfileIdRef.current = profileId
-  setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep }
+  setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests }
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
@@ -82,7 +83,7 @@ export function BooksScreen() {
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
     if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'books') {
-      store.saveSetupStep('done', { completed: 'books' })
+      store.saveSetupStep(nextOnboardingWorkflowStep(current.path, current.interests, current.step), { completed: 'books' })
     }
   }
 
@@ -412,7 +413,7 @@ export function BooksScreen() {
         onChange={handleOpenLocalBook}
       />
       <div className="media-hero-content">
-        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('books') ? 'Return to setup review' : 'Return to setup'}</Link>}
+        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">DIGITAL LIBRARIES &amp; LITERATURE</span>
         <h2 className="media-hero-title">Books, Ebooks &amp; Reading</h2>
         <p className="media-hero-subtitle">

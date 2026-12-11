@@ -1,3 +1,4 @@
+import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useRef, useState, useId } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLocalMedia } from '../state/localMedia'
@@ -39,12 +40,12 @@ export function LocalMediaTab() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'films'
-  const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep })
+  const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
   const activeProfileIdRef = useRef(store.activeProfile.id)
   const mountedRef = useRef(true)
   const pickerRunning = useRef(false)
   const pickerPathVersion = useRef(0)
-  setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep }
+  setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests }
   activeProfileIdRef.current = store.activeProfile.id
   const {
     libraries,
@@ -111,7 +112,7 @@ export function LocalMediaTab() {
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
     if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'films') {
-      store.saveSetupStep('done', { completed: 'films' })
+      store.saveSetupStep(nextOnboardingWorkflowStep(current.path, current.interests, current.step), { completed: 'films' })
     }
   }
 
@@ -229,7 +230,7 @@ export function LocalMediaTab() {
 
   return (
     <div className="local-media-tab">
-      {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupCompletedSteps.includes('films') ? 'Return to setup review' : 'Return to setup'}</Link>}
+      {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
       {!inNativeShell() && <p className="muted" role="note">Local folder access requires the Kinora desktop app. A browser cannot grant access to arbitrary folders.</p>}
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
