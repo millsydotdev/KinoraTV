@@ -631,7 +631,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       provider: 'Fixture Library',
       mediaType: 'audiobook',
     }
-    podcastProgress.get.mockReturnValue({ positionMs: 125000, isFinished: false })
+    podcastProgress.get.mockReturnValue({ positionMs: 596000, isFinished: false })
 
     await act(async () => root.render(
       <StoreProvider>
@@ -652,14 +652,18 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     const audio = document.querySelector('audio')!
     Object.defineProperty(audio, 'duration', { value: 600, configurable: true })
+    Object.defineProperty(audio, 'seekable', { value: { length: 0 }, configurable: true })
     await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+    expect(audio.currentTime).toBe(0)
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => 600 }, configurable: true })
+    await act(async () => audio.dispatchEvent(new Event('canplay')))
 
     expect(podcastProgress.get).toHaveBeenCalledWith('audiobook:shared-item-id', 'profile-reader')
-    expect(audio.currentTime).toBe(125)
+    expect(audio.currentTime).toBe(596)
 
-    audio.currentTime = 130
+    audio.currentTime = 597
     await act(async () => audio.dispatchEvent(new Event('timeupdate')))
-    expect(podcastProgress.save).toHaveBeenCalledWith('audiobook:shared-item-id', 130000, false, 'profile-reader')
+    expect(podcastProgress.save).toHaveBeenCalledWith('audiobook:shared-item-id', 597000, false, 'profile-reader')
 
     await act(async () => audio.dispatchEvent(new Event('ended')))
     expect(podcastProgress.save).toHaveBeenLastCalledWith('audiobook:shared-item-id', 0, true, 'profile-reader')

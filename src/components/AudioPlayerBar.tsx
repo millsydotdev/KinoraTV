@@ -179,6 +179,38 @@ export function AudioPlayerBar({
     if (radioTrack) onRadioPlayback?.(radioTrack, Boolean(isPlaying && confirmedRadio?.id === radioTrack.id && confirmedRadio.streamUrl === radioTrack.streamUrl))
   }, [radioTrack, isPlaying, confirmedRadio, onRadioPlayback])
 
+  const audiobookResumeKey = track?.mediaType === 'audiobook' ? `${profileId}:audiobook:${track.id}` : null
+  const restoreAudiobookPosition = (el: HTMLAudioElement) => {
+    if (!audiobookResumeKey || !track || resumedTrackIdRef.current === audiobookResumeKey) return
+    const saved = getEpisodePlaybackProgress(progressTrackId(track), profileId)
+    if (!saved || saved.isFinished || !Number.isFinite(saved.positionMs) || saved.positionMs <= 0) {
+      resumedTrackIdRef.current = audiobookResumeKey
+      return
+    }
+
+    const target = saved.positionMs / 1000
+    // Metadata can arrive before seekable ranges, so retry when the decoder can play.
+    if (!Number.isFinite(el.duration) || el.duration <= 0) return
+    if (target >= el.duration) {
+      resumedTrackIdRef.current = audiobookResumeKey
+      return
+    }
+    for (let index = 0; index < el.seekable.length; index += 1) {
+      if (target >= el.seekable.start(index) && target < el.seekable.end(index)) {
+        el.currentTime = target
+        resumedTrackIdRef.current = audiobookResumeKey
+        setCurrentTime(target)
+        return
+      }
+    }
+  }
+  const savePausedAudiobookPosition = (el: HTMLAudioElement) => {
+    if (track?.mediaType !== 'audiobook' || !audiobookResumeKey ||
+        resumedTrackIdRef.current !== audiobookResumeKey || !sourceReadyRef.current ||
+        el.ended || !Number.isFinite(el.currentTime) || el.currentTime <= 0) return
+    saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
+  }
+
   const handleSeek = (targetSec: number) => {
     if (audioRef.current && Number.isFinite(targetSec)) {
       const clamped = duration > 0 ? Math.max(0, Math.min(duration, targetSec)) : Math.max(0, targetSec)
@@ -275,7 +307,7 @@ export function AudioPlayerBar({
     lastProgressSaveRef.current = 0
     setCurrentTime(0)
     setDuration(0)
-  }, [track?.id, profileId])
+  }, [track?.id, track?.streamUrl, profileId])
 
   // Web Audio Equalizer & Analyser DSP Nodes
   const [savedEqPreset, setSavedEqPreset] = useState(() => ({ profileId, value: readEqPreset(profileId) }))
@@ -719,15 +751,20 @@ export function AudioPlayerBar({
             setError('Unable to connect to audio stream.')
             clearFailedPlayIntent()
           }}
-          onPause={() => {
+          onPause={(event) => {
             setConfirmedRadio(null)
-            if (!playIntentRef.current) setPlaybackPhase(null)
+            if (!playIntentRef.current) {
+              savePausedAudiobookPosition(event.currentTarget)
+              setPlaybackPhase(null)
+            }
           }}
           onTimeUpdate={() => {
             if (audioRef.current) {
               const nowSec = audioRef.current.currentTime
               setCurrentTime(nowSec)
-              if ((track.mediaType === 'podcast' || track.mediaType === 'audiobook') && nowSec > 0) {
+              const canSaveProgress = track.mediaType === 'podcast' ||
+                (track.mediaType === 'audiobook' && resumedTrackIdRef.current === audiobookResumeKey)
+              if (canSaveProgress && nowSec > 0 && !audioRef.current.ended) {
                 const nowMs = Date.now()
                 if (nowMs - lastProgressSaveRef.current >= 5000) {
                   lastProgressSaveRef.current = nowMs
@@ -746,9 +783,10 @@ export function AudioPlayerBar({
               const dur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
               setDuration(dur)
               audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
+              restoreAudiobookPosition(audioRef.current)
               const progressId = progressTrackId(track)
               const resumeKey = `${profileId}:${track.mediaType}:${track.id}`
-              if ((track.mediaType === 'podcast' || track.mediaType === 'audiobook') && resumedTrackIdRef.current !== resumeKey) {
+              if (track.mediaType === 'podcast' && resumedTrackIdRef.current !== resumeKey) {
                 resumedTrackIdRef.current = resumeKey
                 const saved = getEpisodePlaybackProgress(progressId, profileId)
                 if (saved && !saved.isFinished && saved.positionMs > 2000) {
@@ -761,6 +799,7 @@ export function AudioPlayerBar({
               }
             }
           }}
+          onCanPlay={(event) => restoreAudiobookPosition(event.currentTarget)}
           onEnded={() => {
             setConfirmedRadio(null)
             if (repeatMode === 'one' && audioRef.current) {
