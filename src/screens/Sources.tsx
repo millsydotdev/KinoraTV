@@ -1,3 +1,4 @@
+import { GlassActionButton } from '../components/GlassActionButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
@@ -500,9 +501,12 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       <div className="title-actions">
         {s.origin === 'url' ? (
           <>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleRefreshPlaylist()} disabled={busy}>
-              <Icon name="refresh" size={16} />{busy ? 'Refreshing…' : 'Refresh now'}
-            </button>
+            <GlassActionButton
+              icon="refresh"
+              label={busy ? 'Refreshing…' : 'Refresh now'}
+              state={busy ? 'pending' : s.status === 'failed' ? 'error' : s.status === 'parsed' && s.op > 0 && !s.error ? 'success' : 'idle'}
+              onClick={() => void handleRefreshPlaylist()}
+            />
             {busy && (
               <button
                 type="button"

@@ -1,0 +1,35 @@
+.kinora-glass-action-wrap {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  max-inline-size: 100%;
+}
+.kinora-glass-action-backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--surface-2) 35%, transparent);
+}
+.btn.kinora-glass-action {
+  position: relative;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  text-align: start;
+}
+.kinora-glass-action-label { min-inline-size: 0; }
+.kinora-glass-action-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; order: -1; }
+.kinora-glass-action[data-glass-host] { border-radius: 999px; }
+.kinora-glass-action[data-glass-ready] { padding-inline-end: 50px; }
+.kinora-glass-action[data-glass-ready] .kinora-glass-action-spinning { animation: glass-spin .8s linear infinite; }
+.kinora-glass-action[data-glass-ready] .kinora-glass-action-icon {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 44px;
+  pointer-events: none;
+}
+.kinora-glass-action[data-glass-ready] .kinora-glass-action-label,
+.kinora-glass-action[data-glass-ready] .kinora-glass-action-icon { color: var(--text); }
+.kinora-glass-action[data-glass-ready]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }

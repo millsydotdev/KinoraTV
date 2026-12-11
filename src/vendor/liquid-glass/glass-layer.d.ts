@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 /** Typed subset consumed by Kinora; implementation is vendored upstream JavaScript. */
 export interface GlassLayerOptions {
   material?: 'clear' | 'tinted'
+  droplet?: 'none' | 'apart' | 'merged'
   tint?: number
   blur?: number
   backdrop?: string

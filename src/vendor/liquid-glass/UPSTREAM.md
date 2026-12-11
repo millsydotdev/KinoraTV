@@ -37,3 +37,7 @@ it skips the accessible text and the canvas host. The app keeps its DOM label an
 under the optic. One Home sample-mode status may mount this optic; forced colors, reduced effects,
 touch/compact, TV and non-full optical modes keep the static CSS/DOM status. No authority,
 resolution, audio or other factual media badge uses this widget.
+
+## Sources playlist refresh action
+
+`GlassActionButton` adapts the idle/merged optical droplet from the [original MIT action button at the same pinned revision](https://github.com/bilalgursen/liquid-glass/blob/81a9f3aa223391c22fc56289734bfc2e73143d9c/src/components/liquid-glass/glass-action-button.tsx). The adjacent licence applies to the upstream layer. Kinora keeps its native button, recorded playlist import state and cancellation, without the upstream page sweep, animated name rewriting, or injected letter stylesheet. The reusable WebGL layer receives only a passive, button-sized decorative CSS backdrop, never the Sources dialog contents or the wider app. Static external CSS preserves the operating-system and in-app visual fallbacks; no dependency is added.
