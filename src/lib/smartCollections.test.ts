@@ -172,6 +172,17 @@ describe('smartCollections', () => {
     expect(current.some((c) => c.id === created.id)).toBe(false)
   })
 
+  it('does not classify unknown or standard-definition local media as HD', () => {
+    const items = buildUnifiedMediaCatalog([], [], undefined, [
+      { id: 'known-hd', title: 'Known HD', resolution: '1080p' },
+      { id: 'known-sd', title: 'Known SD', resolution: '480p' },
+      { id: 'unknown', title: 'Unmeasured', resolution: null },
+      { id: 'local-series', title: 'Mixed Series', seasons: [] },
+    ])
+    expect(items.map(({ resolution }) => resolution)).toEqual(['hd', 'sd', undefined, undefined])
+    expect(items.filter((item) => matchesRule(item, { field: 'resolution', value: 'hd' })).map(({ id }) => id)).toEqual(['known-hd'])
+  })
+
   it('indexes Xtream movies, Xtream series, and local media with canonical refs and routes', () => {
     const unified = buildUnifiedMediaCatalog(
       [],

@@ -267,6 +267,31 @@ export function getSmartItemRoute(item: UnifiedMediaItem): string {
   return item.mediaType === 'series' ? `/series/${encodeURIComponent(item.id)}` : `/movies/${encodeURIComponent(item.id)}`
 }
 
+function classifyLocalResolution(value: unknown): UnifiedMediaItem['resolution'] {
+  if (typeof value !== 'string') return undefined
+  switch (value.trim().toLowerCase()) {
+    case '4k':
+    case '4k hdr':
+    case '2160p':
+    case 'uhd':
+      return '4k'
+    case '720p':
+    case '1080p':
+    case '1080i':
+    case 'hd':
+    case 'fhd':
+      return 'hd'
+    case '480p':
+    case '480i':
+    case '576p':
+    case '576i':
+    case 'sd':
+      return 'sd'
+    default:
+      return undefined
+  }
+}
+
 export function buildUnifiedMediaCatalog(
   demoMovies: any[] = [],
   demoSeries: any[] = [],
@@ -368,7 +393,7 @@ export function buildUnifiedMediaCatalog(
       mediaType: isSeries ? 'series' : 'movie',
       genres: l.genres || ['Local'],
       year: l.year,
-      resolution: String(l.resolution || '').toLowerCase().includes('4k') || String(l.resolution || '').includes('2160') ? '4k' : 'hd',
+      resolution: classifyLocalResolution(l.resolution),
       watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
     })
   }
