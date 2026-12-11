@@ -155,24 +155,27 @@ export function ViewingHabitsTab() {
             Weekly Activity (Last 7 Days)
           </h3>
 
-          <div className="vh-bar-chart" role="region" aria-label="7-day recorded activity chart">
+          {report.last7DaysDaily.every((item) => item.records === 0) && (
+            <p className="faint vh-chart-empty">No activity recorded in the last seven days.</p>
+          )}
+          <ul className="vh-bar-chart" role="list" aria-label="7-day recorded activity chart">
             {report.last7DaysDaily.map((item) => {
               const heightPct = Math.round((item.records / maxDailyRecords) * 100)
+              const description = `${item.dayLabel} (${item.date}): ${item.records} ${item.records === 1 ? 'title record' : 'title records'}`
               return (
-                <div key={item.date} className="vh-bar-col">
-                  <span className="vh-bar-val">{item.records}</span>
-                  <div className="vh-bar-fill-wrap">
-                    <div
-                      className="vh-bar-fill"
-                      style={{ height: `${heightPct}%` }}
-                      title={`${item.dayLabel} (${item.date}): ${item.records} ${item.records === 1 ? 'title record' : 'title records'}`}
-                    />
+                <li key={item.date} className="vh-bar-col">
+                  <span className="sr-only">{description}</span>
+                  <span className="vh-bar-val" aria-hidden="true">{item.records}</span>
+                  <div className="vh-bar-fill-wrap" aria-hidden="true" title={description}>
+                    {item.records > 0 && (
+                      <div className="vh-bar-fill" style={{ height: `${heightPct}%` }} />
+                    )}
                   </div>
-                  <span className="vh-bar-label">{item.dayLabel}</span>
-                </div>
+                  <span className="vh-bar-label" aria-hidden="true">{item.dayLabel}</span>
+                </li>
               )
             })}
-          </div>
+          </ul>
         </div>
 
         {/* Format Distribution */}
