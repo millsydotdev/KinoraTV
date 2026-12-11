@@ -76,24 +76,28 @@
   letter-spacing: .055em;
   text-transform: uppercase;
 }
-.help-quick-links { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-.help-quick-links a {
+.help-quick-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.help-quick-action {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 7px;
   min-height: 44px;
-  padding-inline: 9px;
+  min-width: 120px;
+  padding-inline: 12px;
+  border: 1px solid var(--line);
   border-radius: var(--r-s);
+  background: var(--surface-2);
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
 }
-.help-quick-links a:hover { background: var(--surface-hover, var(--surface-2)); text-decoration: underline; text-underline-offset: 3px; }
-.help-quick-links .help-setup-link {
-  padding-inline: 13px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--surface-2);
+.help-quick-action > svg { flex: none; color: var(--text-2); }
+.help-quick-action:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover, var(--surface-2));
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .help-index { display: grid; align-items: start; gap: 19px; }
@@ -190,9 +194,9 @@ a.help-guide-row:hover, button.help-guide-row:hover { background: var(--surface-
 @container (max-width: 435px) {
   .help-quick { gap: 3px; margin-bottom: 18px; }
   .help-quick-label { width: 100%; }
-  .help-quick-links { column-gap: 2px; }
-  .help-quick-links a { font-size: .88em; }
-  .help-quick-links a:not(.help-setup-link) > svg { display: none; }
+  .help-quick-links { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); }
+  .help-quick-action { min-width: 0; padding-inline: 5px; gap: 4px; font-size: .85em; }
+  .help-quick-action > svg { width: 15px; height: 15px; }
   .help-topic-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .help-guide-static { grid-template-columns: 1fr; gap: 5px; }
   .help-guide-note { max-width: none; }
@@ -200,6 +204,6 @@ a.help-guide-row:hover, button.help-guide-row:hover { background: var(--surface-
 
 @media (forced-colors: active) {
   .help-centre-content :is(a, button):focus-visible, .help-search-field:focus-within { outline-color: Highlight; }
-  .help-search-field, .help-quick-links .help-setup-link { border-color: ButtonText; background: Canvas; }
+  .help-search-field, .help-quick-action { border-color: ButtonText; background: Canvas; }
   .help-topic-list button[aria-pressed='true'] { border-inline-start: 3px solid Highlight; box-shadow: none; }
 }

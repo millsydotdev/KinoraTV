@@ -1,9 +1,7 @@
-import { lazy, Suspense, useMemo, useRef, useState, type ComponentType } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
-import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
-import type { LinkedGlassButtonOptions } from '../vendor/liquid-glass/glass-button'
 import { HELP_ARTICLES, searchHelpArticles, type HelpArticle } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
 import './HelpCentre.css'
@@ -11,18 +9,11 @@ import './HelpCentre.css'
 const TOPICS = ['Basics', 'Media', 'Personalisation', 'Data and privacy', 'Discover'] as const
 type Topic = typeof TOPICS[number] | 'All topics'
 
-const GlassButton = lazy<ComponentType<LinkedGlassButtonOptions>>(() => import('../vendor/liquid-glass/glass-button').then(
-  (module) => ({ default: module.GlassButton }),
-  () => ({ default: ({ children }) => children }),
-))
-
-function SetupHelpLink() {
-  const optical = useOpticalLayerSettings('command')
-  const destination = HELP_ARTICLES.find(({ id }) => id === 'getting-started')?.route ?? '/setup'
-  const link = <Link className="help-setup-link" to={destination}><Icon name="settings" size={17} aria-hidden="true" />Open setup</Link>
-  if (!optical) return link
-  return <Suspense fallback={link}><GlassButton asChild material="tinted" pull={false}>{link}</GlassButton></Suspense>
-}
+const QUICK_HELP = [
+  { label: 'Open setup', route: '/setup', icon: 'settings' },
+  { label: 'Sources', route: '/sources', icon: 'sources' },
+  { label: 'Diagnostics', route: '/settings/data', icon: 'activity' },
+] as const
 
 function GuideRow({ article, setupDone, profileId }: { article: HelpArticle; setupDone: boolean; profileId: string }) {
   const titleId = `help-guide-${article.id}`
@@ -96,9 +87,9 @@ export function HelpCentre() {
         {!searching && <nav className="help-quick" aria-label="Quick help">
           <span className="help-quick-label">Quick help</span>
           <div className="help-quick-links">
-            <SetupHelpLink />
-            <Link to="/sources"><Icon name="sources" size={17} aria-hidden="true" />Manage sources</Link>
-            <Link to="/settings/data"><Icon name="activity" size={17} aria-hidden="true" />Open diagnostics</Link>
+            {QUICK_HELP.map(({ label, route, icon }) => <Link key={route} className="help-quick-action" to={route}>
+              <Icon name={icon} size={17} aria-hidden="true" />{label}
+            </Link>)}
           </div>
         </nav>}
 

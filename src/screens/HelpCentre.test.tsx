@@ -90,10 +90,17 @@ describe('Help and Learning Centre actions', () => {
     expect(document.querySelector('output')?.textContent).toBe('/settings/data')
   })
 
-  it('opens the actual setup flow from Quick help', async () => {
+  it.each([
+    ['Open setup', '/setup'],
+    ['Sources', '/sources'],
+    ['Diagnostics', '/settings/data'],
+  ])('opens %s from Quick help', async (label, path) => {
     await mount()
-    await click('Open setup')
-    expect(document.querySelector('output')?.textContent).toBe('/setup')
+    const shortcuts = document.querySelector('nav[aria-label="Quick help"]')
+    const link = [...shortcuts!.querySelectorAll('a')].find((item) => item.textContent === label)!
+    expect(link.getAttribute('href')).toBe(path)
+    await act(async () => link.click())
+    expect(document.querySelector('output')?.textContent).toBe(path)
   })
 
   it('hands version history and tour actions to their owning flows', async () => {
