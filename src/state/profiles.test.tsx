@@ -367,6 +367,34 @@ describe('ProfileProvider and useProfiles', () => {
     vi.restoreAllMocks()
   })
 
+  it('restores preceding primary-only records if a later local cleanup write fails', async () => {
+    await act(async () => { root.render(<ProfileProvider><Harness /></ProfileProvider>) })
+    let siblingId = ''
+    await act(async () => { siblingId = currentContext!.addProfile('Disposable sibling').id })
+    await act(async () => currentContext!.switchProfile(siblingId))
+    localStorage.setItem('kinora.library.v2', '{"watchlist":["movie:primary"]}')
+    localStorage.setItem('kinora.prefs.v2', '{"theme":"slate"}')
+    const originalRemove = localStorage.removeItem.bind(localStorage)
+    const remove = vi.spyOn(localStorage, 'removeItem').mockImplementation((key) => {
+      if (key === 'kinora.prefs.v2') throw new Error('Fixture storage error')
+      originalRemove(key)
+    })
+
+    let deleted = true
+    try {
+      await act(async () => { deleted = await currentContext!.deleteProfile('default') })
+      expect(remove).toHaveBeenCalledWith('kinora.library.v2')
+      expect(remove).toHaveBeenCalledWith('kinora.prefs.v2')
+      expect(deleted).toBe(false)
+      expect(currentContext?.profiles.some((profile) => profile.id === 'default')).toBe(true)
+      expect(currentContext?.activeProfile.id).toBe(siblingId)
+      expect(localStorage.getItem('kinora.library.v2')).toBe('{"watchlist":["movie:primary"]}')
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe('{"theme":"slate"}')
+    } finally {
+      remove.mockRestore()
+    }
+  })
+
   it('clears secure Trakt credentials before deleting a native profile', async () => {
     await act(async () => {
       root.render(<ProfileProvider><Harness /></ProfileProvider>)

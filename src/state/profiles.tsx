@@ -40,6 +40,20 @@ interface ProfileContextType {
 
 const PROFILES_KEY = 'kinora.profiles.v1'
 const ACTIVE_PROFILE_KEY = 'kinora.active_profile.v1'
+
+// These unsuffixed keys are read and written for the primary profile only.
+// Never infer ownership from other unsuffixed Kinora keys: settings, sources and sample data may be shared.
+const PRIMARY_PROFILE_STORAGE_KEYS = new Set([
+  'kinora.library.v1', // Primary profile's migration source.
+  'kinora.library.v2',
+  'kinora.prefs.v2',
+  'kinora.userPreferences.v1', // Primary profile's compatibility alias.
+  'kinora.onboarding.v2',
+  'kinora.personalMediaLibrary.v1',
+  'kinora.audio_queue.v1',
+  'kinora.recently_played_stations.v1',
+  'kinora.appearance.looks.v1',
+])
 const PARENTAL_PIN_KEY = 'kinora.parental_pin.v1'
 const PARENTAL_PIN_SECURE_KEY = 'kinora.parental_pin_secure.v1'
 
@@ -340,7 +354,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     try {
       const suffix = `.${id}`
       const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
-        .filter((key): key is string => key !== null && key.startsWith('kinora.') && key.endsWith(suffix))
+        .filter((key): key is string => key !== null && key.startsWith('kinora.')
+          && (key.endsWith(suffix) || (id === 'default' && PRIMARY_PROFILE_STORAGE_KEYS.has(key))))
       scopedEntries = keys.map((key) => [key, localStorage.getItem(key) ?? ''])
       for (const [key] of scopedEntries) localStorage.removeItem(key)
     } catch {

@@ -536,6 +536,50 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.library.v2.sibling-fixture')!)).toEqual(sibling)
   })
 
+  it('purges the inactive primary profile’s owned records without changing sibling or global records', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'sibling-fixture', name: 'Sibling', avatarColor: '#123456', avatarIcon: 'star', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'sibling-fixture')
+    const removedKeys = [
+      'kinora.library.v1', 'kinora.library.v2', 'kinora.prefs.v2', 'kinora.userPreferences.v1',
+      'kinora.onboarding.v2', 'kinora.personalMediaLibrary.v1', 'kinora.audio_queue.v1',
+      'kinora.recently_played_stations.v1', 'kinora.appearance.looks.v1',
+      'kinora.userPreferences.v1.default',
+    ]
+    const untouched = {
+      'kinora.library.v2.sibling-fixture': '{"favourites":[],"watchlist":["movie:sibling"],"progress":{},"watched":[],"history":[],"collections":[],"reminders":[],"recentSearches":[]}',
+      'kinora.feature_flags.v1': '{"sourceDiscovery":false}',
+      'kinora.local_libraries.v1': '[]',
+      'kinora.vendor.fixture': '{"name":"Untouched vendor fixture"}',
+    }
+    for (const key of removedKeys) localStorage.setItem(key, JSON.stringify({ fixture: 'default only' }))
+    for (const [key, data] of Object.entries(untouched)) localStorage.setItem(key, data)
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/profiles']}>
+          <ProfileProvider><ToastProvider><StoreProvider initialDemo={false}>
+            <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+          </StoreProvider></ToastProvider></ProfileProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+    const deleteButton = document.querySelector<HTMLButtonElement>('[aria-label="Delete profile Primary User"]')!
+    expect(deleteButton).toBeTruthy()
+    expect(document.querySelector('[aria-label="Delete profile Sibling"]')).toBeNull()
+    await act(async () => deleteButton.click())
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!
+    expect(dialog.textContent).toContain('Delete household profile?')
+    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Delete profile')!
+    await act(async () => confirm.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted profile “Primary User”'))
+    expect(removedKeys.map((key) => localStorage.getItem(key))).toEqual(removedKeys.map(() => null))
+    for (const [key, data] of Object.entries(untouched)) expect(localStorage.getItem(key)).toBe(data)
+  })
+
   it('reports when profile-scoped backup preferences cannot be saved', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
