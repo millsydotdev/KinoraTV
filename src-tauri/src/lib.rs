@@ -729,7 +729,7 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn start_download(
+    async fn start_download(
         url: String,
         title: String,
         kind: String,
@@ -737,39 +737,41 @@ mod desktop {
         artwork_url: Option<String>,
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
     ) -> Result<downloader::DownloadItem, ingest::IngestError> {
-        downloader.start_download(&url, &title, &kind, &extension, artwork_url)
+        downloader
+            .start_download(&url, &title, &kind, &extension, artwork_url)
+            .await
     }
 
     #[tauri::command]
-    fn pause_download(
+    async fn pause_download(
         id: String,
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
     ) -> Result<downloader::DownloadItem, ingest::IngestError> {
-        downloader.pause_download(&id)
+        downloader.pause_download(&id).await
     }
 
     #[tauri::command]
-    fn resume_download(
+    async fn resume_download(
         id: String,
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
     ) -> Result<downloader::DownloadItem, ingest::IngestError> {
-        downloader.resume_download(&id)
+        downloader.resume_download(&id).await
     }
 
     #[tauri::command]
-    fn cancel_download(
+    async fn cancel_download(
         id: String,
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
     ) -> Result<(), ingest::IngestError> {
-        downloader.cancel_download(&id)
+        downloader.cancel_download(&id).await
     }
 
     #[tauri::command]
-    fn delete_download(
+    async fn delete_download(
         id: String,
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
     ) -> Result<(), ingest::IngestError> {
-        downloader.delete_download(&id)
+        downloader.delete_download(&id).await
     }
 
     #[tauri::command]

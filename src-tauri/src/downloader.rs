@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch, Mutex as AsyncMutex};
 
 use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
@@ -109,15 +109,26 @@ pub struct DownloadReply {
     pub body: Vec<u8>,
 }
 
+struct DownloadWorker {
+    cancel: broadcast::Sender<()>,
+    done: watch::Receiver<bool>,
+}
+
 pub struct DownloadEngine {
     data_dir: Option<PathBuf>,
     items: Mutex<Vec<DownloadItem>>,
-    cancel_transmitters: Mutex<HashMap<String, broadcast::Sender<()>>>,
+    workers: Mutex<HashMap<String, DownloadWorker>>,
+    lifecycle: AsyncMutex<()>,
+    policy: Policy,
     persist_lock: Mutex<()>,
 }
 
 impl DownloadEngine {
     pub fn new(app_data_dir: Option<PathBuf>) -> Arc<Self> {
+        Self::new_with_policy(app_data_dir, Policy::default())
+    }
+
+    fn new_with_policy(app_data_dir: Option<PathBuf>, policy: Policy) -> Arc<Self> {
         let downloads_dir = app_data_dir.as_ref().map(|d| d.join("downloads"));
         let mut loaded_items = Vec::new();
 
@@ -142,7 +153,9 @@ impl DownloadEngine {
         Arc::new(Self {
             data_dir: downloads_dir,
             items: Mutex::new(loaded_items),
-            cancel_transmitters: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
+            lifecycle: AsyncMutex::new(()),
+            policy,
             persist_lock: Mutex::new(()),
         })
     }
@@ -190,7 +203,7 @@ impl DownloadEngine {
         self.items.lock().ok()?.iter().find(|i| i.id == id).cloned()
     }
 
-    pub fn start_download(
+    pub async fn start_download(
         self: &Arc<Self>,
         url: &str,
         title: &str,
@@ -198,6 +211,7 @@ impl DownloadEngine {
         extension: &str,
         artwork_url: Option<String>,
     ) -> Result<DownloadItem, IngestError> {
+        let _transition = self.lifecycle.lock().await;
         let item = self.queue_download(url, title, kind, extension, artwork_url)?;
         self.spawn_worker(item.id.clone());
         Ok(item)
@@ -211,8 +225,7 @@ impl DownloadEngine {
         extension: &str,
         artwork_url: Option<String>,
     ) -> Result<DownloadItem, IngestError> {
-        let policy = Policy::default();
-        fetch::check_url(url, &policy)?;
+        fetch::check_url(url, &self.policy)?;
 
         let id = Self::rand_id();
         let safe_ext = extension
@@ -258,35 +271,61 @@ impl DownloadEngine {
         Ok(item)
     }
 
-    pub fn pause_download(&self, id: &str) -> Result<DownloadItem, IngestError> {
-        let mut guard = self.items.lock().unwrap();
-        let item = guard
-            .iter_mut()
-            .find(|i| i.id == id)
-            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
-
-        if item.status == DownloadStatus::Completed {
-            return Ok(item.clone());
+    pub async fn pause_download(&self, id: &str) -> Result<DownloadItem, IngestError> {
+        let _transition = self.lifecycle.lock().await;
+        {
+            let mut items = self.items.lock().unwrap();
+            let item = items
+                .iter_mut()
+                .find(|i| i.id == id)
+                .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
+            if matches!(
+                item.status,
+                DownloadStatus::Completed | DownloadStatus::Cancelled
+            ) {
+                return Ok(item.clone());
+            }
+            item.status = DownloadStatus::Paused;
+            item.speed_bps = 0;
+            item.eta_seconds = None;
         }
 
-        item.status = DownloadStatus::Paused;
-        item.speed_bps = 0;
-        item.eta_seconds = None;
-        let result = item.clone();
+        self.stop_worker(id).await;
 
-        // Send cancel signal to active task
-        if let Ok(mut txs) = self.cancel_transmitters.lock() {
-            if let Some(tx) = txs.remove(id) {
-                let _ = tx.send(());
+        // A write already in progress may have finished after the last UI update.
+        // Report the actual bytes held once the writer has closed the file.
+        {
+            let mut items = self.items.lock().unwrap();
+            if let Some(item) = items.iter_mut().find(|i| i.id == id) {
+                if let Some(len) = item
+                    .file_path
+                    .as_ref()
+                    .and_then(|path| fs::metadata(path).ok())
+                    .map(|m| m.len())
+                {
+                    item.downloaded_bytes = len;
+                }
+            }
+        }
+        self.persist();
+        self.get(id)
+            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))
+    }
+
+    pub async fn resume_download(self: &Arc<Self>, id: &str) -> Result<DownloadItem, IngestError> {
+        let _transition = self.lifecycle.lock().await;
+        if let Some(item) = self.get(id) {
+            if matches!(
+                item.status,
+                DownloadStatus::Completed | DownloadStatus::Downloading | DownloadStatus::Queued
+            ) {
+                return Ok(item);
             }
         }
 
-        drop(guard);
-        self.persist();
-        Ok(result)
-    }
-
-    pub fn resume_download(self: &Arc<Self>, id: &str) -> Result<DownloadItem, IngestError> {
+        // A dropped pause/cancel command may have left a handle to a stopping writer.
+        // Never start the replacement while that writer still owns an open file.
+        self.stop_worker(id).await;
         let (result, start_worker) = self.queue_resume(id)?;
         if start_worker {
             self.spawn_worker(id.to_string());
@@ -316,28 +355,26 @@ impl DownloadEngine {
         Ok((result, true))
     }
 
-    pub fn cancel_download(&self, id: &str) -> Result<(), IngestError> {
-        // Send cancel signal
-        if let Ok(mut txs) = self.cancel_transmitters.lock() {
-            if let Some(tx) = txs.remove(id) {
-                let _ = tx.send(());
-            }
+    pub async fn cancel_download(&self, id: &str) -> Result<(), IngestError> {
+        let _transition = self.lifecycle.lock().await;
+        self.cancel_in_transition(id).await
+    }
+
+    async fn cancel_in_transition(&self, id: &str) -> Result<(), IngestError> {
+        {
+            let mut items = self.items.lock().unwrap();
+            let item = items
+                .iter_mut()
+                .find(|i| i.id == id)
+                .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
+            item.status = DownloadStatus::Cancelled;
+            item.speed_bps = 0;
+            item.eta_seconds = None;
         }
 
-        let mut guard = self.items.lock().unwrap();
-        let item = guard
-            .iter_mut()
-            .find(|i| i.id == id)
-            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
-
-        item.status = DownloadStatus::Cancelled;
-        item.speed_bps = 0;
-        item.eta_seconds = None;
-
-        let file_path = item.file_path.clone();
-
-        drop(guard);
         self.persist();
+        self.stop_worker(id).await;
+        let file_path = self.get(id).and_then(|item| item.file_path);
         if let Some(path) = file_path {
             if let Err(error) = fs::remove_file(path) {
                 if error.kind() != std::io::ErrorKind::NotFound {
@@ -351,8 +388,9 @@ impl DownloadEngine {
         Ok(())
     }
 
-    pub fn delete_download(&self, id: &str) -> Result<(), IngestError> {
-        self.cancel_download(id)?;
+    pub async fn delete_download(&self, id: &str) -> Result<(), IngestError> {
+        let _transition = self.lifecycle.lock().await;
+        self.cancel_in_transition(id).await?;
 
         let mut guard = self.items.lock().unwrap();
         let idx = guard
@@ -400,214 +438,242 @@ impl DownloadEngine {
         Ok(())
     }
 
+    async fn stop_worker(&self, id: &str) {
+        let done = {
+            let workers = self.workers.lock().unwrap();
+            workers.get(id).map(|worker| {
+                let _ = worker.cancel.send(());
+                worker.done.clone()
+            })
+        };
+        if let Some(mut done) = done {
+            // Keep the handle registered until shutdown even if the calling future drops.
+            // A closed channel also means the writer future was dropped.
+            let _ = done.wait_for(|finished| *finished).await;
+            self.workers.lock().unwrap().remove(id);
+        }
+    }
+
     fn spawn_worker(self: &Arc<Self>, id: String) {
-        let (tx, mut rx) = broadcast::channel(1);
+        let (cancel, rx) = broadcast::channel(1);
+        let (done_tx, done) = watch::channel(false);
         {
-            let mut txs = self.cancel_transmitters.lock().unwrap();
-            txs.insert(id.clone(), tx);
+            let mut workers = self.workers.lock().unwrap();
+            workers.retain(|_, worker| !*worker.done.borrow() && worker.done.has_changed().is_ok());
+            let previous = workers.insert(id.clone(), DownloadWorker { cancel, done });
+            debug_assert!(previous.is_none(), "download worker already registered");
+        }
+        let engine = Arc::clone(self);
+        tokio::spawn(async move {
+            engine.run_worker(id, rx).await;
+            let _ = done_tx.send(true);
+        });
+    }
+
+    async fn run_worker(&self, id: String, mut rx: broadcast::Receiver<()>) {
+        let engine = self;
+        let item_opt = engine.get(&id);
+        let item = match item_opt {
+            Some(i) => i,
+            None => return,
+        };
+
+        if item.status == DownloadStatus::Paused || item.status == DownloadStatus::Cancelled {
+            return;
         }
 
-        let engine = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
-            let item_opt = engine.get(&id);
-            let item = match item_opt {
-                Some(i) => i,
-                None => return,
-            };
-
-            if item.status == DownloadStatus::Paused || item.status == DownloadStatus::Cancelled {
+        let data_dir = match engine.data_dir {
+            Some(ref d) => d.clone(),
+            None => {
+                engine.mark_failed(&id, "Download directory unavailable.");
                 return;
             }
+        };
 
-            let data_dir = match engine.data_dir {
-                Some(ref d) => d.clone(),
-                None => {
-                    engine.mark_failed(&id, "Download directory unavailable.");
-                    return;
-                }
-            };
+        let item_dir = data_dir.join(&id);
+        if let Err(e) = fs::create_dir_all(&item_dir) {
+            engine.mark_failed(&id, &format!("Could not create download directory: {e}"));
+            return;
+        }
 
-            let item_dir = data_dir.join(&id);
-            if let Err(e) = fs::create_dir_all(&item_dir) {
-                engine.mark_failed(&id, &format!("Could not create download directory: {e}"));
+        let file_name = format!("video.{}", item.extension);
+        let target_path = item_dir.join(&file_name);
+        let target_path_str = target_path.to_string_lossy().to_string();
+
+        // Check existing file size for range resumption
+        let mut existing_bytes: u64 = 0;
+        if let Ok(metadata) = fs::metadata(&target_path) {
+            existing_bytes = metadata.len();
+        }
+
+        engine.update_status(
+            &id,
+            DownloadStatus::Downloading,
+            Some(target_path_str.clone()),
+        );
+
+        let client = match fetch::guarded_client(&self.policy) {
+            Ok(c) => c,
+            Err(e) => {
+                engine.mark_failed(&id, &format!("Client error: {e}"));
                 return;
             }
+        };
 
-            let file_name = format!("video.{}", item.extension);
-            let target_path = item_dir.join(&file_name);
-            let target_path_str = target_path.to_string_lossy().to_string();
+        let mut req = client.get(&item.url);
+        if existing_bytes > 0 {
+            req = req.header("Range", format!("bytes={existing_bytes}-"));
+        }
 
-            // Check existing file size for range resumption
-            let mut existing_bytes: u64 = 0;
-            if let Ok(metadata) = fs::metadata(&target_path) {
-                existing_bytes = metadata.len();
-            }
-
-            engine.update_status(
-                &id,
-                DownloadStatus::Downloading,
-                Some(target_path_str.clone()),
-            );
-
-            let policy = Policy::default();
-            let client = match fetch::guarded_client(&policy) {
-                Ok(c) => c,
-                Err(e) => {
-                    engine.mark_failed(&id, &format!("Client error: {e}"));
-                    return;
-                }
-            };
-
-            let mut req = client.get(&item.url);
-            if existing_bytes > 0 {
-                req = req.header("Range", format!("bytes={existing_bytes}-"));
-            }
-
-            let mut res = match req.send().await {
-                Ok(r) => r,
-                Err(e) => {
-                    engine.mark_failed(&id, &format!("Network request failed: {e}"));
-                    return;
-                }
-            };
-
-            let status = res.status();
-            let is_partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
-            let is_ok = status == reqwest::StatusCode::OK;
-
-            if !is_partial && !is_ok {
-                engine.mark_failed(&id, &format!("HTTP server responded with status: {status}"));
+        let response = tokio::select! {
+            biased;
+            _ = rx.recv() => return,
+            response = req.send() => response,
+        };
+        let mut res = match response {
+            Ok(r) => r,
+            Err(e) => {
+                engine.mark_failed(&id, &format!("Network request failed: {e}"));
                 return;
             }
+        };
 
-            if let Some(ct) = res
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-            {
-                if is_adaptive_manifest_content_type(ct) {
-                    engine.mark_failed(
-                        &id,
-                        "Server returned an HLS/DASH manifest rather than a progressive media file.",
-                    );
-                    return;
-                }
-            }
+        let status = res.status();
+        let is_partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let is_ok = status == reqwest::StatusCode::OK;
 
-            let content_len = res.content_length();
-            if content_len.is_some_and(|len| len > MAX_DOWNLOAD_SIZE_BYTES) {
+        if !is_partial && !is_ok {
+            engine.mark_failed(&id, &format!("HTTP server responded with status: {status}"));
+            return;
+        }
+
+        if let Some(ct) = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        {
+            if is_adaptive_manifest_content_type(ct) {
                 engine.mark_failed(
                     &id,
-                    "Download exceeds maximum permitted file size of 50 GB.",
+                    "Server returned an HLS/DASH manifest rather than a progressive media file.",
                 );
                 return;
             }
-            let total_bytes = if is_partial {
-                let range = res
-                    .headers()
-                    .get(reqwest::header::CONTENT_RANGE)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| validate_content_range(value, existing_bytes, content_len));
-                match range {
-                    Some(total) if total <= MAX_DOWNLOAD_SIZE_BYTES => total,
-                    _ => {
-                        engine
-                            .mark_failed(&id, "Server returned an invalid byte range for resume.");
-                        return;
-                    }
-                }
-            } else {
-                existing_bytes = 0; // Server doesn't support ranges; overwrite from 0
-                content_len.unwrap_or(0)
-            };
+        }
 
-            let mut file = match OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(!is_partial)
-                .open(&target_path)
-            {
-                Ok(f) => f,
-                Err(e) => {
-                    engine.mark_failed(&id, &format!("Failed to open file: {e}"));
+        let content_len = res.content_length();
+        if content_len.is_some_and(|len| len > MAX_DOWNLOAD_SIZE_BYTES) {
+            engine.mark_failed(
+                &id,
+                "Download exceeds maximum permitted file size of 50 GB.",
+            );
+            return;
+        }
+        let total_bytes = if is_partial {
+            let range = res
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| validate_content_range(value, existing_bytes, content_len));
+            match range {
+                Some(total) if total <= MAX_DOWNLOAD_SIZE_BYTES => total,
+                _ => {
+                    engine.mark_failed(&id, "Server returned an invalid byte range for resume.");
                     return;
                 }
-            };
-
-            if is_partial {
-                let _ = file.seek(SeekFrom::Start(existing_bytes));
-            } else {
-                let _ = file.set_len(0);
-                let _ = file.seek(SeekFrom::Start(0));
             }
+        } else {
+            existing_bytes = 0; // Server doesn't support ranges; overwrite from 0
+            content_len.unwrap_or(0)
+        };
 
-            let mut current_downloaded = existing_bytes;
-            let mut last_instant = Instant::now();
-            let mut bytes_since_last = 0u64;
+        let mut file = match OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(!is_partial)
+            .open(&target_path)
+        {
+            Ok(f) => f,
+            Err(e) => {
+                engine.mark_failed(&id, &format!("Failed to open file: {e}"));
+                return;
+            }
+        };
 
-            loop {
-                tokio::select! {
-                    _ = rx.recv() => {
-                        // Cancellation or Pause received
-                        let _ = file.flush();
-                        return;
-                    }
-                    chunk = res.chunk() => {
-                        match chunk {
-                            Ok(Some(bytes)) => {
-                                let len = bytes.len() as u64;
-                                let Some(next_downloaded) = checked_download_progress(current_downloaded, len, total_bytes) else {
-                                    engine.mark_failed(&id, "Download exceeded its declared or maximum size.");
-                                    return;
+        if is_partial {
+            let _ = file.seek(SeekFrom::Start(existing_bytes));
+        } else {
+            let _ = file.set_len(0);
+            let _ = file.seek(SeekFrom::Start(0));
+        }
+
+        let mut current_downloaded = existing_bytes;
+        let mut last_instant = Instant::now();
+        let mut bytes_since_last = 0u64;
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = rx.recv() => {
+                    // Cancellation or Pause received
+                    let _ = file.flush();
+                    return;
+                }
+                chunk = res.chunk() => {
+                    match chunk {
+                        Ok(Some(bytes)) => {
+                            let len = bytes.len() as u64;
+                            let Some(next_downloaded) = checked_download_progress(current_downloaded, len, total_bytes) else {
+                                engine.mark_failed(&id, "Download exceeded its declared or maximum size.");
+                                return;
+                            };
+                            if let Err(e) = file.write_all(&bytes) {
+                                engine.mark_failed(&id, &format!("File write error: {e}"));
+                                return;
+                            }
+
+                            current_downloaded = next_downloaded;
+                            bytes_since_last += len;
+
+                            if last_instant.elapsed() >= Duration::from_millis(500) {
+                                let elapsed_secs = last_instant.elapsed().as_secs_f64();
+                                let speed_bps = if elapsed_secs > 0.0 {
+                                    (bytes_since_last as f64 / elapsed_secs) as u64
+                                } else {
+                                    0
                                 };
-                                if let Err(e) = file.write_all(&bytes) {
-                                    engine.mark_failed(&id, &format!("File write error: {e}"));
-                                    return;
-                                }
 
-                                current_downloaded = next_downloaded;
-                                bytes_since_last += len;
+                                let eta_seconds = if speed_bps > 0 && total_bytes > current_downloaded {
+                                    Some((total_bytes - current_downloaded) / speed_bps)
+                                } else {
+                                    None
+                                };
 
-                                if last_instant.elapsed() >= Duration::from_millis(500) {
-                                    let elapsed_secs = last_instant.elapsed().as_secs_f64();
-                                    let speed_bps = if elapsed_secs > 0.0 {
-                                        (bytes_since_last as f64 / elapsed_secs) as u64
-                                    } else {
-                                        0
-                                    };
+                                engine.update_progress(&id, current_downloaded, total_bytes, speed_bps, eta_seconds);
 
-                                    let eta_seconds = if speed_bps > 0 && total_bytes > current_downloaded {
-                                        Some((total_bytes - current_downloaded) / speed_bps)
-                                    } else {
-                                        None
-                                    };
-
-                                    engine.update_progress(&id, current_downloaded, total_bytes, speed_bps, eta_seconds);
-
-                                    last_instant = Instant::now();
-                                    bytes_since_last = 0;
-                                }
+                                last_instant = Instant::now();
+                                bytes_since_last = 0;
                             }
-                            Ok(None) => {
-                                // Stream completed
-                                let _ = file.flush();
-                                if total_bytes > 0 && current_downloaded != total_bytes {
-                                    engine.mark_failed(&id, "Download ended before its declared size.");
-                                    return;
-                                }
-                                engine.mark_completed(&id, &target_path_str, current_downloaded);
+                        }
+                        Ok(None) => {
+                            // Stream completed
+                            let _ = file.flush();
+                            if total_bytes > 0 && current_downloaded != total_bytes {
+                                engine.mark_failed(&id, "Download ended before its declared size.");
                                 return;
                             }
-                            Err(e) => {
-                                let _ = file.flush();
-                                engine.mark_failed(&id, &format!("Stream read error: {e}"));
-                                return;
-                            }
+                            engine.mark_completed(&id, &target_path_str, current_downloaded);
+                            return;
+                        }
+                        Err(e) => {
+                            let _ = file.flush();
+                            engine.mark_failed(&id, &format!("Stream read error: {e}"));
+                            return;
                         }
                     }
                 }
             }
-        });
+        }
     }
 
     fn update_status(&self, id: &str, status: DownloadStatus, file_path: Option<String>) {
@@ -874,6 +940,7 @@ impl DownloadEngine {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn into_response(reply: DownloadReply) -> tauri::http::Response<Vec<u8>> {
     let mut builder = tauri::http::Response::builder().status(reply.status);
     for (name, val) in reply.headers {
@@ -1005,8 +1072,8 @@ mod tests {
         assert_eq!(saved[0].status, DownloadStatus::Paused);
     }
 
-    #[test]
-    fn pause_and_cancel_state_transitions() {
+    #[tokio::test]
+    async fn pause_and_cancel_state_transitions() {
         let temp = TempDir::new("lifecycle");
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
 
@@ -1020,7 +1087,7 @@ mod tests {
             )
             .unwrap();
 
-        let paused = engine.pause_download(&item.id).unwrap();
+        let paused = engine.pause_download(&item.id).await.unwrap();
         assert_eq!(paused.status, DownloadStatus::Paused);
 
         let (resumed, start_worker) = engine.queue_resume(&item.id).unwrap();
@@ -1029,7 +1096,7 @@ mod tests {
         let (_, duplicate_worker) = engine.queue_resume(&item.id).unwrap();
         assert!(!duplicate_worker);
 
-        engine.cancel_download(&item.id).unwrap();
+        engine.cancel_download(&item.id).await.unwrap();
         engine.mark_failed(&item.id, "Late network failure.");
         let cancelled = engine.get(&item.id).unwrap();
         assert_eq!(cancelled.status, DownloadStatus::Cancelled);
@@ -1040,8 +1107,8 @@ mod tests {
         assert_eq!(still_cancelled.downloaded_bytes, 0);
     }
 
-    #[test]
-    fn delete_removes_item_and_filesystem_content() {
+    #[tokio::test]
+    async fn delete_removes_item_and_filesystem_content() {
         let temp = TempDir::new("delete");
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
 
@@ -1056,12 +1123,12 @@ mod tests {
             .unwrap();
 
         assert_eq!(engine.list().len(), 1);
-        engine.delete_download(&item.id).unwrap();
+        engine.delete_download(&item.id).await.unwrap();
         assert_eq!(engine.list().len(), 0);
     }
 
-    #[test]
-    fn failed_download_file_deletion_keeps_metadata_and_reports_error() {
+    #[tokio::test]
+    async fn failed_download_file_deletion_keeps_metadata_and_reports_error() {
         let temp = TempDir::new("delete-failure");
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
         let item = engine
@@ -1089,12 +1156,216 @@ mod tests {
             .unwrap()
             .file_path = Some(path.to_string_lossy().into_owned());
 
-        assert!(engine.delete_download(&item.id).is_err());
+        assert!(engine.delete_download(&item.id).await.is_err());
         assert!(engine.get(&item.id).is_some());
         assert_eq!(
             engine.get(&item.id).unwrap().status,
             DownloadStatus::Cancelled
         );
+    }
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+
+        let mut request = Vec::new();
+        let mut bytes = [0; 1024];
+        while !request.ends_with(b"\r\n\r\n") {
+            let n = stream.read(&mut bytes).await.unwrap();
+            assert!(n > 0, "client disconnected before sending request");
+            request.extend_from_slice(&bytes[..n]);
+        }
+        String::from_utf8(request).unwrap()
+    }
+
+    async fn fixture_listener() -> (tokio::net::TcpListener, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        (listener, format!("http://{address}/video.mp4"))
+    }
+
+    fn loopback_engine(temp: &TempDir) -> Arc<DownloadEngine> {
+        DownloadEngine::new_with_policy(
+            Some(temp.path().to_path_buf()),
+            Policy {
+                allow_loopback: true,
+                ..Policy::default()
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn delete_interrupts_header_wait_and_does_not_leave_a_directory() {
+        use tokio::io::AsyncReadExt;
+
+        let temp = TempDir::new("pending-headers");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = engine
+            .start_download(&url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_request(&mut stream)
+            .await
+            .starts_with("GET /video.mp4"));
+
+        // No response headers are sent. Deletion must not wait for the HTTP timeout.
+        tokio::time::timeout(Duration::from_secs(2), engine.delete_download(&item.id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), stream.read(&mut [0]))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+        assert!(engine.get(&item.id).is_none());
+        assert!(!temp.path().join("downloads").join(&item.id).exists());
+    }
+
+    #[tokio::test]
+    async fn cancel_waits_for_writer_shutdown_even_if_first_caller_was_dropped() {
+        use tokio::sync::oneshot;
+
+        let temp = TempDir::new("no-write-after-cancel");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let item = engine
+            .queue_download(
+                "http://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let directory = temp.path().join("downloads").join(&item.id);
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("video.mp4");
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&target)
+            .unwrap();
+        engine.update_status(
+            &item.id,
+            DownloadStatus::Downloading,
+            Some(target.to_string_lossy().into()),
+        );
+        let (cancel, mut cancelled) = broadcast::channel(1);
+        let (done_tx, done) = watch::channel(false);
+        let (signal, stopped) = oneshot::channel();
+        let (release, start_drop) = oneshot::channel();
+        engine
+            .workers
+            .lock()
+            .unwrap()
+            .insert(item.id.clone(), DownloadWorker { cancel, done });
+        let worker = tokio::spawn(async move {
+            cancelled.recv().await.unwrap();
+            signal.send(()).unwrap();
+            start_drop.await.unwrap();
+            file.write_all(b"last in-flight chunk").unwrap();
+            drop(file);
+            done_tx.send(true).unwrap();
+        });
+
+        {
+            let first_cancel = engine.cancel_download(&item.id);
+            tokio::pin!(first_cancel);
+            tokio::select! {
+                _ = &mut first_cancel => panic!("file cleanup started while its writer was active"),
+                signal = stopped => signal.unwrap(),
+            };
+        }
+        assert!(target.exists());
+        assert!(engine.workers.lock().unwrap().contains_key(&item.id));
+
+        let retry = engine.cancel_download(&item.id);
+        tokio::pin!(retry);
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut retry)
+            .await
+            .is_err());
+        assert!(target.exists());
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), &mut retry)
+            .await
+            .unwrap()
+            .unwrap();
+        worker.await.unwrap();
+        assert!(!target.exists());
+        assert_eq!(
+            engine.get(&item.id).unwrap().status,
+            DownloadStatus::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn rapid_pause_and_two_resumes_only_start_one_replacement_writer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let temp = TempDir::new("rapid-resume");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = engine
+            .start_download(&url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut first, _) = listener.accept().await.unwrap();
+        read_request(&mut first).await;
+
+        let results = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                engine.pause_download(&item.id),
+                engine.resume_download(&item.id),
+                engine.resume_download(&item.id)
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(results.0.unwrap().status, DownloadStatus::Paused);
+        assert_eq!(results.1.unwrap().status, DownloadStatus::Downloading);
+        assert_eq!(results.2.unwrap().status, DownloadStatus::Downloading);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), first.read(&mut [0]))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+
+        let (mut next, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut next).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(40), listener.accept())
+                .await
+                .is_err()
+        );
+        next.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nvideo")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let updated = engine.get(&item.id).unwrap();
+                if updated.status == DownloadStatus::Completed {
+                    assert_eq!(updated.downloaded_bytes, 5);
+                    assert_eq!(fs::read(updated.file_path.unwrap()).unwrap(), b"video");
+                    break;
+                }
+                assert_ne!(updated.status, DownloadStatus::Failed);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
