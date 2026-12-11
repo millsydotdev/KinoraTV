@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
+import { isEducationLesson } from '../lib/educationLessons'
 import { inNativeShell, loadProgrammeArtwork } from '../lib/native'
 import { Icon, type IconName } from './Icon'
 import { MediaContextMenu } from './MediaContextMenu'
@@ -67,6 +68,7 @@ function getMonogram(name: string): string {
 }
 
 export function getRoleLabel(res: MediaResource): string {
+  if (isEducationLesson(res)) return 'Lesson video'
   if (res.resourceType === 'stream') return res.category === 'radio' ? 'Radio Station' : 'Live Stream'
   if (res.resourceType === 'rss') return 'Podcast Show'
   if (res.resourceType === 'archive') return 'Media Archive'
@@ -97,7 +99,7 @@ export function ResourceCard({
   const hue = resource.accentHue ?? 215
   const iconName = resource.artworkFallbackIcon ?? getCategoryIcon(resource.category)
   const computedVariant = variant ?? getDefaultVariant(resource.category)
-  const isPlayable = hasDirectResourcePlayback(resource)
+  const isPlayable = !isEducationLesson(resource) && hasDirectResourcePlayback(resource)
   const { capability } = classifyMediaResource(resource, inLibrary)
   const isLogo = isLogoArtwork(resource)
   const roleLabel = getRoleLabel(resource)

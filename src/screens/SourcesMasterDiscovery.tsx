@@ -6,6 +6,7 @@ import { StateBlock } from '../components/ui'
 import { useToast } from '../components/Toast'
 import { useStore } from '../state/store'
 import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
+import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
 import { fetchGuide, fetchPlaylist, guideProgrammes } from '../lib/native'
 import { addressLabel, readForPreview } from '../state/playlists'
@@ -53,7 +54,7 @@ export function SourcesMasterDiscovery() {
   const [detailResourceId, setDetailResourceId] = useState<string | null>(null)
   const [importingId, setImportingId] = useState<string | null>(null)
 
-  const allResources = store.mediaLibrary.allResources
+  const allResources = useMemo(() => store.mediaLibrary.allResources.filter((resource) => !isEducationLesson(resource)), [store.mediaLibrary.allResources])
 
   // Extract unique countries and languages for dropdowns
   const availableCountries = useMemo(() => {

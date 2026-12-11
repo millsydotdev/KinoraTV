@@ -1,35 +1,68 @@
+import { useId } from 'react'
+import { Link } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
+import { educationLessonRef, playableEducationLessons } from '../lib/educationLessons'
+import { useStore } from '../state/store'
+import './EducationScreen.css'
 
 export function EducationScreen() {
-  const customHero = (
-    <div className="media-hero-banner edu-hero">
-      <div className="media-hero-content">
-        <span className="media-hero-kicker">OPEN LEARNING & ACADEMIC REPOSITORIES</span>
-        <h2 className="media-hero-title">Educational Media & Lectures</h2>
-        <p className="media-hero-subtitle">
-          University lecture archives, open courseware video libraries, computer science curricula, and STEM tutorials
-          from MIT, Yale, Khan Academy, and leading global academic institutions.
-        </p>
+  const { mediaLibrary, isKidsMode } = useStore()
+  const lessonsHeading = useId()
+  const lessonGroups = new Map<string, ReturnType<typeof playableEducationLessons>>()
+  if (!isKidsMode) {
+    for (const lesson of playableEducationLessons(mediaLibrary.mySources)) {
+      const topic = lesson.subcategory.trim() || 'Other lessons'
+      const group = lessonGroups.get(topic) ?? []
+      group.push(lesson)
+      lessonGroups.set(topic, group)
+    }
+  }
 
-        <div className="media-hero-stats">
-          <span className="media-stat-item">
-            <Icon name="folder" size={14} /> <strong>MIT OpenCourseWare</strong> Full Courses
-          </span>
-          <span className="media-stat-separator" aria-hidden="true">·</span>
-          <span className="media-stat-item">
-            <Icon name="play" size={14} /> <strong>Open Yale</strong> Lectures
-          </span>
-          <span className="media-stat-separator" aria-hidden="true">·</span>
-          <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Education</strong> Resources
-          </span>
+  const customHero = (
+    <>
+      <div className="media-hero-banner edu-hero">
+        <div className="media-hero-content">
+          <span className="media-hero-kicker">KINORA EDUCATION</span>
+          <h2 className="media-hero-title">Education</h2>
+          <p className="media-hero-subtitle">
+            Watch lessons from sources you’ve added, or find open courseware and university resources below.
+          </p>
         </div>
       </div>
-    </div>
+
+      <section className="education-lessons" aria-labelledby={lessonsHeading}>
+        <header className="education-lessons__header">
+          <div>
+            <h2 id={lessonsHeading}>My lessons</h2>
+            <p>{isKidsMode ? 'User-added lesson videos are not available on this profile.' : 'Videos from your enabled sources, grouped by topic.'}</p>
+          </div>
+          {!isKidsMode && <Link to="/sources/add?kind=custom&lesson=1" className="btn btn-secondary"><Icon name="plus" size={16} /> Add lesson</Link>}
+        </header>
+
+        {[...lessonGroups].sort(([a], [b]) => a.localeCompare(b)).map(([topic, lessons]) => (
+          <div className="education-lessons__topic" key={topic}>
+            <h3>{topic}</h3>
+            <ul>
+              {lessons.map((lesson) => (
+                <li key={lesson.id}>
+                  <article className="education-lessons__card">
+                    <div>
+                      <h4>{lesson.name}</h4>
+                      {lesson.provider && <p className="education-lessons__provider">{lesson.provider}</p>}
+                      {lesson.description && <p>{lesson.description}</p>}
+                    </div>
+                    <Link to={`/watch/${encodeURIComponent(educationLessonRef(lesson.id))}`} className="btn btn-secondary" aria-label={`Watch ${lesson.name}`}><Icon name="play" size={16} /> Watch</Link>
+                  </article>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {!isKidsMode && lessonGroups.size === 0 && <p className="education-lessons__empty">No lesson videos yet. Add an HLS playlist you have permission to watch, or browse discovery resources below.</p>}
+      </section>
+    </>
   )
 
-  const featured = ['res-edu-mit-ocw', 'res-edu-khan-academy', 'res-edu-yale-open-courses']
-
-  return <MediaCategoryPage categoryId="education" customBannerHero={customHero} featuredIds={featured} />
+  return <MediaCategoryPage categoryId="education" customBannerHero={customHero} featuredIds={['res-edu-mit-ocw', 'res-edu-khan-academy', 'res-edu-yale-open-courses']} />
 }

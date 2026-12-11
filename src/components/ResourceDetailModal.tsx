@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
 import { VERIFICATION_STATUS_META } from '../data/personalLibrary'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
@@ -77,7 +79,8 @@ export function ResourceDetailModal({
   if (!resource) return null
 
   const statusMeta = VERIFICATION_STATUS_META[resource.verificationStatus] ?? VERIFICATION_STATUS_META.discovered
-  const isPlayable = hasDirectResourcePlayback(resource)
+  const lessonVideo = isEducationLesson(resource)
+  const isPlayable = !lessonVideo && hasDirectResourcePlayback(resource)
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
 
   const handleVerify = () => {
@@ -248,7 +251,7 @@ export function ResourceDetailModal({
         <div className="res-detail-section">
           <div className="res-detail-notes-head">
             <h4 className="res-detail-sec-title">Endpoints & Provenance</h4>
-            {isCustomResource && onSaveConfig && !editingConfig && (
+            {isCustomResource && !lessonVideo && onSaveConfig && !editingConfig && (
               <button type="button" className="text-btn" onClick={() => setEditingConfig(true)}>
                 <Icon name="edit" size={14} /> Edit Source Config
               </button>
@@ -373,6 +376,7 @@ export function ResourceDetailModal({
           </div>
 
           <div className="res-detail-right-actions">
+            {lessonVideo && <Link to="/education" className="btn btn-primary" onClick={onClose}>Open Education</Link>}
             {isPlayable && onPlay && (
               <button
                 type="button"
@@ -393,7 +397,7 @@ export function ResourceDetailModal({
                 <Icon name="library" size={16} />
                 <span>Browse OPDS Catalogue</span>
               </button>
-            ) : (resource.category === 'books' || resource.category === 'education') && (
+            ) : (resource.category === 'books' || (resource.category === 'education' && !lessonVideo)) && (
               <button
                 type="button"
                 className="btn btn-primary"

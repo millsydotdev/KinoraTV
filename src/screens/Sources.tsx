@@ -18,6 +18,7 @@ import {
 } from '../state/playlists'
 import { useStore, type XtreamSource } from '../state/store'
 import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
+import { EDUCATION_LESSON_TAG, educationLessonUrl } from '../lib/educationLessons'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -1109,7 +1110,12 @@ export function AddSource() {
   const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
   const isNewsFeed = kind === 'custom' && searchParams.get('newsFeed') === '1'
   const [newsPreview, setNewsPreview] = useState<{ count: number; profileId: string } | null>(null)
-  const [category, setCategory] = useState(isNewsFeed ? 'news' : 'radio')
+  const linkedEducation = kind === 'custom' && searchParams.get('lesson') === '1'
+  const [category, setCategory] = useState(isNewsFeed ? 'news' : linkedEducation ? 'education' : 'radio')
+  const [wantsLesson, setWantsLesson] = useState(linkedEducation)
+  const isEducationLesson = kind === 'custom' && category === 'education' && wantsLesson
+  const [lessonValidatedProfile, setLessonValidatedProfile] = useState<string | null>(null)
+  const lessonAdding = useRef(false)
   const [subcategory, setSubcategory] = useState('')
   const [provider, setProvider] = useState('')
   const [description, setDescription] = useState('')
@@ -1324,6 +1330,49 @@ export function AddSource() {
       }
       return
     }
+    if (isEducationLesson) {
+      if (reading.current) return
+      if (store.isKidsMode) return setErrors({ url: 'A grown-up profile is needed to add a lesson video.' })
+      const address = educationLessonUrl(url)
+      const label = name.trim()
+      if (!address) return setErrors({ url: 'Use an HTTP or HTTPS HLS playlist address without credentials or a fragment.' })
+      if (!label) return setErrors({ name: 'Give the lesson a name you will recognise.' })
+      if (store.mediaLibrary.mySources.some(({ resource }) => resource.tags.includes(EDUCATION_LESSON_TAG) && educationLessonUrl(resource.playbackUrl ?? '') === address)) {
+        return setErrors({ url: 'This lesson address is already saved. Manage or re-enable it in My Sources.' })
+      }
+      const profileId = store.activeProfile.id
+      const token = ++attempt.current
+      reading.current = true
+      setBusy(true)
+      setErrors({})
+      try {
+        const connection = await testSourceConnection(address)
+        if (token !== attempt.current || profileId !== activeProfile.current) return
+        if (!connection) throw new Error('Use the Kinora desktop app to check a lesson playlist.')
+        if (!connection.ok || connection.detectedFormat !== 'hls') {
+          throw new Error('Kinora did not detect a reachable HLS playlist. Check the address or save it as a web bookmark.')
+        }
+        const today = new Date().toISOString().slice(0, 10)
+        setLessonValidatedProfile(profileId)
+        setCustomPreview({
+          name: label, description: description.trim(), category: 'education',
+          subcategory: subcategory.trim() || 'Other lessons', resourceType: 'stream',
+          url: address, playbackUrl: address, playbackType: 'hls', discoveryUrl: address,
+          provider: provider.trim(), dateDiscovered: today, lastVerified: today,
+          verificationStatus: 'verified', provides: 'User-added HLS lesson video',
+          supportedByKinora: true, tags: [EDUCATION_LESSON_TAG, 'education', 'personal'],
+        })
+        setStep(2)
+      } catch (error) {
+        if (token === attempt.current && profileId === activeProfile.current) {
+          setErrors({ url: error instanceof Error ? error.message : 'Could not check this HLS playlist.' })
+        }
+      } finally {
+        reading.current = false
+        if (token === attempt.current) setBusy(false)
+      }
+      return
+    }
     if (isPersonalMedia) {
       const trimmedUrl = url.trim()
       const trimmedName = name.trim()
@@ -1465,6 +1514,14 @@ export function AddSource() {
   const add = () => {
     if (customPreview) {
       const isValidatedNews = customPreview.tags.includes('news-feed')
+      const isValidatedLesson = customPreview.tags.includes(EDUCATION_LESSON_TAG)
+      if (isValidatedLesson && (lessonValidatedProfile !== activeProfile.current || store.isKidsMode)) {
+        setCustomPreview(null)
+        setLessonValidatedProfile(null)
+        setErrors({ url: 'The active profile changed. Check the lesson playlist again.' })
+        setStep(1)
+        return
+      }
       if (isValidatedNews && newsPreview?.profileId !== activeProfile.current) {
         setNewsPreview(null)
         setCustomPreview(null)
@@ -1472,9 +1529,11 @@ export function AddSource() {
         setStep(1)
         return
       }
+      if (isValidatedLesson && lessonAdding.current) return
+      if (isValidatedLesson) lessonAdding.current = true
       store.mediaLibrary.addCustomResource(customPreview, notes.trim() || undefined)
       toast(`Added ${name.trim()} to your personal sources.`)
-      navigate(isValidatedNews ? '/news' : '/sources?tab=my-sources')
+      navigate(isValidatedLesson ? '/education' : isValidatedNews ? '/news' : '/sources?tab=my-sources')
       return
     }
     if (stalkerPreview) {
@@ -1706,6 +1765,17 @@ export function AddSource() {
               </label>
             )}
 
+            {kind === 'custom' && category === 'education' && !isNewsFeed && (
+              <label className="field">
+                <span>Use this source as</span>
+                <select className="input" value={wantsLesson ? 'lesson' : 'bookmark'} onChange={(e) => setWantsLesson(e.target.value === 'lesson')}>
+                  <option value="bookmark">Web bookmark</option>
+                  <option value="lesson">Playable lesson video (HLS)</option>
+                </select>
+                <span className="field-hint">Add only a video you have permission to play. Kinora checks the HLS address before adding it.</span>
+              </label>
+            )}
+
             {kind !== 'podcast' && <>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <label className="field">
@@ -1743,7 +1813,7 @@ export function AddSource() {
 
             </>}
             <button type="submit" className="btn btn-primary btn-block">
-              {busy ? 'Reading feed…' : 'Validate & Review'}
+              {busy ? (isEducationLesson ? 'Checking HLS playlist…' : 'Reading feed…') : 'Validate & Review'}
             </button>
             <p className="faint add-note">
               {kind === 'podcast'
@@ -1939,7 +2009,7 @@ export function AddSource() {
         {step === 2 && customPreview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />{isNewsFeed && newsPreview ? `Feed connected: ${newsPreview.count} readable ${newsPreview.count === 1 ? 'article' : 'articles'}` : 'Resource configured (not yet connectivity-tested)'}</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />{isNewsFeed && newsPreview ? `Feed connected: ${newsPreview.count} readable ${newsPreview.count === 1 ? 'article' : 'articles'}` : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'HLS playlist reachable. Playback has not been tested.' : 'Resource configured (not yet connectivity-tested)'}</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>
@@ -1970,7 +2040,7 @@ export function AddSource() {
               <div><dt>Category</dt><dd>{getCategory(customPreview.category)?.name ?? customPreview.category}</dd></div>
               <div><dt>Subcategory</dt><dd>{customPreview.subcategory}</dd></div>
               <div><dt>Provider</dt><dd>{customPreview.provider}</dd></div>
-              <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : isNewsFeed ? 'Headlines and publisher summaries' : 'Web resource'}</dd></div>
+              <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'Lesson video (HLS)' : isNewsFeed ? 'Headlines and publisher summaries' : 'Web resource'}</dd></div>
               {notes.trim() && <div><dt>Notes</dt><dd>{notes.trim()}</dd></div>}
               <div><dt>Saved</dt><dd>On this device in Personal Media Library</dd></div>
             </dl>

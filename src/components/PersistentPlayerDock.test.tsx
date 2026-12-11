@@ -3,7 +3,8 @@ import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
+import { EDUCATION_LESSON_TAG, educationLessonRef } from '../lib/educationLessons'
 import { AudioPlayerBar } from './AudioPlayerBar'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 
@@ -43,6 +44,48 @@ describe('PersistentPlayerDock', () => {
     })
 
     expect(document.querySelector('.pip-dock-container')).toBeNull()
+  })
+
+  it('shows decoded education routes only while the exact owned lesson remains enabled', async () => {
+    const address = 'https://classroom.example.invalid/lecture.m3u8'
+    const title = 'Geometry lesson'
+    function Harness() {
+      const { mediaLibrary } = useStore()
+      const navigate = useNavigate()
+      const playback = useUniversalPlayback()
+      const [id, setId] = useState('')
+      return <>
+        <button onClick={() => setId(mediaLibrary.addCustomResource({
+          name: title, description: '', category: 'education', subcategory: 'Geometry',
+          resourceType: 'stream', playbackType: 'hls', url: address, playbackUrl: address,
+          discoveryUrl: address, provider: '', dateDiscovered: '', lastVerified: '',
+          verificationStatus: 'verified', provides: 'Lesson video', supportedByKinora: true,
+          tags: [EDUCATION_LESSON_TAG],
+        }))}>Add lesson</button>
+        <button onClick={() => {
+          playback.playStream({ ref: educationLessonRef(id), title, streamUrl: address, isLive: false })
+          navigate('/watch/' + encodeURIComponent(educationLessonRef(id)))
+        }}>Watch lesson</button>
+        <button onClick={() => mediaLibrary.toggleSourceEnabled(id)}>Disable lesson</button>
+      </>
+    }
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/education']}>
+          <StoreProvider><PlaybackProvider><Harness /></PlaybackProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const click = (text: string) => act(async () => {
+      Array.from(host.querySelectorAll('button')).find((button) => button.textContent === text)!.click()
+    })
+    await click('Add lesson')
+    await click('Watch lesson')
+    const dock = document.querySelector<HTMLElement>('.pip-dock-container')
+    expect(dock?.hidden).toBe(false)
+    expect(dock?.querySelector('video')?.getAttribute('aria-label')).toBe(title + ' video')
+    await click('Disable lesson')
+    expect(dock?.hidden).toBe(true)
   })
 
   it('keeps the active video element mounted while an invalid watch route hides the dock', async () => {

@@ -25,6 +25,7 @@ import {
   updateMediaSessionPositionState,
 } from '../lib/mediaSession'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
+import { EDUCATION_LESSON_REF, resolveEducationLesson } from '../lib/educationLessons'
 import { computeVideoStyle, DEFAULT_PICTURE_SETTINGS } from '../lib/videoGeometry'
 import './PersistentPlayerDock.css'
 
@@ -135,18 +136,18 @@ export function PersistentPlayerDock() {
   if (onWatchRoute) {
     const rawRef = pathname.slice('/watch/'.length)
     const watchRef = safeDecode(rawRef)
-    const resolved = store
-      ? resolve(
-          watchRef,
-          Date.now(),
-          store.findChannel,
-          store.programmeAt,
-          store.demoTitles,
-          store.findXtreamMovie,
-          store.findXtreamSeries,
-          store.findXtreamEpisode,
-        )
-      : null
+    const resolved = watchRef.startsWith(EDUCATION_LESSON_REF)
+      ? resolveEducationLesson(watchRef, store.mediaLibrary.mySources, store.isKidsMode)
+      : resolve(
+        watchRef,
+        Date.now(),
+        store.findChannel,
+        store.programmeAt,
+        store.demoTitles,
+        store.findXtreamMovie,
+        store.findXtreamSeries,
+        store.findXtreamEpisode,
+      )
 
     if (!resolved) {
       watchRouteInvalidOrRestricted = true

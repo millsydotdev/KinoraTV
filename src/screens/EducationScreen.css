@@ -1,0 +1,57 @@
+.education-lessons {
+  display: grid;
+  gap: var(--space-4, 16px);
+  margin-block: var(--space-6, 24px);
+}
+
+.education-lessons h2,
+.education-lessons h3,
+.education-lessons h4,
+.education-lessons p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.education-lessons__header,
+.education-lessons__card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  flex-wrap: wrap;
+}
+
+.education-lessons__header p,
+.education-lessons__card p,
+.education-lessons__empty {
+  color: var(--text-muted, currentColor);
+  margin-block-start: 4px;
+}
+
+.education-lessons__topic ul {
+  list-style: none;
+  margin: var(--space-2, 8px) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2, 8px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+
+.education-lessons__card {
+  align-items: start;
+  height: 100%;
+  background-color: var(--surface, transparent);
+  border: 1px solid var(--border, currentColor);
+  border-radius: var(--r-md, 12px);
+  padding: var(--space-3, 12px);
+}
+
+.education-lessons__card > div {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+
+.education-lessons__card .btn,
+.education-lessons__header .btn {
+  min-block-size: 44px;
+}

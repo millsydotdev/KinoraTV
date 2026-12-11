@@ -17,6 +17,7 @@ import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
 import { isTauri } from '../lib/native'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
+import { EDUCATION_LESSON_REF, resolveEducationLesson } from '../lib/educationLessons'
 
 const subtitleColorStorageKey = ['kinora', 'sub_color', 'v1'].join('.')
 const subtitleOpacityStorageKey = ['kinora', 'sub_bg_opacity', 'v1'].join('.')
@@ -308,7 +309,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const toast = useToast()
   const now = useNow()
   const { prefs, library } = store
-  const item = savedVideoItem ?? recordingVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
+  const lessonRoute = ref.startsWith(EDUCATION_LESSON_REF)
+  const item = lessonRoute
+    ? resolveEducationLesson(ref, store.mediaLibrary.mySources, store.isKidsMode)
+    : savedVideoItem ?? recordingVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
   const shell = useRef<HTMLDivElement>(null)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(80)
@@ -817,6 +821,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     }
   }
 
+  const unavailableActiveLesson = lessonRoute && !item && activeStream?.ref === ref
   const saved = library.progress[ref]
   const savedPos = saved?.pos ?? 0
   const pos = hasRealStream && !channelItem && contextCurrentTime > 0
@@ -832,6 +837,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       playbackCtx.stopPlayback()
       return
     }
+    if (unavailableActiveLesson) playbackCtx.stopPlayback()
     if (!item || !hasRealStream) return
     setPipMode('fullscreen')
 
@@ -862,7 +868,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     return () => {
       setPipMode('docked')
     }
-  }, [isRestricted, item?.ref, realStreamUrl, hasRealStream])
+  }, [isRestricted, item?.ref, realStreamUrl, hasRealStream, unavailableActiveLesson])
 
   // Persistent audio delay and subtitle offset (Audit #47)
   const offsetTargetId = channelItem?.id ?? streamOption?.id ?? ref
@@ -1825,9 +1831,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   if (!item) {
     return (
       <div className="page">
-        <StateBlock icon="warning" title="Nothing to play here" action={<Link to="/" className="btn btn-primary">Back to Home</Link>}>
-          This link does not point to anything in the current catalogue. If it was a playlist channel, its source may have been removed.
-        </StateBlock>
+        {lessonRoute ? (
+          <StateBlock icon="warning" title="Lesson unavailable" action={<Link to="/education" className="btn btn-primary">Back to Education</Link>}>
+            {store.isKidsMode ? 'User-added lesson videos are not available on children’s profiles.' : 'This lesson is not enabled in My Sources for this profile.'}
+          </StateBlock>
+        ) : (
+          <StateBlock icon="warning" title="Nothing to play here" action={<Link to="/" className="btn btn-primary">Back to Home</Link>}>
+            This link does not point to anything in the current catalogue. If it was a playlist channel, its source may have been removed.
+          </StateBlock>
+        )}
       </div>
     )
   }
@@ -1843,7 +1855,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     : item.kind === 'channel' ? (programme ? `${programme.title} · until ${clock(programme.stop, prefs.timeFormat)}` : categoryLabel(item.item))
       : item.kind === 'recording' && recItem ? `${recItem.channelName} · DVR Recording`
         : item.kind === 'catchup' ? `Catch-up TV · ${item.item.durationMins}m`
-          : item.kind === 'movie' && !savedVideoItem ? `(${item.item.year})` : item.meta
+          : item.kind === 'movie' && !savedVideoItem && !lessonRoute ? `(${item.item.year})` : item.meta
 
   const handleSelectServer = (variant: StreamVariant) => {
     setStreamSelection({ ref: item.ref, id: variant.id })

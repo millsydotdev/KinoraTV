@@ -194,6 +194,7 @@ export function resolve(
   if (kind === 'res' || kind === 'resource') {
     const cleanId = rest.replace(/^res:/, '')
     const resItem = globalResourceFinder?.(cleanId) ?? globalResourceFinder?.(rest)
+    if (resItem?.category === 'education') return undefined // Lessons use the owned Education playback route.
     if (resItem) {
       return {
         kind: 'movie',

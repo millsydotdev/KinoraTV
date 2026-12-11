@@ -11,6 +11,7 @@ import { useStore } from '../state/store'
 import { getCategory } from '../data/mediaTaxonomy'
 import type { MediaResource } from '../data/personalLibrary'
 import { classifyMediaResource } from '../data/provenance'
+import { isEducationLesson } from '../lib/educationLessons'
 import './MediaCategoryPage.css'
 
 interface MediaCategoryPageProps {
@@ -57,7 +58,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
 
   // Resources belonging to this category
   const categoryResources = useMemo(() => {
-    const raw = store.mediaLibrary.allResources.filter((r) => r.category === categoryId)
+    const raw = store.mediaLibrary.allResources.filter((r) => r.category === categoryId && !isEducationLesson(r))
     return isKidsMode ? filterKidSafeResources(raw, true) : raw
   }, [store.mediaLibrary.allResources, categoryId, isKidsMode])
   const hasDirectMedia = categoryResources.some(isDirectMediaResource)
