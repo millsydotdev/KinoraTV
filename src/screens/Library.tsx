@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, type Ref } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type Ref } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { DropdownSelect } from '../components/design-system'
 import { localEpisodeRef, localMovieRef, localSeriesRef, resolve, type Resolved } from '../data/refs'
@@ -77,11 +77,20 @@ export function Library() {
   const go = (id: TabId) => setParams(id === 'overview' ? {} : { tab: id }, { replace: true })
   const tabsRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    const activeEl = document.getElementById(`lib-tab-${tab}`)
-    if (activeEl && tabsRef.current) {
-      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
-    }
+  useLayoutEffect(() => {
+    const strip = tabsRef.current
+    const active = strip?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+    if (!strip || !active) return
+
+    // Deep links and keyboard navigation reveal the selected tab before paint,
+    // without animating or scrolling any ancestor of the horizontal strip.
+    const stripStart = strip.getBoundingClientRect().left + strip.clientLeft
+    const stripEnd = stripStart + strip.clientWidth
+    const bounds = active.getBoundingClientRect()
+    const offset = bounds.left < stripStart
+      ? bounds.left - stripStart
+      : Math.max(0, bounds.right - stripEnd)
+    if (offset !== 0) strip.scrollTo({ left: strip.scrollLeft + offset, behavior: 'instant' })
   }, [tab])
 
   const tabList = (
@@ -108,7 +117,7 @@ export function Library() {
           const next = tabs[targetIndex]
           if (next) {
             go(next.id)
-            document.getElementById(`lib-tab-${next.id}`)?.focus()
+            document.getElementById(`lib-tab-${next.id}`)?.focus({ preventScroll: true })
           }
         }}
       >
