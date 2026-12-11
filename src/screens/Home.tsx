@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type Ref } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -6,6 +6,8 @@ import type { Channel } from '../data/types'
 import { Icon } from '../components/Icon'
 import { Card } from '../components/design-system/Card'
 import { PageHeader } from '../components/PageHeader'
+import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
+import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
 import { ContentRail } from '../components/ContentRail'
@@ -37,6 +39,48 @@ import { bundledEditorialStill } from '../lib/bundledEditorialStill'
 import { useArtwork } from '../lib/useArtwork'
 import { isGenericOrPromoGraphic } from '../data/artworkEngine'
 import './Home.css'
+
+const HubGlassLayer = lazy<React.ComponentType<GlassLayerOptions>>(() => import('../vendor/liquid-glass/glass-layer').then(
+  ({ GlassLayer }) => ({ default: GlassLayer }),
+  () => ({ default: () => null }),
+))
+
+// Same pinned kit as the header search. Keep the layer decorative and the native trigger stable.
+const HUB_OPTICS = { cursorLight: false, reflection: 0.1, rim: 0.24, shadow: 0.25 } satisfies GlassLayerOptions['optics']
+
+function HomeHubHeaderButton({ expanded, onClick, buttonRef }: {
+  expanded: boolean
+  onClick: () => void
+  buttonRef: Ref<HTMLButtonElement>
+}) {
+  const glass = useOpticalLayerSettings('command')
+  return (
+    <span className="header-hub-toolbar-control">
+      {glass && <span className="header-hub-glass-backdrop" aria-hidden="true" />}
+      <button
+        type="button"
+        ref={buttonRef}
+        className="header-hub-toggle-btn"
+        aria-label={expanded ? 'Close Live & Library panel' : 'Open Live & Library panel'}
+        aria-expanded={expanded}
+        aria-controls="home-side-hub"
+        title="Live & Library"
+        onClick={onClick}
+        data-glass-host={glass ? '' : undefined}
+      >
+        <Icon name="live" size={18} />
+        <span className="header-hub-btn-label">Live &amp; Library</span>
+        {glass && (
+          <Suspense fallback={null}>
+            <HubGlassLayer material="clear" backdrop=".header-hub-toolbar-control"
+              tint={glass.tint} blur={glass.blur} live={false} swell={false} optics={HUB_OPTICS}
+            />
+          </Suspense>
+        )}
+      </button>
+    </span>
+  )
+}
 
 interface HomeHeroProps {
   slides: FeaturedSlide[]
@@ -1280,22 +1324,9 @@ export function Home() {
   return (
     <div className="home-smarttv-wrapper">
       <PageHeader
-        utility={
-          isTvMode ? undefined : (
-            <button
-              type="button"
-              ref={hubToggleRef}
-              className={`header-hub-toggle-btn${hubCollapsed ? '' : ' is-active'}`}
-              aria-label={hubCollapsed ? 'Open Live & Library panel' : 'Close Live & Library panel'}
-              aria-expanded={!hubCollapsed}
-              aria-controls="home-side-hub"
-              onClick={toggleHub}
-            >
-              <Icon name="live" size={18} />
-              <span className="header-hub-btn-label">Live &amp; Library</span>
-            </button>
-          )
-        }
+        leadingSystemControl={isTvMode ? undefined : (
+          <HomeHubHeaderButton expanded={!hubCollapsed} onClick={toggleHub} buttonRef={hubToggleRef} />
+        )}
       />
       <div className="home-layout-container">
         <div className="home-main-flow" inert={hubOpen}>

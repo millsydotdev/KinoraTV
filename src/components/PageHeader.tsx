@@ -793,7 +793,7 @@ export function PageHeader({
   searchPlaceholder = 'Search Kinora...',
   overlay = false,
   actions,
-  utility,
+  leadingSystemControl,
 }: {
   title?: ReactNode
   tabs?: ReactNode
@@ -801,7 +801,7 @@ export function PageHeader({
   searchPlaceholder?: string
   overlay?: boolean
   actions?: ReactNode
-  utility?: ReactNode
+  leadingSystemControl?: ReactNode
 }) {
   const navigate = useNavigate()
   const now = useNow()
@@ -860,8 +860,8 @@ export function PageHeader({
 
       <div className="page-header-right">
         {search && <HeaderSearch placeholder={searchPlaceholder} onOpenQuickSearch={() => setQuickSearchOpen(true)} />}
-        {utility}
         <div className={`header-system-controls${overlay ? '' : ' material-surface'}`} data-material-surface={overlay ? undefined : 'header'}>
+          {leadingSystemControl}
           <BackgroundTaskTrigger />
           <NotificationsAndReminders />
           <button

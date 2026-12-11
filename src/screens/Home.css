@@ -922,39 +922,48 @@ without remapping the action role tokens. */
   right: 20px;
 }
 
-/* Header Companion Hub Toggle Button */
+/* Live & Library is part of the same header toolbar as notifications and view mode. */
+.header-hub-toolbar-control { position: relative; isolation: isolate; display: inline-flex; flex: none; }
 .header-hub-toggle-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 9999px;
+  justify-content: center;
+  flex: none;
+  gap: 7px;
+  min-block-size: 44px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  color: var(--text);
   font-size: 0.8125rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  background: var(--surface-2);
-  border: 1px solid var(--line-strong);
-  color: var(--text);
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 180ms var(--ease);
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
 }
-
-.header-hub-toggle-btn:hover {
-  background: var(--surface-3);
-  border-color: var(--line-strong);
-  color: var(--text);
+.header-hub-toggle-btn > svg { flex: none; }
+.header-hub-toggle-btn:hover,
+.header-hub-toggle-btn[aria-expanded="true"] { background-color: var(--state-hover); }
+.header-hub-toggle-btn[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.header-hub-toggle-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+/* Let the shared toolbar surface dominate even when the upstream shader is ready. */
+.header-hub-toggle-btn > canvas { opacity: 0.28; }
+.header-hub-glass-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  background: color-mix(in oklab, var(--surface-2) 28%, transparent);
+  pointer-events: none;
 }
-
-.header-hub-toggle-btn.is-active {
-  color: #ffffff;
-  background: var(--accent-soft, color-mix(in oklab, var(--accent) 16%, transparent));
-  border-color: var(--accent);
-  box-shadow: 0 0 14px var(--accent-glow, color-mix(in oklab, var(--accent) 30%, transparent));
+@media (max-width: 620px) {
+  .header-hub-toggle-btn { inline-size: 44px; padding: 0; }
+  .header-hub-btn-label { display: none; }
 }
-
-.header-hub-btn-label {
-  font-size: 0.8125rem;
-  font-weight: 600;
+@media (forced-colors: active) {
+  .header-hub-toggle-btn:focus-visible { outline-color: Highlight; }
+  .header-hub-toggle-btn[aria-expanded="true"] { color: Highlight; }
 }
 
 /* Slide-Over Drawer Backdrop */
