@@ -2,17 +2,14 @@
  * Unified Genre & Content Discovery Screen for Kinora.
  *
  * Implements a rich discovery experience with parent genre exploration,
- * subgenre navigation, curated cross-genre collections, and live library item counts.
+ * subgenre navigation, real catalogue previews and condition-aware genre results.
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import {
-  CANONICAL_GENRES,
-  PARENT_GENRES,
-  type MediaType,
-} from '../data/genreTaxonomy'
+import { useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { PARENT_GENRES } from '../data/genreTaxonomy'
+import { GENRE_BROWSE_FORMATS, parseGenreBrowseFormat, withGenreBrowseFormat, type GenreBrowseFormat } from '../lib/genreBrowseFormat'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
 import { PageHeader } from '../components/PageHeader'
@@ -25,9 +22,7 @@ import { EmptyState } from '../components/design-system/Feedback'
 import './Browse.css'
 import './MediaStreaming.css'
 
-const MEDIA_TYPES = ['all', 'movies', 'series', 'live', 'audio', 'books'] as const
-type DiscoverMediaFilter = (typeof MEDIA_TYPES)[number]
-const MEDIA_FILTERS: Record<DiscoverMediaFilter, { label: string; icon: IconName }> = {
+const MEDIA_FILTERS: Record<GenreBrowseFormat, { label: string; icon: IconName }> = {
   all: { label: 'All media', icon: 'compass' },
   movies: { label: 'Movies', icon: 'film' },
   series: { label: 'TV series', icon: 'series' },
@@ -36,34 +31,24 @@ const MEDIA_FILTERS: Record<DiscoverMediaFilter, { label: string; icon: IconName
   books: { label: 'Books', icon: 'book' },
 }
 
-function parseMediaTypeParam(raw: string | null): DiscoverMediaFilter {
-  if (raw && (MEDIA_TYPES as readonly string[]).includes(raw)) {
-    return raw as DiscoverMediaFilter
-  }
-  return 'all'
-}
-
 export function DiscoverScreen() {
   const [params, setParams] = useSearchParams()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
-  const { countsByGenre, allEntries } = useGenreCatalogue()
-
-  const [activeMediaType, setActiveMediaType] = useState<MediaType | 'all'>(() =>
-    parseMediaTypeParam(params.get('type')),
-  )
+  const { countsByGenre, getEntriesForGenre, allEntries } = useGenreCatalogue()
+  const activeMediaType = parseGenreBrowseFormat(params.get('type'))
   const [searchQuery, setSearchQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const normalizedQuery = searchQuery.trim().toLowerCase()
 
-  useEffect(() => {
-    const fromUrl = parseMediaTypeParam(params.get('type'))
-    setActiveMediaType((prev) => (prev === fromUrl ? prev : fromUrl))
-  }, [params])
-
-  const selectMediaType = (next: DiscoverMediaFilter) => {
-    setActiveMediaType(next)
+  const selectMediaType = (next: GenreBrowseFormat) => {
     const updated = new URLSearchParams(params)
     if (next === 'all') updated.delete('type')
     else updated.set('type', next)
     setParams(updated, { replace: true })
+  }
+  const clearSearch = () => {
+    setSearchQuery('')
+    searchRef.current?.focus()
   }
 
   // Visible canonical parent genres filtered by selected media type
@@ -72,110 +57,113 @@ export function DiscoverScreen() {
     if (activeMediaType !== 'all') {
       list = list.filter((g) => g.mediaTypes.includes(activeMediaType))
     }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim()
+    if (normalizedQuery) {
+      const q = normalizedQuery
       list = list.filter((g) => {
         const name = getEffectiveGenreName(g).toLowerCase()
         return name.includes(q) || g.aliases.some((a) => a.toLowerCase().includes(q))
       })
     }
     return list
-  }, [activeMediaType, searchQuery, isGenreVisible, getEffectiveGenreName])
+  }, [activeMediaType, normalizedQuery, isGenreVisible, getEffectiveGenreName])
 
-  // Top featured hero genre (e.g. Science Fiction or Crime)
-  const heroGenre = useMemo(() => {
-    const featured = visibleParents.filter((g) => g.featured)
-    return featured[0] || visibleParents[0] || CANONICAL_GENRES[0]!
-  }, [visibleParents])
+  const visibleCounts = useMemo(() => {
+    if (activeMediaType === 'all') return countsByGenre
+    return new Map(visibleParents.map((genre) => [genre.id, getEntriesForGenre(genre.id, null, activeMediaType).length]))
+  }, [activeMediaType, countsByGenre, getEntriesForGenre, visibleParents])
+  const availableGenres = visibleParents.filter((genre) => (visibleCounts.get(genre.id) ?? 0) > 0)
+  const heroGenre = availableGenres.find((genre) => genre.featured) ?? availableGenres[0]
 
-  // Handpicked cross-genre highlights from library matching active type
-  const curatedRecommendations = useMemo(() => {
-    const pool = activeMediaType === 'all'
-      ? allEntries.filter((e) => e.mediaType === 'movies' || e.mediaType === 'series')
-      : allEntries.filter((e) => e.mediaType === activeMediaType)
-    return pool.slice(0, 10)
-  }, [allEntries, activeMediaType])
+  // Only preview individual titles with their own actual destination, not provider directories.
+  const previewTitles = useMemo(() => allEntries.filter((entry) =>
+    (entry.mediaType === 'movies' || entry.mediaType === 'series') &&
+    (activeMediaType === 'all' || activeMediaType === entry.mediaType),
+  ).slice(0, 10), [activeMediaType, allEntries])
 
   return (
     <div className="streaming-page discover-screen">
-      <PageHeader
-        title="Discover"
-        searchPlaceholder="Search genres, collections, themes..."
-      />
+      <PageHeader title="Discover" />
 
       <div className="streaming-content-container discover-content">
         <div className="discover-filter-bar">
           <Tabs
             ariaLabel="Discovery categories"
-            items={MEDIA_TYPES.map((id) => ({ id, ...MEDIA_FILTERS[id] }))}
+            items={GENRE_BROWSE_FORMATS.map((id) => ({ id, ...MEDIA_FILTERS[id] }))}
             activeId={activeMediaType}
-            onChange={(id) => { const type = parseMediaTypeParam(id); selectMediaType(type) }}
+            onChange={(id) => selectMediaType(parseGenreBrowseFormat(id))}
           />
 
-          <input
-            type="search"
-            className="input"
-
-            placeholder="Filter genres..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Filter genre list"
-          />
+          <div className="discover-genre-search">
+            <input ref={searchRef} type="search" className="input" placeholder="Filter genres"
+              value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
+              aria-label="Filter genre list" />
+            {searchQuery && <button type="button" className="icon-btn" onClick={clearSearch} aria-label="Clear genre filter"><Icon name="close" size={16} /></button>}
+          </div>
         </div>
 
         {/* Featured Hero Genre Banner */}
-        {heroGenre && !searchQuery && (
+        {heroGenre && !normalizedQuery && (
           <GenreHeroBanner
             genre={heroGenre}
-            count={countsByGenre.get(heroGenre.id) || 0}
+            count={visibleCounts.get(heroGenre.id)}
             kicker="Featured genre"
-            to={`/genres/${heroGenre.id}`}
+            actions={
+              <Link className="btn btn-primary" to={withGenreBrowseFormat(`/genres/${heroGenre.id}`, activeMediaType)}>
+                <Icon name="compass" size={16} /> Browse {getEffectiveGenreName(heroGenre)}
+              </Link>
+            }
           />
         )}
 
         {/* Browse by Parent Genre Grid */}
         <section aria-label="Browse by Genre">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-            <h2 className="streaming-rail-title" style={{ margin: 0 }}>
+          <div className="discover-results-heading">
+            <h2 className="streaming-rail-title">
               <Icon name="tag" size={20} />
               <span>Explore genres</span>
             </h2>
-            <span className="faint" style={{ fontSize: '0.8125rem' }}>
-              {visibleParents.length} {visibleParents.length === 1 ? 'collection' : 'collections'}
+            <span className="faint" role="status">
+              {visibleParents.length} {visibleParents.length === 1 ? 'genre' : 'genres'}
             </span>
           </div>
 
-          {visibleParents.length === 0 && <EmptyState title="No matching genres" description="Try a different name or choose another media filter." />}
+          {visibleParents.length === 0 && <EmptyState title="No matching genres" description="Try a different name or clear the genre filter." />}
+          {visibleParents.length > 0 && availableGenres.length === 0 && (
+            <div className="discover-availability-note">
+              <p>No matching media {activeMediaType === 'all' ? 'in your catalogue' : 'in this format'} yet. You can still explore the genres below.</p>
+              {activeMediaType === 'books' && <Link to="/books" className="btn btn-secondary btn-small">Open Bookshelf</Link>}
+            </div>
+          )}
           <div className="discover-genre-grid">
             {visibleParents.map((genre) => (
               <GenreCard
                 key={genre.id}
                 genre={genre}
-                count={countsByGenre.get(genre.id) || 0}
-                to={`/genres/${genre.id}`}
+                count={visibleCounts.get(genre.id) ?? 0}
+                to={withGenreBrowseFormat(`/genres/${genre.id}`, activeMediaType)}
               />
             ))}
           </div>
         </section>
 
         {/* Cross-Genre Highlights & Recommendations */}
-        {curatedRecommendations.length > 0 && !searchQuery && (
+        {previewTitles.length > 0 && !normalizedQuery && (
           <div style={{ marginTop: 40 }}>
             <ContentRail
               id="discover-recommended-rail"
               icon="sparkles"
-              title="Recommended Across Genres"
-              sub="Popular titles matching your available media sources"
+              title="From your available catalogue"
+              sub="A selection of films and series you can explore now"
               layout="poster"
             >
-              {curatedRecommendations.map((item) => (
+              {previewTitles.map((item) => (
                 <PosterCard
                   key={item.ref}
                   to={genreEntryHref(item)}
                   title={item.title}
                   art={item.posterUrl || undefined}
                   artworkKey={item.artworkKey ?? undefined}
-                  line={`${item.year || 'Title'} · ${item.genres[0] || 'Media'}`}
+                  line={[item.year, item.genres[0]].filter(Boolean).join(' · ')}
                 />
               ))}
             </ContentRail>

@@ -3,13 +3,14 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useGenreCatalogue, type GenreCatalogueIndex } from './useGenreCatalogue'
+import type { MediaResource } from '../data/personalLibrary'
 
 const { state } = vi.hoisted(() => ({
   state: {
     demoTitles: true,
     isKidsMode: false,
     channels: [],
-    mediaLibrary: { allResources: [] },
+    mediaLibrary: { allResources: [] as MediaResource[] },
     xtreamCatalogue: { movies: [] as unknown[], series: [] as unknown[] },
   },
 }))
@@ -61,5 +62,30 @@ it('keeps different formats with the same source ID in the parent and subgenre',
   } finally {
     state.xtreamCatalogue.movies = []
     state.xtreamCatalogue.series = []
+  }
+})
+
+
+it('counts an individual genre station, not a directory or feed carrying a sample', () => {
+  const sample: MediaResource = {
+    id: 'station', name: 'A station', description: '', resourceType: 'stream', category: 'radio', subcategory: 'rock',
+    url: 'https://example.invalid/station', provider: 'Example', discoveryUrl: 'https://example.invalid',
+    dateDiscovered: '', lastVerified: '', verificationStatus: 'discovered', provides: '', supportedByKinora: true,
+    playbackUrl: 'https://example.invalid/audio', playbackType: 'audio', tags: ['Rock'],
+  }
+  state.mediaLibrary.allResources = [
+    sample,
+    { ...sample, id: 'directory', resourceType: 'directory' },
+    { ...sample, id: 'feed', resourceType: 'rss', category: 'podcasts' },
+    { ...sample, id: 'episode', resourceType: 'web', category: 'podcasts' },
+    { ...sample, id: 'book-directory', category: 'books', resourceType: 'opds' },
+  ]
+  try {
+    const catalogue = readCatalogue()
+    expect(catalogue.allEntries.filter((entry) => entry.ref.startsWith('res:')).map((entry) => entry.ref)).toEqual(['res:station', 'res:episode'])
+    const station = catalogue.allEntries.find((entry) => entry.ref === 'res:station')
+    expect(station?.mediaType).toBe('audio')
+  } finally {
+    state.mediaLibrary.allResources = []
   }
 })

@@ -11,6 +11,7 @@ import { useMemo } from 'react'
 import { useStore } from '../state/store'
 import { movies, series } from '../data/catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
+import { hasDirectResourcePlayback } from '../data/provenance'
 import {
   CANONICAL_GENRES,
   type MediaType,
@@ -261,8 +262,9 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    // 4. Process Personal Audio & Book Resources
+    // 4. Index individual playable audio and book records, not provider directories.
     for (const r of filterKidSafeResources(store.mediaLibrary.allResources, store.isKidsMode)) {
+      if (!['music', 'radio', 'podcasts', 'audiobooks', 'books'].includes(r.category) || !hasDirectResourcePlayback(r)) continue
       const classified = classifyAudioResource(r, customProviderMappings)
       const canonicalIds = classified.canonicalGenres.map((g) => g.id)
       const subIds = classified.subgenres.map((g) => g.id)

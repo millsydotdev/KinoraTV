@@ -8,15 +8,15 @@
  */
 
 import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   getGenreById,
   getParentForSubgenre,
   getSubgenresForParent,
   getRelatedGenres,
-  type MediaType,
 } from '../data/genreTaxonomy'
 import { useGenreCustomizations } from '../state/genreCustomizations'
+import { GENRE_BROWSE_FORMATS, parseGenreBrowseFormat, withGenreBrowseFormat, type GenreBrowseFormat } from '../lib/genreBrowseFormat'
 import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
 import { useStore } from '../state/store'
 import { PageHeader } from '../components/PageHeader'
@@ -34,7 +34,15 @@ export function GenreBrowseScreen() {
   const { getEffectiveGenreName, resolveArtwork } = useGenreCustomizations()
   const { getEntriesForGenre, countsByGenre, countsBySubgenre } = useGenreCatalogue()
 
-  const [activeMediaType, setActiveMediaType] = useState<MediaType | 'all'>('all')
+  const [params, setParams] = useSearchParams()
+  const activeMediaType = parseGenreBrowseFormat(params.get('type'))
+  const discoverHref = withGenreBrowseFormat('/discover', activeMediaType)
+  const setFormat = (next: GenreBrowseFormat) => {
+    const updated = new URLSearchParams(params)
+    if (next === 'all') updated.delete('type')
+    else updated.set('type', next)
+    setParams(updated, { replace: true })
+  }
   const [activeSort, setActiveSort] = useState<'title' | 'newest' | 'oldest'>('title')
 
   const genre = useMemo(() => {
@@ -89,7 +97,7 @@ export function GenreBrowseScreen() {
             type="button"
             className="btn btn-primary"
             style={{ marginTop: 16 }}
-            onClick={() => navigate('/discover')}
+            onClick={() => navigate(discoverHref)}
           >
             Back to Discover
           </button>
@@ -102,16 +110,12 @@ export function GenreBrowseScreen() {
 
   return (
     <div className="streaming-page genre-browse-screen">
-      <PageHeader
-        title={effectiveName}
-        searchPlaceholder={`Search within ${effectiveName}...`}
-      />
+      <PageHeader title={effectiveName} />
 
-      <div className="streaming-content-container" style={{ padding: '0 24px 60px' }}>
+      <div className="streaming-content-container genre-browse-content">
         {/* Full-width Cinematic Genre Header */}
         <header
           className="genre-hero-banner"
-          style={{ minHeight: 340, marginBottom: 24 }}
           aria-labelledby="genre-page-title"
         >
           {resolvedArt && (
@@ -123,11 +127,11 @@ export function GenreBrowseScreen() {
             />
           )}
 
-          <div className="genre-hero-banner-overlay" style={{ maxWidth: 760 }}>
+          <div className="genre-hero-banner-overlay">
             {/* Breadcrumb Navigation */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
               <Link
-                to="/discover"
+                to={discoverHref}
                 className="faint"
                 style={{ fontSize: '0.8125rem', display: 'inline-flex', alignItems: 'center', gap: 4, textDecoration: 'none' }}
               >
@@ -139,7 +143,7 @@ export function GenreBrowseScreen() {
                 <>
                   <span className="faint">/</span>
                   <Link
-                    to={`/genres/${parentGenre.id}`}
+                    to={withGenreBrowseFormat(`/genres/${parentGenre.id}`, activeMediaType)}
                     className="faint"
                     style={{ fontSize: '0.8125rem', textDecoration: 'none' }}
                   >
@@ -210,23 +214,25 @@ export function GenreBrowseScreen() {
             aria-label="Subgenres navigation"
           >
             <Link
-              to={`/genres/${genre.id}`}
+              to={withGenreBrowseFormat(`/genres/${genre.id}`, activeMediaType)}
               className={`streaming-nav-pill ${!subgenreId ? 'is-active' : ''}`}
+              aria-current={!subgenreId ? 'page' : undefined}
             >
               <span>All {getEffectiveGenreName(genre)}</span>
               <span style={{ fontSize: '0.75rem', opacity: 0.75 }}>
-                ({countsByGenre.get(genre.id) || 0})
+                ({activeMediaType === 'all' ? countsByGenre.get(genre.id) ?? 0 : getEntriesForGenre(genre.id, null, activeMediaType).length})
               </span>
             </Link>
 
             {subgenres.map((sub) => {
               const isActive = subgenreId === sub.id
-              const count = countsBySubgenre.get(sub.id) || 0
+              const count = activeMediaType === 'all' ? countsBySubgenre.get(sub.id) ?? 0 : getEntriesForGenre(genre.id, sub.id, activeMediaType).length
               return (
                 <Link
                   key={sub.id}
-                  to={`/genres/${genre.id}/${sub.id}`}
+                  to={withGenreBrowseFormat(`/genres/${genre.id}/${sub.id}`, activeMediaType)}
                   className={`streaming-nav-pill ${isActive ? 'is-active' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
                 >
                   <span>{getEffectiveGenreName(sub)}</span>
                   <span style={{ fontSize: '0.75rem', opacity: 0.75 }}>({count})</span>
@@ -248,15 +254,16 @@ export function GenreBrowseScreen() {
           }}
         >
           {/* Media Format Filter Pills */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {(['all', 'movies', 'series', 'live', 'audio', 'books'] as const).map((m) => {
+          <div className="genre-format-controls" role="group" aria-label="Media format">
+            {GENRE_BROWSE_FORMATS.map((m) => {
               const isActive = activeMediaType === m
               return (
                 <button
                   key={m}
                   type="button"
                   className={`btn btn-small ${isActive ? 'btn-primary' : 'btn-ghost'}`}
-                  onClick={() => setActiveMediaType(m)}
+                  aria-pressed={isActive}
+                  onClick={() => setFormat(m)}
                 >
                   {m === 'all'
                     ? 'All Formats'
@@ -346,11 +353,12 @@ export function GenreBrowseScreen() {
             <Icon name="film" size={32} style={{ color: 'var(--text-3)', marginBottom: 12 }} />
             <h3 style={{ margin: '0 0 8px', fontSize: '1.125rem' }}>No matching titles in your library</h3>
             <p className="faint" style={{ maxWidth: 440, margin: '0 auto 16px', fontSize: '0.875rem' }}>
-              No media matching {effectiveName} was found in your currently enabled sources.
+              No media matching {effectiveName}{activeMediaType !== 'all' ? ' in this format' : ''} was found in your currently enabled sources.
             </p>
-            <Link to="/discover" className="btn btn-secondary btn-small">
-              Explore Other Genres
-            </Link>
+            <div className="genre-empty-actions">
+              {activeMediaType !== 'all' && <button type="button" className="btn btn-primary btn-small" onClick={() => setFormat('all')}>Show all formats</button>}
+              <Link to={discoverHref} className="btn btn-secondary btn-small">Explore Other Genres</Link>
+            </div>
           </div>
         )}
 
@@ -373,9 +381,9 @@ export function GenreBrowseScreen() {
                 <GenreCard
                   key={rel.id}
                   genre={rel}
-                  count={countsByGenre.get(rel.id) || 0}
+                  count={activeMediaType === 'all' ? countsByGenre.get(rel.id) ?? 0 : getEntriesForGenre(rel.id, null, activeMediaType).length}
                   showSubgenres={false}
-                  to={`/genres/${rel.id}`}
+                  to={withGenreBrowseFormat(`/genres/${rel.id}`, activeMediaType)}
                 />
               ))}
             </div>

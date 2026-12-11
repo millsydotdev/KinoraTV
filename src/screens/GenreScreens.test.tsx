@@ -66,6 +66,36 @@ describe('Genre System Screens & UI Acceptance Suite', () => {
     expect(banner).not.toBeNull()
   })
 
+  it('carries a selected Discover format through genre, subgenre and return links', async () => {
+    await act(async () => {
+      root!.render(
+        <StoreProvider initialDemo={true}>
+          <ToastProvider>
+            <MemoryRouter initialEntries={['/discover?type=movies']}>
+              <Routes>
+                <Route path="/discover" element={<DiscoverScreen />} />
+                <Route path="/genres/:genreId" element={<GenreBrowseScreen />} />
+                <Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} />
+              </Routes>
+            </MemoryRouter>
+          </ToastProvider>
+        </StoreProvider>,
+      )
+    })
+    const scienceFiction = host!.querySelector<HTMLAnchorElement>('a[aria-label="Browse Science Fiction genre"]')!
+    expect(scienceFiction.getAttribute('href')).toBe('/genres/science-fiction?type=movies')
+    await act(async () => scienceFiction.click())
+    expect(host!.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Movies')
+    const subgenre = host!.querySelector<HTMLAnchorElement>('nav[aria-label="Subgenres navigation"] a[href*="cyberpunk"]')!
+    expect(subgenre.getAttribute('href')).toBe('/genres/science-fiction/scifi-cyberpunk?type=movies')
+    await act(async () => subgenre.click())
+    expect(host!.querySelector('.genre-hero-title')?.textContent).toBe('Cyberpunk')
+    expect(host!.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Movies')
+    const back = host!.querySelector<HTMLAnchorElement>('a[href="/discover?type=movies"]')!
+    await act(async () => back.click())
+    expect(host!.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Movies')
+  })
+
   it('renders GenreBrowseScreen for a canonical parent genre with subgenre chips and sorting', async () => {
     await act(async () => {
       root!.render(

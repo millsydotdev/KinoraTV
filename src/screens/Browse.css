@@ -41,3 +41,32 @@
 @media (max-width: 760px) {
   .discover-filter-bar input { width: 100%; margin-inline-start: 0; }
 }
+
+.discover-genre-search { position: relative; width: min(100%, 17rem); margin-inline-start: auto; }
+.discover-filter-bar .discover-genre-search input { width: 100%; padding-inline-end: 44px; }
+.discover-genre-search input::-webkit-search-cancel-button { display: none; }
+.discover-genre-search .icon-btn { position: absolute; inset: 0 0 0 auto; min-width: 44px; min-height: 44px; margin: 0; }
+.discover-results-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-block-end: 16px; }
+.discover-results-heading h2 { margin: 0; }
+.discover-results-heading [role='status'] { font-size: .84rem; }
+.discover-availability-note { margin: 0 0 18px; color: var(--text-2); font-size: .9rem; line-height: 1.5; }
+.discover-availability-note p { margin: 0 0 8px; }
+.discover-availability-note .btn { min-height: 44px; }
+.discover-screen .genre-hero-banner,
+.genre-browse-screen .genre-hero-banner { min-height: clamp(224px, 24vw, 330px); border-radius: var(--geometry-radius-structural, var(--r-l)); }
+.discover-screen .genre-hero-banner-overlay,
+.genre-browse-screen .genre-hero-banner-overlay { position: relative; min-height: inherit; padding: clamp(20px, 4vw, 48px); max-width: 760px; }
+.genre-browse-screen .genre-browse-content { padding: 0 var(--gutter) 60px; }
+.genre-format-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.genre-format-controls .btn { min-height: 44px; }
+.genre-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.genre-empty-actions .btn { min-height: 44px; }
+@media (max-width: 760px) {
+  .discover-genre-search { width: 100%; margin-inline-start: 0; }
+  .discover-filter-bar { gap: 8px; margin-block: 8px 18px; }
+  .discover-filter-bar .ds-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
+  .discover-filter-bar .ds-tab { min-height: 44px; min-width: 0; justify-content: center; padding-inline: 6px; white-space: normal; }
+  .discover-filter-bar .ds-tab svg { display: none; }
+  .genre-format-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .genre-format-controls .btn { white-space: normal; }
+}
