@@ -176,6 +176,20 @@ interface SidebarCustomization {
 
 const defaultCustomization: SidebarCustomization = { order: [], favorites: [], hidden: [], density: 'comfortable' }
 
+function sidebarOrderRank(customization: SidebarCustomization, id: string): number {
+  const index = customization.order.indexOf(id)
+  return index < 0 ? customization.order.length + SIDEBAR_ITEM_IDS.indexOf(id) : index
+}
+
+function orderSidebarItems<T>(items: readonly T[], getId: (item: T) => string, customization: SidebarCustomization): T[] {
+  return [...items].sort((a, b) => {
+    const aId = getId(a)
+    const bId = getId(b)
+    const favoriteDelta = Number(customization.favorites.includes(bId)) - Number(customization.favorites.includes(aId))
+    return favoriteDelta || sidebarOrderRank(customization, aId) - sidebarOrderRank(customization, bId)
+  })
+}
+
 function loadCustomization(profileId: string): SidebarCustomization {
   try {
     const saved = JSON.parse(localStorage.getItem(CUSTOMIZATION_KEY + profileId) ?? '{}')
@@ -227,37 +241,54 @@ export function SidebarCustomizationSettings() {
     saveCustomization(profileId, next)
   }
 
-  const move = (id: string, direction: -1 | 1, siblings: string[]) => {
-    const currentOrder = [...SIDEBAR_ITEM_IDS].sort((a, b) => {
-      const rank = (value: string) => {
-        const index = customization.order.indexOf(value)
-        return index < 0 ? customization.order.length + SIDEBAR_ITEM_IDS.indexOf(value) : index
-      }
-      return rank(a) - rank(b)
-    })
-    const orderedSiblings = currentOrder.filter((item) => siblings.includes(item))
-    const index = orderedSiblings.indexOf(id)
-    const target = index + direction
-    if (index < 0 || target < 0 || target >= orderedSiblings.length) return
-    ;[orderedSiblings[index], orderedSiblings[target]] = [orderedSiblings[target]!, orderedSiblings[index]!]
-    const order = currentOrder.map((item) => siblings.includes(item) ? orderedSiblings.shift()! : item)
+  const editor = useRef<HTMLDivElement>(null)
+  const pendingFocus = useRef<{ profileId: string; id: string; action: 'up' | 'down' | 'favourite' } | null>(null)
+  useLayoutEffect(() => {
+    const next = pendingFocus.current
+    pendingFocus.current = null
+    if (!next || next.profileId !== profileId || !editor.current) return
+    const row = [...editor.current.querySelectorAll<HTMLElement>('[data-navigation-item]')]
+      .find((item) => item.dataset.navigationItem === next.id)
+    const preferred = row?.querySelector<HTMLButtonElement>(`[data-navigation-action="${next.action}"]`)
+    const reverse = next.action === 'up' ? 'down' : 'up'
+    const target = preferred?.disabled ? row?.querySelector<HTMLButtonElement>(`[data-navigation-action="${reverse}"]`) : preferred
+    if (target && !target.disabled) target.focus()
+  }, [customization, profileId])
+
+  const retainFocus = (button: HTMLButtonElement, id: string, action: 'up' | 'down' | 'favourite') => {
+    if (document.activeElement === button) pendingFocus.current = { profileId, id, action }
+  }
+
+  const move = (id: string, direction: -1 | 1, siblings: string[], button: HTMLButtonElement) => {
+    const index = siblings.indexOf(id)
+    const neighbour = siblings[index + direction]
+    if (index < 0 || !neighbour) return
+    const order = [...SIDEBAR_ITEM_IDS].sort((a, b) => sidebarOrderRank(customization, a) - sidebarOrderRank(customization, b))
+    const from = order.indexOf(id)
+    const to = order.indexOf(neighbour)
+    ;[order[from], order[to]] = [order[to]!, order[from]!]
+    retainFocus(button, id, direction === -1 ? 'up' : 'down')
     update({ ...customization, order })
   }
 
   const row = (label: string, id: string, siblings: string[], child = false) => (
-    <div className={`settings-navigation-row${child ? ' is-child' : ''}`} key={id}>
+    <div className={`settings-navigation-row${child ? ' is-child' : ''}`} key={id} data-navigation-item={id}>
       <span>{label}</span>
       <div className="settings-navigation-actions">
         <button
           type="button"
           aria-label={`${customization.favorites.includes(id) ? 'Remove' : 'Add'} ${label} ${customization.favorites.includes(id) ? 'from' : 'to'} favourites`}
           aria-pressed={customization.favorites.includes(id)}
-          onClick={() => update({
-            ...customization,
-            favorites: customization.favorites.includes(id)
-              ? customization.favorites.filter((item) => item !== id)
-              : [...customization.favorites, id],
-          })}
+          data-navigation-action="favourite"
+          onClick={(event) => {
+            retainFocus(event.currentTarget, id, 'favourite')
+            update({
+              ...customization,
+              favorites: customization.favorites.includes(id)
+                ? customization.favorites.filter((item) => item !== id)
+                : [...customization.favorites, id],
+            })
+          }}
         >
           <Icon name="star" size={14} />
         </button>
@@ -279,7 +310,8 @@ export function SidebarCustomizationSettings() {
           type="button"
           aria-label={`Move ${label} up`}
           disabled={siblings.indexOf(id) === 0}
-          onClick={() => move(id, -1, siblings)}
+          data-navigation-action="up"
+          onClick={(event) => move(id, -1, siblings, event.currentTarget)}
         >
           ↑
         </button>
@@ -287,7 +319,8 @@ export function SidebarCustomizationSettings() {
           type="button"
           aria-label={`Move ${label} down`}
           disabled={siblings.indexOf(id) === siblings.length - 1}
-          onClick={() => move(id, 1, siblings)}
+          data-navigation-action="down"
+          onClick={(event) => move(id, 1, siblings, event.currentTarget)}
         >
           ↓
         </button>
@@ -296,8 +329,8 @@ export function SidebarCustomizationSettings() {
   )
 
   return (
-    <div className="settings-navigation-customization" role="group" aria-label="Navigation customization">
-      <p>Choose which destinations appear, mark favourites, change their order, and set navigation density. Home, Sources, and Help stay visible.</p>
+    <div ref={editor} className="settings-navigation-customization" role="group" aria-label="Navigation customization">
+      <p>Changes apply to this profile. Favourites stay above other destinations in their group. Home, Sources, and Help stay visible.</p>
       <div className="settings-navigation-toolbar">
         <label className="settings-navigation-density">
           <span>Navigation density</span>
@@ -318,15 +351,27 @@ export function SidebarCustomizationSettings() {
           Reset navigation
         </button>
       </div>
-      {navGroups.flatMap((group) => group.sections.flatMap((section) => [
-        row(section.label, section.id, group.sections.map((item) => item.id)),
-        ...(section.children ?? []).map((leaf) => row(
-          leaf.label,
-          childId(section, leaf),
-          (section.children ?? []).map((item) => childId(section, item)),
-          true,
-        )),
-      ]))}
+      {navGroups.map((group) => {
+        const sections = orderSidebarItems(group.sections, (section) => section.id, customization)
+        const sameTier = (items: string[], id: string) => items.filter((item) => customization.favorites.includes(item) === customization.favorites.includes(id))
+        const sectionIds = sections.map((section) => section.id)
+        return (
+          <section key={group.id} className="settings-navigation-group" aria-label={group.title ?? 'Main destinations'}>
+            <h3>{group.title ?? 'Main destinations'}</h3>
+            {sections.map((section) => {
+              const getId = (leaf: NavLeaf) => childId(section, leaf)
+              const children = orderSidebarItems(section.children ?? [], getId, customization)
+              const childIds = children.map(getId)
+              return (
+                <div key={section.id} className="settings-navigation-branch">
+                  {row(section.label, section.id, sameTier(sectionIds, section.id))}
+                  {children.map((leaf) => row(leaf.label, getId(leaf), sameTier(childIds, getId(leaf)), true))}
+                </div>
+              )
+            })}
+          </section>
+        )
+      })}
     </div>
   )
 }
@@ -763,32 +808,12 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   const displayGroups = navGroups.map((group) => ({
     ...group,
-    sections: [...group.sections]
-      .filter((section) => !customization.hidden.includes(section.id) || isSectionActive(section))
-      .sort((a, b) => {
-        const favoriteDelta = Number(customization.favorites.includes(b.id)) - Number(customization.favorites.includes(a.id))
-        if (favoriteDelta) return favoriteDelta
-        const order = (id: string) => {
-          const index = customization.order.indexOf(id)
-          return index < 0 ? customization.order.length + SIDEBAR_ITEM_IDS.indexOf(id) : index
-        }
-        return order(a.id) - order(b.id)
-      }),
+    sections: orderSidebarItems(group.sections, (section) => section.id, customization)
+      .filter((section) => !customization.hidden.includes(section.id) || isSectionActive(section)),
   })).filter((group) => group.sections.length > 0)
 
-  const visibleChildren = (section: NavSection) => [...(section.children ?? [])]
+  const visibleChildren = (section: NavSection) => orderSidebarItems(section.children ?? [], (leaf) => childId(section, leaf), customization)
     .filter((leaf) => !customization.hidden.includes(childId(section, leaf)) || isLeafActive(leaf))
-    .sort((a, b) => {
-      const aId = childId(section, a)
-      const bId = childId(section, b)
-      const favoriteDelta = Number(customization.favorites.includes(bId)) - Number(customization.favorites.includes(aId))
-      if (favoriteDelta) return favoriteDelta
-      const order = (id: string) => {
-        const index = customization.order.indexOf(id)
-        return index < 0 ? customization.order.length + SIDEBAR_ITEM_IDS.indexOf(id) : index
-      }
-      return order(aId) - order(bId)
-    })
 
   const isSettingsActive = pathname === '/settings' || pathname.startsWith('/settings/')
   const mediaServerCount = mediaServerManager.loadServers().length

@@ -1244,6 +1244,16 @@
   min-height: 48px;
 }
 
+.settings-navigation-group { margin-block-start: 16px; }
+.settings-navigation-group > h3 {
+  margin: 0;
+  padding-block: 8px;
+  color: var(--text-2);
+  font-size: .85rem;
+  font-weight: 650;
+  border-bottom: 1px solid var(--line);
+}
+
 .settings-navigation-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1258,13 +1268,18 @@
 .settings-navigation-actions button {
   min-height: 44px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--geometry-radius-control, var(--r-s));
   background: var(--state-hover);
   color: var(--text);
   font: inherit;
 }
 
-.settings-navigation-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-navigation-row > span { min-width: 0; overflow-wrap: anywhere; }
+.settings-navigation-actions button[aria-pressed="true"] {
+  color: var(--accent-text, var(--text));
+  background: var(--state-selected, var(--state-hover));
+}
+[data-mode="tv"] .settings-navigation-actions button { min-width: 48px; min-height: 48px; }
 .settings-navigation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .settings-navigation-actions button { min-width: 44px; cursor: pointer; }
 .settings-navigation-actions button:disabled { opacity: .45; cursor: default; }

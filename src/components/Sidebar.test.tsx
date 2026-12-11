@@ -455,6 +455,40 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     })
     expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('comfortable')
     expect(container.querySelector('button[title="Discover"]')).not.toBeNull()
+
+    const primaryOrder = () => [...panel.querySelectorAll<HTMLElement>('.settings-navigation-group:first-of-type .settings-navigation-row:not(.is-child)')]
+      .map((row) => row.dataset.navigationItem)
+    const shellPrimaryOrder = () => [...container.querySelectorAll<HTMLElement>('.sidebar-group-block:first-child .sidebar-root-btn')]
+      .map((button) => button.getAttribute('title'))
+    const moveHome = (direction: 'up' | 'down') => panel.querySelector<HTMLButtonElement>(`[aria-label="Move Home ${direction}"]`)!
+    expect(primaryOrder().slice(0, 3)).toEqual(['home', 'live', 'movies-series'])
+    expect(moveHome('up').disabled).toBe(true)
+
+    moveHome('down').focus()
+    await act(async () => moveHome('down').click())
+    expect(primaryOrder().slice(0, 3)).toEqual(['live', 'home', 'movies-series'])
+    expect(shellPrimaryOrder().slice(0, 3)).toEqual(['Live TV', 'Home', 'Movies & Series'])
+    expect(document.activeElement).toBe(moveHome('down'))
+
+    await act(async () => moveHome('down').click())
+    expect(primaryOrder().slice(0, 3)).toEqual(['live', 'movies-series', 'home'])
+    expect(shellPrimaryOrder().slice(0, 3)).toEqual(['Live TV', 'Movies & Series', 'Home'])
+    expect(moveHome('up').disabled).toBe(false)
+
+    moveHome('up').focus()
+    await act(async () => moveHome('up').click())
+    await act(async () => moveHome('up').click())
+    expect(primaryOrder().slice(0, 3)).toEqual(['home', 'live', 'movies-series'])
+    expect(moveHome('up').disabled).toBe(true)
+    expect(document.activeElement).toBe(moveHome('down'))
+
+    const favouriteLibrary = panel.querySelector<HTMLButtonElement>('[aria-label="Add Media Library to favourites"]')!
+    favouriteLibrary.focus()
+    await act(async () => favouriteLibrary.click())
+    expect(primaryOrder().slice(0, 2)).toEqual(['library', 'home'])
+    expect(shellPrimaryOrder().slice(0, 2)).toEqual(['Media Library', 'Home'])
+    expect(moveHome('up').disabled).toBe(true)
+    expect(document.activeElement).toBe(panel.querySelector('[aria-label="Remove Media Library from favourites"]'))
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {
