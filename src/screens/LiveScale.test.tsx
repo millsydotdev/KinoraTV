@@ -68,6 +68,32 @@ describe('Live TV with a large playlist', () => {
     expect(document.querySelector('.page-header .tabs')).toBeNull()
   })
 
+  it('moves precisely by keyboard and reaches both actual scroll boundaries', async () => {
+    await mount('/live')
+    const range = document.querySelector<HTMLInputElement>('[aria-label="Move through the full day"]')!
+    const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    Object.defineProperty(guide, 'clientWidth', { configurable: true, value: 1200 })
+    const max = 6453
+    Object.defineProperty(guide, 'scrollWidth', { configurable: true, value: 1200 + max })
+    vi.spyOn(guide, 'scrollTo').mockImplementation((...args: unknown[]) => {
+      const opts = args[0] as ScrollToOptions | undefined
+      if (typeof opts === 'object' && typeof opts.left === 'number') guide.scrollLeft = opts.left
+    })
+    const key = (value: string) => act(async () => {
+      range.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }))
+    })
+    await act(async () => { (window as any).__kinora_store.setPref('guideStart', 'midnight') })
+    await key('Home')
+    expect(guide.scrollLeft).toBe(0)
+    expect(range.valueAsNumber).toBe(0)
+    await key('ArrowRight')
+    expect(guide.scrollLeft).toBeGreaterThan(0)
+    await key('ArrowLeft')
+    expect(guide.scrollLeft).toBe(0)
+    await key('End')
+    expect(guide.scrollLeft).toBe(max)
+  })
+
   it('aligns local clock ticks to the selected day and hides Now off today', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 2, 29, 12).getTime() })
     await mount('/live')

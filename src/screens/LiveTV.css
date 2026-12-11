@@ -92,7 +92,6 @@
   border-radius: 3px;
   background: color-mix(in srgb, var(--accent) 32%, var(--surface-3));
   box-shadow: inset 0 0 0 1px var(--accent);
-  cursor: grab;
   pointer-events: none;
 }
 .guide-overview-current {
@@ -121,23 +120,17 @@
 }
 .guide-overview-track input::-webkit-slider-runnable-track { height: 10px; background: transparent; }
 .guide-overview-track input::-moz-range-track { height: 10px; background: transparent; }
-.guide-overview-track input::-webkit-slider-thumb {
-  appearance: none;
-  width: 7px;
-  height: 16px;
-  margin-top: -3px;
-  border: 2px solid var(--accent);
-  border-radius: 2px;
-  background: var(--surface);
+.guide-overview-track input::-webkit-slider-thumb { appearance: none; width: 1px; height: 10px; opacity: 0; }
+.guide-overview-track input::-moz-range-thumb { width: 1px; height: 10px; border: 0; opacity: 0; }
+.guide-overview-track:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 4px; }
+.guide-overview-track input:disabled { cursor: default; }
+.guide-overview-window::after {
+  content: '';
+  position: absolute;
+  inset-block: 2px;
+  left: 50%;
+  border-inline-start: 2px solid var(--accent);
 }
-.guide-overview-track input::-moz-range-thumb {
-  width: 4px;
-  height: 13px;
-  border: 2px solid var(--accent);
-  border-radius: 2px;
-  background: var(--surface);
-}
-.guide-overview-track:focus-within { outline: 2px solid var(--focus); outline-offset: 4px; }
 
 /* Row 1: Single utility bar (Date + Now + Time | Filter + Filters + Tools) */
 .live-utility-bar {
@@ -735,6 +728,8 @@
 
 .tick.is-major { border-left-width: 2px; border-left-color: var(--text-2); }
 .tick.is-major .tick-mark { height: 15px; background: var(--text); width: 2px; }
+.tick.is-terminal { transform: translateX(-100%); border-left: 0; border-right: 1px solid var(--line-strong); padding-left: 0; padding-right: 8px; }
+.tick.is-terminal .tick-mark { left: auto; right: 0; }
 .guide-now-indicator {
   position: absolute;
   top: 4px;

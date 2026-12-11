@@ -494,6 +494,8 @@ export function LiveTV() {
     const trackW = Math.max(0, (scroller.current?.clientWidth || scrollState.clientWidth) - colW)
     const totalW = ppm * dayMinutes
     if (totalW <= 0) return
+    const scrollWidth = scroller.current?.scrollWidth ?? 0
+    const maxLeft = Math.max(0, scrollWidth > 0 ? scrollWidth - (trackW + colW) : totalW - trackW)
     const visibleMins = trackW / ppm
     const windowW = Math.min(100, (visibleMins / dayMinutes) * 100)
     const windowL = Math.min(100 - windowW, Math.max(0, (leftPx / totalW) * 100))
@@ -501,13 +503,13 @@ export function LiveTV() {
       overviewWindowRef.current.style.left = `${windowL}%`
     }
     const startMs = dayStart + (leftPx / ppm) * MIN
-    const endMs = Math.min(dayEnd, dayStart + ((leftPx + trackW) / ppm) * MIN)
+    const endMs = leftPx >= maxLeft - 1 ? dayEnd : Math.min(dayEnd, dayStart + ((leftPx + trackW) / ppm) * MIN)
     const label = `${clock(startMs, prefs.timeFormat)} to ${clock(endMs, prefs.timeFormat)}`
     if (overviewReadoutRef.current && overviewReadoutRef.current.textContent !== label) {
       overviewReadoutRef.current.textContent = label
     }
     if (overviewRangeRef.current) {
-      const nextVal = String(Math.round((leftPx / totalW) * 1000))
+      const nextVal = String(maxLeft > 0 ? leftPx >= maxLeft - 1 ? 1000 : Math.max(0, leftPx / maxLeft * 1000) : 0)
       if (overviewRangeRef.current.value !== nextVal) {
         overviewRangeRef.current.value = nextVal
       }
@@ -1067,9 +1069,20 @@ export function LiveTV() {
   const maxScroll = Math.max(0, innerW - scrollState.clientWidth)
   const visibleTrackLeft = scrollState.left
   const visibleTrackRight = scrollState.left + scrollState.clientWidth - colW
-  const overviewValue = Math.round((visibleTrackLeft / (ppm * dayMinutes)) * 1000)
-  const overviewStep = Math.max(1, Math.round((15 / dayMinutes) * 1000))
+  const overviewValue = maxScroll > 0 ? visibleTrackLeft >= maxScroll - 1 ? 1000 : Math.max(0, visibleTrackLeft / maxScroll * 1000) : 0
+  const moveOverview = (left: number) => {
+    const boundary = scroller.current ? Math.max(0, scroller.current.scrollWidth - scroller.current.clientWidth) : maxScroll
+    const target = Math.max(0, Math.min(boundary, left))
+    scroller.current?.scrollTo({ left: target, behavior: 'auto' })
+    const actual = scroller.current?.scrollLeft ?? target
+    scrollLeftRef.current = actual
+    geometryRef.current.left = actual
+    syncOverviewFromLeft(actual)
+    syncStraddlingLabels(actual)
+    setScrollState((prev) => (prev.left === actual ? prev : { ...prev, left: actual }))
+  }
   const visibleDayMinutes = Math.max(0, (scrollState.clientWidth - colW) / ppm)
+  const overviewReadout = `${clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to ${clock(visibleTrackLeft >= maxScroll - 1 ? dayEnd : Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}`
   const overviewWindowWidth = Math.min(100, (visibleDayMinutes / dayMinutes) * 100)
   const overviewWindowLeft = Math.min(100 - overviewWindowWidth, (visibleTrackLeft / ppm / dayMinutes) * 100)
   const nowDayPosition = Math.max(0, Math.min(100, ((now - dayStart) / (dayEnd - dayStart)) * 100))
@@ -1759,24 +1772,38 @@ export function LiveTV() {
                 type="range"
                 min="0"
                 max="1000"
-                step={overviewStep}
+                step="any"
+                disabled={maxScroll <= 0}
                 value={overviewValue}
                 aria-label="Move through the full day"
-                aria-valuetext={`${clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to ${clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}`}
+                aria-valuetext={overviewReadout}
                 onChange={(event) => {
-                  const left = Math.min(maxScroll, (Number(event.currentTarget.value) / 1000) * ppm * dayMinutes)
-                  scrollLeftRef.current = left
-                  geometryRef.current.left = left
-                  scroller.current?.scrollTo({ left, behavior: 'auto' })
-                  syncOverviewFromLeft(left)
-                  setScrollState((prev) => ({ ...prev, left }))
+                  const boundary = scroller.current ? Math.max(0, scroller.current.scrollWidth - scroller.current.clientWidth) : maxScroll
+                  moveOverview(Number(event.currentTarget.value) / 1000 * boundary)
+                }}
+                onKeyDown={(event) => {
+                  if (event.altKey || event.ctrlKey || event.metaKey) return
+                  const from = scrollLeftRef.current
+                  let target: number
+                  switch (event.key) {
+                    case 'Home': target = 0; break
+                    case 'End': target = Number.POSITIVE_INFINITY; break
+                    case 'ArrowLeft':
+                    case 'ArrowDown': target = from - 15 * ppm; break
+                    case 'ArrowRight':
+                    case 'ArrowUp': target = from + 15 * ppm; break
+                    default: return
+                  }
+                  event.preventDefault()
+                  event.stopPropagation()
+                  moveOverview(target)
                 }}
               />
               </div>
             </div>
             <div className="guide-overview-readout">
               <span className="guide-overview-kicker">SHOWING</span>
-              <strong ref={overviewReadoutRef} className="tnum">{clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to {clock(Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}</strong>
+              <strong ref={overviewReadoutRef} className="tnum">{overviewReadout}</strong>
               <span className="guide-overview-zone">{Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
             </div>
           </div>
@@ -1850,7 +1877,7 @@ export function LiveTV() {
                       return (
                         <span
                           key={t}
-                          className={`tick tnum${isHour ? ' is-hour' : ' is-minor'}${isMajor ? ' is-major' : ''}${isLabeled ? ' is-labeled' : ''}`}
+                          className={`tick tnum${isHour ? ' is-hour' : ' is-minor'}${isMajor ? ' is-major' : ''}${isLabeled ? ' is-labeled' : ''}${t === dayEnd ? ' is-terminal' : ''}`}
                           style={{ left: tickX }}
                         >
                           <span className="tick-mark" aria-hidden="true" />
