@@ -5,7 +5,7 @@
 // clock-change test is deterministic (this file runs in its own process).
 process.env.TZ = 'Europe/London'
 
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import {
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import { StoreProvider, useStore } from '../state/store'
+import { ProfileProvider } from '../state/profiles'
 import { executeInputAction } from '../lib/remoteNav'
 import { resetInputModality } from '../lib/inputManager'
 import * as guideMatching from '../state/guides'
@@ -101,13 +102,14 @@ function Navigator() {
   activeStore = useStore()
   return null
 }
-async function mount(path: string) {
+async function mount(path: string, withProfile = false) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  const Wrapper = withProfile ? ProfileProvider : ({ children }: { children: ReactNode }) => children
   await act(async () => {
     root!.render(
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[path]}><Wrapper>
         <StoreProvider>
           <ToastProvider>
             <Navigator />
@@ -121,7 +123,7 @@ async function mount(path: string) {
             </Routes>
           </ToastProvider>
         </StoreProvider>
-      </MemoryRouter>,
+      </Wrapper></MemoryRouter>,
     )
   })
   await settle()
@@ -384,6 +386,92 @@ describe('Live TV with a guide', () => {
     })
     await settle()
     expect(new URLSearchParams(locationKey.split('?')[1]).get('programme')).toBe(nextProgramme.dataset.pid)
+  })
+
+  function seedDeepReminder() {
+    const channels = Array.from({ length: 132 }, (_, i) => ({
+      ...entry(`tvg:reminder-${i}`, `reminder-${i}`, `Reminder channel ${i}`), chno: i + 1,
+    }))
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [{ ...playlist, channels }] })
+    native.fetchPlaylist.mockResolvedValue({ ...fresh, channels })
+    const selectedDay = new Date(now).setHours(0, 0, 0, 0) + 2 * 24 * 60 * MIN
+    const targeted = 'reminder-109'
+    const title = 'The Saved Future Broadcast'
+    const programme = show(title, (selectedDay - now) / MIN, (selectedDay - now) / MIN + 24 * 60)
+    listings = { [targeted]: { id: targeted, programmes: [programme] } }
+    const id = `${channelId('tvg:reminder-109')}@${programme.start}`
+    return { id, selectedDay, targeted, title }
+  }
+
+  it('shows a newly saved XMLTV reminder under Reminders on its selected date', async () => {
+    const { id, title } = seedDeepReminder()
+    await mount('/live?guideDay=2')
+    const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    Object.defineProperties(guide, { clientHeight: { value: 640 }, clientWidth: { value: 1280 } })
+    await act(async () => {
+      guide.scrollTop = 106 * Number.parseInt(guide.style.getPropertyValue('--row-h'), 10)
+      guide.dispatchEvent(new Event('scroll'))
+    })
+    await settle()
+    const getProgramme = () => Array.from(document.querySelectorAll<HTMLElement>('button.prog[data-pid]')).find((p) => p.dataset.pid === id)
+    expect(getProgramme()?.textContent).toContain(title)
+    await click(getProgramme()!)
+    await click(button('Remind me'))
+    expect(activeStore.library.reminders).toContain(id)
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').reminders).toContain(id)
+    await click(button('Back to guide'))
+    await click(document.querySelector('[aria-label="Open Category Drawer"]')!)
+    await click([...document.querySelectorAll('.category-item-btn')].find((el) => el.textContent?.includes('Reminders'))!)
+    expect(locationKey).toContain('guideDay=2')
+    expect(getProgramme()?.getAttribute('aria-label') ?? '').toContain('reminder set')
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(1)
+  })
+
+  it('reloads only the deep saved XMLTV reminder rows for the selected date and the active profile', async () => {
+    const { id, selectedDay, targeted, title } = seedDeepReminder()
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ reminders: [id] }))
+    const releaseListings = deferred<void>()
+    const getAnswer = answerWith((p) => p.title)
+    native.guideProgrammes.mockImplementation(async (queries: GuideQuery[], from: number, to: number) => {
+      if (from === selectedDay && queries.some((q) => q.ids.includes(targeted))) await releaseListings.promise
+      return getAnswer(queries, from, to)
+    })
+    await mount('/live?group=Reminders&guideDay=2')
+    expect(document.querySelector('.guide-row')?.textContent ?? '').toContain('Reminder channel 109')
+    expect(text()).not.toContain('No programme reminders set')
+    await act(async () => releaseListings.resolve(undefined))
+    await settle()
+    expect(document.querySelector('.guide-row')?.textContent ?? '').toContain(title)
+    expect(document.querySelector('.guide-row .prog')?.getAttribute('aria-label')).toContain('reminder set')
+    const calls = native.guideProgrammes.mock.calls as [GuideQuery[], number, number][]
+    expect(calls.some(([queries, from]) => from === selectedDay && queries.some((q) => q.ids.includes(targeted)))).toBe(true)
+    for (const [queries] of calls) {
+      const ids = queries.flatMap((q) => q.ids)
+      expect(ids.length).toBeLessThanOrEqual(100)
+      expect(ids.every((key) => key === targeted || Number(key.split('-').at(-1)) < 100)).toBe(true)
+    }
+
+    await click(document.querySelector('[aria-label="Previous day"]')!)
+    expect(locationKey).toContain('guideDay=1')
+    expect(document.querySelector('.guide-row')).toBeNull()
+    expect(text()).toContain('No programme reminders for this day')
+    expect(activeStore.library.reminders).toContain(id)
+
+    await unmount()
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [] })
+    await mount('/live?group=Reminders&guideDay=2')
+    expect(text()).toContain('Saved reminder channels unavailable')
+    expect(activeStore.library.reminders).toContain(id)
+    expect(document.querySelector('.guide-row')).toBeNull()
+    await unmount()
+    seedDeepReminder()
+    const user = { avatarColor: '#123abc', avatarIcon: 'user', isKids: false, createdAt: now }
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ ...user, id: 'default', name: 'Owner' }, { ...user, id: 'guest', name: 'Guest' }]))
+    localStorage.setItem('kinora.active_profile.v1', 'guest')
+    await mount('/live?group=Reminders&guideDay=2', true)
+    expect(activeStore.library.reminders).toEqual([])
+    expect(text()).toContain('No programme reminders set')
+    expect(document.querySelector('.guide-row')).toBeNull()
   })
 
   it('keeps the deep Guide Source Order viewport anchored when listings arrive', async () => {

@@ -262,6 +262,9 @@ export function LiveTV() {
     const requested = Number(params.get('guideDay') ?? 0)
     return Number.isInteger(requested) ? Math.max(-6, Math.min(GUIDE_DAYS - 1, requested)) : 0
   })
+  // Local midnights, so a day with a clock change is 23 or 25 hours long.
+  const dayStart = addDays(startOfDay(now), dayOffset)
+  const dayEnd = addDays(dayStart, 1)
   const [selected, setSelected] = useState<Programme | null>(null)
   const uiState = useOptionalUIState()
   const setDrawerOpen = uiState?.setDrawerOpen
@@ -325,16 +328,25 @@ export function LiveTV() {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
   }, [store.playlists, store.xtreamSources, notHidden])
 
-  const reminderChannelIds = useMemo(() => {
-    const reminders = library.reminders ?? []
-    if (reminders.length === 0) return null
-    const reminderSet = new Set(reminders)
+  const { reminderChannelIds, hasRemindersOnSelectedDay } = useMemo(() => {
     const ids = new Set<string>()
-    for (const c of notHidden) {
-      if (store.schedule(c, now).some((p) => reminderSet.has(p.id))) ids.add(c.id)
+    let hasRemindersOnSelectedDay = false
+    for (const reminder of library.reminders) {
+      const at = reminder.lastIndexOf('@')
+      if (at <= 0) continue
+      const timestamp = reminder.slice(at + 1)
+      if (!/^\d+$/.test(timestamp)) continue
+      const start = Number(timestamp)
+      if (!Number.isSafeInteger(start) || start < dayStart || start >= dayEnd) continue
+
+      // Scope from saved identity before fetching listings. Waiting for an EPG match here
+      // hides a cold deep channel, so the Guide's bounded viewport requests never reach it.
+      hasRemindersOnSelectedDay = true
+      const channel = findChannel(reminder.slice(0, at))
+      if (channel && notHiddenById.has(channel.id)) ids.add(channel.id)
     }
-    return ids
-  }, [library.reminders, notHidden, store, now])
+    return { reminderChannelIds: ids, hasRemindersOnSelectedDay }
+  }, [library.reminders, dayStart, dayEnd, findChannel, notHiddenById])
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -357,7 +369,7 @@ export function LiveTV() {
     counts.set('Favourites', favCount)
     counts.set('Recently Watched', recentChannelIds.filter((id) => notHiddenById.has(id)).length)
     counts.set('Catch-up', catchupCount)
-    counts.set('Reminders', reminderChannelIds?.size ?? 0)
+    counts.set('Reminders', reminderChannelIds.size)
     return counts
   }, [notHidden, favIdSet, recentChannelIds, notHiddenById, reminderChannelIds, groupingMode])
 
@@ -374,9 +386,7 @@ export function LiveTV() {
     } else if (group === 'Catch-up') {
       list = notHidden.filter(isCatchupSupportedChannel)
     } else if (group === 'Reminders') {
-      list = !reminderChannelIds || reminderChannelIds.size === 0
-        ? []
-        : notHidden.filter((c) => reminderChannelIds.has(c.id))
+      list = reminderChannelIds.size === 0 ? [] : notHidden.filter((c) => reminderChannelIds.has(c.id))
     } else if (group.startsWith('bouquet:')) {
       const bqId = group.replace('bouquet:', '')
       const targetBouquet = bouquetConfig.bouquets.find((b) => b.id === bqId)
@@ -438,10 +448,7 @@ export function LiveTV() {
   const shownCount = paged.key === pageKey ? paged.count : pageSize
   const shown = visible.slice(0, shownCount)
   const more = visible.length - shown.length
-  // Local midnights, so a day with a clock change is 23 or 25 hours long.
   const nowDate = new Date(now)
-  const dayStart = addDays(startOfDay(now), dayOffset)
-  const dayEnd = addDays(dayStart, 1)
 
   useEffect(() => {
     if (params.has('guideDay')) return
@@ -1430,8 +1437,15 @@ export function LiveTV() {
       None of your active channels currently report catch-up or archive support.
     </StateBlock>
   ) : group === 'Reminders' ? (
-    <StateBlock icon="bell" title="No programme reminders set" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
-      Click the bell icon on any upcoming programme in the guide to be reminded before it airs.
+    <StateBlock icon="bell"
+      title={!hasReminders ? 'No programme reminders set' : !hasRemindersOnSelectedDay ? 'No programme reminders for this day' :
+        reminderChannelIds.size === 0 ? 'Saved reminder channels unavailable' : 'No reminders match these filters'}
+      action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}
+    >
+      {!hasReminders ? 'Choose Remind me on an upcoming programme in the guide.' :
+        !hasRemindersOnSelectedDay ? 'Saved reminders are available on their scheduled days.' :
+        reminderChannelIds.size === 0 ? 'Your reminders are still saved, but their channels are not in this profile\'s visible lineup.' :
+        'Clear the search or channel filters to see the reminders for this day.'}
     </StateBlock>
   ) : filterQuery.trim() ? (
     <StateBlock icon="search" title="No matching channels" action={<button type="button" className="btn btn-ghost" onClick={() => setFilterQuery('')}>Clear search</button>}>
@@ -1442,6 +1456,9 @@ export function LiveTV() {
       Try selecting another category or check your imported playlists.
     </StateBlock>
   )
+
+  // A saved reminder still needs its explanation if every source is disconnected.
+  const emptyView = channels.length === 0 && !(group === 'Reminders' && hasReminders) ? noPlaylistChannels : emptyGroupView
 
   if (isPlayingBlocked) {
     return (
@@ -1886,7 +1903,7 @@ export function LiveTV() {
 
         {view === 'channels' ? (
           <>
-            {channels.length === 0 ? noPlaylistChannels : visible.length === 0 ? emptyGroupView : (
+            {visible.length === 0 ? emptyView : (
               <>
                 <div className="grid-cards">
                   {shown.map((c, index) => (
@@ -1898,7 +1915,7 @@ export function LiveTV() {
             )}
           </>
         ) : visible.length === 0 ? (
-          channels.length === 0 ? noPlaylistChannels : emptyGroupView
+          emptyView
         ) : (
           <section className="guide" aria-label="TV guide">
             {channelMode !== 'demo' && store.guides.length === 0 && (
