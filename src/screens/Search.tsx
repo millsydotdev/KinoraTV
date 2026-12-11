@@ -183,8 +183,9 @@ export function Search() {
       [...(localCatalogue?.movies || []), ...(localCatalogue?.series || [])],
       channels,
       library.watched,
+      library.progress,
     )
-  }, [movies, series, store.xtreamCatalogue, localCatalogue, channels, library.watched])
+  }, [movies, series, store.xtreamCatalogue, localCatalogue, channels, library.watched, library.progress])
 
   const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'

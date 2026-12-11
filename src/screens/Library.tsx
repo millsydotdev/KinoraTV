@@ -749,6 +749,7 @@ function Collections() {
     [...(localCatalogue?.movies || []), ...(localCatalogue?.series || [])],
     store.channels,
     store.library.watched,
+    store.library.progress,
   )
 
   const pendingCollectionFocus = useRef<{ heading: true } | { cardId: string } | null>(null)

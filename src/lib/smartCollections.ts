@@ -1,3 +1,5 @@
+import type { Progress } from '../data/types'
+
 export type MediaType = 'movie' | 'series' | 'channel' | 'local'
 export type WatchedStatus = 'all' | 'unwatched' | 'in-progress' | 'watched'
 
@@ -299,8 +301,21 @@ export function buildUnifiedMediaCatalog(
   localItems: any[] = [],
   channels: any[] = [],
   watchedRefs: string[] = [],
+  progress: Readonly<Record<string, Progress>> = {},
 ): UnifiedMediaItem[] {
   const watchedSet = new Set(watchedRefs)
+  const resumeRefs = new Set(Object.keys(progress).filter((ref) => !watchedSet.has(ref)))
+  const seriesWithResumableEpisodes = new Set<string>()
+  for (const ref of resumeRefs) {
+    if (!ref.startsWith('episode:')) continue
+    const separator = ref.lastIndexOf('/')
+    if (separator > 'episode:'.length && separator < ref.length - 1) {
+      seriesWithResumableEpisodes.add(`series:${ref.slice('episode:'.length, separator)}`)
+    }
+  }
+
+  const status = (ref: string, hasResumableEpisode = seriesWithResumableEpisodes.has(ref)): UnifiedMediaItem['watchedStatus'] =>
+    watchedSet.has(ref) ? 'watched' : resumeRefs.has(ref) || hasResumableEpisode ? 'in-progress' : 'unwatched'
   const items: UnifiedMediaItem[] = []
 
   // 1. Catalog Movies
@@ -315,7 +330,7 @@ export function buildUnifiedMediaCatalog(
       year: m.year,
       rating: m.rating ? parseFloat(String(m.rating)) : undefined,
       resolution: m.tags?.includes('4K') ? '4k' : 'hd',
-      watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
+      watchedStatus: status(ref),
       overview: m.synopsis,
       posterUrl: m.posterUrl || m.poster || m.art,
       bannerUrl: m.backdropUrl || m.backdrop,
@@ -335,7 +350,7 @@ export function buildUnifiedMediaCatalog(
       year: s.year ?? (typeof s.years === 'string' ? parseInt(s.years, 10) || undefined : undefined),
       rating: s.rating ? parseFloat(String(s.rating)) : undefined,
       resolution: s.tags?.includes('4K') ? '4k' : 'hd',
-      watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
+      watchedStatus: status(ref),
       overview: s.synopsis,
       posterUrl: s.posterUrl || s.poster || s.art,
       bannerUrl: s.backdropUrl || s.backdrop,
@@ -356,7 +371,7 @@ export function buildUnifiedMediaCatalog(
         year: xm.year ? parseInt(String(xm.year), 10) : undefined,
         rating: xm.rating ? parseFloat(String(xm.rating)) : undefined,
         resolution: (xm.name && xm.name.toLowerCase().includes('4k')) ? '4k' : 'hd',
-        watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
+        watchedStatus: status(ref),
         posterUrl: xm.stream_icon,
       })
     }
@@ -376,7 +391,7 @@ export function buildUnifiedMediaCatalog(
         year: xs.year ? parseInt(String(xs.year), 10) : undefined,
         rating: xs.rating ? parseFloat(String(xs.rating)) : undefined,
         resolution: (xs.name && xs.name.toLowerCase().includes('4k')) ? '4k' : 'hd',
-        watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
+        watchedStatus: status(ref),
         posterUrl: xs.cover || xs.stream_icon,
       })
     }
@@ -386,6 +401,9 @@ export function buildUnifiedMediaCatalog(
   for (const l of localItems) {
     const isSeries = l.kind === 'series' || l.kind === 'episode' || Array.isArray(l.seasons)
     const ref = isSeries ? `local-series:${l.id}` : `local-movie:${l.id}`
+    const hasResumableEpisode = isSeries && Array.isArray(l.seasons) && l.seasons.some(
+      (season: { episodes?: { id: string }[] }) => season.episodes?.some((episode) => resumeRefs.has(`local-episode:${episode.id}`)),
+    )
     items.push({
       id: l.id,
       ref,
@@ -394,7 +412,7 @@ export function buildUnifiedMediaCatalog(
       genres: l.genres || ['Local'],
       year: l.year,
       resolution: classifyLocalResolution(l.resolution),
-      watchedStatus: watchedSet.has(ref) ? 'watched' : 'unwatched',
+      watchedStatus: status(ref, hasResumableEpisode),
     })
   }
 

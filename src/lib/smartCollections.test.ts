@@ -172,6 +172,33 @@ describe('smartCollections', () => {
     expect(current.some((c) => c.id === created.id)).toBe(false)
   })
 
+  it('matches in-progress titles and their canonical series without overriding watched state', () => {
+    const resume = { pos: 400, dur: 3600, at: 1 }
+    const items = buildUnifiedMediaCatalog(
+      [{ id: 'paused', title: 'Paused' }, { id: 'completed', title: 'Completed' }, { id: 'new', title: 'New' }],
+      [{ id: 'demo-series', title: 'Demo Series' }, { id: 'watched-episode-series', title: 'No Unfinished Episode' }],
+      { series: [{ id: '123', sourceId: 'test', name: 'Xtream Series' }] },
+      [{ id: 'local-series', title: 'Local Series', seasons: [{ episodes: [{ id: 'local-ep' }] }] }],
+      [],
+      ['movie:completed', 'episode:watched-episode-series/finished'],
+      {
+        'movie:paused': resume,
+        'movie:completed': resume,
+        'episode:demo-series/episode-one': resume,
+        'episode:watched-episode-series/finished': resume,
+        'episode:xt:test:123/episode-two': resume,
+        'local-episode:local-ep': resume,
+      },
+    )
+
+    expect(items.find(({ id }) => id === 'completed')?.watchedStatus).toBe('watched')
+    expect(items.find(({ id }) => id === 'new')?.watchedStatus).toBe('unwatched')
+    expect(items.find(({ id }) => id === 'watched-episode-series')?.watchedStatus).toBe('unwatched')
+    expect(items.filter((item) => matchesRule(item, { field: 'watchedStatus', value: 'in-progress' })).map(({ ref }) => ref)).toEqual([
+      'movie:paused', 'series:demo-series', 'series:xt:test:123', 'local-series:local-series',
+    ])
+  })
+
   it('does not classify unknown or standard-definition local media as HD', () => {
     const items = buildUnifiedMediaCatalog([], [], undefined, [
       { id: 'known-hd', title: 'Known HD', resolution: '1080p' },
