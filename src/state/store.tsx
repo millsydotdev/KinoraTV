@@ -1370,10 +1370,10 @@ function useStoreValue(
         return id
       },
       refreshPlaylist: (source: PlaylistSource) => {
-        if (!source.url) return Promise.resolve()
+        if (!source.url) return Promise.resolve({ ok: false, error: 'This playlist has no address to refresh.' } as const)
         const savedStalker = loadSavedStalkerPortals().find((p) => p.portalUrl === source.url)
         if (source.label === 'Stalker Portal' || savedStalker) {
-          if (!savedStalker) return Promise.resolve()
+          if (!savedStalker) return Promise.resolve({ ok: false, error: 'This playlist must be reconnected before it can refresh.' } as const)
           return run(source.id, async () => {
             const prof = await connectStalker(savedStalker.portalUrl, savedStalker.mac)
             if (!prof) return null
@@ -1587,7 +1587,8 @@ function useStoreValue(
         if (cancelRefreshRef.current) break
         if (p.origin === 'url' && p.url) {
           try {
-            await playlistActions.refreshPlaylist(p)
+            const result = await playlistActions.refreshPlaylist(p)
+            if (!result.ok) anyErrors = true
           } catch {
             anyErrors = true
           }

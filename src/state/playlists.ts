@@ -270,17 +270,22 @@ export async function runImport(
   op: number,
   load: () => Promise<PlaylistReport | null>,
   now: () => number = Date.now,
-): Promise<void> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   update((l) => begin(l, id, op, now()))
   let report: PlaylistReport | null
   try {
     report = await load()
   } catch (e) {
-    update((l) => fail(l, id, op, userMessage(e)))
-    return
+    const error = userMessage(e)
+    update((l) => fail(l, id, op, error))
+    return { ok: false, error }
   }
-  if (report) update((l) => succeed(l, id, op, report, now()))
-  else update((l) => fail(l, id, op, DESKTOP_ONLY))
+  if (report) {
+    update((l) => succeed(l, id, op, report, now()))
+    return { ok: true }
+  }
+  update((l) => fail(l, id, op, DESKTOP_ONLY))
+  return { ok: false, error: DESKTOP_ONLY }
 }
 
 /** Playlist channels when any playlist source exists, otherwise the demonstration catalogue. Never both. */

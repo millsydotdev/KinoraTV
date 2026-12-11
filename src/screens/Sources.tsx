@@ -430,9 +430,10 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const fileInput = useRef<HTMLInputElement>(null)
   const refreshButton = useRef<HTMLButtonElement>(null)
   const connTokenRef = useRef(0)
+  const refreshTask = useRef<string | null>(null)
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<ConnectionTestResult | null>(null)
-  const { startTask, completeTask, failTask } = useBackgroundTasks()
+  const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
   const busy = s.status === 'importing'
   const refreshed = s.status === 'parsed' && s.op > 0 && !s.error
   const groups = channelGroups(s.channels).length
@@ -441,12 +442,18 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const availability = !busy && !isFile && s.status === 'saved' ? unavailableReason(s) : null
 
   const handleRefreshPlaylist = async () => {
+    if (refreshTask.current) return
     const taskId = startTask(`Refreshing ${s.name}`, 'Downloading playlist…')
+    refreshTask.current = taskId
     try {
-      await store.refreshPlaylist(s)
-      completeTask(taskId)
-    } catch (err) {
-      failTask(taskId, err instanceof Error ? err.message : 'Playlist refresh failed.')
+      const result = await store.refreshPlaylist(s)
+      if (refreshTask.current !== taskId) return
+      if (result.ok) completeTask(taskId)
+      else failTask(taskId, result.error)
+    } catch {
+      if (refreshTask.current === taskId) failTask(taskId, 'Playlist refresh failed.')
+    } finally {
+      if (refreshTask.current === taskId) refreshTask.current = null
     }
   }
 
@@ -552,6 +559,10 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={() => {
+                    if (refreshTask.current) {
+                      cancelTask(refreshTask.current)
+                      refreshTask.current = null
+                    }
                     store.cancelRefreshPlaylist(s.id)
                     refreshButton.current?.focus()
                     toast(`Cancelled refresh for ${s.name}`)

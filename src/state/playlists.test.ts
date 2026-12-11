@@ -90,11 +90,15 @@ describe('refresh and removal', () => {
 
   it('a failed refresh keeps the last good channels and says so, without claiming success', async () => {
     const h = holder([urlSource('pl-a', report([entry(), entry({ key: 'tvg:two', tvgId: 'two', name: 'Two' })]), 100)])
-    await runImport(h.update, 'pl-a', 1, async () => { throw new IngestError('timeout', 'playlists.example did not send the playlist in time.') }, () => 200)
+    const result = await runImport(h.update, 'pl-a', 1, async () => { throw new IngestError('timeout', 'playlists.example did not send the playlist in time.') }, () => 200)
+    expect(result).toEqual({ ok: false, error: 'playlists.example did not send the playlist in time.' })
     const s = h.get()[0]!
     expect([s.status, s.lastSuccess, s.lastAttempt, s.channels.length]).toEqual(['failed', 100, 200, 2])
     expect(statusText(s)).toBe('Refresh failed · 2 channels kept')
     expect(statusTone(s)).toBe('failing')
+    const retry = await runImport(h.update, 'pl-a', 2, async () => report([entry()]), () => 300)
+    expect(retry).toEqual({ ok: true })
+    expect(h.get()[0]?.lastSuccess).toBe(300)
   })
 
   it('removing a source removes its channels from the active catalogue', () => {
