@@ -57,6 +57,26 @@ describe('Home customization persistence feedback', () => {
     }
   })
 
+  it('keeps focus on the moved rail when its original movement button becomes disabled', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(
+        <ProfileProvider><StoreProvider><ToastProvider><HomeCustomizeModal open onClose={() => {}} /></ToastProvider></StoreProvider></ProfileProvider>,
+      ))
+      const rail = host.querySelectorAll('.customize-rail-item')[1]!
+      const moveUp = rail.querySelector<HTMLButtonElement>('[data-move-direction="up"]')!
+      const moveDown = rail.querySelector<HTMLButtonElement>('[data-move-direction="down"]')!
+      moveUp.focus()
+      await act(async () => moveUp.click())
+      expect(moveUp.disabled).toBe(true)
+      expect(document.activeElement).toBe(moveDown)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('shows a save failure when the section layout cannot be written', async () => {
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)

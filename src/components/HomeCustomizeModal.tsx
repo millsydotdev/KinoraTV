@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { DEFAULT_HOME_SECTIONS, loadUserPreferences, type HomeSectionSetting } from '../state/userPreferences'
@@ -42,6 +42,19 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
   const currentDensity = userPrefs?.preferences.cardDensity ?? 'comfortable'
 
   const [sections, setSections] = useState<HomeSectionSetting[]>(currentSections)
+  const railList = useRef<HTMLUListElement>(null)
+  const moveFocus = useRef<{ index: number; direction: 'up' | 'down' } | null>(null)
+
+  useLayoutEffect(() => {
+    const target = moveFocus.current
+    if (!target) return
+    moveFocus.current = null
+    const row = railList.current?.children[target.index]
+    const control = row?.querySelector<HTMLButtonElement>(`[data-move-direction="${target.direction}"]:not(:disabled)`)
+      ?? row?.querySelector<HTMLButtonElement>('[data-move-direction]:not(:disabled)')
+    control?.focus()
+  }, [sections])
+
 
   const handleToggle = (id: string) => {
     const next = sections.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
@@ -66,6 +79,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
 
     // Update order property
     const reordered = next.map((s, idx) => ({ ...s, order: idx + 1 }))
+    moveFocus.current = { index: targetIndex, direction }
     setSections(reordered)
     userPrefs?.setHomeSectionsConfig(reordered)
     try {
@@ -128,7 +142,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
             Reorder discovery rails or hide ones you do not wish to see on your Home screen.
           </p>
 
-          <ul className="customize-rail-list">
+          <ul ref={railList} className="customize-rail-list">
             {sections.map((s, idx) => (
               <li key={s.id} className={`customize-rail-item ${!s.visible ? 'is-hidden' : ''}`}>
                 <button
@@ -145,6 +159,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
                   <button
                     type="button"
                     className="icon-btn"
+                    data-move-direction="up"
                     disabled={idx === 0}
                     aria-label={`Move ${s.title} up`}
                     onClick={() => handleMove(idx, 'up')}
@@ -154,6 +169,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
                   <button
                     type="button"
                     className="icon-btn"
+                    data-move-direction="down"
                     disabled={idx === sections.length - 1}
                     aria-label={`Move ${s.title} down`}
                     onClick={() => handleMove(idx, 'down')}
