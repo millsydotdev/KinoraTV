@@ -208,26 +208,57 @@ describe('Recordings action recovery', () => {
     unmount()
   })
 
-  it('keeps the delete confirmation open and retryable after failure without duplicate requests', async () => {
+  it('refetches the same recording after a rejected delete and requires fresh confirmation for retry', async () => {
     const action = deferred<void>()
-    const store = storeWith([recording])
-    store.deleteRecording.mockReturnValue(action.promise)
+    const active: Recording = { ...recording, status: 'recording', filePath: '/fixture/playlist.m3u8', durationSecs: 17, fileSizeBytes: 17 }
+    const decoy: Recording = { ...recording, id: 'rec-decoy', title: 'Untouched recording' }
+    const store = storeWith([active, decoy])
+    store.deleteRecording.mockReturnValueOnce(action.promise).mockImplementationOnce(async () => {
+      store.recordings = [decoy]
+    })
+    store.refreshDvrState.mockImplementation(async () => {
+      store.recordings = [{ ...active, status: 'failed', errorMessage: 'Fixture capture stopped while deleting' }, decoy]
+    })
     const { host, unmount } = mount(store)
-    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!.click() })
-    const confirm = [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('Delete Permanently'))!
+    const deleteButton = () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!
+    const dialog = () => host.querySelector('[aria-label="Confirm Delete Recording"]')
+    const dialogButton = (text: string) => [...(dialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find(button => button.textContent?.trim() === text)!
+    const exactCard = () => host.querySelector('[data-testid="recording-card-rec-fixture"]')
+    const exactControls = () => [...(exactCard()?.querySelectorAll('button') ?? [])].map(button => button.textContent?.trim())
 
-    await act(async () => { confirm.click() })
+    await act(async () => deleteButton().click())
+    expect(dialog()?.textContent).toContain('stop the capture')
+    await act(async () => dialogButton('Cancel').click())
+    expect(dialog()).toBeNull()
+    expect(store.deleteRecording).not.toHaveBeenCalled()
+
+    await act(async () => deleteButton().click())
+    const confirm = dialogButton('Delete Permanently')
+    await act(async () => confirm.click())
     expect(confirm.disabled).toBe(true)
     expect(confirm.textContent).toContain('Deleting...')
-    await act(async () => { confirm.click() })
-    expect(store.deleteRecording).toHaveBeenCalledTimes(1)
+    await act(async () => confirm.click())
+    expect(store.deleteRecording).toHaveBeenCalledExactlyOnceWith(recording.id, true)
 
     await act(async () => { action.reject(new Error('fixture delete failure')); await action.promise.catch(() => undefined) })
-    expect(host.querySelector('[aria-label="Confirm Delete Recording"]')).not.toBeNull()
-    expect(confirm.disabled).toBe(false)
-    expect(confirm.textContent).toContain('Delete Permanently')
-    expect(toast).toHaveBeenCalledWith('Could not delete recording')
+    expect(dialog()).toBeNull()
+    expect(store.refreshDvrState).toHaveBeenCalledOnce()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not delete “Fixture Programme”.')
+    expect(exactControls()).toContain('Watch saved portion')
+    expect(exactControls()).not.toContain('Stop')
+    expect(exactCard()?.textContent).toContain('Fixture capture stopped while deleting')
+    expect(toast).not.toHaveBeenCalledWith('Deleted "Fixture Programme"')
+    expect(store.deleteRecording).toHaveBeenCalledTimes(1)
+
+    await act(async () => deleteButton().click())
+    expect(store.deleteRecording).toHaveBeenCalledTimes(1)
+    await act(async () => dialogButton('Delete Permanently').click())
+    expect(store.deleteRecording).toHaveBeenCalledTimes(2)
+    expect(store.deleteRecording).toHaveBeenLastCalledWith(recording.id, true)
+    expect(toast).toHaveBeenCalledWith('Deleted "Fixture Programme"')
+    expect(exactCard()).toBeNull()
+    expect(host.textContent).toContain('Untouched recording')
     unmount()
   })
 })

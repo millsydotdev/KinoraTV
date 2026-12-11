@@ -83,6 +83,11 @@ export function Recordings() {
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
   const [diagnosticTarget, setDiagnosticTarget] = useState<Recording | null>(null)
   const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null)
+  const deleteLock = useRef(false)
+  const [deleteFailure, setDeleteFailure] = useState<{ id: string; title: string } | null>(null)
+  const dismissDelete = () => {
+    if (!deleteLock.current) setDeleteTarget(null)
+  }
   const [cancellingRecordingId, setCancellingRecordingId] = useState<string | null>(null)
 
   // Shared create/edit form state
@@ -100,6 +105,7 @@ export function Recordings() {
   const nativeDvr = isTauri()
   const isCheckingDvr = nativeDvr && store.dvrAvailability === 'checking'
   const cannotReadDvr = nativeDvr && store.dvrAvailability === 'unavailable'
+  const unknownDeleteStatus = deleteFailure && (isCheckingDvr || cannotReadDvr) ? deleteFailure.id : null
   const pendingDvrUpdates = recordings.some((rec) => rec.status === 'scheduled' || rec.status === 'recording')
   const refreshInFlight = useRef(false)
   const refreshDvr = useCallback(async () => {
@@ -132,7 +138,9 @@ export function Recordings() {
       e.preventDefault()
       e.stopPropagation()
       if (diagnosticTarget) setDiagnosticTarget(null)
-      else if (deleteTarget) setDeleteTarget(null)
+      else if (deleteTarget) {
+        if (!deleteLock.current) setDeleteTarget(null)
+      }
       else if (ruleModalOpen && !ruleSubmitLock.current) setRuleModalOpen(false)
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -140,15 +148,23 @@ export function Recordings() {
   }, [ruleModalOpen, deleteTarget, diagnosticTarget])
 
   const executeDelete = async (rec: Recording) => {
-    if (deletingRecordingId) return
+    if (deleteLock.current) return
+    deleteLock.current = true
     setDeletingRecordingId(rec.id)
+    setDeleteFailure(null)
     try {
       await store.deleteRecording(rec.id, true)
       toast(`Deleted "${rec.title}"`)
       setDeleteTarget(null)
     } catch {
-      toast('Could not delete recording')
+      setDeleteFailure({ id: rec.id, title: rec.title })
+      try {
+        await store.refreshDvrState()
+      } finally {
+        setDeleteTarget(null)
+      }
     } finally {
+      deleteLock.current = false
       setDeletingRecordingId(null)
     }
   }
@@ -439,6 +455,17 @@ export function Recordings() {
         </div>
       </div>
 
+      {deleteFailure && (
+        <div className="recording-error-text" role="alert">
+          Could not delete “{deleteFailure.title}”.
+          {isCheckingDvr
+            ? ' Checking the recording’s current status…'
+            : cannotReadDvr
+              ? ' Could not verify its current status. Refresh DVR status before trying again.'
+              : ' The list shows the current DVR status.'}
+        </div>
+      )}
+
       {(isCheckingDvr || cannotReadDvr) && (showRules ? rules.length === 0 : recordings.length === 0) ? null : noSearchMatches ? (
         <section className="recordings-recovery" aria-labelledby="recordings-recovery-title">
           <div role="status">
@@ -537,7 +564,9 @@ export function Recordings() {
               <div>
                 <div className="recording-card-header">
                   <div className="recording-badges">
-                    {rec.status === 'failed' ? (
+                    {unknownDeleteStatus === rec.id ? (
+                      <span className="rec-badge">Status unconfirmed</span>
+                    ) : rec.status === 'failed' ? (
                       <button
                         type="button"
                         className="rec-badge status-failed rec-badge-action"
@@ -592,7 +621,8 @@ export function Recordings() {
                 {rec.status === 'completed' && (!rec.filePath || rec.durationSecs <= 0) && (
                   <span className="recording-meta">No saved media is available for this recording.</span>
                 )}
-                {(rec.status === 'completed' || rec.status === 'recording' || rec.status === 'failed') && rec.filePath && rec.durationSecs > 0 && (
+                {(rec.status === 'completed' || rec.status === 'recording' || rec.status === 'failed') && rec.filePath && rec.durationSecs > 0 &&
+                  unknownDeleteStatus !== rec.id && (
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
@@ -602,7 +632,7 @@ export function Recordings() {
                   </button>
                 )}
 
-                {rec.status === 'recording' && (
+                {rec.status === 'recording' && unknownDeleteStatus !== rec.id && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
@@ -798,7 +828,7 @@ export function Recordings() {
           role="dialog"
           aria-modal="true"
           aria-label="Confirm Delete Recording"
-          onClick={() => setDeleteTarget(null)}
+          onClick={dismissDelete}
         >
           <div className="series-rule-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -811,10 +841,12 @@ export function Recordings() {
               Are you sure you want to permanently delete <strong>{deleteTarget.title}</strong> from disk?
             </p>
             <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
-              This will remove the file from your local storage. This action cannot be undone.
+              {deleteTarget.status === 'recording'
+                ? 'Deleting this active recording will try to stop the capture and permanently remove its saved files.'
+                : 'This will remove the file from your local storage. This action cannot be undone.'}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>
+              <button type="button" className="btn btn-secondary" disabled={Boolean(deletingRecordingId)} onClick={dismissDelete}>
                 Cancel
               </button>
               <button
