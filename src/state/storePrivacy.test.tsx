@@ -91,6 +91,23 @@ describe('sample activity privacy', () => {
     expect(currentStore?.library.watchlist).toContain('movie:sample')
   })
 
+  it('restores removed history in chronological order without overwriting a newer view', async () => {
+    const newer = { ref: 'movie:glasshouse', at: 2000 }
+    const older = { ref: 'movie:low-orbit', at: 1000 }
+    localStorage.setItem('kinora.demoLibrary.v1', JSON.stringify({ history: [newer, older] }))
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider initialDemo><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+
+    await act(async () => { currentStore?.removeHistory('movie:low-orbit') })
+    await act(async () => { currentStore?.restoreHistoryItem('movie:low-orbit', older.at) })
+    expect(currentStore?.library.history).toEqual([newer, older])
+
+    await act(async () => { currentStore?.restoreHistoryItem('movie:low-orbit', 3000) })
+    await act(async () => { currentStore?.restoreHistoryItem('movie:low-orbit', older.at) })
+    expect(currentStore?.library.history).toEqual([{ ...older, at: 3000 }, newer])
+  })
+
   it('reports a failed setup write and retries the same progress durably', async () => {
     await act(async () => {
       root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
