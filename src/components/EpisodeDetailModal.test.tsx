@@ -77,6 +77,8 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     const closeButton = mount.querySelector<HTMLButtonElement>('[aria-label="Close episode details"]')!
     expect(document.activeElement).toBe(closeButton)
     expect(mount.querySelector('.episode-detail-hero-play')).toBeNull()
+    expect(mount.querySelector('h1')?.textContent).toBe('Pilot')
+    expect(mount.textContent?.match(/S01 E01/g)).toHaveLength(1)
     expect(mount.textContent).toContain('Sample activity is simulated and separate from your personal history.')
 
     await act(async () => {
@@ -111,6 +113,8 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     expect(mount.querySelector('.episode-detail-hero-play')).not.toBeNull()
     expect(mount.querySelectorAll('.episode-detail-hero-play')).toHaveLength(1)
     expect(mount.querySelectorAll('a')).toHaveLength(1)
+    expect(mount.querySelector('a')?.getAttribute('href')).toBe('/watch/episode%3Axt%3Asource%3Aseries%2Fepisode-1')
+    expect(mount.querySelector('a')?.getAttribute('aria-label')).toBe('Play S01 E01: Pilot')
     expect(mount.querySelector('.episode-detail-actions')?.textContent).not.toMatch(/Watch Now|Resume Episode/)
   })
 

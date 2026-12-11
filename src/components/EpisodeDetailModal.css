@@ -4,13 +4,13 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-modal, 200);
-  background: rgba(0, 0, 0, 0.88);
+  background: rgb(var(--scrim) / 0.72);
   backdrop-filter: blur(var(--glass-blur-scrim-strong));
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  overflow-y: auto;
+  padding: 16px;
+  overflow: hidden;
   animation: episode-modal-fade 180ms ease-out;
 }
 
@@ -29,7 +29,7 @@
   position: relative;
   width: 100%;
   max-width: 960px;
-  max-height: 92vh;
+  max-height: min(92dvh, calc(100dvh - 32px));
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--r-xl, 16px);
@@ -39,49 +39,66 @@
   overflow: hidden;
 }
 
-/* TOPBAR */
+/* Episode identity and dismiss stay visible while reading. */
 .episode-detail-topbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 14px 24px;
-  background: var(--surface-2);
+  flex: 0 0 auto;
+  gap: 16px;
+  padding: 22px 26px 17px;
   border-bottom: 1px solid var(--line);
   z-index: 10;
 }
 
-.episode-detail-breadcrumbs {
+.episode-detail-heading {
+  min-width: 0;
+}
+
+.episode-detail-context {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 5px;
+  color: var(--text-2);
   font-size: 0.875rem;
-  color: var(--text-2, #94a3b8);
+  font-weight: 550;
 }
 
-.breadcrumb-series {
-  font-weight: 600;
-  color: var(--text, #f8fafc);
+.episode-detail-code {
+  flex: 0 0 auto;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.025em;
 }
 
-.breadcrumb-sep {
-  color: var(--text-3, #64748b);
+.episode-detail-code::before {
+  content: "·";
+  margin-inline-end: 10px;
 }
 
-.breadcrumb-season {
-  color: var(--text-2, #94a3b8);
+.episode-detail-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.breadcrumb-episode {
-  color: var(--accent);
-  font-weight: 700;
+.episode-detail-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px 22px;
+  padding: 20px 26px;
 }
 
 .episode-detail-close-btn {
   background: var(--surface-3);
   border: 1px solid var(--line-2);
   border-radius: 50%;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   color: var(--text);
@@ -96,13 +113,15 @@
   transform: scale(1.05);
 }
 
-/* DOMINANT 16:9 HERO STILL */
+/* Available art remains visible without hiding the episode task. */
 .episode-detail-hero {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 440px;
-  background: #000000;
+  min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
   overflow: hidden;
 }
 
@@ -113,39 +132,31 @@
   display: block;
 }
 
+/* A subtle edge scrim only where image labels or progress sit. */
 .episode-detail-hero-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    to bottom,
-    rgb(var(--scrim) / 0.25) 0%,
-    rgb(var(--scrim) / 0.08) 40%,
-    rgb(var(--bg-rgb) / 0.85) 85%,
-    var(--surface) 100%
-  );
+  background: linear-gradient(0deg, rgb(var(--scrim) / 0.26), transparent 32%);
   pointer-events: none;
 }
 
-.episode-detail-code-badge {
-  position: absolute;
-  top: 18px;
-  left: 20px;
-  z-index: 5;
-  background: rgba(0, 0, 0, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #ffffff;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  padding: 4px 10px;
-  border-radius: var(--r-s, 6px);
+.episode-detail-hero:has(.episode-detail-fallback-badge.is-unavailable) {
+  aspect-ratio: auto;
+  min-height: 64px;
+  display: grid;
+  align-items: center;
+}
+
+.episode-detail-hero:has(.is-unavailable) :is(.episode-detail-hero-media, .episode-detail-hero-scrim) {
+  display: none;
 }
 
 .episode-detail-fallback-badge {
   position: absolute;
-  top: 18px;
-  right: 20px;
-  max-width: calc(100% - 140px);
+  top: 10px;
+  right: 10px;
+  left: auto;
+  max-width: calc(100% - 20px);
   z-index: 5;
   background: rgba(30, 41, 59, 0.9);
   border: 1px solid rgba(148, 163, 184, 0.3);
@@ -157,6 +168,17 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.episode-detail-fallback-badge.is-unavailable {
+  position: static;
+  width: fit-content;
+  max-width: none;
+  margin: 8px 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
 }
 
 .episode-detail-artwork-source {
@@ -172,89 +194,48 @@
   padding: 4px 10px;
 }
 
-/* CENTERED HERO PLAY AFFORDANCE */
 .episode-detail-hero-play {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 6;
+  align-self: flex-start;
+  min-height: 44px;
+}
+
+.episode-detail-progress {
+  width: 100%;
+  max-width: 24rem;
+}
+
+/* One scroll region groups identity, actions, reading and episode navigation. */
+.episode-detail-summary {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  text-decoration: none;
-  cursor: pointer;
-  transition: transform 150ms ease;
+  gap: 11px;
 }
 
-.episode-detail-hero-play:hover {
-  transform: translate(-50%, -50%) scale(1.08);
-}
-
-.hero-play-circle {
-  width: 68px;
-  height: 68px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-ink, #ffffff);
-  display: grid;
-  place-items: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  transition: all 140ms ease;
-}
-
-.episode-detail-hero-play:hover .hero-play-circle {
-  background: var(--accent-hover, #f40612);
-  color: var(--accent-hover-ink, #ffffff);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
-}
-
-.hero-play-label {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: #ffffff;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
-  background: rgba(0, 0, 0, 0.55);
-  padding: 4px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-}
-
-.episode-detail-progress-bar {
-  position: absolute;
-  left: 20px;
-  right: 20px;
-  bottom: 12px;
-  z-index: 5;
-}
-
-/* BODY CONTENT */
 .episode-detail-body {
-  padding: 24px 32px 32px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 19px;
+  border-top: 1px solid var(--line);
+  padding: 18px 26px 24px;
 }
 
 .episode-detail-meta-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 7px;
 }
 
-.episode-pill-code {
-  background: color-mix(in oklab, var(--accent) 16%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 50%, transparent);
-  color: #ff4d4f;
-  font-weight: 800;
-  font-size: 0.8125rem;
-  padding: 3px 10px;
-  border-radius: var(--r-s, 6px);
-  letter-spacing: 0.04em;
+.episode-detail-meta-row:empty {
+  display: none;
+}
+
+.episode-detail-availability {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+  line-height: 1.4;
 }
 
 .episode-meta-tag {
@@ -286,7 +267,7 @@
 }
 
 .episode-detail-genres {
-  margin: -6px 0 0;
+  margin: 0;
   font-size: 0.875rem;
   color: var(--text-3, #64748b);
   font-weight: 500;
@@ -297,11 +278,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 6px 0;
+  gap: 7px;
+  padding: 0;
 }
 
 /* SECTIONS */
+.episode-detail-main-synopsis {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+
+.episode-detail-body > .episode-detail-nav:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .episode-section-heading {
   margin: 0 0 8px;
   font-size: 0.875rem;
@@ -410,9 +403,7 @@
 .nav-title {
   font-size: 0.875rem;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .episode-nav-placeholder {
@@ -423,16 +414,40 @@
 }
 
 @media (max-width: 768px) {
+  .episode-detail-backdrop {
+    padding: 10px;
+  }
+
   .episode-detail-modal {
-    max-height: 96vh;
+    max-height: calc(100dvh - 20px);
   }
+
+  .episode-detail-topbar {
+    gap: 9px;
+    padding: 13px 14px;
+  }
+
+  .episode-detail-overview {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 14px 16px;
+    gap: 12px;
+  }
+
+  .episode-detail-hero {
+    aspect-ratio: 2.1;
+    max-height: 235px;
+  }
+
   .episode-detail-body {
-    padding: 18px 20px 24px;
+    padding: 16px 14px 20px;
+    gap: 16px;
   }
+
   .episode-detail-title {
-    font-size: 1.35rem;
+    font-size: clamp(1.25rem, 4vw, 1.5rem);
   }
+
   .episode-detail-nav {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

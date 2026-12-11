@@ -143,15 +143,14 @@ export function EpisodeDetailModal({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="episode-detail-modal">
-        {/* TOP BAR / BREADCRUMB */}
-        <div className="episode-detail-topbar">
-          <div className="episode-detail-breadcrumbs">
-            <span className="breadcrumb-series">{seriesTitle}</span>
-            <span className="breadcrumb-sep">/</span>
-            <span className="breadcrumb-season">Season {seasonNumber}</span>
-            <span className="breadcrumb-sep">/</span>
-            <span className="breadcrumb-episode">{epCode}</span>
+      <div className="episode-detail-modal material-surface" data-material-surface="dialog">
+        <header className="episode-detail-topbar">
+          <div className="episode-detail-heading">
+            <p className="episode-detail-context">
+              <span>{seriesTitle}</span>
+              <span className="episode-detail-code">{epCode}</span>
+            </p>
+            <h1 className="episode-detail-title">{episode.title}</h1>
           </div>
           <button
             ref={closeButtonRef}
@@ -162,193 +161,188 @@ export function EpisodeDetailModal({
           >
             <Icon name="close" size={20} />
           </button>
-        </div>
+        </header>
 
-        {/* DOMINANT 16:9 HERO STILL */}
-        <div className="episode-detail-hero">
-          {episode.artworkKey ? (
-            <XtreamArt
-              artworkKey={episode.artworkKey}
-              alt={episode.title}
-              contentId={epRef}
-              artType="episode-still"
-              autoEnrich={false}
-              className="episode-detail-hero-media"
-              fallbackTitle={episode.title}
-              fallbackIcon="series"
-            />
-          ) : (
-            <EpisodeStill
-              key={epRef}
-              episode={episode}
-              episodeRef={epRef}
-              seriesId={seriesId}
-              seasonNumber={seasonNumber}
-              seriesBackdropUrl={seriesBackdropUrl}
-            />
-          )}
+        <div className="episode-detail-scroll">
+          <div className="episode-detail-overview">
+            <div className="episode-detail-hero">
+              {episode.artworkKey ? (
+                <XtreamArt
+                  artworkKey={episode.artworkKey}
+                  alt={episode.title}
+                  contentId={epRef}
+                  artType="episode-still"
+                  autoEnrich={false}
+                  className="episode-detail-hero-media"
+                  fallbackTitle={episode.title}
+                  fallbackIcon="series"
+                />
+              ) : (
+                <EpisodeStill
+                  key={epRef}
+                  episode={episode}
+                  episodeRef={epRef}
+                  seriesId={seriesId}
+                  seasonNumber={seasonNumber}
+                  seriesBackdropUrl={seriesBackdropUrl}
+                />
+              )}
 
-          <div className="episode-detail-hero-scrim" />
-
-          {/* Episode code badge */}
-          <span className="episode-detail-code-badge">{epCode}</span>
-
-          {/* Centered Large Play Button */}
-          {playable && <Link
-            to={playRoute}
-            className="episode-detail-hero-play"
-            aria-label={`Play ${epCode}: ${episode.title}`}
-          >
-            <span className="hero-play-circle">
-              <Icon name="play" size={28} />
-            </span>
-            <span className="hero-play-label">
-              {prog != null ? `Resume (${Math.round(prog * 100)}%)` : 'Watch Episode'}
-            </span>
-          </Link>}
-
-          {/* Watch Progress Bar */}
-          {prog != null && (
-            <div className="episode-detail-progress-bar">
-            <ProgressBar value={prog} label={`${Math.round(prog * 100)}% ${store.demoTitles ? 'simulated progress' : 'watched'}`} />
+              <div className="episode-detail-hero-scrim" />
             </div>
-          )}
-        </div>
 
-        {/* EPISODE CONTENT BODY */}
-        <div className="episode-detail-body">
-          <div className="episode-detail-meta-row">
-            <span className="episode-pill-code">{epCode}</span>
-            {episode.airDate && <span className="episode-meta-tag">{episode.airDate}</span>}
-            {episode.runtime != null && <span className="episode-meta-tag">{episode.runtime} min</span>}
-            {seriesCertificate && <AgeRatingBadge rating={seriesCertificate} />}
-            {deriveMediaBadges({ title: episode.title }).map((b) => (
-              <TechnicalBadge key={b} format={b} compact />
-            ))}
-            {watched && <span className="episode-meta-tag is-watched-tag"><Icon name="check" size={12} /> Watched</span>}
-          </div>
-
-          <h1 className="episode-detail-title">{episode.title}</h1>
-          {!playable && <p className="faint">{store.demoTitles ? 'Sample activity is simulated and separate from your personal history.' : 'No playable source is connected for this episode.'}</p>}
-
-          {seriesGenres && seriesGenres.length > 0 && (
-            <p className="episode-detail-genres">{seriesGenres.join(' · ')}</p>
-          )}
-
-          {/* PRIMARY ACTIONS */}
-          <div className="episode-detail-actions">
-            <button
-              type="button"
-              className={`btn btn-secondary ${watched ? 'is-active' : ''}`}
-              onClick={() => {
-                store.setWatched([epRef], !watched)
-                toast(watched ? `Marked ${epCode} as unwatched` : `Marked ${epCode} as watched`)
-              }}
-            >
-              <Icon name="check" size={16} />
-              <span>{watched ? 'Watched' : 'Mark as Watched'}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`btn btn-secondary ${inWatchlist ? 'is-active' : ''}`}
-              onClick={() => {
-                store.toggleWatchlist(epRef)
-                toast(inWatchlist ? `Removed ${episode.title} from watchlist` : `Added ${episode.title} to watchlist`)
-              }}
-            >
-              <Icon name={inWatchlist ? 'check' : 'bookmark'} size={16} />
-              <span>{inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}</span>
-            </button>
-          </div>
-
-          {sourceSwitch}
-
-          {/* SYNOPSIS */}
-          <div className="episode-detail-synopsis-section">
-            <h3 className="episode-section-heading">Synopsis</h3>
-            <p className="episode-detail-synopsis-text">
-              {episode.synopsis || 'No detailed plot synopsis is currently recorded for this broadcast episode.'}
-            </p>
-          </div>
-
-          {/* CAST SECTION */}
-          {cast.length > 0 && (
-            <div className="episode-detail-cast-section">
-              <h3 className="episode-section-heading">Cast & Characters</h3>
-              <div className="episode-cast-tags">
-                {cast.map((actor) => (
-                  <Link
-                    key={actor}
-                    to={`/search?q=${encodeURIComponent(actor)}`}
-                    className="episode-cast-pill"
-                    onClick={onClose}
-                    title={`Search for titles involving ${actor}`}
-                  >
-                    <Icon name="user" size={14} />
-                    <span>{actor}</span>
-                  </Link>
+            <div className="episode-detail-summary">
+              <div className="episode-detail-meta-row">
+                {episode.airDate && <span className="episode-meta-tag">{episode.airDate}</span>}
+                {episode.runtime != null && <span className="episode-meta-tag">{episode.runtime} min</span>}
+                {seriesCertificate && <AgeRatingBadge rating={seriesCertificate} />}
+                {deriveMediaBadges({ title: episode.title }).map((b) => (
+                  <TechnicalBadge key={b} format={b} compact />
                 ))}
+                {watched && <span className="episode-meta-tag is-watched-tag"><Icon name="check" size={12} /> Watched</span>}
               </div>
-            </div>
-          )}
 
-          {/* SEASON NAVIGATION */}
-          {availableSeasonNumbers.length > 1 && onSelectSeason && (
-            <div className="episode-detail-season-switch">
-              <h3 className="episode-section-heading">Season</h3>
-              <div className="episode-season-tabs">
-                {availableSeasonNumbers.map((sNum) => (
-                  <button
-                    key={sNum}
-                    type="button"
-                    className={`btn btn-small ${sNum === seasonNumber ? 'btn-primary' : 'btn-ghost'}`}
-                    onClick={() => onSelectSeason(sNum)}
-                  >
-                    Season {sNum}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+              {seriesGenres && seriesGenres.length > 0 && (
+                <p className="episode-detail-genres">{seriesGenres.join(' · ')}</p>
+              )}
 
-          {/* PREVIOUS & NEXT EPISODE NAVIGATION */}
-          <div className="episode-detail-nav">
-            {prevEpisode ? (
-              <button
-                type="button"
-                className="episode-nav-link is-prev"
-                onClick={() => onSelectEpisode(prevEpisode.id)}
-              >
-                <span className="nav-arrow"><Icon name="left" size={18} /></span>
-                <div className="nav-info">
-                  <span className="nav-label">Previous Episode</span>
-                  <strong className="nav-title">S{seasonNumber} E{prevEpisode.number}: {prevEpisode.title}</strong>
+              {playable ? (
+                <Link
+                  to={playRoute}
+                  className="btn btn-primary episode-detail-hero-play"
+                  aria-label={`${prog != null ? 'Resume' : 'Play'} ${epCode}: ${episode.title}`}
+                >
+                  <Icon name="play" size={16} />
+                  <span>{prog != null ? `Resume (${Math.round(prog * 100)}%)` : 'Watch Episode'}</span>
+                </Link>
+              ) : (
+                <p className="episode-detail-availability">
+                  {store.demoTitles ? 'Sample activity is simulated and separate from your personal history.' : 'No playable source is connected for this episode.'}
+                </p>
+              )}
+
+              {prog != null && (
+                <div className="episode-detail-progress">
+                  <ProgressBar value={prog} label={`${Math.round(prog * 100)}% ${store.demoTitles ? 'simulated progress' : 'watched'}`} />
                 </div>
-              </button>
-            ) : (
-              <div className="episode-nav-placeholder">
-                <span className="faint">First episode of season</span>
+              )}
+
+              <div className="episode-detail-actions">
+                <button
+                  type="button"
+                  className={`btn btn-secondary ${watched ? 'is-active' : ''}`}
+                  onClick={() => {
+                    store.setWatched([epRef], !watched)
+                    toast(watched ? `Marked ${epCode} as unwatched` : `Marked ${epCode} as watched`)
+                  }}
+                >
+                  <Icon name="check" size={16} />
+                  <span>{watched ? 'Watched' : 'Mark as Watched'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`btn btn-secondary ${inWatchlist ? 'is-active' : ''}`}
+                  onClick={() => {
+                    store.toggleWatchlist(epRef)
+                    toast(inWatchlist ? `Removed ${episode.title} from watchlist` : `Added ${episode.title} to watchlist`)
+                  }}
+                >
+                  <Icon name={inWatchlist ? 'check' : 'bookmark'} size={16} />
+                  <span>{inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}</span>
+                </button>
+              </div>
+
+              {sourceSwitch}
+
+              <div className="episode-detail-synopsis-section episode-detail-main-synopsis">
+                <h3 className="episode-section-heading">Synopsis</h3>
+                <p className="episode-detail-synopsis-text">
+                  {episode.synopsis || 'No detailed plot synopsis is currently recorded for this broadcast episode.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="episode-detail-body">
+            {/* CAST SECTION */}
+            {cast.length > 0 && (
+              <div className="episode-detail-cast-section">
+                <h3 className="episode-section-heading">Cast & Characters</h3>
+                <div className="episode-cast-tags">
+                  {cast.map((actor) => (
+                    <Link
+                      key={actor}
+                      to={`/search?q=${encodeURIComponent(actor)}`}
+                      className="episode-cast-pill"
+                      onClick={onClose}
+                      title={`Search for titles involving ${actor}`}
+                    >
+                      <Icon name="user" size={14} />
+                      <span>{actor}</span>
+                    </Link>
+                  ))}
+                </div>
               </div>
             )}
 
-            {nextEpisode ? (
-              <button
-                type="button"
-                className="episode-nav-link is-next"
-                onClick={() => onSelectEpisode(nextEpisode.id)}
-              >
-                <div className="nav-info">
-                  <span className="nav-label">Next Episode</span>
-                  <strong className="nav-title">S{seasonNumber} E{nextEpisode.number}: {nextEpisode.title}</strong>
+            {/* SEASON NAVIGATION */}
+            {availableSeasonNumbers.length > 1 && onSelectSeason && (
+              <div className="episode-detail-season-switch">
+                <h3 className="episode-section-heading">Season</h3>
+                <div className="episode-season-tabs">
+                  {availableSeasonNumbers.map((sNum) => (
+                    <button
+                      key={sNum}
+                      type="button"
+                      className={`btn btn-small ${sNum === seasonNumber ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => onSelectSeason(sNum)}
+                    >
+                      Season {sNum}
+                    </button>
+                  ))}
                 </div>
-                <span className="nav-arrow"><Icon name="right" size={18} /></span>
-              </button>
-            ) : (
-              <div className="episode-nav-placeholder">
-                <span className="faint">Season finale</span>
               </div>
             )}
+
+            {/* PREVIOUS & NEXT EPISODE NAVIGATION */}
+            <div className="episode-detail-nav">
+              {prevEpisode ? (
+                <button
+                  type="button"
+                  className="episode-nav-link is-prev"
+                  onClick={() => onSelectEpisode(prevEpisode.id)}
+                >
+                  <span className="nav-arrow"><Icon name="left" size={18} /></span>
+                  <div className="nav-info">
+                    <span className="nav-label">Previous Episode</span>
+                    <strong className="nav-title">S{seasonNumber} E{prevEpisode.number}: {prevEpisode.title}</strong>
+                  </div>
+                </button>
+              ) : (
+                <div className="episode-nav-placeholder">
+                  <span className="faint">First episode of season</span>
+                </div>
+              )}
+
+              {nextEpisode ? (
+                <button
+                  type="button"
+                  className="episode-nav-link is-next"
+                  onClick={() => onSelectEpisode(nextEpisode.id)}
+                >
+                  <div className="nav-info">
+                    <span className="nav-label">Next Episode</span>
+                    <strong className="nav-title">S{seasonNumber} E{nextEpisode.number}: {nextEpisode.title}</strong>
+                  </div>
+                  <span className="nav-arrow"><Icon name="right" size={18} /></span>
+                </button>
+              ) : (
+                <div className="episode-nav-placeholder">
+                  <span className="faint">Season finale</span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -400,7 +394,7 @@ function EpisodeStill({ episode, episodeRef, seriesId, seasonNumber, seriesBackd
         </span>
       )}
       {(showSeriesBackdrop || showUnavailable) && (
-        <span className="episode-detail-fallback-badge">
+        <span className={`episode-detail-fallback-badge${showUnavailable ? ' is-unavailable' : ''}`}>
           <Icon name="info" size={14} aria-hidden="true" />
           <span>{showSeriesBackdrop ? 'Episode-specific still unavailable (series backdrop shown)' : 'Episode still unavailable'}</span>
         </span>
