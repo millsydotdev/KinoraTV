@@ -554,13 +554,15 @@ function MovieDetailView({
 function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const store = useStore()
   const toast = useToast()
+  const isPairedServer = movie.sourceId === 'kinora-server'
   const [details, setDetails] = useState<XtreamMovieDetails | null>(null)
-  const [detailsLoading, setDetailsLoading] = useState(true)
+  const [detailsLoading, setDetailsLoading] = useState(!isPairedServer)
   const [detailsError, setDetailsError] = useState(false)
   const [detailsRetry, setDetailsRetry] = useState(0)
   const [collecting, setCollecting] = useState(false)
 
   useEffect(() => {
+    if (isPairedServer) return // synced title metadata is already available locally
     let active = true
     setDetailsLoading(true)
     setDetailsError(false)
@@ -575,7 +577,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
         if (active) setDetailsLoading(false)
       })
     return () => { active = false }
-  }, [movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
+  }, [isPairedServer, movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
 
   const source = store.xtreamSources.find((item) => item.id === movie.sourceId)
   const ref = `movie:xt:${movie.sourceId}:${movie.id}`
@@ -628,7 +630,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
             <Icon name="back" size={16} />Movies
           </Link>
           <p className="kicker">
-            <Icon name="film" size={16} />Movie · {source?.name ?? 'Provider'}{genres ? ` · ${genres}` : ''}
+            <Icon name="film" size={16} />Movie · {isPairedServer ? 'Kinora Server' : source?.name ?? 'Provider'}{genres ? ` · ${genres}` : ''}
           </p>
           <h1 className="title-xl">{details?.name || movie.name}</h1>
           <div className="meta">
@@ -647,7 +649,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
             }).map((b) => (
               <TechnicalBadge key={b} format={b} compact />
             ))}
-            <span>Provider catalogue</span>
+            <span>{isPairedServer ? 'Kinora Server' : 'Provider catalogue'}</span>
             {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
           </div>
           {progress !== null && (

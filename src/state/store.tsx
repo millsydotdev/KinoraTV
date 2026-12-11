@@ -1009,11 +1009,42 @@ function useStoreValue(
     }
     return merged
   }, [current, hasPreviousEpg, epg.matches, unloadedMatches])
+  const effectiveXtreamCatalogue = useMemo<XtreamCatalogueState>(() => {
+    if (clientSync.status === 'connected' && clientSync.media.length > 0) {
+      const movies: XtreamTitle[] = []
+      const series: XtreamTitle[] = []
+      for (const m of clientSync.media) {
+        const entry: XtreamTitle = {
+          id: m.id,
+          name: m.title,
+          categoryId: null,
+          categoryName: m.genres[0] ?? 'Server Library',
+          year: m.year ?? null,
+          rating: m.rating ?? null,
+          plot: m.overview ?? null,
+          extension: 'mp4',
+          artworkKey: m.artworkKey ?? '',
+          sourceId: 'kinora-server',
+          kind: m.kind === 'series' ? 'series' : 'movie',
+        }
+        if (m.kind === 'series') series.push(entry)
+        else movies.push(entry)
+      }
+      return {
+        ...xtreamCatalogue,
+        movies,
+        series,
+      }
+    }
+    return xtreamCatalogue
+  }, [clientSync.status, clientSync.media, xtreamCatalogue])
+
   const findXtreamMovie = useCallback(
     (sourceId: string, id: string | number): XtreamTitle | undefined => {
-      return xtreamCatalogue.movies.find((m) => m.sourceId === sourceId && (m.id === id || String(m.id) === String(id)))
+      const movies = sourceId === 'kinora-server' ? effectiveXtreamCatalogue.movies : xtreamCatalogue.movies
+      return movies.find((m) => m.sourceId === sourceId && (m.id === id || String(m.id) === String(id)))
     },
-    [xtreamCatalogue.movies],
+    [effectiveXtreamCatalogue.movies, xtreamCatalogue.movies],
   )
   const findXtreamSeries = useCallback(
     (sourceId: string, id: string | number): XtreamTitle | undefined => {
@@ -1266,35 +1297,7 @@ function useStoreValue(
     return map
   }, [clientSync.status, clientSync.epg])
 
-  const effectiveXtreamCatalogue = useMemo<XtreamCatalogueState>(() => {
-    if (clientSync.status === 'connected' && clientSync.media.length > 0) {
-      const movies: XtreamTitle[] = []
-      const series: XtreamTitle[] = []
-      for (const m of clientSync.media) {
-        const entry: XtreamTitle = {
-          id: m.id,
-          name: m.title,
-          categoryId: null,
-          categoryName: m.genres[0] ?? 'Server Library',
-          year: m.year ?? null,
-          rating: m.rating ?? null,
-          plot: m.overview ?? null,
-          extension: 'mp4',
-          artworkKey: m.artworkKey ?? '',
-          sourceId: 'kinora-server',
-          kind: m.kind === 'series' ? 'series' : 'movie',
-        }
-        if (m.kind === 'series') series.push(entry)
-        else movies.push(entry)
-      }
-      return {
-        ...xtreamCatalogue,
-        movies,
-        series,
-      }
-    }
-    return xtreamCatalogue
-  }, [clientSync.status, clientSync.media, xtreamCatalogue])
+
 
   const getPreferredServer = useCallback(
     (channel: Channel): StreamVariant | undefined => {

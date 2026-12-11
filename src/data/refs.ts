@@ -519,14 +519,19 @@ export function resolve(
       }
     }
     if (isXtream && findXtreamMovie) {
-      const [, sourceId = '', idStr = ''] = rest.split(':')
+      const [, sourceId = '', localId = ''] = rest.split(':')
+      const paired = sourceId === 'kinora-server'
+      // The connected server publishes its own full media reference, often
+      // 'provider-id:item-id'. Pass it intact to the existing LAN proxy.
+      const idStr = paired ? rest.slice('xt:kinora-server:'.length) : localId
       const m = findXtreamMovie(sourceId, idStr)
       if (m) {
+        const sourceLabel = paired ? 'Kinora Server' : 'Provider catalogue'
         return {
-          kind, ref, title: m.name, meta: m.year ? `${m.year} · Provider` : 'Provider catalogue',
+          kind, ref, title: m.name, meta: m.year ? `${m.year} · ${paired ? sourceLabel : 'Provider'}` : sourceLabel,
           art: '', artworkKey: m.artworkKey, focus: 50, href: `/movies/${encodeURIComponent(rest)}`, play,
           item: m,
-          streamUrl: `xtream://${sourceId}/movie/${idStr}${m.extension ? `?ext=${m.extension}` : ''}`,
+          streamUrl: paired ? `client-sync-media://${idStr}` : `xtream://${sourceId}/movie/${idStr}${m.extension ? `?ext=${m.extension}` : ''}`,
         }
       }
     }
