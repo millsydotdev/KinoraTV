@@ -61,7 +61,7 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
   { id: 'dvr', label: 'DVR & Recording', icon: 'record', blurb: 'Recording storage, retention, padding and live timeshift' },
   { id: 'sources', label: 'Sources & Providers', icon: 'sources', blurb: 'How playlists are imported and refreshed' },
   { id: 'library', label: 'Library & History', icon: 'bookmark', blurb: 'Film layout, watched filter and viewing history' },
-  { id: 'storage', label: 'Local Media Library', icon: 'library', blurb: 'Physical storage volumes, connected local folders, media indexing' },
+  { id: 'storage', label: 'Local Media Library', icon: 'library', blurb: 'Add personal media folders, refresh your library and check disk space.' },
   { id: 'metadata', label: 'Metadata & Art', icon: 'sparkles', blurb: 'TMDb and TVMaze enrichment providers, artwork and posters' },
   { id: 'genres', label: 'Genres & Discovery Art', icon: 'tag', blurb: 'Canonical genre taxonomy, artwork library, provenance, and provider category mappings' },
   { id: 'notifications', label: 'Notifications', icon: 'bell', blurb: 'System notifications, episode reminders, recordings' },
@@ -330,16 +330,6 @@ export function Settings() {
     <>
       <PageHeader title="Settings" />
       <div className="page settings-page">
-        <div className="settings-header-banner">
-          <div className="settings-header-icon-box">
-            <Icon name={activeSectionMeta?.icon ?? 'cog'} size={24} />
-          </div>
-          <div>
-            <h2 className="settings-header-title">{activeSectionMeta?.label ?? 'Preferences'}</h2>
-            <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Customise Kinora, manage your media, sources and playback preferences.'}</p>
-          </div>
-        </div>
-
         <div className="settings-columns-grid">
           <div className="settings-mobile-nav">
             <SettingsSearch value={settingsSearch} onChange={setSettingsSearch} />
@@ -390,6 +380,16 @@ export function Settings() {
 
           {/* COLUMN 2: Center Stage Configuration */}
           <div ref={contentRef} className="settings-center-col" role="region" aria-label={activeSectionMeta?.label ?? 'Settings options'} tabIndex={-1} data-preserve-route-focus>
+            <div className="settings-header-banner">
+              <div className="settings-header-icon-box">
+                <Icon name={activeSectionMeta?.icon ?? 'cog'} size={24} />
+              </div>
+              <div>
+                <span className="settings-section-eyebrow">{activeGroupLabel}</span>
+                <h2 className="settings-header-title">{activeSectionMeta?.label ?? 'Preferences'}</h2>
+                <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Customise Kinora, manage your media, sources and playback preferences.'}</p>
+              </div>
+            </div>
             <Section id={activeSectionId} />
           </div>
         </div>
@@ -2107,6 +2107,75 @@ function StorageSettingsSection() {
 
   return (
     <>
+      <Group title="Local Media Libraries">
+        <Row title="Configured media folders" hint="Choose the folders Kinora should scan for your movies and series." id="set-local-folders">
+          <div className="settings-local-folders">
+            {libraries.length ? (
+              <ul className="settings-local-folder-list" aria-label="Configured media folders">
+                {libraries.flatMap((library) => library.folders.length
+                  ? library.folders.map((folder, index) => (
+                    <li key={`${library.id}:${index}`} className={isNativeStorage ? "settings-local-folder settings-local-folder--openable" : "settings-local-folder"}>
+                      <div className="settings-local-folder-location">
+                        <strong>{library.name}</strong>
+                        <code className="settings-local-folder-path" title={folder}>{folder}</code>
+                      </div>
+                      {isNativeStorage && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          aria-label={`Open ${folder} in file manager`}
+                          onClick={async () => {
+                            if (!await openLocalMediaFolder(folder)) toast('This media folder is no longer available.')
+                          }}
+                        >Open folder</button>
+                      )}
+                    </li>
+                  ))
+                  : [<li key={library.id} className="settings-local-folder">
+                    <strong>{library.name}</strong>
+                    <span className="muted">No folder configured</span>
+                  </li>])}
+              </ul>
+            ) : (
+              <p className="muted settings-local-folders-empty">No media folders configured yet.</p>
+            )}
+            <div className="settings-local-folder-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="settings-add-media-folder"
+                aria-disabled={pickerState === 'opening' || undefined}
+                aria-describedby={pickerState === 'failed' ? 'settings-folder-picker-error' : undefined}
+                onClick={() => void handleAddFolder()}
+              >
+                <Icon name="folder" size={14} /> {pickerState === 'opening' ? 'Opening folder picker…' : 'Add folder'}
+              </button>
+              <Link to="/library?tab=local&addFolder=1" className="btn btn-ghost btn-sm">
+                Enter path manually
+              </Link>
+              <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
+                Manage folders
+              </Link>
+            </div>
+            {pickerState === 'failed' && (
+              <p role="alert" className="field-error" id="settings-folder-picker-error">
+                Could not open the folder picker. Try again or enter the path manually.
+              </p>
+            )}
+          </div>
+        </Row>
+        <Row title="Scan Library" hint="Recursively rescan all connected folders for newly added or renamed files.">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void scanAllLibraries()}
+            disabled={isScanningAny || libraries.length === 0}
+          >
+            <Icon name={isScanningAny ? 'refresh' : 'search'} size={14} className={isScanningAny ? 'spin' : ''} />
+            {isScanningAny ? 'Scanning Folders...' : 'Rescan All Folders'}
+          </button>
+        </Row>
+      </Group>
       <Group title="Storage Capacity & Media Volumes">
         <Row title="Total Capacity" hint="Combined capacity of volumes used by configured media libraries.">
           <span className="muted">
@@ -2162,75 +2231,6 @@ function StorageSettingsSection() {
         </Row>
       </Group>
 
-      <Group title="Local Media Libraries">
-        <Row title="Configured media folders" hint="Directories containing movies and series scanned into Kinora. These are separate from the volumes that contain them." id="set-local-folders">
-          <div className="settings-local-folders">
-            {libraries.length ? (
-              <ul className="settings-local-folder-list" aria-label="Configured media folders">
-                {libraries.flatMap((library) => library.folders.length
-                  ? library.folders.map((folder, index) => (
-                    <li key={`${library.id}:${index}`} className={isNativeStorage ? "settings-local-folder settings-local-folder--openable" : "settings-local-folder"}>
-                      <div className="settings-local-folder-location">
-                        <strong>{library.name}</strong>
-                        <code className="settings-local-folder-path" title={folder}>{folder}</code>
-                      </div>
-                      {isNativeStorage && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          aria-label={`Open ${folder} in file manager`}
-                          onClick={async () => {
-                            if (!await openLocalMediaFolder(folder)) toast('This media folder is no longer available.')
-                          }}
-                        >Open folder</button>
-                      )}
-                    </li>
-                  ))
-                  : [<li key={library.id} className="settings-local-folder">
-                    <strong>{library.name}</strong>
-                    <span className="muted">No folder configured</span>
-                  </li>])}
-              </ul>
-            ) : (
-              <p className="muted settings-local-folders-empty">No media folders configured yet.</p>
-            )}
-            <div className="settings-local-folder-actions">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                data-testid="settings-add-media-folder"
-                aria-disabled={pickerState === 'opening' || undefined}
-                aria-describedby={pickerState === 'failed' ? 'settings-folder-picker-error' : undefined}
-                onClick={() => void handleAddFolder()}
-              >
-                <Icon name="folder" size={14} /> {pickerState === 'opening' ? 'Opening folder picker…' : 'Add folder'}
-              </button>
-              <Link to="/library?tab=local&addFolder=1" className="btn btn-ghost btn-sm">
-                Enter path manually
-              </Link>
-              <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
-                Manage folders ({libraries.length})
-              </Link>
-            </div>
-            {pickerState === 'failed' && (
-              <p role="alert" className="field-error" id="settings-folder-picker-error">
-                Could not open the folder picker. Try again or enter the path manually.
-              </p>
-            )}
-          </div>
-        </Row>
-        <Row title="Scan Library" hint="Recursively rescan all connected folders for newly added or renamed files.">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => void scanAllLibraries()}
-            disabled={isScanningAny || libraries.length === 0}
-          >
-            <Icon name={isScanningAny ? 'refresh' : 'search'} size={14} className={isScanningAny ? 'spin' : ''} />
-            {isScanningAny ? 'Scanning Folders...' : 'Rescan All Folders'}
-          </button>
-        </Row>
-      </Group>
     </>
   )
 }
