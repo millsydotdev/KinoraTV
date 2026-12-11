@@ -101,6 +101,7 @@ describe('PodcastFeedModal', () => {
     getProgress.mockReturnValue({ positionMs: 125000, isFinished: false })
     await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={{ ...podcast, provider: 'Catalogue Provider' }} />))
     await vi.waitFor(() => expect(mount.querySelector('[aria-label="Play A Fixture Episode"]')?.textContent).toContain('Resume'))
+    expect(mount.querySelector('.podcast-feed-host')?.textContent).toBe('By Actual Feed Author')
 
     await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Play A Fixture Episode"]')?.click())
     expect(store.mediaLibrary.playAudio).toHaveBeenCalledWith(expect.objectContaining({
@@ -115,6 +116,28 @@ describe('PodcastFeedModal', () => {
 
     await act(async () => mount.querySelector<HTMLButtonElement>('.podcast-feed-header-actions button')?.click())
     expect(saveSubscription).toHaveBeenCalledWith(expect.objectContaining({ id: 'parsed-canonical-feed-id', author: 'Actual Feed Author' }), expect.arrayContaining([expect.objectContaining({ guid: 'episode-guid-1', artworkUrl: 'https://audio.example.test/episode.png' })]), 'profile-1')
+  })
+
+  it.each([
+    { provider: 'Known catalogue publisher', byline: 'Source: Known catalogue publisher', credit: 'Known catalogue publisher' },
+    { provider: '', byline: 'Publisher not listed', credit: 'RSS Feed' },
+  ])('keeps $byline distinct from feed authorship in playback and queue', async ({ provider, byline, credit }) => {
+    const feedId = 'fixture-no-author'
+    fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: feedId, feedUrl: podcast.url, title: 'Uncredited fixture', author: '   ', episodesCount: 1 },
+      episodes: [{
+        id: 'episode-no-author', podcastId: feedId, guid: 'episode-no-author', title: 'A Fixture Episode', description: '',
+        publishedDate: '2026-12-01', duration: '', audioUrl: 'https://audio.example.test/fixture.ogg', mimeType: 'audio/ogg',
+      }],
+    })
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={{ ...podcast, provider }} />))
+    expect(mount.querySelector('.podcast-feed-host')?.textContent).toBe(byline)
+    await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Play A Fixture Episode"]')?.click())
+    expect(store.mediaLibrary.playAudio).toHaveBeenCalledWith(expect.objectContaining({ provider: credit }))
+    const queue = [...mount.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.title === 'Add to queue')
+    expect(queue).toBeDefined()
+    await act(async () => queue?.click())
+    expect(store.mediaLibrary.addToQueue).toHaveBeenCalledWith(expect.objectContaining({ provider: credit }))
   })
 
   it('reopens an existing subscription by feed URL, sorts by publication date and recovers cached playback after a failed refresh', async () => {

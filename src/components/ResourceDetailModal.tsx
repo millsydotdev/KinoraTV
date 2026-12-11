@@ -167,7 +167,7 @@ export function ResourceDetailModal({
         <div className="res-detail-props-grid">
           <div className="res-detail-prop">
             <span className="res-detail-prop-label">Provider</span>
-            <span className="res-detail-prop-val">{resource.provider}</span>
+            <span className="res-detail-prop-val">{resource.category === 'podcasts' ? resource.provider.trim() || 'Not listed' : resource.provider}</span>
           </div>
 
           <div className="res-detail-prop">

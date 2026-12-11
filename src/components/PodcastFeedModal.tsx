@@ -45,7 +45,10 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const [subscribed, setSubscribed] = useState(false)
   const feedUrl = podcast.url
   const resourceId = podcast.id
-  const feedAuthor = feed?.podcast.author || podcast.provider || 'RSS Feed'
+  const feedAuthor = feed?.podcast.author?.trim()
+  const publishedSource = podcast.provider.trim()
+  const playbackCredit = feedAuthor || publishedSource || 'RSS Feed'
+  const feedCredit = feedAuthor ? `By ${feedAuthor}` : publishedSource ? `Source: ${publishedSource}` : 'Publisher not listed'
   const feedArt = feed?.podcast.artworkUrl || podcast.artworkUrl
 
   useEffect(() => {
@@ -139,7 +142,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     store.mediaLibrary.playAudio({
       id: ep.id,
       name: ep.title,
-      provider: feedAuthor,
+      provider: playbackCredit,
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl || feedArt,
       accentHue: podcast.accentHue ?? 25,
@@ -160,7 +163,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
-      provider: feedAuthor,
+      provider: playbackCredit,
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl || feedArt,
       accentHue: podcast.accentHue ?? 25,
@@ -210,7 +213,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
 
           <div className="podcast-feed-header-info">
             <h3 className="podcast-feed-title">{podcast.name}</h3>
-          <span className="podcast-feed-host">Hosted by {feedAuthor}</span>
+            <span className="podcast-feed-host">{feedCredit}</span>
             <div className="podcast-feed-meta-row">
               <span className="podcast-feed-rss-badge">
                 <Icon name="link" size={12} />

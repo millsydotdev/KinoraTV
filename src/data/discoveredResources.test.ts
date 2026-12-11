@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { DISCOVERED_RESOURCES } from './discoveredResources'
 
 describe('discovered podcast sources', () => {
+  it('keeps podcast source identity separate from catalogue verification notes', () => {
+    const podcasts = DISCOVERED_RESOURCES.filter((resource) => resource.category === 'podcasts')
+    const find = (id: string) => podcasts.find((resource) => resource.id === id)
+    expect(find('res-podcasts-abc-rn-hour')).toMatchObject({
+      provider: 'ABC Radio National',
+      provides: 'Direct ABC feed verified HTTP 200 with daily Australian public radio broadcasts.',
+      verificationStatus: 'verified',
+    })
+    expect(find('res-pod-in-our-time')?.provider).toBe('BBC Radio 4')
+    expect(find('res-podcasts-moments-in-sa-history')).toMatchObject({ provider: '' })
+    expect(find('res-podcasts-moments-in-sa-history')?.provides).toContain('RSS feed')
+    expect(podcasts.filter((resource) => resource.provider && resource.provider === resource.provides)).toEqual([])
+  })
+
   it('uses the live official Radiolab feed artwork and feed metadata', () => {
     const radiolab = DISCOVERED_RESOURCES.find((resource) => resource.id === 'res-pod-radiolab')
 
