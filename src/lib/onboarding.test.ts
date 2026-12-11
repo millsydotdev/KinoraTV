@@ -65,20 +65,37 @@ describe('onboarding lifecycle persistence', () => {
 
   it('offers setup once per unfinished profile during the launch session', () => {
     const offeredProfiles = new Set<string>()
-    expect(claimAutomaticSetupOpen('default', false, '/', offeredProfiles)).toBe(true)
-    expect(claimAutomaticSetupOpen('default', false, '/', offeredProfiles)).toBe(false)
-    expect(claimAutomaticSetupOpen('profile-2', false, '/', offeredProfiles)).toBe(true)
-    expect(claimAutomaticSetupOpen('profile-2', true, '/', offeredProfiles)).toBe(false)
-    expect(claimAutomaticSetupOpen('profile-3', false, '/settings', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('default', false, 'not_started', '/', offeredProfiles)).toBe(true)
+    expect(claimAutomaticSetupOpen('default', false, 'not_started', '/', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('profile-2', false, 'not_started', '/', offeredProfiles)).toBe(true)
+    expect(claimAutomaticSetupOpen('profile-2', true, 'not_started', '/', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('profile-3', false, 'not_started', '/settings', offeredProfiles)).toBe(false)
     expect(offeredProfiles).toEqual(new Set(['default', 'profile-2']))
   })
 
   it('does not reopen Setup immediately after a direct Setup visit is paused', () => {
     const offeredProfiles = new Set<string>()
 
-    expect(claimAutomaticSetupOpen('default', false, '/setup', offeredProfiles)).toBe(false)
-    expect(claimAutomaticSetupOpen('default', false, '/', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('default', false, 'not_started', '/setup', offeredProfiles)).toBe(false)
+    expect(claimAutomaticSetupOpen('default', false, 'paused', '/', offeredProfiles)).toBe(false)
     expect(offeredProfiles).toEqual(new Set(['default']))
+  })
+
+  it('honours a saved pause at cold launch without marking unfinished setup done', () => {
+    const paused = updateOnboardingRecord(loadOnboardingRecord(storage(), 'default', 1), { status: 'paused', step: 'appearance' }, 2)
+    expect(shouldOfferOnboarding(paused)).toBe(true)
+
+    const offeredProfiles = new Set<string>()
+    expect(claimAutomaticSetupOpen('default', false, paused.status, '/', offeredProfiles)).toBe(false)
+    expect(offeredProfiles.size).toBe(0)
+    // Opening Setup directly is still possible and marks this profile offered for this launch.
+    expect(claimAutomaticSetupOpen('default', false, paused.status, '/setup', offeredProfiles)).toBe(false)
+    expect(offeredProfiles.has('default')).toBe(true)
+    expect(paused.step).toBe('appearance')
+  })
+
+  it.each(['not_started', 'in_progress', 'recovery_required'] as const)('continues to offer eligible %s setup at cold launch', (status) => {
+    expect(claimAutomaticSetupOpen('default', false, status, '/', new Set())).toBe(true)
   })
 
   it('records explicit completion time and clears it when a journey is reopened', () => {

@@ -598,12 +598,13 @@ function Shell() {
     }
   }, [pathname, navigationType])
 
-  // Each unfinished profile gets one automatic Setup offer per launch.
+  // Offer onboarding once per launch while a profile is eligible to open it automatically.
   const offeredSetup = useRef(new Set<string>())
+  const setupStatus = store.setupStatus
   useEffect(() => {
-    if (!claimAutomaticSetupOpen(store.activeProfile.id, setupDone, pathname, offeredSetup.current)) return
+    if (!claimAutomaticSetupOpen(store.activeProfile.id, setupDone, setupStatus, pathname, offeredSetup.current)) return
     navigate('/setup', { replace: true })
-  }, [store.activeProfile.id, setupDone, pathname, navigate])
+  }, [store.activeProfile.id, setupDone, setupStatus, pathname, navigate])
 
   // Session state restoration across desktop launches
   const restoredSession = useRef(false)
