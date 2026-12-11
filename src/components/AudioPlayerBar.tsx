@@ -11,6 +11,7 @@ import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioN
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
+import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
 import './AudioPlayerBar.css'
 
 const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
@@ -121,6 +122,7 @@ export function AudioPlayerBar({
   onRadioPlayback,
 }: AudioPlayerBarProps) {
   const { activeStream, stopPlayback } = useUniversalPlayback()
+  const cover = useAudioTrackArtwork(track)
   const activeVideoRef = useRef(activeStream)
   activeVideoRef.current = activeStream
   const stopVideoRef = useRef(stopPlayback)
@@ -886,8 +888,9 @@ export function AudioPlayerBar({
             aria-label="Expand Now Playing Visualizer"
           >
             <div className="audio-player-avatar" style={{ '--track-hue': track.accentHue ?? 210 } as React.CSSProperties}>
-              {track.artworkUrl ? (
-                <Art src={track.artworkUrl} alt={track.name} contentId={`audio:${track.id}`} artworkType={track.mediaType === 'podcast' ? 'podcast-artwork' : track.mediaType === 'audiobook' ? 'audiobook-cover' : track.mediaType === 'music' ? 'album-artwork' : undefined} className="audio-player-avatar-img" fallbackIcon={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} />
+              {cover.src ? (
+                <Art key={cover.imageKey} src={cover.src} candidateSrcs={cover.candidateSrcs} alt={track.name} contentId={cover.contentId}
+                  className="audio-player-avatar-img" fallbackIcon={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} />
               ) : (
                 <Icon name={track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : track.mediaType === 'music' ? 'music' : 'radio'} size={18} />
               )}

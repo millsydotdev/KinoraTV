@@ -5,6 +5,7 @@ import { LyricsViewer } from './LyricsViewer'
 import { AudioVisualizer } from './AudioVisualizer'
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { deriveAudioBadges } from '../lib/qualityBadges'
+import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
 import { useOpticalLayerSettings } from './OpticalSearchLayer'
 import type { GlassCardOptions } from '../vendor/liquid-glass/glass-card'
 import { AudiobookBookmarkPanel, type AudiobookBookmarkControls } from './AudiobookBookmarkPanel'
@@ -115,6 +116,7 @@ export function AudioNowPlayingModal({
   }, [isOpen, onClose])
 
   const viewId = useId()
+  const cover = useAudioTrackArtwork(isOpen ? track : null)
   if (!isOpen) return null
 
   const radio = track.mediaType === 'radio'
@@ -151,10 +153,11 @@ export function AudioNowPlayingModal({
         <div className="anp-scroll">
           <div className="anp-body">
             <NowPlayingMetadata>
-              <div className={`anp-identity${track.artworkUrl ? ' has-art' : ''}`}>
-                {track.artworkUrl ? (
+              <div className={`anp-identity${cover.src ? ' has-art' : ''}`}>
+                {cover.src ? (
                   <div className="anp-artwork">
-                    <Art src={track.artworkUrl} alt="" contentId={`audio:${track.id}`} artworkType={track.mediaType === 'podcast' ? 'podcast-artwork' : track.mediaType === 'audiobook' ? 'audiobook-cover' : track.mediaType === 'music' ? 'album-artwork' : undefined} className="anp-art-img" fallbackIcon={mediaIcon} />
+                    <Art key={cover.imageKey} src={cover.src} candidateSrcs={cover.candidateSrcs} alt="" contentId={cover.contentId}
+                      className="anp-art-img" fallbackIcon={mediaIcon} />
                   </div>
                 ) : (
                   <div className="anp-identity-mark" aria-hidden="true"><Icon name={mediaIcon} size={24} /></div>

@@ -8,6 +8,7 @@ import * as dashAudio from '../lib/dashAudio'
 import { StoreProvider } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState } from '../state/mediaLibrary'
+import { deleteCustomArtwork, saveCustomArtwork } from '../state/customArtwork'
 
 const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -121,6 +122,47 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       })
     }
   }
+
+  it('uses the exact saved cover in compact and expanded views, then clears it without leaking to a same-title track', async () => {
+    const title = 'Quiet Map'
+    const custom = 'data:image/png;base64,Q1VTVE9N'
+    const source = 'data:image/png;base64,U09VUkNF'
+    const track: AudioTrackState = { ...sampleTrack, id: 'cover-owner', name: title, mediaType: 'music' }
+    const sameTitle: AudioTrackState = { ...track, id: 'same-title-other-id', artworkUrl: source }
+    const save = () => saveCustomArtwork({
+      contentId: 'audio:cover-owner', title, artworkType: 'album-artwork', aspectRatio: '1:1',
+      dataUrl: custom, fileName: 'cover.png', fileSize: 6, width: 64, height: 64, mimeType: 'image/png',
+    })
+    const render = (active: AudioTrackState, profileId: string) => act(async () => root.render(
+      <AudioPlayerBar track={active} profileId={profileId} isPlaying={false} volume={0.8}
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    const compact = () => host.querySelector('.audio-player-avatar img')?.getAttribute('src') ?? null
+    const expanded = () => document.querySelector('.anp-identity img')?.getAttribute('src') ?? null
+
+    await render(track, 'default')
+    expect(compact()).toBeNull()
+    await act(async () => { save() })
+    expect(compact()).toBe(custom)
+    await act(async () => { host.querySelector<HTMLButtonElement>('.audio-player-info')!.click() })
+    expect(expanded()).toBe(custom)
+
+    await act(async () => { deleteCustomArtwork('audio:cover-owner') })
+    expect(compact()).toBeNull()
+    expect(expanded()).toBeNull()
+    expect(document.querySelector('.anp-identity-mark')).not.toBeNull()
+    await act(async () => { save() })
+    expect(compact()).toBe(custom)
+    expect(expanded()).toBe(custom)
+
+    await render(sameTitle, 'other-profile')
+    expect(compact()).toBe(source)
+    expect(expanded()).toBe(source)
+    await render({ ...sameTitle, artworkUrl: undefined }, 'other-profile')
+    expect(compact()).toBeNull()
+    expect(expanded()).toBeNull()
+    await act(async () => { deleteCustomArtwork('audio:cover-owner') })
+  })
 
   it('reports radio playback only after the player emits playing, and clears it on waiting or error', async () => {
     const report = vi.fn()
