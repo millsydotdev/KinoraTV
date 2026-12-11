@@ -24,7 +24,7 @@ async function mount() {
   ))
 }
 async function click(label: string) {
-  const control = [...document.querySelectorAll<HTMLElement>('button,a')].find((item) => item.textContent?.includes(label))
+  const control = [...document.querySelectorAll<HTMLElement>('button,a')].find((item) => item.getAttribute('aria-label') === label || item.textContent?.includes(label))
   if (!control) throw new Error(`Missing control ${label}`)
   await act(async () => control.click())
 }
@@ -41,7 +41,7 @@ afterEach(async () => {
 describe('Help and Learning Centre actions', () => {
   it('opens linked product destinations from guidance articles', async () => {
     await mount()
-    await click('Open Sources and providers')
+    await click('Sources and providers')
     expect(document.querySelector('output')?.textContent).toBe('/sources')
   })
 
@@ -64,11 +64,36 @@ describe('Help and Learning Centre actions', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'keyboard')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const clear = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Clear search')!
+    const clear = [...document.querySelectorAll('button')].find((item) => item.getAttribute('aria-label') === 'Clear search')!
     clear.focus()
     await click('Clear search')
     expect(input.value).toBe('')
     expect(document.activeElement).toBe(input)
+  })
+
+
+  it('scopes the index by topic without hiding matches from global search', async () => {
+    await mount()
+    await click('Personalisation')
+    const selected = document.querySelector('.help-topic-list [aria-pressed="true"]')
+    expect(selected?.textContent).toBe('Personalisation')
+    expect(document.querySelector('.help-guide-list')?.textContent).toContain('Profiles and household')
+    expect(document.querySelector('.help-directory')?.textContent).not.toContain('Navigate Kinora')
+
+    const input = document.querySelector<HTMLInputElement>('#help-centre-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'diagnostics')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelector('.help-topic-nav')).toBeNull()
+    await click('Troubleshooting')
+    expect(document.querySelector('output')?.textContent).toBe('/settings/data')
+  })
+
+  it('opens the actual setup flow from Quick help', async () => {
+    await mount()
+    await click('Open setup')
+    expect(document.querySelector('output')?.textContent).toBe('/setup')
   })
 
   it('hands version history and tour actions to their owning flows', async () => {
@@ -79,8 +104,8 @@ describe('Help and Learning Centre actions', () => {
     window.addEventListener('kinora:open-whats-new', versionHandler)
     window.addEventListener('kinora:start-tour', tourHandler)
     await mount()
-    await click('Open version history')
-    await click('Start or resume the tour')
+    await click('What’s New and version history')
+    await click('Guided tour: Appearance and accessibility')
 
     expect(versionEvents).toHaveLength(1)
     expect((tourEvents[0] as CustomEvent).detail).toMatchObject({ tourId: 'appearance', profileId: 'default' })
