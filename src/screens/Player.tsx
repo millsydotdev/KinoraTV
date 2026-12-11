@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -480,17 +480,19 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     }
   }, [inactivityPromptOpen])
 
-  // Live ResizeObserver-driven overlay and subtitle-safe geometry (zero fixed drawer or caption offsets)
-  useEffect(() => {
+  // Live ResizeObserver-driven overlay, notice and subtitle-safe geometry.
+  useLayoutEffect(() => {
     const stageEl = shell.current
     if (!stageEl) return
+    const rootStyle = document.documentElement.style
     const syncGeometry = () => {
       const topH = (!cinemaMode && controlsVisible && playerTopRef.current)
         ? Math.round(playerTopRef.current.getBoundingClientRect().height)
         : 0
-      const bottomH = (!cinemaMode && controlsVisible && playerBottomRef.current)
-        ? Math.round(playerBottomRef.current.getBoundingClientRect().height)
-        : 0
+      const measuredBottom = Math.ceil(playerBottomRef.current?.getBoundingClientRect().height ?? 0)
+      const bottomH = !cinemaMode && controlsVisible ? measuredBottom : 0
+      // The full player is fixed to the viewport; this height includes its safe-area padding.
+      rootStyle.setProperty('--video-dock-notice-inset', `${measuredBottom}px`)
       const drawerW = (activeDrawer !== 'none' && playerDrawerRef.current)
         ? Math.round(playerDrawerRef.current.getBoundingClientRect().width)
         : 0
@@ -505,14 +507,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       stageEl.style.setProperty('--player-subtitle-safe-bottom', `${safeBottom}px`)
     }
     syncGeometry()
-    if (typeof ResizeObserver === 'undefined') return
+    const clearNoticeInset = () => rootStyle.removeProperty('--video-dock-notice-inset')
+    if (typeof ResizeObserver === 'undefined') return () => { clearNoticeInset() }
     const ro = new ResizeObserver(syncGeometry)
     if (playerTopRef.current) ro.observe(playerTopRef.current)
     if (playerBottomRef.current) ro.observe(playerBottomRef.current)
     if (playerDrawerRef.current) ro.observe(playerDrawerRef.current)
     if (broadcastHubHostRef.current) ro.observe(broadcastHubHostRef.current)
     ro.observe(stageEl)
-    return () => ro.disconnect()
+    return () => { ro.disconnect(); clearNoticeInset() }
   }, [activeDrawer, cinemaMode, controlsVisible, nowNextBarOpen, overlay.hubLevel])
 
 

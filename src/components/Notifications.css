@@ -8,7 +8,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  --notice-stack-gap: 8px;
+  gap: var(--notice-stack-gap);
   max-width: calc(100vw - 32px);
   z-index: var(--z-toast, 260);
   pointer-events: none;
@@ -24,6 +25,19 @@
   max-width: calc(100vw - 32px - var(--safe-left, 0px) - var(--safe-right, 0px));
   transform: none;
   align-items: flex-end;
+}
+
+/* The phone video dock shares the same bottom area. Its measured height includes
+   safe-area padding; leave the existing audio Now Playing placement alone. */
+@media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
+  :root:not(:has(.audio-now-playing-overlay)):has(.player:not(.controls-hidden, .is-cinema-mode, .is-in-app-pip) > .player-bottom) .ds-toast-stack {
+    bottom: max(
+      calc(24px + var(--bottom-chrome-offset, var(--audio-bar-height, 0px)) + var(--safe-bottom, 0px)),
+      calc(var(--video-dock-notice-inset, 0px) + var(--notice-stack-gap))
+    );
+    /* Never slide a visible notice across the dock when playback opens. */
+    transition: none;
+  }
 }
 
 .ds-toast-container {
