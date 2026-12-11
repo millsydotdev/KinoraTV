@@ -85,6 +85,19 @@ fn validate_content_range(
         .then_some(total)
 }
 
+fn download_storage_error(error: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            "Download storage is full. Free some space, then retry."
+        }
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+            "Kinora cannot write to the download folder. Check its permissions, then retry."
+        }
+        _ => "Kinora could not write the download. Check available storage, then retry.",
+    }
+}
+
 fn offline_byte_range(value: &str, file_len: u64) -> Option<(u64, u64)> {
     let last = file_len.checked_sub(1)?;
     let (start, end) = value.trim().strip_prefix("bytes=")?.split_once('-')?;
@@ -643,7 +656,7 @@ impl DownloadEngine {
 
         let item_dir = data_dir.join(&id);
         if let Err(e) = fs::create_dir_all(&item_dir) {
-            engine.mark_failed(&id, &format!("Could not create download directory: {e}"));
+            engine.mark_failed(&id, download_storage_error(&e));
             return;
         }
 
@@ -787,7 +800,7 @@ impl DownloadEngine {
         {
             Ok(f) => f,
             Err(e) => {
-                engine.mark_failed(&id, &format!("Failed to open file: {e}"));
+                engine.mark_failed(&id, download_storage_error(&e));
                 return;
             }
         };
@@ -827,11 +840,11 @@ impl DownloadEngine {
                         Ok(Some(bytes)) => {
                             let len = bytes.len() as u64;
                             let Some(next_downloaded) = checked_download_progress(current_downloaded, len, total_bytes) else {
-                                engine.mark_failed(&id, "Download exceeded its declared or maximum size.");
+                                engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, "Download exceeded its declared or maximum size.");
                                 return;
                             };
                             if let Err(e) = file.write_all(&bytes) {
-                                engine.mark_failed(&id, &format!("File write error: {e}"));
+                                engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, download_storage_error(&e));
                                 return;
                             }
 
@@ -860,12 +873,12 @@ impl DownloadEngine {
                         }
                         Ok(None) => {
                             // Report completion only after the writer has finished successfully.
-                            if file.flush().is_err() {
-                                engine.mark_failed(&id, "Could not finish writing the download.");
+                            if let Err(error) = file.flush() {
+                                engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, download_storage_error(&error));
                                 return;
                             }
                             if total_bytes > 0 && current_downloaded != total_bytes {
-                                engine.mark_failed(&id, "Download ended before its declared size.");
+                                engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, "Download ended before its declared size.");
                                 return;
                             }
                             engine.mark_completed(&id, &target_path_str, current_downloaded);
@@ -873,7 +886,7 @@ impl DownloadEngine {
                         }
                         Err(e) => {
                             let _ = file.flush();
-                            engine.mark_failed(&id, &format!("Stream read error: {}", e.without_url()));
+                            engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, &format!("Stream read error: {}", e.without_url()));
                             return;
                         }
                     }
@@ -951,7 +964,26 @@ impl DownloadEngine {
         self.persist();
     }
 
+    fn mark_transfer_failed(
+        &self,
+        id: &str,
+        file: &fs::File,
+        last_confirmed: u64,
+        total: u64,
+        error: &str,
+    ) {
+        // write_all may have written part of a chunk before returning an error.
+        let actual_bytes = file
+            .metadata()
+            .map_or(last_confirmed, |metadata| metadata.len());
+        self.fail_with_progress(id, error, Some((actual_bytes, total)));
+    }
+
     fn mark_failed(&self, id: &str, error: &str) {
+        self.fail_with_progress(id, error, None);
+    }
+
+    fn fail_with_progress(&self, id: &str, error: &str, progress: Option<(u64, u64)>) {
         let mut guard = match self.items.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -962,6 +994,10 @@ impl DownloadEngine {
                 DownloadStatus::Completed | DownloadStatus::Cancelled | DownloadStatus::Paused
             ) {
                 return;
+            }
+            if let Some((actual_bytes, total)) = progress {
+                item.downloaded_bytes = actual_bytes;
+                item.total_bytes = total;
             }
             item.status = DownloadStatus::Failed;
             item.error_message = Some(error.to_string());
@@ -1917,10 +1953,34 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(fs::read(failed.file_path.unwrap()).unwrap(), b"ab");
+        assert_eq!(failed.downloaded_bytes, 2);
+        assert_eq!(failed.total_bytes, 5);
+        assert_eq!(failed.speed_bps, 0);
+        let saved: Vec<DownloadItem> = serde_json::from_slice(
+            &fs::read(temp.path().join("downloads").join(DOWNLOADS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved[0].downloaded_bytes, 2);
         assert!(failed
             .error_message
             .unwrap()
             .starts_with("Stream read error:"));
+    }
+
+    #[test]
+    fn download_storage_feedback_identifies_the_next_user_action() {
+        use std::io::{Error, ErrorKind};
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            assert!(
+                download_storage_error(&Error::new(kind, "/private/downloads"))
+                    .contains("Free some space")
+            );
+            assert!(
+                !download_storage_error(&Error::new(kind, "/private/downloads"))
+                    .contains("/private")
+            );
+        }
+        assert!(download_storage_error(&ErrorKind::PermissionDenied.into()).contains("permissions"));
     }
 
     #[tokio::test]

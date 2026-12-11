@@ -320,6 +320,12 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         </div>
                       )}
 
+                      {isFailed && item.downloadedBytes > 0 && (
+                        <div className="download-completed-info">
+                          <span>{formatBytes(item.downloadedBytes)} saved on this device</span>
+                        </div>
+                      )}
+
                       {item.errorMessage && (
                         <div className="download-error-text">
                           <Icon name="alertCircle" size={12} />

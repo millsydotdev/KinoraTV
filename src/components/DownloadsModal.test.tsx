@@ -299,6 +299,7 @@ describe('DownloadsModal', () => {
     const retry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry download Interstellar"]')
     expect(retry).not.toBeNull()
     expect(host.textContent).toContain('Fixture connection failure')
+    expect(host.textContent).toContain('476.84 MB saved on this device')
 
     await act(async () => retry!.click())
 
