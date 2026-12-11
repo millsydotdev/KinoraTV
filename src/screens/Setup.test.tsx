@@ -510,6 +510,41 @@ describe('a new user', () => {
     expect(text()).toContain('EPG Guides')
   })
 
+  it('keeps optional outcomes when revisiting setup and clears only the completed step', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'easy', step: 'done', interests: ['films'],
+      unresolvedRequirements: ['films', 'appearance'], completedSteps: [],
+      startedAt: 1, updatedAt: 2, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    const record = () => JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')
+    const optional = () => document.querySelector('.setup-card-box')?.textContent
+    const choose = async (label: string) => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('.setup-checklist--header button')]
+        .find((item) => item.getAttribute('aria-label')?.startsWith(label + ':'))
+      expect(button).toBeDefined()
+      await act(async () => { button!.click() })
+    }
+    expect(document.querySelector('h1')?.textContent).toBe('Setup review')
+    expect(optional()).toContain('Films and series')
+
+    await choose('Films and series')
+    expect(document.querySelector('h1')?.textContent).toBe('Films and series')
+    await choose('Review and finish')
+    expect(optional()).toContain('Films and series')
+    expect(record()).toMatchObject({ unresolvedRequirements: ['films', 'appearance'], completedSteps: [] })
+
+    await choose('Films and series')
+    const complete = [...document.querySelectorAll<HTMLButtonElement>('.setup-body button')]
+      .find((item) => item.textContent === 'I have finished this step')
+    expect(complete).toBeDefined()
+    await act(async () => { complete!.click() })
+    await choose('Review and finish')
+    expect(optional()).not.toContain('Films and series')
+    expect(optional()).toContain('Appearance and accessibility')
+    expect(record()).toMatchObject({ unresolvedRequirements: ['appearance'], completedSteps: ['films'] })
+  })
+
   it('shows interrupted source work after reload without retrying it automatically', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'in_progress', path: 'easy', step: 'channels', interests: ['tv'],

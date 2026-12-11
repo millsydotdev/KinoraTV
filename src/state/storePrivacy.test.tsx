@@ -155,8 +155,8 @@ describe('sample activity privacy', () => {
     expect(currentStore?.setupUnresolvedRequirements).toContain('appearance')
 
     await act(async () => { currentStore?.saveSetupStep('appearance') })
-    expect(currentStore?.setupUnresolvedRequirements).not.toContain('appearance')
-    await act(async () => { currentStore?.saveSetupStep('appearance', { deferred: 'appearance' }) })
+    expect(currentStore?.setupUnresolvedRequirements).toContain('appearance')
+    expect(currentStore?.setupCompletedSteps).not.toContain('appearance')
     await act(async () => { currentStore?.saveSetupStep('done', { completed: 'appearance' }) })
     expect(currentStore?.setupCompletedSteps).toContain('appearance')
     expect(currentStore?.setupUnresolvedRequirements).not.toContain('appearance')

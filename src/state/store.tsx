@@ -2183,14 +2183,14 @@ function useStoreValue(
     saveSetupStep: (step: string, outcome?: { completed?: string; deferred?: string }) => updateSetup({
       status: 'in_progress',
       step,
-      unresolvedRequirements: outcome?.deferred
-        ? [...new Set([...setup.unresolvedRequirements, outcome.deferred])]
-        : setup.unresolvedRequirements.filter((id) => id !== (outcome?.completed ?? step)),
+      // The checkpoint can change without resolving any previous setup choice.
       ...(outcome?.completed ? {
         completedSteps: [...new Set([...setup.completedSteps, outcome.completed])],
+        unresolvedRequirements: setup.unresolvedRequirements.filter((id) => id !== outcome.completed),
       } : {}),
       ...(outcome?.deferred ? {
         completedSteps: setup.completedSteps.filter((id) => id !== outcome.deferred),
+        unresolvedRequirements: [...new Set([...setup.unresolvedRequirements, outcome.deferred])],
       } : {}),
     }),
     beginSetup: (path: Exclude<OnboardingPath, null>, step: string) => updateSetup({ path, status: 'in_progress', step }),
