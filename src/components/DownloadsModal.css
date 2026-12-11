@@ -307,3 +307,43 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   color: var(--bad);
   background: var(--bad-bg);
 }
+
+@media (max-width: 520px) {
+  .downloads-modal-subtitle,
+  .downloads-filter-tabs,
+  .downloads-modal-body {
+    padding-inline: 12px;
+  }
+
+  .downloads-filter-tabs {
+    gap: 4px;
+  }
+
+  .downloads-tab {
+    flex: 1;
+    padding-inline: 4px;
+  }
+
+  .download-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 10px;
+    padding-inline: 12px;
+  }
+
+  .download-header-line {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .download-title {
+    flex: 1 1 9ch;
+    min-width: 0;
+  }
+
+  .download-row-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
