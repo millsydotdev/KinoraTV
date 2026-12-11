@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HomeCustomizeModal } from './HomeCustomizeModal'
 import { ToastProvider } from './Toast'
-import { ProfileProvider } from '../state/profiles'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -13,6 +13,48 @@ describe('Home customization persistence feedback', () => {
   afterEach(() => {
     localStorage.clear()
     vi.restoreAllMocks()
+  })
+
+  it('reopens with the active profile rails instead of copying another profile’s changes', async () => {
+    const profiles = ['default', 'guest'].map((id) => ({
+      id, name: id, avatarColor: '#e50d24', avatarIcon: 'user', isKids: false, createdAt: 1,
+    }))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    function SwitchAndEdit() {
+      const { switchProfile } = useProfiles()
+      return <>
+        <button id="switch-profile" onClick={() => switchProfile('guest')}>Switch to guest</button>
+        <HomeCustomizeModal open onClose={() => {}} />
+      </>
+    }
+
+    try {
+      await act(async () => root.render(
+        <ProfileProvider><StoreProvider><ToastProvider><SwitchAndEdit /></ToastProvider></StoreProvider></ProfileProvider>,
+      ))
+      const press = async (selector: string) => {
+        const control = host.querySelector<HTMLButtonElement>(selector)
+        expect(control).not.toBeNull()
+        await act(async () => control!.click())
+      }
+
+      await press('button[aria-label="Hide Movies"]')
+      await press('#switch-profile')
+      expect(host.querySelector('button[aria-label="Hide Movies"]')).not.toBeNull()
+      await press('button[aria-label="Hide Explore Genres"]')
+
+      const read = (id: string) => JSON.parse(localStorage.getItem(`kinora.home_sections.v1.${id}`) ?? '[]') as { id: string; visible: boolean }[]
+      expect(read('default').find((section) => section.id === 'trending-popular')?.visible).toBe(false)
+      expect(read('guest').find((section) => section.id === 'trending-popular')?.visible).toBe(true)
+      expect(read('guest').find((section) => section.id === 'explore-genres')?.visible).toBe(false)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
   })
 
   it('shows a save failure when the section layout cannot be written', async () => {

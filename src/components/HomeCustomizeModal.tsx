@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
-import { DEFAULT_HOME_SECTIONS, type HomeSectionSetting } from '../state/userPreferences'
+import { DEFAULT_HOME_SECTIONS, loadUserPreferences, type HomeSectionSetting } from '../state/userPreferences'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
 import './HomeCustomizeModal.css'
@@ -13,9 +13,14 @@ interface HomeCustomizeModalProps {
 }
 
 export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
-  const store = useStore()
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
+  if (!open) return null
+  return <HomeCustomizeEditor key={profileId} profileId={profileId} onClose={onClose} />
+}
+
+function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClose: () => void }) {
+  const store = useStore()
   const profileKey = `kinora.home_sections.v1.${profileId}`
   const userPrefs = store.userPreferences
   const [storageErrorProfile, setStorageErrorProfile] = useState<string | null>(null)
@@ -32,13 +37,11 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
         return parsed
       }
     } catch {}
-    return userPrefs?.preferences.homeSectionsConfig ?? DEFAULT_HOME_SECTIONS
+    return loadUserPreferences(profileId).homeSectionsConfig
   })()
   const currentDensity = userPrefs?.preferences.cardDensity ?? 'comfortable'
 
   const [sections, setSections] = useState<HomeSectionSetting[]>(currentSections)
-
-  if (!open) return null
 
   const handleToggle = (id: string) => {
     const next = sections.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
@@ -86,7 +89,7 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title="Personalise Home Screen">
+    <Dialog open onClose={onClose} title="Personalise Home Screen">
       <div className="home-customize-content">
         <section className="customize-section">
           <label className="customize-label">Card Display Density</label>
