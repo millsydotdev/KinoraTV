@@ -184,7 +184,17 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const store = useStore()
   const { library, findChannel, programmeAt, demoTitles, xtreamCatalogue, mediaLibrary } = store
   const { isKidsMode } = useProfiles()
-  const [, setParams] = useSearchParams()
+  const [params, setParams] = useSearchParams()
+  const focusResume = params.get('focus') === 'continue-watching'
+  const resumeRegion = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!focusResume) return
+    const frame = window.requestAnimationFrame(() => {
+      resumeRegion.current?.focus({ preventScroll: true })
+      resumeRegion.current?.scrollIntoView({ block: 'start' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusResume])
   const [analyticsTimeRange, setAnalyticsTimeRange] = useState<'7d' | '30d' | 'this-year' | 'all'>('all')
   const findMovie = (sId: string, id: string) => xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
@@ -290,12 +300,23 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
         </div>
       </section>
 
-      {resume.length > 0 && (
-        <Section icon="history" title={store.demoTitles ? 'Sample activity' : 'Continue Watching'} grid="grid-cards">
-          {resume.map((r) => (
-            <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} art={r.art} focus={r.focus} progress={r.progress} flag={store.demoTitles ? 'Sample' : undefined} playable={!store.demoTitles} />
-          ))}
-        </Section>
+      {(resume.length > 0 || focusResume) && (
+        <section id="library-continue-watching" ref={resumeRegion} tabIndex={-1} data-preserve-route-focus aria-labelledby="library-continue-watching-title">
+          <div className="section-head">
+            <h2 id="library-continue-watching-title" className="section-title"><Icon name="history" size={18} />{store.demoTitles ? 'Sample activity' : 'Continue Watching'}</h2>
+          </div>
+          {resume.length === 0 ? (
+            <StateBlock icon="history" title="Nothing to resume yet">
+              Titles with a saved playback position will appear here.
+            </StateBlock>
+          ) : (
+            <div className="grid-cards">
+              {resume.map((r) => (
+                <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} art={r.art} focus={r.focus} progress={r.progress} flag={store.demoTitles ? 'Sample' : undefined} playable={!store.demoTitles} />
+              ))}
+            </div>
+          )}
+        </section>
       )}
       {channels.length > 0 && (
         <section>

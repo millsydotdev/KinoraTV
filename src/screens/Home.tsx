@@ -813,7 +813,7 @@ export function Home() {
           icon="play"
           title={demoTitles ? 'Sample activity' : 'Jump Back In'}
           sub={demoTitles ? 'Simulated progress, separate from your history' : 'Pick up where you left off'}
-          viewAll="/library?tab=history"
+          viewAll="/library?focus=continue-watching"
           layout="wide"
         >
           {feed.continueWatching.map((r) => (

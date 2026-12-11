@@ -16,7 +16,7 @@ describe('Library Xtream progress', () => {
     }))
 
     const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/library']}>
+      <MemoryRouter initialEntries={['/library?focus=continue-watching']}>
         <ProfileProvider>
           <StoreProvider
             initialXtreamCatalogue={{ movies: [{ kind: 'movie', sourceId: 'src-1', id: '101', name: 'Real Indie Documentary', categoryId: 'cat-1', year: 2024, plot: null, extension: 'mp4', artworkKey: 'xtream:vod:101' }] }}
@@ -28,7 +28,22 @@ describe('Library Xtream progress', () => {
     )
 
     expect(html).toMatch(/<span class="lib-metric-num">1<\/span><\/div><span class="lib-metric-label">In Progress<\/span>/)
+    expect(html).toContain('id="library-continue-watching"')
     expect(html).toContain('Continue Watching')
     expect(html).toContain('Real Indie Documentary')
+  })
+
+  it('keeps a direct resume link meaningful after the last saved position is gone', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/library?focus=continue-watching']}>
+        <ProfileProvider><StoreProvider initialDemo={false}>
+          <ToastProvider><Library /></ToastProvider>
+        </StoreProvider></ProfileProvider>
+      </MemoryRouter>,
+    )
+
+    expect(html).toContain('id="library-continue-watching"')
+    expect(html).toContain('Nothing to resume yet')
+    expect(html).not.toContain('Nothing watched yet')
   })
 })
