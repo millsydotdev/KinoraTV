@@ -783,6 +783,37 @@ impl DownloadEngine {
         }
         let total_bytes = partial_total.or(content_len).unwrap_or(0);
         let is_partial = partial_total.is_some();
+        // A 200 can replace the existing partial only after it supplies actual media.
+        // Empty or aborted replacements must not destroy bytes and their validator.
+        let mut first_chunk = if is_partial {
+            None
+        } else {
+            loop {
+                let chunk = tokio::select! {
+                    biased;
+                    _ = rx.recv() => return,
+                    chunk = res.chunk() => chunk,
+                };
+                match chunk {
+                    Ok(Some(bytes)) if bytes.is_empty() => continue,
+                    Ok(Some(bytes)) => break Some(bytes),
+                    Ok(None) => {
+                        engine.mark_failed(
+                            &id,
+                            "The server returned an empty download. Try again or check the source.",
+                        );
+                        return;
+                    }
+                    Err(error) => {
+                        engine.mark_failed(
+                            &id,
+                            &format!("Stream read error: {}", error.without_url()),
+                        );
+                        return;
+                    }
+                }
+            }
+        };
         if !is_partial {
             existing_bytes = 0;
             // Invalidate first. After truncation the old tag must never describe new bytes,
@@ -835,7 +866,13 @@ impl DownloadEngine {
                     let _ = file.flush();
                     return;
                 }
-                chunk = res.chunk() => {
+                chunk = async {
+                    if let Some(bytes) = first_chunk.take() {
+                        Ok(Some(bytes))
+                    } else {
+                        res.chunk().await
+                    }
+                } => {
                     match chunk {
                         Ok(Some(bytes)) => {
                             let len = bytes.len() as u64;
@@ -1915,6 +1952,102 @@ mod tests {
             download_policy.read_timeout,
             Some(DOWNLOAD_BODY_IDLE_TIMEOUT)
         );
+    }
+
+    async fn wait_for_failed_download(engine: &DownloadEngine, id: &str) -> DownloadItem {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let item = engine.get(id).unwrap();
+                assert_ne!(item.status, DownloadStatus::Completed);
+                if item.status == DownloadStatus::Failed {
+                    break item;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn empty_success_fails_but_nonempty_unknown_length_retry_completes() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("download-empty");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = engine
+            .start_download(&url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut response).await;
+        response.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n").await.unwrap();
+
+        let failed = wait_for_failed_download(&engine, &item.id).await;
+        assert_eq!(failed.downloaded_bytes, 0);
+        assert_eq!(failed.completed_at, None);
+        assert!(failed.error_message.unwrap().contains("empty download"));
+
+        engine.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut response).await.to_ascii_lowercase();
+        assert!(!request.contains("range:"));
+        response.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n").await.unwrap();
+
+        let done = wait_for_item(&engine, &item.id, |item| {
+            item.status == DownloadStatus::Completed
+        })
+        .await;
+        assert_eq!(done.total_bytes, 6);
+        assert_eq!(fs::read(done.file_path.unwrap()).unwrap(), b"abcdef");
+    }
+
+    #[tokio::test]
+    async fn empty_full_response_does_not_discard_a_resumable_partial() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("resume-empty-replacement");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+        engine.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut response).await.to_ascii_lowercase();
+        assert!(request.contains("range: bytes=3-\r\n"));
+        response
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+
+        let failed = wait_for_failed_download(&engine, &item.id).await;
+        assert_eq!(failed.downloaded_bytes, 3);
+        assert_eq!(fs::read(failed.file_path.unwrap()).unwrap(), b"abc");
+
+        engine.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut response).await.to_ascii_lowercase();
+        assert!(request.contains("range: bytes=3-\r\n"));
+        assert!(request.contains("if-range: \"stable\"\r\n"));
+        response.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"stable\"\r\nConnection: close\r\n\r\ndef").await.unwrap();
+
+        let done = wait_for_item(&engine, &item.id, |item| {
+            item.status == DownloadStatus::Completed
+        })
+        .await;
+        assert_eq!(fs::read(done.file_path.unwrap()).unwrap(), b"abcdef");
     }
 
     #[tokio::test]
