@@ -2169,7 +2169,7 @@ function StorageSettingsSection() {
   const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
   const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
   const handleAddFolder = async () => {
-    if (pickerRequest.current) return
+    if (!isNativeStorage || pickerRequest.current) return
     const request = Symbol()
     pickerRequest.current = request
     setPickerState('opening')
@@ -2194,6 +2194,7 @@ function StorageSettingsSection() {
       <Group title="Local Media Libraries">
         <Row title="Configured media folders" hint="Choose the folders Kinora should scan for your movies and series." id="set-local-folders">
           <div className="settings-local-folders">
+            {!isNativeStorage && <p className="muted" role="note">Connecting and scanning folders requires the Kinora desktop app. Saved folder paths are available here for reference.</p>}
             {libraries.length ? (
               <ul className="settings-local-folder-list" aria-label="Configured media folders">
                 {libraries.flatMap((library) => library.folders.length
@@ -2224,21 +2225,23 @@ function StorageSettingsSection() {
               <p className="muted settings-local-folders-empty">No media folders configured yet.</p>
             )}
             <div className="settings-local-folder-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                data-testid="settings-add-media-folder"
-                aria-disabled={pickerState === 'opening' || undefined}
-                aria-describedby={pickerState === 'failed' ? 'settings-folder-picker-error' : undefined}
-                onClick={() => void handleAddFolder()}
-              >
-                <Icon name="folder" size={14} /> {pickerState === 'opening' ? 'Opening folder picker…' : 'Add folder'}
-              </button>
-              <Link to="/library?tab=local&addFolder=1" className="btn btn-ghost btn-sm">
-                Enter path manually
-              </Link>
+              {isNativeStorage && <>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  data-testid="settings-add-media-folder"
+                  aria-disabled={pickerState === 'opening' || undefined}
+                  aria-describedby={pickerState === 'failed' ? 'settings-folder-picker-error' : undefined}
+                  onClick={() => void handleAddFolder()}
+                >
+                  <Icon name="folder" size={14} /> {pickerState === 'opening' ? 'Opening folder picker…' : 'Add folder'}
+                </button>
+                <Link to="/library?tab=local&addFolder=1" className="btn btn-ghost btn-sm">
+                  Enter path manually
+                </Link>
+              </>}
               <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
-                Manage folders
+                {isNativeStorage ? 'Manage folders' : 'View local media'}
               </Link>
             </div>
             {pickerState === 'failed' && (
@@ -2248,7 +2251,7 @@ function StorageSettingsSection() {
             )}
           </div>
         </Row>
-        <Row title="Scan Library" hint="Recursively rescan all connected folders for newly added or renamed files.">
+        {isNativeStorage && <Row title="Scan Library" hint="Recursively rescan all connected folders for newly added or renamed files.">
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -2258,7 +2261,7 @@ function StorageSettingsSection() {
             <Icon name={isScanningAny ? 'refresh' : 'search'} size={14} className={isScanningAny ? 'spin' : ''} />
             {isScanningAny ? 'Scanning Folders...' : 'Rescan All Folders'}
           </button>
-        </Row>
+        </Row>}
       </Group>
       <Group title="Storage Capacity & Media Volumes">
         <Row title="Total Capacity" hint="Combined capacity of volumes used by configured media libraries.">

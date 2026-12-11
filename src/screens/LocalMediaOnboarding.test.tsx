@@ -63,7 +63,7 @@ const setInput = async (selector: string, value: string) => {
 
 beforeEach(() => {
   localStorage.clear()
-  native.inNativeShell.mockReturnValue(false)
+  native.inNativeShell.mockReturnValue(true)
   native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
   native.saveSources.mockResolvedValue(undefined)
   for (const fn of Object.values(media)) fn.mockReset()
@@ -98,7 +98,7 @@ describe('local media onboarding', () => {
     await mount()
 
     expect(text()).toContain('Return to setup')
-    expect(text()).toContain('A browser cannot grant access to arbitrary folders.')
+    expect(text()).not.toContain('A browser cannot grant access to arbitrary folders.')
     await click('Connect Folder')
     await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
@@ -137,13 +137,23 @@ describe('local media onboarding', () => {
     expect(media.chooseFolder).toHaveBeenCalledWith('/media/films')
   })
 
-  it('explains when browsing is unavailable in browser mode', async () => {
-    media.chooseFolder.mockResolvedValue({ status: 'unsupported' })
-    await mount()
-    await click('Connect Folder')
-    await click('Browse')
-
-    expect(text()).toContain('Browsers cannot grant Kinora access to arbitrary folders.')
+  it('does not connect a folder or complete Films from an old browser setup link', async () => {
+    native.inNativeShell.mockReturnValue(false)
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'paused', path: 'easy', step: 'films', interests: ['films'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    const initialProgress = localStorage.getItem('kinora.onboarding.v2')
+    await mount('/library?tab=local&onboarding=films&addFolder=1')
+    expect(text()).toContain('A browser cannot grant access to arbitrary folders.')
+    expect(text()).not.toContain('Connect & Scan')
+    expect(document.querySelector('[data-testid="add-local-folder-btn"]')).toBeNull()
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local&onboarding=films')
+    expect(media.chooseFolder).not.toHaveBeenCalled()
+    expect(media.addLibrary).not.toHaveBeenCalled()
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(initialProgress)
+    await click('Return to setup')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/setup')
   })
 
   it('shows folder picker failures separately from cancellation', async () => {

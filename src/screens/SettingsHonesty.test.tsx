@@ -149,6 +149,7 @@ function SettingsLocationProbe() {
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   it('shows a storage volume label separately from its mount point', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
     vi.mocked(native.getLocalLibraries).mockResolvedValue([{
       id: 'library-films', name: 'Films', mediaType: 'movies', folders: ['/media/films'],
       lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
@@ -244,7 +245,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Available in the desktop app')
     expect(document.body.textContent).toContain('No media folders configured yet.')
     expect(document.querySelector('.settings-media-volumes')).toBeNull()
-    expect(document.querySelector('[data-testid="settings-add-media-folder"]')?.textContent).toContain('Add folder')
+    expect(document.querySelector('[data-testid="settings-add-media-folder"]')).toBeNull()
+    expect(document.body.textContent).toContain('Connecting and scanning folders requires the Kinora desktop app.')
+    expect(document.body.textContent).toContain('View local media')
+    expect(document.body.textContent).not.toContain('Rescan All Folders')
     expect(document.body.textContent).not.toMatch(/\/mnt\/storage\/(Movies|TV)|\/home\/millsy/)
   })
 
@@ -361,6 +365,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   }, 20_000)
 
   it('offers manual folder entry without waiting for a stalled native picker', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
     let finishPicker!: (result: { status: 'selected'; path: string }) => void
     vi.mocked(native.selectLocalMediaFolder).mockImplementationOnce(() => new Promise((resolve) => { finishPicker = resolve }))
     await renderSettingsLocalMediaFlow('/settings/storage')

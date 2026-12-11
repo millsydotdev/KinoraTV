@@ -41,6 +41,7 @@ export function LocalMediaTab() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'films'
+  const canAccessFolders = inNativeShell()
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
   const activeProfileIdRef = useRef(store.activeProfile.id)
   const mountedRef = useRef(true)
@@ -91,15 +92,15 @@ export function LocalMediaTab() {
     const routeState = location.state as { selectedFolder?: unknown } | null
     const selectedFolder = typeof routeState?.selectedFolder === 'string' ? routeState.selectedFolder : ''
     if (searchParams.get('addFolder') !== '1' && !selectedFolder) return
-    setAddModalOpen(true)
-    if (selectedFolder) {
+    if (canAccessFolders) setAddModalOpen(true)
+    if (canAccessFolders && selectedFolder) {
       pickerPathVersion.current++
       setAddPath(selectedFolder)
       const name = folderName(selectedFolder)
       if (name) setAddName((current) => current || name)
     }
     const next = new URLSearchParams(searchParams)
-    if (next.get('mediaType') === 'music' && !fromOnboarding) setAddType('music')
+    if (canAccessFolders && next.get('mediaType') === 'music' && !fromOnboarding) setAddType('music')
     next.delete('addFolder')
     next.delete('mediaType')
     if (selectedFolder) {
@@ -108,7 +109,7 @@ export function LocalMediaTab() {
     } else {
       setSearchParams(next, { replace: true })
     }
-  }, [fromOnboarding, location, navigate, searchParams, setSearchParams])
+  }, [canAccessFolders, fromOnboarding, location, navigate, searchParams, setSearchParams])
 
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
@@ -124,7 +125,7 @@ export function LocalMediaTab() {
   }
 
   const handleBrowseFolder = async () => {
-    if (pickerRunning.current || adding) return
+    if (!canAccessFolders || pickerRunning.current || adding) return
     pickerRunning.current = true
     setPickerNotice('')
     setPickerPending(true)
@@ -151,6 +152,7 @@ export function LocalMediaTab() {
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canAccessFolders) return
     if (!addPath.trim()) {
       toast('Please provide a valid folder path.')
       return
@@ -176,6 +178,7 @@ export function LocalMediaTab() {
   }
 
   const handleScan = async (lib: LocalLibrary) => {
+    if (!canAccessFolders) return
     toast(`Scanning "${lib.name}"...`)
     const taskId = startTask(`Scanning ${lib.name}`, 'Indexing local media files')
     try {
@@ -232,7 +235,7 @@ export function LocalMediaTab() {
   return (
     <div className="local-media-tab">
       {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
-      {!inNativeShell() && <p className="muted" role="note">Local folder access requires the Kinora desktop app. A browser cannot grant access to arbitrary folders.</p>}
+      {!canAccessFolders && <p className="muted" role="note">Local folder access requires the Kinora desktop app. A browser cannot grant access to arbitrary folders.{fromOnboarding && ' Return to setup to continue without a local folder.'}</p>}
       {!fromOnboarding && <PersonalPhotos key={store.activeProfile.id} />}
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
@@ -306,36 +309,40 @@ export function LocalMediaTab() {
               Local Media Folders
             </h2>
             <p className="section-sub">
-              Manage personal movie, TV and music folders scanned from your drives.
+              {canAccessFolders ? 'Manage personal movie, TV and music folders scanned from your drives.' : 'Saved folder paths are shown for reference only. Use the desktop app to connect or scan a folder.'}
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setAddModalOpen(true)}
-            data-testid="add-local-folder-btn"
-          >
-            <Icon name="plus" size={16} />
-            Connect Folder
-          </button>
+          {canAccessFolders && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setAddModalOpen(true)}
+              data-testid="add-local-folder-btn"
+            >
+              <Icon name="plus" size={16} />
+              Connect Folder
+            </button>
+          )}
         </div>
 
         {libraries.length === 0 ? (
           <div className="local-empty-card">
             <Icon name="folder" size={36} />
-            <h3>No Local Folders Connected</h3>
-            <p>
-              Connect folders containing your personal movies, TV series or PCM WAV and FLAC music to play them directly
-              within Kinora with automatic technical badges, resolution detection, and local artwork.
-            </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setAddModalOpen(true)}
-            >
-              <Icon name="plus" size={16} />
-              Connect Folder
-            </button>
+            <h3>{canAccessFolders ? 'No Local Folders Connected' : 'No saved folder paths'}</h3>
+            {canAccessFolders && <>
+              <p>
+                Connect folders containing your personal movies, TV series or PCM WAV and FLAC music to play them directly
+                within Kinora with automatic technical badges, resolution detection, and local artwork.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setAddModalOpen(true)}
+              >
+                <Icon name="plus" size={16} />
+                Connect Folder
+              </button>
+            </>}
           </div>
         ) : (
           <div className="local-libraries-grid">
@@ -348,20 +355,20 @@ export function LocalMediaTab() {
                       <Icon name={lib.mediaType === 'movies' ? 'film' : lib.mediaType === 'tv' ? 'series' : 'music'} size={14} />
                       {lib.mediaType === 'movies' ? 'Movies' : lib.mediaType === 'tv' ? 'TV Shows' : 'Music'}
                     </span>
-                    <span className="lib-last-scan">{timeAgo(lib.lastScannedAt)}</span>
+                    <span className="lib-last-scan">{canAccessFolders ? timeAgo(lib.lastScannedAt) : 'Saved path only'}</span>
                   </div>
 
                   <h3 className="lib-name">{lib.name}</h3>
                   <code className="lib-path" title={lib.folders.join(', ')}>
                     {lib.folders[0] || 'No path configured'}
                   </code>
-                  {lib.mediaType === 'music' && (
+                  {canAccessFolders && lib.mediaType === 'music' && (
                     <p className="muted">{musicCounts.get(lib.id) ?? 0} music tracks indexed. Rescan after adding new files.</p>
                   )}
                   {lib.mediaType === 'music' && lastScanResult?.libraryId === lib.id && lastScanResult.errors.length > 0 &&
                     <p role="alert">Music scan incomplete. Previously indexed tracks were kept.</p>}
 
-                  <div className="lib-card-actions">
+                  {canAccessFolders && <div className="lib-card-actions">
                     {lib.mediaType === 'music' && !store.isKidsMode && (musicCounts.get(lib.id) ?? 0) > 0 && (
                       <Link className="btn btn-secondary btn-sm" to={`/music?folder=${encodeURIComponent(lib.id)}`}>
                         <Icon name="music" size={14} /> Open Music
@@ -386,7 +393,7 @@ export function LocalMediaTab() {
                       <Icon name="trash" size={14} />
                       Disconnect
                     </button>
-                  </div>
+                  </div>}
                 </div>
               )
             })}
@@ -553,7 +560,7 @@ export function LocalMediaTab() {
 
       {/* ADD LIBRARY MODAL */}
       <Dialog
-        open={addModalOpen}
+        open={canAccessFolders && addModalOpen}
         onClose={closeFolderForm}
         title="Connect Local Media Folder"
         footer={
