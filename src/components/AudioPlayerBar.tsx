@@ -335,14 +335,18 @@ export function AudioPlayerBar({
     saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
   }
 
+  const commitAudioSeek = (element: HTMLAudioElement, position: number) => {
+    element.currentTime = position
+    setCurrentTime(position)
+    if (track?.mediaType === 'podcast' || track?.mediaType === 'audiobook') {
+      saveEpisodePlaybackProgress(progressTrackId(track), Math.round(position * 1000), false, profileId)
+    }
+  }
+
   const handleSeek = (targetSec: number) => {
     if (audioRef.current && Number.isFinite(targetSec)) {
       const clamped = duration > 0 ? Math.max(0, Math.min(duration, targetSec)) : Math.max(0, targetSec)
-      audioRef.current.currentTime = clamped
-      setCurrentTime(clamped)
-      if (track?.mediaType === 'podcast' || track?.mediaType === 'audiobook') {
-        saveEpisodePlaybackProgress(progressTrackId(track), Math.round(clamped * 1000), false, profileId)
-      }
+      commitAudioSeek(audioRef.current, clamped)
     }
   }
 
@@ -392,6 +396,27 @@ export function AudioPlayerBar({
     const ms = navigator.mediaSession
     // An empty audio bar must not clear the Media Session owned by docked video.
     if (!track) return
+    let ownsRelativeSeek = true
+    const seekRelative = (direction: -1 | 1, offset: number | undefined) => {
+      const seconds = offset === undefined ? (direction === -1 ? 15 : 30) : offset
+      if (!ownsRelativeSeek || !Number.isFinite(seconds) || seconds <= 0) return
+      const element = audioRef.current
+      const attached = sourceReadyRef.current
+      if (!element || !attached || attached.element !== element || attached.profileId !== profileId ||
+          attached.id !== track.id || attached.streamUrl !== track.streamUrl || element.error ||
+          !Number.isFinite(element.duration) || element.duration <= 0 || !Number.isFinite(element.currentTime)) return
+      const current = element.currentTime
+      const ranges = element.seekable
+      // A relative action should stop at the edge of this range, not jump across an unseekable gap.
+      for (let i = 0; i < ranges.length; i += 1) {
+        const start = ranges.start(i)
+        const end = Math.min(element.duration, ranges.end(i))
+        if (start > current || end < current) continue
+        const target = Math.max(start, Math.min(end, current + direction * seconds))
+        if (target !== current) commitAudioSeek(element, target)
+        return
+      }
+    }
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
@@ -409,8 +434,8 @@ export function AudioPlayerBar({
       })
       ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => handlePrevious() : null)
       ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => onPlayNext() : null)
-      ms.setActionHandler('seekbackward', track.mediaType !== 'radio' ? () => handleSkip(-15) : null)
-      ms.setActionHandler('seekforward', track.mediaType !== 'radio' ? () => handleSkip(30) : null)
+      ms.setActionHandler('seekbackward', track.mediaType !== 'radio' ? ({ seekOffset }) => seekRelative(-1, seekOffset) : null)
+      ms.setActionHandler('seekforward', track.mediaType !== 'radio' ? ({ seekOffset }) => seekRelative(1, seekOffset) : null)
       ms.setActionHandler('seekto', track.mediaType !== 'radio' ? (details) => {
         if (typeof details.seekTime === 'number') handleSeek(details.seekTime)
       } : null)
@@ -418,6 +443,7 @@ export function AudioPlayerBar({
       // Safe ignore on platforms without full MediaSession support
     }
     return () => {
+      ownsRelativeSeek = false
       try {
         ms.metadata = null
         ms.playbackState = 'none'
@@ -426,7 +452,7 @@ export function AudioPlayerBar({
         try { ms.setActionHandler(action, null) } catch {}
       }
     }
-  }, [track, isPlaying, canPlayPrevious, queue.length, onPlayNext, handlePrevious])
+  }, [track, profileId, isPlaying, canPlayPrevious, queue.length, onPlayNext, handlePrevious])
 
   const handleCycleSpeed = () => {
     const idx = AUDIO_SPEEDS.indexOf(playbackRate as (typeof AUDIO_SPEEDS)[number])

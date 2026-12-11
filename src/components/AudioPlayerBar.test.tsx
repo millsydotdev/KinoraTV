@@ -324,6 +324,86 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
   })
 
+  it('uses the Media Session relative offset only within the ready audio source', async () => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'offset-episode', mediaType: 'podcast' }
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      playbackState: 'none',
+    }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    const render = (active: AudioTrackState | null, profileId = 'default') => act(async () => root.render(
+      <AudioPlayerBar track={active} isPlaying={false} profileId={profileId}
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    try {
+      await render(track)
+      await settle()
+      const audio = host.querySelector('audio')!
+      let ranges: Array<[number, number]> = [[0, 40], [55, 80]]
+      Object.defineProperty(audio, 'duration', { value: 80, configurable: true })
+      Object.defineProperty(audio, 'seekable', { get: () => ({
+        length: ranges.length, start: (i: number) => ranges[i]![0], end: (i: number) => ranges[i]![1],
+      }), configurable: true })
+      const move = (action: 'seekforward' | 'seekbackward', seekOffset?: number, handler = handlers.get(action)!) =>
+        act(async () => { handler({ action, seekOffset }) })
+
+      const forward = handlers.get('seekforward')!
+      audio.currentTime = 20
+      await move('seekforward', 2.75)
+      expect(audio.currentTime).toBe(22.75)
+      expect(podcastProgress.save).toHaveBeenLastCalledWith('offset-episode', 22750, false, 'default')
+      await move('seekbackward', 2.75)
+      expect(audio.currentTime).toBe(20)
+      await move('seekbackward')
+      expect(audio.currentTime).toBe(5)
+      await move('seekforward')
+      expect(audio.currentTime).toBe(35)
+      await move('seekforward', 30)
+      expect(audio.currentTime).toBe(40)
+
+      podcastProgress.save.mockClear()
+      for (const invalid of [0, -1, NaN, Infinity]) await move('seekbackward', invalid)
+      expect(audio.currentTime).toBe(40)
+      ranges = []
+      await move('seekbackward', 2.75)
+      expect(audio.currentTime).toBe(40)
+      ranges = [[0, 40], [55, 80]]
+      audio.currentTime = 49
+      await move('seekforward', 20)
+      expect(audio.currentTime).toBe(49)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+
+      await render({ ...track, streamUrl: 'https://audio.example.com/replacement.mp3' }, 'different-profile')
+      await settle()
+      audio.currentTime = 20
+      await move('seekforward', 2.75, forward)
+      expect(audio.currentTime).toBe(20)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      await move('seekforward', 2.75)
+      expect(audio.currentTime).toBe(22.75)
+      expect(podcastProgress.save).toHaveBeenLastCalledWith('offset-episode', 22750, false, 'different-profile')
+
+      const replacementForward = handlers.get('seekforward')!
+      await render(sampleTrack, 'different-profile')
+      await settle()
+      expect(handlers.has('seekforward')).toBe(false)
+      expect(handlers.has('seekbackward')).toBe(false)
+      podcastProgress.save.mockClear()
+      audio.currentTime = 11
+      await move('seekforward', 8, replacementForward)
+      expect(audio.currentTime).toBe(11)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
   it('keeps audio transport when Media Session has no position method', async () => {
     const session = { setActionHandler: vi.fn(), playbackState: 'none' }
     const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
