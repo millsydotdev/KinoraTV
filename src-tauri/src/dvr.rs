@@ -734,7 +734,7 @@ impl DvrEngine {
         };
         let budget = Arc::new(Semaphore::new(DVR_CAPTURE_BUDGET_BYTES));
         let mut media_url = initial_url;
-        let mut seen: VecDeque<String> = VecDeque::new();
+        let mut seen: VecDeque<CaptureSegmentKey> = VecDeque::new();
         let mut consecutive_errors: u32 = 0;
         let mut total_bytes: u64 = 0;
 
@@ -801,17 +801,17 @@ impl DvrEngine {
             let (target_dur, segments, is_endlist) =
                 parse_hls_media_segments(&manifest_text, &base_url);
             let mut appended_any = false;
-            for (seg_url, seg_dur) in segments {
+            for segment in segments {
                 if stop_flag.load(Ordering::Relaxed) || now_secs() >= end_time {
                     break;
                 }
-                let seg_key = seg_url.as_str().to_owned();
+                let seg_key = segment.capture_key();
                 if seen.iter().any(|s| s == &seg_key) {
                     continue;
                 }
                 match fetch::fetch_media(
                     &client,
-                    &seg_url,
+                    &segment.url,
                     &policy,
                     None,
                     Duration::from_secs(20),
@@ -826,7 +826,7 @@ impl DvrEngine {
                             stop_flag.store(true, Ordering::Relaxed);
                             break;
                         }
-                        if !self.store_capture_segment(&recording_id, &seg.body, seg_dur) {
+                        if !self.store_capture_segment(&recording_id, &seg.body, segment.duration) {
                             stop_flag.store(true, Ordering::Relaxed);
                             break;
                         }
@@ -2127,15 +2127,41 @@ fn parse_hls_master_variant(manifest: &str, base: &Url) -> Option<Url> {
     best.map(|(_, u)| u)
 }
 
-fn parse_hls_media_segments(manifest: &str, base: &Url) -> (f64, Vec<(Url, f64)>, bool) {
+#[derive(Debug, PartialEq, Eq)]
+enum CaptureSegmentKey {
+    Sequence(u64),
+    Url(String),
+}
+
+struct CaptureSegment {
+    url: Url,
+    duration: f64,
+    sequence: Option<u64>,
+}
+
+impl CaptureSegment {
+    fn capture_key(&self) -> CaptureSegmentKey {
+        self.sequence
+            .map(CaptureSegmentKey::Sequence)
+            .unwrap_or_else(|| CaptureSegmentKey::Url(self.url.as_str().to_owned()))
+    }
+}
+
+fn parse_hls_media_segments(manifest: &str, base: &Url) -> (f64, Vec<CaptureSegment>, bool) {
     let mut target_duration = 6.0f64;
-    let mut pending_duration: Option<f64> = None;
-    let mut segments: Vec<(Url, f64)> = Vec::new();
+    // An invalid EXTINF still consumes a sequence when its URI is encountered.
+    let mut pending_duration: Option<Option<f64>> = None;
+    let mut segments = Vec::new();
     let mut is_endlist = false;
+    let mut sequence = None;
 
     for raw_line in manifest.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
+            continue;
+        }
+        if let Some(val) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            sequence = val.trim().parse::<u64>().ok();
             continue;
         }
         if let Some(val) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
@@ -2152,19 +2178,26 @@ fn parse_hls_media_segments(manifest: &str, base: &Url) -> (f64, Vec<(Url, f64)>
         }
         if let Some(val) = line.strip_prefix("#EXTINF:") {
             let dur_str = val.split(',').next().unwrap_or("").trim();
-            if let Ok(d) = dur_str.parse::<f64>() {
-                if d.is_finite() && d > 0.0 {
-                    pending_duration = Some(d);
-                }
-            }
+            pending_duration = Some(
+                dur_str
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|d| d.is_finite() && *d > 0.0),
+            );
             continue;
         }
         if line.starts_with('#') {
             continue;
         }
-        if let Some(dur) = pending_duration.take() {
-            if let Ok(resolved) = base.join(line) {
-                segments.push((resolved, dur));
+        if let Some(duration) = pending_duration.take() {
+            let segment_sequence = sequence;
+            sequence = sequence.and_then(|value| value.checked_add(1));
+            if let (Some(duration), Ok(url)) = (duration, base.join(line)) {
+                segments.push(CaptureSegment {
+                    url,
+                    duration,
+                    sequence: segment_sequence,
+                });
             }
         }
     }
@@ -3721,6 +3754,29 @@ mod tests {
     }
 
     #[test]
+    fn rolling_capture_tracks_playlist_sequence_instead_of_refreshed_urls() {
+        let base = Url::parse("https://example.com/live/playlist.m3u8").unwrap();
+        let first = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:40\n#EXTINF:4,\na.ts?token=old\n#EXTINF:4,\nb.ts?token=old\n";
+        let second = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:41\n#EXTINF:4,\nb.ts?token=new\n#EXTINF:4,\na.ts?token=old\n";
+        let (_, previous, _) = parse_hls_media_segments(first, &base);
+        let (_, updated, _) = parse_hls_media_segments(second, &base);
+        assert_eq!(previous[1].capture_key(), updated[0].capture_key());
+        assert_ne!(previous[1].url, updated[0].url);
+        assert_eq!(previous[0].url, updated[1].url);
+        assert_ne!(previous[0].capture_key(), updated[1].capture_key());
+        let (_, malformed, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:50\n#EXTINF:invalid,\ninvalid.ts\n#EXTINF:4,\ngood.ts\n",
+            &base,
+        );
+        assert_eq!(malformed[0].capture_key(), CaptureSegmentKey::Sequence(51));
+        let (_, unnumbered, _) = parse_hls_media_segments("#EXTM3U\n#EXTINF:4,\na.ts\n", &base);
+        assert_eq!(
+            unnumbered[0].capture_key(),
+            CaptureSegmentKey::Url("https://example.com/live/a.ts".to_owned())
+        );
+    }
+
+    #[test]
     fn test_hls_master_and_media_playlist_parsers() {
         let base = Url::parse("https://cdn.example.com/live/master.m3u8").unwrap();
         let master = "#EXTM3U\n\
@@ -3746,10 +3802,10 @@ mod tests {
         assert!(ended);
         assert_eq!(segs.len(), 2);
         assert_eq!(
-            segs[0].0.as_str(),
+            segs[0].url.as_str(),
             "https://cdn.example.com/live/hd/seg001.ts"
         );
-        assert_eq!(segs[1].1, 5.5);
+        assert_eq!(segs[1].duration, 5.5);
     }
 
     #[test]
