@@ -1067,9 +1067,11 @@ function History() {
   const [confirm, setConfirm] = useState(false)
   const findMovie = (sId: string, id: string) => store.xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => store.xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
-  const rawHistory = isKidsMode
-    ? store.library.history.filter((h) => isRefKidSafe(h.ref, isKidsMode, store.findChannel, findCatalogTitle))
-    : store.library.history
+  const visibleToProfile = (ref: string) => !isKidsMode || isRefKidSafe(ref, isKidsMode, store.findChannel, findCatalogTitle)
+  const rawHistory = isKidsMode ? store.library.history.filter((entry) => visibleToProfile(entry.ref)) : store.library.history
+  // A title can be temporarily unavailable, and resume positions are saved even when history is paused.
+  const hasResumePoints = Object.keys(store.library.progress).some((ref) => visibleToProfile(ref))
+  const canClear = rawHistory.length > 0 || hasResumePoints
   const entries = rawHistory.map((h) => ({ h, r: resolve(h.ref, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries) })).filter((x): x is { h: typeof x.h; r: Resolved } => !!x.r)
   const byDay = new Map<string, typeof entries>()
   for (const e of entries) {
@@ -1080,12 +1082,16 @@ function History() {
   return (
     <>
       <div className="lib-toolbar">
-        <p className="faint">{store.prefs.keepHistory ? 'Viewing history is saved on this device.' : 'History is paused in Settings. Nothing new is being recorded.'}</p>
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => setConfirm(true)} disabled={entries.length === 0}><Icon name="trash" size={16} />Clear history</button>
+        <p className="faint">{store.prefs.keepHistory ? 'Viewing history is saved on this device.' : 'Viewing history is paused in Settings.'}</p>
+        <button type="button" className="btn btn-ghost btn-small" onClick={() => setConfirm(true)} disabled={!canClear}><Icon name="trash" size={16} />Clear history</button>
       </div>
       {entries.length === 0 ? (
-        <StateBlock icon="history" title="Nothing watched yet" action={<Link to="/live" className="btn btn-ghost">Open Live TV</Link>}>
-          Channels you tune to and titles you open in the player appear here, newest first.
+        <StateBlock icon="history" title={rawHistory.length > 0 ? 'No available viewing history' : 'Nothing watched yet'} action={<Link to="/live" className="btn btn-ghost">Open Live TV</Link>}>
+          {rawHistory.length > 0
+            ? 'Some saved titles are not available right now. You can still clear their viewing history.'
+            : hasResumePoints
+              ? 'This list is empty, but playback resume points are still saved on this device. You can clear them here.'
+              : 'Channels you tune to and titles you open in the player appear here, newest first.'}
         </StateBlock>
       ) : (
         [...byDay.entries()].map(([day, list]) => (

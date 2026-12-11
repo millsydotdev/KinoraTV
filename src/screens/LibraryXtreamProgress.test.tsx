@@ -47,3 +47,34 @@ describe('Library Xtream progress', () => {
     expect(html).not.toContain('Nothing watched yet')
   })
 })
+
+describe('Library viewing history cleanup', () => {
+  function renderHistory(library: object) {
+    localStorage.setItem('kinora.library.v2', JSON.stringify(library))
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ keepHistory: false }))
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/library?tab=history']}>
+        <ProfileProvider><StoreProvider initialDemo={false}>
+          <ToastProvider><Library /></ToastProvider>
+        </StoreProvider></ProfileProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it.each([
+    { progress: { 'movie:xt:src-1:101': { pos: 1200, dur: 3600, at: Date.now() } } },
+    { history: [{ ref: 'movie:xt:disconnected:101', at: Date.now() }] },
+  ])('allows clearing saved viewing data even when no history titles can be shown: %o', (library) => {
+    const html = renderHistory(library)
+    const clear = new DOMParser().parseFromString(html, 'text/html').querySelector('.lib-toolbar button')
+    expect(clear?.textContent).toBe('Clear history')
+    expect(clear?.hasAttribute('disabled')).toBe(false)
+  })
+
+  it('leaves Clear history disabled when no viewing data remains', () => {
+    const html = renderHistory({ collections: [{ id: 'keep', name: 'Keep', items: [] }] })
+    const clear = new DOMParser().parseFromString(html, 'text/html').querySelector('.lib-toolbar button')
+    expect(clear?.textContent).toBe('Clear history')
+    expect(clear?.hasAttribute('disabled')).toBe(true)
+  })
+})
