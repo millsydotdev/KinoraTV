@@ -18,6 +18,7 @@ import {
 } from '../state/playlists'
 import { useStore, type XtreamSource } from '../state/store'
 import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
+import { isSportsPublisherFeed, publisherFeedHostname, SPORTS_PUBLISHER_FEED } from '../lib/publisherFeeds'
 import { EDUCATION_LESSON_TAG, educationLessonUrl } from '../lib/educationLessons'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { focusAndReveal } from '../lib/remoteNav'
@@ -1152,12 +1153,16 @@ export function AddSource() {
       ? (kindParam as ExtendedSourceKind)
       : 'm3u'
   const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
-  const isNewsFeed = kind === 'custom' && searchParams.get('newsFeed') === '1'
-  const [newsPreview, setNewsPreview] = useState<{ count: number; profileId: string } | null>(null)
+  const isSportsFeed = kind === 'custom' && searchParams.get('sportsFeed') === '1'
+  const isNewsFeed = kind === 'custom' && !isSportsFeed && searchParams.get('newsFeed') === '1'
+  const isPublisherFeed = isSportsFeed || isNewsFeed
+  const publisherName = isSportsFeed ? 'sports' : 'news'
+  const [publisherPreview, setPublisherPreview] = useState<{ count: number; profileId: string } | null>(null)
+  const sportsValidation = useRef<AbortController | null>(null)
   const linkedEducation = kind === 'custom' && searchParams.get('lesson') === '1'
-  const [category, setCategory] = useState(isNewsFeed ? 'news' : linkedEducation ? 'education' : 'radio')
+  const [category, setCategory] = useState(isPublisherFeed ? publisherName : linkedEducation ? 'education' : 'radio')
   const [wantsLesson, setWantsLesson] = useState(linkedEducation)
-  const isEducationLesson = kind === 'custom' && category === 'education' && wantsLesson
+  const isEducationLesson = kind === 'custom' && !isPublisherFeed && category === 'education' && wantsLesson
   const [lessonValidatedProfile, setLessonValidatedProfile] = useState<string | null>(null)
   const lessonAdding = useRef(false)
   const [subcategory, setSubcategory] = useState('')
@@ -1174,7 +1179,26 @@ export function AddSource() {
   // Each import attempt gets a token; a result only lands if no newer attempt started since.
   const attempt = useRef(0)
   const reading = useRef(false)
-  useEffect(() => () => { attempt.current++ }, [])
+  useEffect(() => () => { attempt.current++; sportsValidation.current?.abort() }, [])
+  const sportsScope = useRef({ active: isSportsFeed, profileId: store.activeProfile.id })
+  const cancelSportsValidation = () => {
+    if (sportsValidation.current) {
+      attempt.current++
+      sportsValidation.current.abort()
+      sportsValidation.current = null
+      reading.current = false
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    const previous = sportsScope.current
+    sportsScope.current = { active: isSportsFeed, profileId: store.activeProfile.id }
+    if (!previous.active || (isSportsFeed && previous.profileId === store.activeProfile.id)) return
+    cancelSportsValidation()
+    setPublisherPreview(null)
+    setCustomPreview(null)
+    setStep(1)
+  }, [isSportsFeed, store.activeProfile.id])
   const fileInput = useRef<HTMLInputElement>(null)
   const isGuide = kind === 'xmltv'
   const isPersonalMedia = kind === 'radio' || kind === 'podcast' || kind === 'api' || kind === 'custom'
@@ -1335,42 +1359,58 @@ export function AddSource() {
       }
       return
     }
-    if (isNewsFeed) {
+    if (isPublisherFeed) {
       if (reading.current) return
       const address = newsUrl(url)
       if (!address) return setErrors({ url: 'Use a public RSS or Atom HTTP(S) address without credentials.' })
-      if (store.isKidsMode) return setErrors({ url: 'News feeds are not available on children’s profiles.' })
-      const alreadyConnected = store.mediaLibrary.mySources.some(({ resource }) => resource.tags?.includes('news-feed') && newsUrl(resource.url) === address)
-      if (alreadyConnected) return setErrors({ url: 'This news feed already exists in this profile. Manage or re-enable it in My Sources.' })
+      if (store.isKidsMode) return setErrors({ url: isSportsFeed
+        ? 'Sports feeds are not available on children’s profiles.' : 'News feeds are not available on children’s profiles.' })
+      if (isSportsFeed && !inNativeShell()) return setErrors({ url: 'Connecting sports feeds requires the native Kinora app.' })
+      const alreadyConnected = store.mediaLibrary.mySources.some(({ resource }) =>
+        (isSportsFeed ? isSportsPublisherFeed(resource) : resource.tags?.includes('news-feed')) && newsUrl(resource.url) === address)
+      if (alreadyConnected) return setErrors({ url: `This ${publisherName} feed already exists in this profile. Manage or re-enable it in My Sources.` })
       const profileId = store.activeProfile.id
       const token = ++attempt.current
+      const controller = isSportsFeed ? new AbortController() : null
+      sportsValidation.current = controller
       reading.current = true
       setBusy(true)
       setErrors({})
       try {
-        const feed = await loadNewsFeed(address)
+        const feed = await loadNewsFeed(address, controller?.signal)
         if (token !== attempt.current || profileId !== activeProfile.current) return
-        if (!feed.articles.length) throw new Error('This feed did not contain readable article links.')
-        const label = name.trim() || feed.title.slice(0, 48)
+        if (!feed.articles.length) {
+          setErrors({ url: 'This feed did not contain readable article links.' })
+          return
+        }
+        // A feed can echo private URL parameters in its title. Sports review uses just the host
+        // automatically; a display name can still be supplied by the person adding it.
+        const previewIdentity = isSportsFeed ? publisherFeedHostname(address) : feed.title
+        const label = name.trim() || previewIdentity.slice(0, 48)
         const today = new Date().toISOString().slice(0, 10)
         setName(label)
         setCustomPreview({
           name: label, description: description.trim() || 'Public publisher headlines and feed summaries',
-          category: 'news', subcategory: 'General', resourceType: 'rss',
-          url: address, discoveryUrl: address, provider: provider.trim() || feed.title,
+          category: publisherName, subcategory: isSportsFeed ? 'sports-news' : 'General', resourceType: 'rss',
+          url: address, discoveryUrl: address, provider: provider.trim() || previewIdentity,
           dateDiscovered: today, lastVerified: today, verificationStatus: 'verified',
           provides: 'Headlines and summaries. Full articles stay on the publisher site.',
-          supportedByKinora: true, tags: ['news-feed', 'news', 'personal'],
+          supportedByKinora: true, tags: [isSportsFeed ? SPORTS_PUBLISHER_FEED : 'news-feed', publisherName, 'personal'],
         })
-        setNewsPreview({ count: feed.articles.length, profileId })
+        setPublisherPreview({ count: feed.articles.length, profileId })
         setStep(2)
       } catch (error) {
         if (token === attempt.current && profileId === activeProfile.current) {
-          setErrors({ url: error instanceof Error ? error.message : 'Could not read this news feed.' })
+          setErrors({ url: isSportsFeed
+            ? 'Could not read a public RSS or Atom sports feed. Check the address and try again.'
+            : error instanceof Error ? error.message : 'Could not read this news feed.' })
         }
       } finally {
-        reading.current = false
-        if (token === attempt.current) setBusy(false)
+        if (token === attempt.current) {
+          sportsValidation.current = null
+          reading.current = false
+          setBusy(false)
+        }
       }
       return
     }
@@ -1558,6 +1598,7 @@ export function AddSource() {
   const add = () => {
     if (customPreview) {
       const isValidatedNews = customPreview.tags.includes('news-feed')
+      const isValidatedSports = isSportsPublisherFeed(customPreview)
       const isValidatedLesson = customPreview.tags.includes(EDUCATION_LESSON_TAG)
       if (isValidatedLesson && (lessonValidatedProfile !== activeProfile.current || store.isKidsMode)) {
         setCustomPreview(null)
@@ -1566,11 +1607,23 @@ export function AddSource() {
         setStep(1)
         return
       }
-      if (isValidatedNews && newsPreview?.profileId !== activeProfile.current) {
-        setNewsPreview(null)
+      if ((isValidatedNews || isValidatedSports) && (publisherPreview?.profileId !== activeProfile.current ||
+          (isValidatedSports && (!isSportsFeed || store.isKidsMode)))) {
+        setPublisherPreview(null)
         setCustomPreview(null)
-        setErrors({ url: 'The active profile changed. Validate the news feed again.' })
+        setErrors({ url: `The active profile changed. Validate the ${isValidatedSports ? 'sports' : 'news'} feed again.` })
         setStep(1)
+        return
+      }
+      if (isValidatedSports) {
+        const result = store.mediaLibrary.saveSportsPublisherFeed(customPreview, notes.trim() || undefined)
+        if (result !== 'saved') {
+          setErrors({ url: result === 'exists' ? 'This sports feed already exists in this profile.'
+            : 'Could not save this sports feed. Check storage and try again.' })
+          return
+        }
+        toast(`Added ${name.trim()} to your sports feeds.`)
+        navigate('/sports')
         return
       }
       if (isValidatedLesson && lessonAdding.current) return
@@ -1687,7 +1740,7 @@ export function AddSource() {
   const steps = ['Discover', 'Validate', 'Add']
   return (
     <>
-      <PageHeader title={isNewsFeed ? "Connect News Feed" : "Add Source"} tabs={<button type="button" className="text-link" onClick={handleBack}><Icon name="back" size={16} />Back to Sources</button>} />
+      <PageHeader title={isSportsFeed ? "Connect Sports Feed" : isNewsFeed ? "Connect News Feed" : "Add Source"} tabs={<button type="button" className="text-link" onClick={handleBack}><Icon name="back" size={16} />Back to Sources</button>} />
       <div className="page add-source">
         <ol className="steps" aria-label="Progress">
           {steps.map((label, i) => (
@@ -1785,7 +1838,7 @@ export function AddSource() {
             </label>}
 
             <label className="field">
-              <span>{kind === 'radio' ? 'Audio Stream URL' : kind === 'podcast' || isNewsFeed ? 'RSS Feed URL' : kind === 'api' ? 'API Endpoint URL' : 'Resource URL'}</span>
+              <span>{kind === 'radio' ? 'Audio Stream URL' : kind === 'podcast' || isPublisherFeed ? 'RSS Feed URL' : kind === 'api' ? 'API Endpoint URL' : 'Resource URL'}</span>
               <input
                 className="input"
                 type="text"
@@ -1798,7 +1851,7 @@ export function AddSource() {
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Must begin with http:// or https://. Sources are kept locally.</span>}
             </label>
 
-            {!isNewsFeed && (kind === 'custom' || kind === 'api') && (
+            {!isPublisherFeed && (kind === 'custom' || kind === 'api') && (
               <label className="field">
                 <span>Category</span>
                 <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -1809,7 +1862,7 @@ export function AddSource() {
               </label>
             )}
 
-            {kind === 'custom' && category === 'education' && !isNewsFeed && (
+            {kind === 'custom' && category === 'education' && !isPublisherFeed && (
               <label className="field">
                 <span>Use this source as</span>
                 <select className="input" value={wantsLesson ? 'lesson' : 'bookmark'} onChange={(e) => setWantsLesson(e.target.value === 'lesson')}>
@@ -1862,9 +1915,11 @@ export function AddSource() {
             <p className="faint add-note">
               {kind === 'podcast'
                 ? 'Kinora reads the feed and indexes actual audio episodes. Review the results before saving to this profile.'
+                : isSportsFeed ? 'Read and review this public feed before saving it to this profile. It will not play or embed sports media.'
                 : `Personal sources are saved into your device library (${store.mediaLibrary.mySources.length} saved).`}
             </p>
             </fieldset>
+            {isSportsFeed && busy && <button type="button" className="btn btn-secondary" onClick={cancelSportsValidation}>Cancel feed validation</button>}
           </form>
         )}
 
@@ -2053,7 +2108,7 @@ export function AddSource() {
         {step === 2 && customPreview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />{isNewsFeed && newsPreview ? `Feed connected: ${newsPreview.count} readable ${newsPreview.count === 1 ? 'article' : 'articles'}` : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'HLS playlist reachable. Playback has not been tested.' : 'Resource configured (not yet connectivity-tested)'}</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />{isPublisherFeed && publisherPreview ? `Feed connected: ${publisherPreview.count} readable ${publisherPreview.count === 1 ? 'article' : 'articles'}` : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'HLS playlist reachable. Playback has not been tested.' : 'Resource configured (not yet connectivity-tested)'}</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>
@@ -2080,15 +2135,18 @@ export function AddSource() {
           <div className="add-form">
             <dl className="detail-facts">
               <div><dt>Name</dt><dd>{name.trim()}</dd></div>
-              <div><dt>Address</dt><dd className="source-url-full">{customPreview.url}</dd></div>
+              <div><dt>{isSportsFeed ? 'Publisher host' : 'Address'}</dt>
+                <dd className="source-url-full">{isSportsFeed ? publisherFeedHostname(customPreview.url) : customPreview.url}</dd></div>
               <div><dt>Category</dt><dd>{getCategory(customPreview.category)?.name ?? customPreview.category}</dd></div>
               <div><dt>Subcategory</dt><dd>{customPreview.subcategory}</dd></div>
-              <div><dt>Provider</dt><dd>{customPreview.provider}</dd></div>
-              <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'Lesson video (HLS)' : isNewsFeed ? 'Headlines and publisher summaries' : 'Web resource'}</dd></div>
+              {(!isSportsFeed || customPreview.provider !== publisherFeedHostname(customPreview.url)) &&
+                <div><dt>Provider</dt><dd>{customPreview.provider}</dd></div>}
+              <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'Lesson video (HLS)' : isPublisherFeed ? 'Headlines and publisher summaries' : 'Web resource'}</dd></div>
               {notes.trim() && <div><dt>Notes</dt><dd>{notes.trim()}</dd></div>}
               <div><dt>Saved</dt><dd>On this device in Personal Media Library</dd></div>
             </dl>
             <p className="muted">This resource will be available in your personal library and under its category destination.</p>
+            {isSportsFeed && errors.url && <p className="field-error" role="alert">{errors.url}</p>}
             <div className="add-actions">
               <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Source</button>

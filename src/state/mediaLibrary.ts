@@ -10,6 +10,7 @@ import {
 } from '../lib/audioQueueOrder'
 
 import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
+import { isSportsPublisherFeed, publisherFeedUrl } from '../lib/publisherFeeds'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
 
@@ -581,6 +582,34 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     return id
   }, [])
 
+  const saveSportsPublisherFeed = useCallback((resource: Omit<MediaResource, 'id'>, notes?: string): 'saved' | 'exists' | 'failed' => {
+    const url = publisherFeedUrl(resource.url)
+    if (!url || !isSportsPublisherFeed(resource) || committedLibrary.current.profileId !== profileId) return 'failed'
+    const previous = committedLibrary.current.value
+    const duplicate = Object.values(previous.items).some((item) => {
+      const saved = previous.customResources[item.resourceId] ?? item.customResource
+      return saved && isSportsPublisherFeed(saved) && publisherFeedUrl(saved.url) === url
+    })
+    if (duplicate) return 'exists'
+    const timestamp = Date.now()
+    const id = `custom-res-${timestamp.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const saved = { ...resource, id, url, discoveryUrl: url }
+    const item = { resourceId: id, addedAt: timestamp, notes: notes ?? '', isFavourite: false, customResource: saved }
+    const merge = (current: PersonalMediaLibraryState) => ({
+      ...current, items: { ...current.items, [id]: item },
+      customResources: { ...current.customResources, [id]: saved }, lastUpdated: timestamp,
+    })
+    const next = merge(previous)
+    try {
+      localStorage.setItem(getPersonalLibraryStorageKey(profileId), JSON.stringify(next))
+    } catch {
+      return 'failed'
+    }
+    committedLibrary.current = { profileId, value: next }
+    setLibraryState(merge)
+    return 'saved'
+  }, [profileId, setLibraryState])
+
   const toggleSourceEnabled = useCallback((resourceId: string) => {
     setLibraryState((prev) => {
       const item = prev.items[resourceId]
@@ -804,6 +833,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     isSourceEnabled,
     updateSourceConfig,
     addCustomResource,
+    saveSportsPublisherFeed,
     verifyResourceNow,
     exportPersonalLibrary,
     importPersonalLibrary,

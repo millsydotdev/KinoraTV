@@ -3,19 +3,20 @@ import { Link } from 'react-router-dom'
 import { useStore } from '../state/store'
 import { inNativeShell } from '../lib/native'
 import { loadNewsFeed, type NewsArticle, type NewsFeed } from '../lib/newsFeeds'
+import { isSportsPublisherFeed } from '../lib/publisherFeeds'
 import './NewsFeedPanel.css'
 
 type Snapshot = { feed: NewsFeed; readAt: number; url: string }
 
-export function NewsFeedPanel() {
+export function NewsFeedPanel({ sports = false }: { sports?: boolean } = {}) {
   const { activeProfile, isKidsMode, mediaLibrary } = useStore()
   if (isKidsMode) return null
   const sources = mediaLibrary.mySources.filter(({ resource, enabled }) => enabled !== false &&
-    resource.category === 'news' && resource.resourceType === 'rss' && resource.tags?.includes('news-feed'))
-  return <ProfileNewsFeedPanel key={activeProfile.id} sources={sources.map(({ resource }) => resource)} />
+    (sports ? isSportsPublisherFeed(resource) : resource.category === 'news' && resource.resourceType === 'rss' && resource.tags?.includes('news-feed')))
+  return <ProfileNewsFeedPanel key={activeProfile.id} sports={sports} sources={sources.map(({ resource }) => resource)} />
 }
 
-function ProfileNewsFeedPanel({ sources }: { sources: Array<{ id: string; name: string; url: string }> }) {
+function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: Array<{ id: string; name: string; url: string }> }) {
   const headingId = useId()
   const [sourceId, setSourceId] = useState('')
   const [snapshot, setSnapshot] = useState<Record<string, Snapshot>>({})
@@ -24,6 +25,12 @@ function ProfileNewsFeedPanel({ sources }: { sources: Array<{ id: string; name: 
   const [selected, setSelected] = useState<{ article: NewsArticle; sourceId: string } | null>(null)
   const [limit, setLimit] = useState(15)
   const requestId = useRef(0)
+  const activeRequest = useRef<AbortController | null>(null)
+  const cancelRequest = () => {
+    requestId.current++
+    activeRequest.current?.abort()
+    activeRequest.current = null
+  }
   const sourceKey = JSON.stringify(sources.map((source) => [source.id, source.url]))
   const sourceKeyRef = useRef(sourceKey)
   sourceKeyRef.current = sourceKey
@@ -33,14 +40,14 @@ function ProfileNewsFeedPanel({ sources }: { sources: Array<{ id: string; name: 
   const stored = chosen ? snapshot[chosen.id] : undefined
   const current = stored?.url === chosen?.url ? stored : undefined
   const articles = current?.feed.articles ?? []
-  const reading = selected && chosen?.id === selected.sourceId ? selected.article : null
+  const reading = selected && current && chosen?.id === selected.sourceId ? selected.article : null
 
   useEffect(() => {
     const available = new Map(sources.map((source) => [source.id, source.url]))
     setSnapshot((previous) => Object.fromEntries(Object.entries(previous).filter(([key, value]) => available.get(key) === value.url)))
     setSelected(null)
     setPending(false)
-    return () => { requestId.current++ }
+    return cancelRequest
   }, [sourceKey])
 
   useEffect(() => { if (reading) readerHeading.current?.focus() }, [reading])
@@ -48,12 +55,14 @@ function ProfileNewsFeedPanel({ sources }: { sources: Array<{ id: string; name: 
   async function refresh() {
     if (!chosen || pending) return
     const currentRequest = ++requestId.current
+    const controller = new AbortController()
+    activeRequest.current = controller
     const source = chosen
     const requestedSourceKey = sourceKey
     setErrors((previous) => ({ ...previous, [source.id]: '' }))
     setPending(true)
     try {
-      const feed = await loadNewsFeed(source.url)
+      const feed = await loadNewsFeed(source.url, controller.signal)
       if (currentRequest !== requestId.current || sourceKeyRef.current !== requestedSourceKey) return
       const sorted = [...feed.articles].sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''))
       setSelected(null)
@@ -62,32 +71,40 @@ function ProfileNewsFeedPanel({ sources }: { sources: Array<{ id: string; name: 
       if (currentRequest !== requestId.current || sourceKeyRef.current !== requestedSourceKey) return
       setErrors((previous) => ({ ...previous, [source.id]: 'Could not refresh this feed. Check the address in Sources and try again.' }))
     } finally {
-      if (currentRequest === requestId.current) setPending(false)
+      if (currentRequest === requestId.current) {
+        activeRequest.current = null
+        setPending(false)
+      }
     }
   }
 
   return <section className="news-feed-panel material-surface" aria-labelledby={headingId}>
     <header className="news-feed-heading">
       <div>
-        <h2 id={headingId}>News desk</h2>
-        <p className="faint">Read headlines and publisher-supplied summaries from your connected feeds. Full articles open on the publisher’s website.</p>
+        <h2 id={headingId}>{sports ? 'Sports reports' : 'News desk'}</h2>
+        <p className="faint">{sports
+          ? 'Follow headlines and summaries from sports publishers you connect. Kinora does not play or embed articles; full reports open on the publisher’s site.'
+          : 'Read headlines and publisher-supplied summaries from your connected feeds. Full articles open on the publisher’s website.'}</p>
       </div>
-      <Link to="/sources/add?kind=custom&newsFeed=1" className="btn btn-secondary">Connect news feed</Link>
+      <Link to={sports ? '/sources/add?kind=custom&sportsFeed=1' : '/sources/add?kind=custom&newsFeed=1'}
+        className="btn btn-secondary">{sports ? 'Connect sports feed' : 'Connect news feed'}</Link>
     </header>
     {!inNativeShell() ? <p>Reading connected feeds requires the native Kinora app.</p> : !chosen ? (
-      <p>No news feed connected. Add a public RSS or Atom address in Sources to start reading.</p>
+      <p>No {sports ? 'sports' : 'news'} feed connected. Add a public RSS or Atom address in Sources to start reading.</p>
     ) : <>
       <div className="news-feed-toolbar">
         <div>
           <label htmlFor={`${headingId}-source`}>Connected feed</label>
           <select id={`${headingId}-source`} className="input" value={chosen.id}
-            onChange={(event) => { requestId.current++; setSourceId(event.target.value); setPending(false); setSelected(null); setLimit(15) }}>
+            onChange={(event) => { cancelRequest(); setSourceId(event.target.value); setPending(false); setSelected(null); setLimit(15) }}>
             {sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
           </select>
         </div>
         <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={pending}>
           {pending ? 'Loading headlines…' : current ? 'Refresh feed' : 'Load headlines'}
         </button>
+        {sports && pending && <button type="button" className="btn btn-secondary"
+          onClick={() => { cancelRequest(); setPending(false) }}>Cancel loading feed</button>}
         <Link to="/sources?tab=my-sources">Manage connected feeds</Link>
       </div>
       {errors[chosen.id] && <p role="alert">{errors[chosen.id]} {current ? 'Showing the last successful results.' : ''}</p>}
