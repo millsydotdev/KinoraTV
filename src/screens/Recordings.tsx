@@ -171,6 +171,8 @@ export function Recordings() {
   const storage = store.dvrStorageInfo
   const config = store.dvrConfig
 
+  const lastKnownUnconfirmed = unknownDeleteStatus ? recordings.find(rec => rec.id === unknownDeleteStatus) : undefined
+  const unconfirmedTab = lastKnownUnconfirmed?.status === 'cancelled' ? 'failed' : lastKnownUnconfirmed?.status
   const counts = useMemo(() => {
     return {
       all: recordings.length,
@@ -438,16 +440,16 @@ export function Recordings() {
             <span>All</span> <span className="recordings-tab-count tnum">({counts.all})</span>
           </Chip>
           <Chip active={tab === 'recording'} onClick={() => setTab('recording')}>
-            <span>Recording</span> <span className="recordings-tab-count tnum">({counts.recording})</span>
+            <span>Recording</span> <span className="recordings-tab-count tnum">({Math.max(0, counts.recording - Number(unconfirmedTab === "recording"))}{unconfirmedTab === "recording" ? " + 1 unconfirmed" : ""})</span>
           </Chip>
           <Chip active={tab === 'scheduled'} onClick={() => setTab('scheduled')}>
-            <span>Scheduled</span> <span className="recordings-tab-count tnum">({counts.scheduled})</span>
+            <span>Scheduled</span> <span className="recordings-tab-count tnum">({Math.max(0, counts.scheduled - Number(unconfirmedTab === "scheduled"))}{unconfirmedTab === "scheduled" ? " + 1 unconfirmed" : ""})</span>
           </Chip>
           <Chip active={tab === 'completed'} onClick={() => setTab('completed')}>
-            <span>Completed</span> <span className="recordings-tab-count tnum">({counts.completed})</span>
+            <span>Completed</span> <span className="recordings-tab-count tnum">({Math.max(0, counts.completed - Number(unconfirmedTab === "completed"))}{unconfirmedTab === "completed" ? " + 1 unconfirmed" : ""})</span>
           </Chip>
           <Chip active={tab === 'failed'} onClick={() => setTab('failed')}>
-            <span>Failed / Cancelled</span> <span className="recordings-tab-count tnum">({counts.failed})</span>
+            <span>Failed / Cancelled</span> <span className="recordings-tab-count tnum">({Math.max(0, counts.failed - Number(unconfirmedTab === "failed"))}{unconfirmedTab === "failed" ? " + 1 unconfirmed" : ""})</span>
           </Chip>
           <Chip active={tab === 'rules'} onClick={() => setTab('rules')}>
             <span>Series Rules</span> <span className="recordings-tab-count tnum">({counts.rules})</span>
@@ -456,14 +458,22 @@ export function Recordings() {
       </div>
 
       {deleteFailure && (
-        <div className="recording-error-text" role="alert">
-          Could not delete “{deleteFailure.title}”.
-          {isCheckingDvr
-            ? ' Checking the recording’s current status…'
-            : cannotReadDvr
-              ? ' Could not verify its current status. Refresh DVR status before trying again.'
-              : ' The list shows the current DVR status.'}
-        </div>
+        <section className="recordings-delete-notice" aria-label="Recording deletion">
+          <Icon name="warning" size={20} />
+          <div role="alert">
+            <h2>Could not delete “{deleteFailure.title}”.</h2>
+            <p>{isCheckingDvr
+              ? 'Checking the recording’s current status…'
+              : cannotReadDvr
+                ? 'Its current status is unconfirmed. Refresh before trying again.'
+                : 'The list now shows its current DVR status.'}</p>
+          </div>
+          {cannotReadDvr && (
+            <button type="button" className="btn btn-secondary btn-small" onClick={() => { void refreshDvr() }}>
+              Refresh DVR status
+            </button>
+          )}
+        </section>
       )}
 
       {(isCheckingDvr || cannotReadDvr) && (showRules ? rules.length === 0 : recordings.length === 0) ? null : noSearchMatches ? (
@@ -565,7 +575,7 @@ export function Recordings() {
                 <div className="recording-card-header">
                   <div className="recording-badges">
                     {unknownDeleteStatus === rec.id ? (
-                      <span className="rec-badge">Status unconfirmed</span>
+                      <span className="rec-badge status-unconfirmed">Status unconfirmed</span>
                     ) : rec.status === 'failed' ? (
                       <button
                         type="button"

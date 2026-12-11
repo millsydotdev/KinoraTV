@@ -282,6 +282,32 @@
   overflow: hidden;
 }
 
+.recordings-delete-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius, 10px);
+  background: var(--surface-2);
+}
+
+.recordings-delete-notice > svg { color: var(--bad); margin-block-start: 2px; }
+.recordings-delete-notice h2 { margin: 0 0 3px; font-size: 0.9375rem; overflow-wrap: anywhere; }
+.recordings-delete-notice p { margin: 0; font-size: 0.875rem; color: var(--text-2); }
+.recordings-delete-notice > .btn { min-block-size: 44px; }
+
+.status-unconfirmed {
+  border: 1px dashed var(--line);
+  color: var(--text-2);
+}
+
+@media (max-width: 600px) {
+  .recordings-delete-notice { grid-template-columns: auto minmax(0, 1fr); }
+  .recordings-delete-notice > .btn { grid-column: 2; justify-self: start; }
+}
+
 .recording-error-text {
   color: var(--bad);
   font-size: 0.8rem;
