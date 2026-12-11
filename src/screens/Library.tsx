@@ -678,6 +678,8 @@ function CollectionCards({ collections, onOpen, listRef }: { collections: Collec
   )
 }
 
+const SMART_COLLECTION_PAGE_SIZE = 60
+
 function Collections() {
   const now = useNow()
   const store = useStore()
@@ -703,8 +705,14 @@ function Collections() {
   const openSmart = openSmartKey?.profileId === profileId
     ? smartCollections.find((collection) => collection.id === openSmartKey.id)
     : undefined
-  const selectSmart = (id: string) => setOpenSmartKey({ profileId, id })
+  const [smartPage, setSmartPage] = useState(0)
+  const smartPageStatus = useRef<HTMLParagraphElement>(null)
+  const selectSmart = (id: string) => {
+    setSmartPage(0)
+    setOpenSmartKey({ profileId, id })
+  }
   const closeSmartEditor = () => {
+    setSmartPage(0)
     setSmartModalOpen(false)
     setSmartRev((n) => n + 1)
     const latest = loadSmartCollections(profileId)
@@ -862,6 +870,15 @@ function Collections() {
 
   if (openSmart) {
     const matched = evaluateSmartCollection(openSmart, unifiedCatalog)
+    const pageCount = Math.ceil(matched.length / SMART_COLLECTION_PAGE_SIZE)
+    const visiblePage = Math.min(smartPage, Math.max(0, pageCount - 1))
+    const pageStart = visiblePage * SMART_COLLECTION_PAGE_SIZE
+    const pageEnd = Math.min(pageStart + SMART_COLLECTION_PAGE_SIZE, matched.length)
+    const showPage = (page: number) => {
+      if (page < 0 || page >= pageCount) return
+      setSmartPage(page)
+      window.requestAnimationFrame(() => smartPageStatus.current?.focus())
+    }
     return (
       <>
         <div className="collection-head">
@@ -879,23 +896,36 @@ function Collections() {
             Add more sources or broaden this smart collection's rules.
           </StateBlock>
         ) : (
-          <div className="grid-posters">
-            {matched.slice(0, 60).map((item) => (
-              <Link key={item.ref} to={getSmartItemRoute(item)} className="card">
-                <div className="card-media" style={{ aspectRatio: '2 / 3', display: 'grid', placeItems: 'center', background: 'var(--surface-2)' }}>
-                  {item.posterUrl ? (
-                    <Art src={item.posterUrl} alt={item.title} contentId={item.ref} fitMode="poster" fallbackIcon={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} />
-                  ) : (
-                    <Icon name={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} size={28} />
-                  )}
+          <>
+            {pageCount > 1 && (
+              <nav className="lib-toolbar" aria-label="Smart collection pages">
+                <p ref={smartPageStatus} role="status" tabIndex={-1} className="faint tnum">
+                  Showing {pageStart + 1}–{pageEnd} of {matched.length} results
+                </p>
+                <div className="lib-filters">
+                  <button type="button" className="btn btn-secondary btn-small" disabled={visiblePage === 0} onClick={() => showPage(visiblePage - 1)}>Previous page</button>
+                  <button type="button" className="btn btn-secondary btn-small" disabled={visiblePage === pageCount - 1} onClick={() => showPage(visiblePage + 1)}>Next page</button>
                 </div>
-                <div className="card-caption">
-                  <strong>{item.title}</strong>
-                  <span>{[item.mediaType, item.year, item.genres[0]].filter(Boolean).join(' · ')}</span>
-                </div>
-              </Link>
-            ))}
-          </div>
+              </nav>
+            )}
+            <div className="grid-posters">
+              {matched.slice(pageStart, pageEnd).map((item) => (
+                <Link key={item.ref} to={getSmartItemRoute(item)} className="card">
+                  <div className="card-media" style={{ aspectRatio: '2 / 3', display: 'grid', placeItems: 'center', background: 'var(--surface-2)' }}>
+                    {item.posterUrl ? (
+                      <Art src={item.posterUrl} alt={item.title} contentId={item.ref} fitMode="poster" fallbackIcon={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} />
+                    ) : (
+                      <Icon name={item.mediaType === 'channel' ? 'live' : item.mediaType === 'series' ? 'series' : 'film'} size={28} />
+                    )}
+                  </div>
+                  <div className="card-caption">
+                    <strong>{item.title}</strong>
+                    <span>{[item.mediaType, item.year, item.genres[0]].filter(Boolean).join(' · ')}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </>
         )}
         <SmartCollectionModal
           open={smartModalOpen}
