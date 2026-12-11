@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { act, useEffect } from 'react'
+import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/store'
+import { AudioPlayerBar } from './AudioPlayerBar'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -81,6 +82,91 @@ describe('PersistentPlayerDock', () => {
     const dock = document.querySelector<HTMLElement>('.pip-dock-container')
     expect(dock?.hidden).toBe(true)
     expect(document.querySelector('.pip-video-element')).toBe(video)
+  })
+
+  it('retains the playing video session on route exit, ignores an empty audio bar and releases only that owner', async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      metadata: null as { title: string } | null,
+      playbackState: 'none',
+      setActionHandler(action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      setPositionState: vi.fn(),
+    }
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: session })
+    vi.stubGlobal('MediaMetadata', class { title: string; constructor(info: { title: string }) { this.title = info.title } })
+    const ctx: { current?: UniversalPlaybackContextValue } = {}
+    function Harness() {
+      const playback = useUniversalPlayback()
+      useEffect(() => { ctx.current = playback })
+      const navigate = useNavigate()
+      const [showEmptyAudioBar, setShowEmptyAudioBar] = useState(false)
+      return <>
+        <button onClick={() => { playback.setPipMode('docked'); navigate('/live') }}>Use dock</button>
+        <button onClick={() => setShowEmptyAudioBar(true)}>Show empty audio bar</button>
+        {showEmptyAudioBar && <AudioPlayerBar track={null} isPlaying={false} volume={0.8}
+          onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />}
+      </>
+    }
+    const click = (label: string) => act(async () => {
+      const button = [...host.querySelectorAll('button')].find((el) => el.textContent === label || el.getAttribute('aria-label') === label)
+      expect(button).toBeDefined()
+      button?.click()
+    })
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/watch/channel%3Atest-1']}>
+            <StoreProvider>
+              <PlaybackProvider><Harness /></PlaybackProvider>
+            </StoreProvider>
+          </MemoryRouter>,
+        )
+      })
+      await act(async () => {
+        ctx.current?.playStream({
+          ref: 'movie:local-proof',
+          streamUrl: 'https://cdn.example.com/test.webm',
+          title: 'Local Proof',
+          isLive: false,
+        })
+      })
+      expect(handlers.size).toBe(0)
+      await click('Use dock')
+      const video = host.querySelector('video')!
+      await act(async () => { video.dispatchEvent(new Event('playing')) })
+      expect(session.metadata?.title).toBe('Local Proof')
+      expect(session.playbackState).toBe('playing')
+      expect(handlers.has('play')).toBe(true)
+      expect(handlers.has('pause')).toBe(true)
+      const previousStop = handlers.get('stop')
+      expect(previousStop).toBeDefined()
+      await click('Show empty audio bar')
+      expect(session.metadata?.title).toBe('Local Proof')
+      expect(handlers.get('stop')).toBe(previousStop)
+      await click('Close player')
+      expect(handlers.size).toBe(0)
+      expect(session.metadata).toBeNull()
+      expect(session.playbackState).toBe('none')
+      expect(host.querySelector('video')).toBeNull()
+      await act(async () => {
+        ctx.current?.playStream({
+          ref: 'movie:replacement',
+          streamUrl: 'https://cdn.example.com/replacement.webm',
+          title: 'Replacement proof',
+        })
+      })
+      await act(async () => { previousStop?.({ action: 'stop' }) })
+      expect(ctx.current?.activeStream?.title).toBe('Replacement proof')
+    } finally {
+      await act(async () => { root.render(null) })
+      if (original) Object.defineProperty(navigator, 'mediaSession', original)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+      vi.unstubAllGlobals()
+    }
   })
 
   it('renders docked transport controls (Play/Pause, Mute) and touch tap-to-toggle without center click-stealer', async () => {

@@ -81,6 +81,15 @@ export function updateMediaSessionPositionState(position: number, duration: numb
   }
 }
 
+export function clearMediaSessionPositionState(): void {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+  try {
+    navigator.mediaSession.setPositionState?.()
+  } catch {
+    // Older media engines may not support resetting the timeline.
+  }
+}
+
 /**
  * Registers OS media transport hardware key callbacks.
  * Returns an unbind cleanup function.

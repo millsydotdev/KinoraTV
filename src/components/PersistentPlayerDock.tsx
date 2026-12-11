@@ -17,6 +17,13 @@ import {
 } from '../state/uiState'
 import { channelRef, resolve } from '../data/refs'
 import { playbackText } from '../lib/playback'
+import {
+  clearMediaSessionPositionState,
+  registerMediaSessionHandlers,
+  updateMediaSessionMetadata,
+  updateMediaSessionPlaybackState,
+  updateMediaSessionPositionState,
+} from '../lib/mediaSession'
 import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
 import { computeVideoStyle, DEFAULT_PICTURE_SETTINGS } from '../lib/videoGeometry'
 import './PersistentPlayerDock.css'
@@ -57,6 +64,10 @@ export function PersistentPlayerDock() {
   const {
     activeStream,
     playbackState,
+    ready,
+    isSeekable,
+    seek,
+    seekDelta,
     pipMode,
     muted,
     videoRef,
@@ -163,10 +174,6 @@ export function PersistentPlayerDock() {
     }
   }
 
-  if (!activeStream && !hasStreamOnRoute) {
-    return null
-  }
-
   const isPlaying = playbackState.status === 'playing'
   const isError = playbackState.status === 'error' || playbackState.status === 'unsupported'
   const isLoading = playbackState.status === 'loading' || playbackState.status === 'buffering'
@@ -184,7 +191,7 @@ export function PersistentPlayerDock() {
     }
   }
 
-  const channels = store?.channels ?? []
+  const channels = activeStream?.isLive ? (store?.channels ?? []) : []
   const liveChannels = channels.filter((c) => Boolean(c.streamUrl))
   const currentChannelIdx = activeStream?.channel
     ? liveChannels.findIndex(
@@ -209,6 +216,78 @@ export function PersistentPlayerDock() {
       sourceId: nextCh.sourceId ?? undefined,
       streamOptions: nextCh.streamOptions,
     })
+  }
+
+  // The video element is persistent, but the full player only owns Media Session on its route.
+  const ownsDockSession = !onWatchRoute && Boolean(activeStream) && !store?.mediaLibrary?.currentAudio
+  const canSeekDockSession = ownsDockSession && Boolean(activeStream && !activeStream.isLive && isSeekable)
+  const dockSessionTitle = activeStream?.isLive ? activeStream.subtitle || activeStream.title : activeStream?.title
+  const dockSessionArtist = activeStream?.channel?.name ?? (activeStream?.isLive ? undefined : activeStream?.subtitle)
+  const dockSessionAlbum = activeStream?.isLive ? 'Live TV' : 'Cinema'
+  const dockSessionControls = useRef({ ready, stepDockedChannel })
+  dockSessionControls.current = { ready, stepDockedChannel }
+
+  useEffect(() => {
+    if (!ownsDockSession) return
+    return () => {
+      updateMediaSessionMetadata(null)
+      updateMediaSessionPlaybackState('none')
+      clearMediaSessionPositionState()
+    }
+  }, [ownsDockSession])
+
+  useEffect(() => {
+    if (ownsDockSession && dockSessionTitle) {
+      updateMediaSessionMetadata({ title: dockSessionTitle, artist: dockSessionArtist, album: dockSessionAlbum })
+    }
+  }, [ownsDockSession, dockSessionTitle, dockSessionArtist, dockSessionAlbum])
+
+  useEffect(() => {
+    if (!ownsDockSession) return
+    const status = playbackState.status
+    updateMediaSessionPlaybackState(status === 'playing' ? 'playing' : status === 'paused' ? 'paused' : 'none')
+  }, [ownsDockSession, playbackState.status])
+
+  useEffect(() => {
+    if (!ownsDockSession) return
+    const element = videoRef.current
+    if (!canSeekDockSession || !element) {
+      clearMediaSessionPositionState()
+      return
+    }
+    const updatePosition = () => {
+      updateMediaSessionPositionState(element.currentTime, element.duration, element.playbackRate)
+    }
+    const events = ['timeupdate', 'durationchange', 'ratechange']
+    events.forEach((event) => element.addEventListener(event, updatePosition))
+    updatePosition()
+    return () => events.forEach((event) => element.removeEventListener(event, updatePosition))
+  }, [ownsDockSession, canSeekDockSession, videoRef])
+
+  useEffect(() => {
+    if (!ownsDockSession) return
+    let owned = true
+    const requestPlayback = (shouldPlay: boolean) => {
+      if (owned && dockSessionControls.current.ready && videoRef.current?.paused === shouldPlay) togglePlay()
+    }
+    const unregister = registerMediaSessionHandlers({
+      onPlay: () => requestPlayback(true),
+      onPause: () => requestPlayback(false),
+      onStop: () => { if (owned) stopPlayback() },
+      onSeekForward: canSeekDockSession ? (delta) => { if (owned) seekDelta(delta) } : undefined,
+      onSeekBackward: canSeekDockSession ? (delta) => { if (owned) seekDelta(-delta) } : undefined,
+      onSeekTo: canSeekDockSession ? (time) => { if (owned) seek(time) } : undefined,
+      onPreviousTrack: canStepChannels ? () => { if (owned) dockSessionControls.current.stepDockedChannel(-1) } : undefined,
+      onNextTrack: canStepChannels ? () => { if (owned) dockSessionControls.current.stepDockedChannel(1) } : undefined,
+    })
+    return () => {
+      owned = false
+      unregister()
+    }
+  }, [ownsDockSession, canSeekDockSession, canStepChannels, videoRef, togglePlay, stopPlayback, seek, seekDelta])
+
+  if (!activeStream && !hasStreamOnRoute) {
+    return null
   }
 
   return (

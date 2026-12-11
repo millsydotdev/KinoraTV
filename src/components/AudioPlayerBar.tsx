@@ -269,13 +269,8 @@ export function AudioPlayerBar({
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !navigator.mediaSession) return
     const ms = navigator.mediaSession
-    if (!track) {
-      try {
-        ms.metadata = null
-        ms.playbackState = 'none'
-      } catch {}
-      return
-    }
+    // An empty audio bar must not clear the Media Session owned by docked video.
+    if (!track) return
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
@@ -303,10 +298,12 @@ export function AudioPlayerBar({
     }
     return () => {
       try {
-        for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
-          ms.setActionHandler(action, null)
-        }
+        ms.metadata = null
+        ms.playbackState = 'none'
       } catch {}
+      for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
+        try { ms.setActionHandler(action, null) } catch {}
+      }
     }
   }, [track, isPlaying, canPlayPrevious, queue.length, onPlayNext, handlePrevious])
 
