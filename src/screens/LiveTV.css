@@ -357,14 +357,64 @@
 .guide-time-popover { z-index: var(--z-popover, 120); min-width: 0; max-width: calc(100vw - 24px); max-height: calc(100dvh - 110px); overflow: auto; overscroll-behavior: contain; }
 .guide-time-popover[data-side='above'] { top: auto; bottom: calc(100% + 6px); }
 
-.live-popover-right {
+/* Right-hand Guide controls use the same measured viewport budget as Time. */
+.guide-side-popover {
   right: 0;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+  box-sizing: border-box;
+  z-index: var(--z-popover, 120);
 }
 
+.guide-side-popover[style] { right: auto; }
+.guide-side-popover[data-side='above'] { top: auto; bottom: calc(100% + 6px); }
+
+.guide-filters-popover {
+  gap: 14px;
+  padding: 13px;
+}
+
+.guide-popover-title {
+  margin: 0;
+  padding: 1px 0 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: .925rem;
+  font-weight: 650;
+}
+
+.guide-filter-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.guide-filter-footer .live-menu-item { width: auto; flex: 1 1 max-content; color: var(--text); }
+
 .live-popover-menu {
-  min-width: 230px;
-  padding: 6px;
+  padding: 7px;
+  gap: 0;
+}
+
+.guide-tool-group {
+  display: grid;
   gap: 2px;
+  min-width: 0;
+}
+
+.guide-tool-group > .live-popover-heading { padding: 6px 9px 3px; }
+.guide-tool-group + .guide-tool-group { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 4px; }
+.guide-tool-group .live-menu-item, .guide-filters-popover .live-menu-item { min-height: 40px; }
+
+@media (pointer: coarse) {
+  .guide-tool-group .live-menu-item, .guide-filters-popover .live-menu-item, .guide-filters-popover .live-filter-select { min-height: 44px; }
 }
 
 .live-popover-section {

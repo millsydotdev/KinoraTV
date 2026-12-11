@@ -687,6 +687,52 @@ describe('Live TV with a guide', () => {
     expect(document.querySelector('.guide-time-popover')).toBeNull()
   })
 
+  it('moves keyboard focus to Guide filters and returns it on Escape without stealing pointer focus', async () => {
+    await mount('/live')
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Open channel filters"]')!
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Filter channels or programmes"]')!
+    await act(async () => {
+      search.focus()
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    })
+    expect(document.activeElement).toBe(search)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const filtersId = trigger.getAttribute('aria-controls')!
+    expect(document.getElementById(filtersId)?.getAttribute('aria-label')).toBe('Channel and guide filters')
+    await act(async () => {
+      trigger.focus()
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+    })
+    expect(document.getElementById(filtersId)).toBeNull()
+    await act(async () => trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })))
+    expect(document.getElementById(filtersId)?.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.tagName).toBe('SELECT')
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(document.getElementById(filtersId)).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('enters Guide Tools on keyboard activation, moves across groups and restores the exact trigger', async () => {
+    await mount('/live')
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Live TV tools"]')!
+    await act(async () => {
+      trigger.focus()
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+    })
+    const tools = document.getElementById(trigger.getAttribute('aria-controls')!)!
+    expect(tools.getAttribute('role')).toBe('menu')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Search guide schedule')
+    const last = [...tools.querySelectorAll('[role="menuitem"]')].at(-1)
+    expect(last?.textContent).toContain('Manage Channels')
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
+    expect(document.activeElement).toBe(last)
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Search guide schedule')
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(document.getElementById(tools.id)).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it('clears a programme selection when moving to another Guide day', async () => {
     await mount('/live')
     const current = [...row('Channel One').querySelectorAll('.prog')]

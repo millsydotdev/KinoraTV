@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
 import { movies, series } from '../data/catalog'
@@ -107,29 +107,66 @@ export function LiveTV() {
   const utilityBarRef = useRef<HTMLDivElement>(null)
   const timeMenuRef = useRef<HTMLDivElement>(null)
   const timeTriggerRef = useRef<HTMLButtonElement>(null)
+  const filterMenuRef = useRef<HTMLDivElement>(null)
+  const filterTriggerRef = useRef<HTMLButtonElement>(null)
+  const toolsMenuRef = useRef<HTMLDivElement>(null)
   const liveToolsTriggerRef = useRef<HTMLButtonElement>(null)
-  const [timePopoverPlacement, setTimePopoverPlacement] = useState<{ left: number; width: number; maxHeight: number; above: boolean } | null>(null)
+  const requestedPopoverFocus = useRef<'filters' | 'tools' | null>(null)
+  const [popoverPlacement, setPopoverPlacement] = useState<{ menu: NonNullable<typeof openMenu>; left: number; width: number; maxHeight: number; above: boolean } | null>(null)
+  const activePopoverPlacement = popoverPlacement?.menu === openMenu ? popoverPlacement : null
+  const popoverStyle = activePopoverPlacement
+    ? { left: activePopoverPlacement.left, width: activePopoverPlacement.width, maxHeight: activePopoverPlacement.maxHeight }
+    : undefined
+  const popoverSide = activePopoverPlacement?.above ? 'above' : undefined
 
   useLayoutEffect(() => {
-    if (openMenu !== 'time') return
+    if (!openMenu) return
+    const anchorRef = openMenu === 'time' ? timeMenuRef : openMenu === 'filters' ? filterMenuRef : toolsMenuRef
     const place = () => {
-      const anchor = timeMenuRef.current?.getBoundingClientRect()
+      const anchor = anchorRef.current?.getBoundingClientRect()
       if (!anchor) return
       const sidebarRight = document.querySelector<HTMLElement>('.sidebar')?.getBoundingClientRect().right ?? 0
       const gutter = 12
       const edge = window.innerWidth - gutter
       const minLeft = Math.min(Math.max(gutter, sidebarRight + 8), Math.max(gutter, edge - 180))
-      const width = Math.min(320, edge - minLeft)
-      const left = Math.max(minLeft, Math.min(anchor.left, edge - width))
+      const width = Math.min(openMenu === 'time' ? 320 : openMenu === 'filters' ? 320 : 288, edge - minLeft)
+      const origin = openMenu === 'time' ? anchor.left : anchor.right - width
+      const left = Math.max(minLeft, Math.min(origin, edge - width))
       const below = window.innerHeight - anchor.bottom - 6 - gutter
       const above = anchor.top - 6 - gutter
       const openAbove = below < 280 && above > below
-      setTimePopoverPlacement({ left: left - anchor.left, width, maxHeight: Math.max(0, openAbove ? above : below), above: openAbove })
+      setPopoverPlacement({ menu: openMenu, left: left - anchor.left, width, maxHeight: Math.max(0, openAbove ? above : below), above: openAbove })
     }
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
   }, [openMenu])
+
+  useLayoutEffect(() => {
+    if (!openMenu || requestedPopoverFocus.current !== openMenu || activePopoverPlacement?.menu !== openMenu) return
+    requestedPopoverFocus.current = null
+    const wrap = openMenu === 'filters' ? filterMenuRef.current : toolsMenuRef.current
+    const selector = openMenu === 'filters' ? 'select:not(:disabled)' : '[role="menuitem"]:not(:disabled)'
+    wrap?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+  }, [openMenu, activePopoverPlacement])
+
+  function toggleSidebarPopover(menu: 'filters' | 'tools', event: MouseEvent<HTMLButtonElement>) {
+    const opening = openMenu !== menu
+    requestedPopoverFocus.current = opening && event.detail === 0 ? menu : null
+    setOpenMenu(opening ? menu : null)
+  }
+
+  function moveWithinTools(event: KeyboardEvent<HTMLDivElement>) {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return
+    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
+    const current = items.findIndex(item => item === document.activeElement)
+    if (!items.length || current < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    items[target]?.focus()
+  }
 
   useEffect(() => {
     setBouquetConfig(loadBouquetConfig(profileId))
@@ -146,7 +183,8 @@ export function LiveTV() {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        if (openMenu === 'time') timeTriggerRef.current?.focus({ preventScroll: true })
+        const trigger = openMenu === 'time' ? timeTriggerRef : openMenu === 'filters' ? filterTriggerRef : liveToolsTriggerRef
+        trigger.current?.focus({ preventScroll: true })
         setOpenMenu(null)
       }
     }
@@ -1300,8 +1338,8 @@ export function LiveTV() {
 
         {openMenu === 'time' && (
           <div id="guide-time-controls" className="live-popover live-popover-left guide-time-popover material-surface"
-            style={timePopoverPlacement ? { left: timePopoverPlacement.left, width: timePopoverPlacement.width, maxHeight: timePopoverPlacement.maxHeight } : undefined}
-            data-side={timePopoverPlacement?.above ? 'above' : undefined}
+            style={popoverStyle}
+            data-side={popoverSide}
             data-material-surface="popover" role="region" aria-label="Timeline controls"
           >
             <div className="live-popover-section">
@@ -1570,14 +1608,15 @@ export function LiveTV() {
               )}
             </div>
 
-            <div className="live-popover-wrap">
+            <div className="live-popover-wrap" ref={filterMenuRef} data-preserve-route-focus={openMenu === 'filters' ? true : undefined}>
               <button
                 type="button"
+                ref={filterTriggerRef}
                 className={`now-btn live-toolbar-extra${openMenu === 'filters' ? ' is-open' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`}
                 aria-expanded={openMenu === 'filters'}
-                aria-haspopup="true"
+                aria-controls={openMenu === 'filters' ? 'guide-filter-controls' : undefined}
                 aria-label="Open channel filters"
-                onClick={() => setOpenMenu((m) => (m === 'filters' ? null : 'filters'))}
+                onClick={(event) => toggleSidebarPopover('filters', event)}
               >
                 <Icon name="filter" size={14} />
                 <span className="live-toolbar-extra-label">Filters</span>
@@ -1586,7 +1625,14 @@ export function LiveTV() {
               </button>
 
               {openMenu === 'filters' && (
-                <div className="live-popover live-popover-right material-surface" data-material-surface="popover" role="region" aria-label="Channel and guide filters">
+                <div id="guide-filter-controls" className="live-popover guide-side-popover guide-filters-popover material-surface"
+                  data-side={popoverSide} style={popoverStyle} data-material-surface="popover" role="region" aria-label="Channel and guide filters"
+                  onBlurCapture={(event) => {
+                    const next = event.relatedTarget
+                    if (next instanceof Node && !filterMenuRef.current?.contains(next)) setOpenMenu((menu) => menu === 'filters' ? null : menu)
+                  }}
+                >
+                  <p className="guide-popover-title">Channel filters</p>
                   {availableCountries.length > 1 && (
                     <div className="live-popover-section">
                       <span className="live-popover-heading">Country</span>
@@ -1673,38 +1719,41 @@ export function LiveTV() {
                       </div>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="live-menu-item"
-                    onClick={() => {
-                      setOpenMenu(null)
-                      setBouquetModalOpen(true)
-                    }}
-                    aria-label="Manage categories and bouquets"
-                  >
-                    <Icon name="edit" size={15} />
-                    <span>Organize categories</span>
-                  </button>
-
-                  {activeFilterCount > 0 && (
-                    <button type="button" className="btn btn-small btn-ghost live-popover-full-btn" onClick={clearAllFilters}>
-                      Reset filters
+                  <div className="guide-filter-footer">
+                    <button
+                      type="button"
+                      className="live-menu-item"
+                      onClick={() => {
+                        filterTriggerRef.current?.focus({ preventScroll: true })
+                        setOpenMenu(null)
+                        setBouquetModalOpen(true)
+                      }}
+                      aria-label="Manage categories and bouquets"
+                    >
+                      <Icon name="edit" size={15} />
+                      <span>Organize categories</span>
                     </button>
-                  )}
+
+                    {activeFilterCount > 0 && (
+                      <button type="button" className="btn btn-small btn-ghost" onClick={clearAllFilters}>
+                        Reset filters
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="live-popover-wrap">
+            <div className="live-popover-wrap" ref={toolsMenuRef} data-preserve-route-focus={openMenu === 'tools' ? true : undefined}>
               <button
                 type="button"
                 className={`now-btn live-toolbar-extra${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
                 aria-expanded={openMenu === 'tools'}
-                aria-haspopup="true"
+                aria-haspopup="menu"
+                aria-controls={openMenu === 'tools' ? 'guide-tools-menu' : undefined}
                 ref={liveToolsTriggerRef}
                 aria-label="Live TV tools"
-                onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
+                onClick={(event) => toggleSidebarPopover('tools', event)}
               >
                 <Icon name="adjustments" size={14} />
                 <span className="live-toolbar-extra-label">Tools</span>
@@ -1712,94 +1761,112 @@ export function LiveTV() {
               </button>
 
               {openMenu === 'tools' && (
-                <div className="live-popover live-popover-right live-popover-menu material-surface" data-material-surface="menu" role="menu" aria-label="Live TV tools menu">
-                  {view === 'guide' && (
+                <div id="guide-tools-menu" className="live-popover guide-side-popover live-popover-menu material-surface"
+                  data-side={popoverSide} style={popoverStyle} data-material-surface="menu" role="menu" aria-label="Live TV tools menu"
+                  onKeyDown={moveWithinTools}
+                  onBlurCapture={(event) => {
+                    const next = event.relatedTarget
+                    if (next instanceof Node && !toolsMenuRef.current?.contains(next)) setOpenMenu((menu) => menu === 'tools' ? null : menu)
+                  }}
+                >
+                  <div className="guide-tool-group" role="group" aria-label="Find and watch">
+                    <span className="live-popover-heading" aria-hidden="true">Find and watch</span>
+                    {view === 'guide' && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-menu-item"
+                        onClick={() => {
+                          liveToolsTriggerRef.current?.focus({ preventScroll: true })
+                          setOpenMenu(null)
+                          setEpgSearchOpen(true)
+                        }}
+                        aria-label="Search guide schedule"
+                      >
+                        <Icon name="search" size={15} />
+                        <span>Find Show</span>
+                      </button>
+                    )}
+                    {isLiveMosaicEnabled && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-menu-item"
+                        onClick={() => {
+                          liveToolsTriggerRef.current?.focus({ preventScroll: true })
+                          setOpenMenu(null)
+                          setMosaicOpen(true)
+                        }}
+                        aria-label="Open multi-screen mosaic"
+                      >
+                        <Icon name="grid" size={15} />
+                        <span>Multi-Screen Mosaic</span>
+                        <kbd>Alt+M</kbd>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
                       className="live-menu-item"
                       onClick={() => {
+                        liveToolsTriggerRef.current?.focus({ preventScroll: true })
                         setOpenMenu(null)
-                        setEpgSearchOpen(true)
+                        setCatchupModalOpen(true)
                       }}
-                      aria-label="Search guide schedule"
+                      aria-label="Open Catch-up TV Hub"
                     >
-                      <Icon name="search" size={15} />
-                      <span>Find Show</span>
+                      <Icon name="history" size={15} />
+                      <span>Catch-up Hub</span>
+                      <kbd>Alt+U</kbd>
                     </button>
-                  )}
-                  {isLiveMosaicEnabled && (
+                  </div>
+                  <div className="guide-tool-group" role="group" aria-label="Channels and listings">
+                    <span className="live-popover-heading" aria-hidden="true">Channels and listings</span>
+                    {isDeadStreamTrackerEnabled && channels.length > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-menu-item"
+                        onClick={() => {
+                          liveToolsTriggerRef.current?.focus({ preventScroll: true })
+                          setOpenMenu(null)
+                          setStreamCheckerOpen(true)
+                        }}
+                        aria-label="Check stream health"
+                      >
+                        <Icon name="activity" size={15} />
+                        <span>Check Stream Health</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
                       className="live-menu-item"
                       onClick={() => {
+                        liveToolsTriggerRef.current?.focus({ preventScroll: true })
                         setOpenMenu(null)
-                        setMosaicOpen(true)
+                        setEpgStatusOpen(true)
                       }}
-                      aria-label="Open multi-screen mosaic"
+                      aria-label="View EPG guide diagnostics and channel mapping"
                     >
-                      <Icon name="grid" size={15} />
-                      <span>Multi-Screen Mosaic</span>
-                      <kbd>Alt+M</kbd>
+                      <Icon name="info" size={15} />
+                      <span>EPG Health</span>
                     </button>
-                  )}
-                  {isDeadStreamTrackerEnabled && channels.length > 0 && (
                     <button
                       type="button"
                       role="menuitem"
-                      className="live-menu-item"
+                      className={`live-menu-item${manageMode ? ' is-active' : ''}`}
                       onClick={() => {
+                        liveToolsTriggerRef.current?.focus({ preventScroll: true })
                         setOpenMenu(null)
-                        setStreamCheckerOpen(true)
+                        setManageMode(!manageMode)
+                        setSelectedChannels([])
                       }}
-                      aria-label="Check stream health"
                     >
-                      <Icon name="activity" size={15} />
-                      <span>Check Stream Health</span>
+                      <Icon name="command" size={15} />
+                      <span>{manageMode ? 'Done Managing Channels' : 'Manage Channels'}</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="live-menu-item"
-                    onClick={() => {
-                      liveToolsTriggerRef.current?.focus()
-                      setOpenMenu(null)
-                      setCatchupModalOpen(true)
-                    }}
-                    aria-label="Open Catch-up TV Hub"
-                  >
-                    <Icon name="history" size={15} />
-                    <span>Catch-up Hub</span>
-                    <kbd>Alt+U</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="live-menu-item"
-                    onClick={() => {
-                      setOpenMenu(null)
-                      setEpgStatusOpen(true)
-                    }}
-                    aria-label="View EPG guide diagnostics and channel mapping"
-                  >
-                    <Icon name="info" size={15} />
-                    <span>EPG Health</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={`live-menu-item${manageMode ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setOpenMenu(null)
-                      setManageMode(!manageMode)
-                      setSelectedChannels([])
-                    }}
-                  >
-                    <Icon name="command" size={15} />
-                    <span>{manageMode ? 'Done Managing Channels' : 'Manage Channels'}</span>
-                  </button>
+                  </div>
                 </div>
               )}
             </div>
