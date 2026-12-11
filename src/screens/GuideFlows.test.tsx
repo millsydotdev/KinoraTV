@@ -346,6 +346,44 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it.each(['Back to guide', 'Close'])('drops only a dismissed Guide programme from a direct link via %s', async (label) => {
+    const channel = channelId('tvg:one')
+    const id = `${channel}@${now - 30 * MIN}`
+    const scoped = '/live?guideDay=0&group=News&q=Channel&focusChannel=' + encodeURIComponent(channel)
+    const exact = scoped + '&programme=' + encodeURIComponent(id)
+    await mount(exact)
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    const details = document.querySelector('dialog.sheet')!
+    const action = [...details.querySelectorAll('button')].find((b) => label === 'Close'
+      ? b.getAttribute('aria-label') === 'Close' : b.textContent?.trim() === label)
+    expect(action).toBeTruthy()
+    await click(action!)
+    const closedLocation = locationKey
+    const params = new URLSearchParams(closedLocation.split('?')[1])
+    expect(params.has('programme')).toBe(false)
+    expect(params.get('guideDay')).toBe('0')
+    expect(params.get('group')).toBe('News')
+    expect(params.get('q')).toBe('Channel')
+    expect(params.get('focusChannel')).toBe(channel)
+
+    await unmount()
+    await mount(closedLocation)
+    expect(document.querySelector('.panel-title')).toBeNull()
+    await navigate(exact)
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+  })
+
+  it('returns to Guide tools when a direct-linked programme is not in the visible lineup', async () => {
+    const channel = channelId('tvg:one')
+    const id = `${channel}@${now - 30 * MIN}`
+    await mount('/live?group=Favourites&focusChannel=' + encodeURIComponent(channel) + '&programme=' + encodeURIComponent(id))
+    expect(document.querySelector('.guide-row')).toBeNull()
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    await click(button('Back to guide'))
+    await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Live TV tools"]'))
+  })
+
   it('moves real programme focus before keyboard activation without claiming toolbar keys', async () => {
     await mount('/live')
     const nextProgramme = Array.from(row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')).find((item) => item.textContent?.includes('Next Show'))!

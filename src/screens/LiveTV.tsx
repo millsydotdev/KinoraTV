@@ -289,6 +289,7 @@ export function LiveTV() {
   const lastAutoTunedRef = useRef<string | null>(null)
   const restoredChannelRef = useRef<string | null>(null)
   const restoredProgrammeRef = useRef<string | null>(null)
+  const dismissedProgrammeRef = useRef<string | null>(null)
 
   const customJumpHour = prefs.guidePrimeTimeHour
   const pendingScrollTargetRef = useRef<number | null>(null)
@@ -712,6 +713,12 @@ export function LiveTV() {
   })
 
   useEffect(() => {
+    const programmeId = params.get('programme')
+    if (!programmeId) {
+      if (restoredProgrammeRef.current !== null) setSelected(null)
+      restoredProgrammeRef.current = null
+      dismissedProgrammeRef.current = null
+    }
     const channelId = params.get('focusChannel')
     if (!channelId || !channels.some((channel) => channel.id === channelId)) return
     const channel = findChannel(channelId)
@@ -729,8 +736,8 @@ export function LiveTV() {
       }
     }
 
-    const programmeId = params.get('programme')
-    if (!programmeId) return
+    // Do not restore the outgoing selection while the router commits its replacement URL.
+    if (!programmeId || dismissedProgrammeRef.current === programmeId) return
     const key = `${dayStart}:${channelId}:${programmeId}`
     if (restoredProgrammeRef.current === key) return
     const programme = channel && store.schedule(channel, dayStart).find((item) => item.id === programmeId)
@@ -904,8 +911,45 @@ export function LiveTV() {
   })
 
   const lastFocusedProgRef = useRef<HTMLElement | null>(null)
+  const pendingSelectionReturn = useRef<{ origin: HTMLElement | null; programmeId: string; channelId: string } | null>(null)
+
+  const dismissProgramme = () => {
+    // Native dialog.close() also fires after Tune or a day step already changed the route.
+    // That late event must not replace the newer URL with a snapshot from the old drawer.
+    if (!selected) return
+    const oldProgramme = params.get('programme')
+    if (oldProgramme) dismissedProgrammeRef.current = oldProgramme
+    pendingSelectionReturn.current = { origin: lastFocusedProgRef.current, programmeId: selected.id, channelId: selected.channelId }
+    lastFocusedProgRef.current = null
+    setSelected(null)
+    if (oldProgramme) {
+      const next = new URLSearchParams(params)
+      next.delete('programme')
+      setParams(next, { replace: true })
+    }
+  }
+
+  useEffect(() => {
+    if (selected || !pendingSelectionReturn.current) return
+    const frame = window.requestAnimationFrame(() => {
+      const pending = pendingSelectionReturn.current
+      pendingSelectionReturn.current = null
+      if (!pending || getTopOverlay()) return
+      const origin = pending.origin?.isConnected && pending.origin !== document.body && !pending.origin.closest('dialog, [hidden], [inert]')
+        ? pending.origin : null
+      const channelRow = document.getElementById(`guide-row-${pending.channelId}`)
+      const row = channelRow && scroller.current?.contains(channelRow) ? channelRow : null
+      const cell = row && Array.from(row.querySelectorAll<HTMLElement>('button.prog[data-pid]'))
+        .find((button) => button.dataset.pid === pending.programmeId)
+      const channel = row?.querySelector<HTMLElement>('.guide-channel-tune')
+      const destination = origin ?? cell ?? channel ?? liveToolsTriggerRef.current
+      destination?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [selected])
 
   const select = (p: Programme) => {
+    dismissedProgrammeRef.current = null
     lastFocusedProgRef.current = document.activeElement as HTMLElement | null
     setSelected(p)
     setFocusId(p.id)
@@ -1180,7 +1224,7 @@ export function LiveTV() {
       hasActiveStreamSession={activeStream?.ref === channelRef(selected.channelId)}
       isSelection
       onTune={(c) => { tune(c); setSelected(null) }}
-      onClear={() => setSelected(null)}
+      onClear={dismissProgramme}
       onSelect={select}
     />
   )
@@ -2254,10 +2298,7 @@ export function LiveTV() {
 
         <Dialog
           open={!!selected}
-          onClose={() => {
-            setSelected(null)
-            lastFocusedProgRef.current?.focus()
-          }}
+          onClose={dismissProgramme}
           title="Programme"
           variant="sheet"
         >
