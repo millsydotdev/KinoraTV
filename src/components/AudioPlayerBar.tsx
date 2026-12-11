@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
+import { IngestError, isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
 import { attachHlsMedia } from '../lib/playback'
 import { attachDashAudio, isDashAudioManifest, isLocalDashPreview } from '../lib/dashAudio'
 import { clearMediaSessionPositionState, updateMediaSessionPositionState } from '../lib/mediaSession'
@@ -14,6 +14,16 @@ import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../stat
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
 import './AudioPlayerBar.css'
+
+const AUDIO_OPEN_FALLBACK = 'Stream playback unavailable or blocked by network.'
+
+function audioOpenRefusal(error: unknown): string | undefined {
+  // The native response can include part of the stream address; use only known codes.
+  if (!(error instanceof IngestError)) return undefined
+  if (error.code === 'blocked') return 'This stream address is not allowed. Try a different audio link.'
+  if (error.code === 'unsupported-stream') return 'This kind of audio stream isn’t supported. Try a direct audio link.'
+  return undefined
+}
 
 const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
 const audioPreferenceKey = (name: 'speed' | 'eq_preset', profileId: string) => `kinora.audio_${name}.v1.${profileId}`
@@ -173,12 +183,12 @@ export function AudioPlayerBar({
     togglePlayRef.current()
   }, [])
 
-  const handlePlayFailure = useCallback(() => {
+  const handlePlayFailure = useCallback((message = AUDIO_OPEN_FALLBACK) => {
     setConfirmedAudio(null)
     setLoading(false)
     setPlaybackPhase(null)
     if (playIntentRef.current) {
-      setError('Stream playback unavailable or blocked by network.')
+      setError(message)
       clearFailedPlayIntent()
     }
   }, [clearFailedPlayIntent])
@@ -673,13 +683,14 @@ export function AudioPlayerBar({
             setPlaybackPhase(null)
           }
         }
-      } catch {
+      } catch (error) {
         if (active) {
+          const refusal = audioOpenRefusal(error)
           setLoading(false)
           setPlaybackPhase(null)
-          if (transport === 'dash') failDash('The MPEG-DASH audio could not open through Kinora’s protected stream player.')
-          else if (playIntentRef.current) handlePlayFailure()
-          else setError('Stream playback unavailable or blocked by network.')
+          if (transport === 'dash') failDash(refusal ?? 'The MPEG-DASH audio could not open through Kinora’s protected stream player.')
+          else if (playIntentRef.current) handlePlayFailure(refusal)
+          else setError(refusal ?? AUDIO_OPEN_FALLBACK)
         }
       }
     }

@@ -3,6 +3,7 @@ import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
+import { IngestError } from '../lib/native'
 import * as playback from '../lib/playback'
 import * as dashAudio from '../lib/dashAudio'
 import { StoreProvider } from '../state/store'
@@ -607,6 +608,23 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(document.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/audio-retry-handle')
   })
 
+  it.each([
+    ['blocked', 'This stream address is not allowed. Try a different audio link.'],
+    ['unsupported-stream', 'This kind of audio stream isn’t supported. Try a direct audio link.'],
+  ] as const)('shows a private-safe message for a typed native audio refusal: %s', async (code, expected) => {
+    const privateDetail = 'synthetic-private-provider-and-token'
+    native.openStream.mockRejectedValueOnce(new IngestError(code, privateDetail))
+    const toggle = vi.fn()
+    await act(async () => root.render(<AudioPlayerBar track={sampleTrack} isPlaying
+      volume={0.8} onTogglePlay={toggle} onStop={() => {}} onVolumeChange={() => {}} />))
+    await settle()
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(expected)
+    expect(host.textContent).not.toContain(privateDetail)
+    expect(host.querySelector('audio')?.getAttribute('src')).toBeNull()
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(toggle).toHaveBeenCalledTimes(1)
+  })
+
   it('reopens a native audio session when playback is started again after stream-open failure', async () => {
     native.openStream.mockRejectedValueOnce(new Error('fixture connection failure'))
       .mockResolvedValueOnce({ url: 'kstream://localhost/audio-recovered-handle', session: 45, format: 'direct' })
@@ -619,6 +637,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await settle()
     expect(native.openStream).toHaveBeenCalledTimes(1)
     expect(document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')).not.toBeNull()
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Stream playback unavailable or blocked by network.')
+    expect(host.textContent).not.toContain('fixture connection failure')
 
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click())
     await settle()
