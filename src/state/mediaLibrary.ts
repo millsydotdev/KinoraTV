@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isTauri, testSourceConnection } from '../lib/native'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource, PersonalMediaLibraryState, PersonalResourceItem, VerificationStatus } from '../data/personalLibrary'
@@ -8,6 +8,8 @@ import {
   moveAudioQueueOccurrence, newAudioQueueRevision, parseAudioQueueOrder, prepareAudioQueueOrder,
   publishAudioQueueOrder, restoreAudioQueueOrder, type QueueMove, type StoredAudioQueueTrack,
 } from '../lib/audioQueueOrder'
+
+import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
 
@@ -87,6 +89,10 @@ function loadRecentStations(profileId: string): AudioTrackState[] {
 export function usePersonalMediaLibrary(profileId = 'default') {
   const [libraryRecord, setLibraryRecord] = useState(() => ({ profileId, value: loadPersonalLibrary(profileId) }))
   const libraryState = libraryRecord.profileId === profileId ? libraryRecord.value : loadPersonalLibrary(profileId)
+  const committedLibrary = useRef({ profileId, value: libraryState })
+  useLayoutEffect(() => {
+    committedLibrary.current = { profileId, value: libraryState }
+  }, [libraryState, profileId])
   const setLibraryState = useCallback((updater: PersonalMediaLibraryState | ((prev: PersonalMediaLibraryState) => PersonalMediaLibraryState)) => {
     setLibraryRecord((record) => {
       const prev = record.profileId === profileId ? record.value : loadPersonalLibrary(profileId)
@@ -395,7 +401,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   // Resolve personal library items with full resource details
   const mySources = useMemo(() => {
-    return Object.values(libraryState.items).map((item) => {
+    return Object.values(libraryState.items).filter((item) => !localMusicFavouriteTrackId(item.resourceId)).map((item) => {
       const resource = allResources.find((r) => r.id === item.resourceId) ?? item.customResource
       return {
         ...item,
@@ -403,6 +409,34 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       }
     }).filter((item): item is PersonalResourceItem & { resource: MediaResource } => !!item.resource)
   }, [libraryState.items, allResources])
+
+  const localMusicFavourites = useMemo(() => localMusicFavouriteIds(libraryState.items), [libraryState.items])
+
+  const setLocalMusicFavourite = useCallback((trackId: string, favourite: boolean): boolean => {
+    const ref = localMusicFavouriteRef(trackId)
+    if (!ref || committedLibrary.current.profileId !== profileId) return false
+    const changedAt = Date.now()
+    const apply = (current: PersonalMediaLibraryState) => {
+      const existing = current.items[ref]
+      if (favourite && existing?.resourceId === ref && existing.isFavourite) return current
+      if (!favourite && !Object.hasOwn(current.items, ref)) return current
+      const items = { ...current.items }
+      if (favourite) items[ref] = { resourceId: ref, isFavourite: true, addedAt: changedAt }
+      else delete items[ref]
+      return { ...current, items, lastUpdated: changedAt }
+    }
+    const previous = committedLibrary.current.value
+    const next = apply(previous)
+    if (next === previous) return true
+    try {
+      localStorage.setItem(getPersonalLibraryStorageKey(profileId), JSON.stringify(next))
+    } catch {
+      return false
+    }
+    committedLibrary.current = { profileId, value: next }
+    setLibraryState(apply)
+    return true
+  }, [profileId, setLibraryState])
 
   const isInPersonalLibrary = useCallback((resourceId: string): boolean => {
     return !!libraryState.items[resourceId]
@@ -757,6 +791,8 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   return {
     allResources,
     mySources,
+    localMusicFavourites,
+    setLocalMusicFavourite,
     isInPersonalLibrary,
     isResourceFavourite,
     getResourceNotes,

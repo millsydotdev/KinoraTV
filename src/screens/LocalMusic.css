@@ -92,3 +92,24 @@
 .local-music-playlist-status:empty {
   margin: 0;
 }
+
+.local-music-track-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.local-music-track-actions .btn {
+  min-block-size: 44px;
+}
+
+.local-music-favourite[aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
+.local-music-favourites-status {
+  padding: 0.6rem 0.75rem;
+  border-inline-start: 2px solid var(--line);
+}

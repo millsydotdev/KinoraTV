@@ -5,6 +5,7 @@ import { audioCatalogue, localMusicTrack } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { groupLocalMusic, localAlbumSourceLabels, orderAlbumTracks } from '../lib/localMusicBrowse'
+import { localMusicFavouriteRef } from '../lib/localMusicFavourites'
 import { inNativeShell, type LocalLibrary, type LocalMusicTrack } from '../lib/native'
 import { LocalMusicPlaylists } from './LocalMusicPlaylists'
 import { Icon } from '../components/Icon'
@@ -12,7 +13,7 @@ import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue, libraries } = useLocalMedia()
+  const { catalogue, libraries, loading } = useLocalMedia()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
   const folderId = searchParams.get('folder')
@@ -63,7 +64,8 @@ export function MusicScreen() {
         </div>
         {folderId && <p>{folder ? `From ${folder.name}` : 'This music folder is not connected.'} <Link to="/music">Show all local music</Link></p>}
         {tracks.length > 0 || !folderId ? (
-          <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId} libraries={libraries} />
+          <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId}
+            libraries={libraries} catalogueLoading={loading} />
         ) : <p>No local music tracks indexed in this folder.</p>}
       </section>
     )}
@@ -73,14 +75,15 @@ export function MusicScreen() {
   return <MediaCategoryPage categoryId="music" customBannerHero={customHero} cardVariant="compact" />
 }
 
-type BrowseMode = 'tracks' | 'artists' | 'albums' | 'playlists'
+type BrowseMode = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favourites'
 const countLabel = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
-const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums', playlists: 'Playlists' }
+const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums', playlists: 'Playlists', favourites: 'Favourites' }
 
-function LocalMusicBrowser({ tracks, allFolders, libraries }: {
+function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading }: {
   tracks: readonly LocalMusicTrack[]
   allFolders: boolean
   libraries: readonly LocalLibrary[]
+  catalogueLoading: boolean
 }) {
   const { mediaLibrary, activeProfile } = useStore()
   const filterId = useId()
@@ -90,6 +93,8 @@ function LocalMusicBrowser({ tracks, allFolders, libraries }: {
   const [albumKey, setAlbumKey] = useState<string | null>(null)
   const [localFilter, setLocalFilter] = useState('')
   const [localLimit, setLocalLimit] = useState(50)
+  const [favouriteError, setFavouriteError] = useState('')
+  const favouritesOpener = useRef<HTMLButtonElement>(null)
   const filterInput = useRef<HTMLInputElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
   const albumButtons = useRef(new Map<string, HTMLButtonElement>())
@@ -98,6 +103,27 @@ function LocalMusicBrowser({ tracks, allFolders, libraries }: {
   const resetList = () => { setLocalLimit(50); setLocalFilter('') }
   const grouped = useMemo(() => groupLocalMusic(tracks), [tracks])
   const sourceLabels = useMemo(() => localAlbumSourceLabels(grouped.albums, libraries), [grouped.albums, libraries])
+  const musicLibraryNames = useMemo(() => new Map(libraries.filter((library) => library.mediaType === 'music')
+    .map((library) => [library.id, library.name])), [libraries])
+  const duplicateTitles = useMemo(() => {
+    const seen = new Set<string>()
+    const duplicate = new Set<string>()
+    for (const track of tracks) {
+      if (seen.has(track.title)) duplicate.add(track.title)
+      seen.add(track.title)
+    }
+    return duplicate
+  }, [tracks])
+  const favouriteTracks = useMemo(() => {
+    const matches = new Map<string, LocalMusicTrack | null>()
+    for (const track of tracks) {
+      if (!musicLibraryNames.has(track.libraryId) || !mediaLibrary.localMusicFavourites.has(track.id)) continue
+      matches.set(track.id, matches.has(track.id) ? null : track)
+    }
+    return [...matches.values()].filter((track): track is LocalMusicTrack => track !== null)
+  }, [tracks, musicLibraryNames, mediaLibrary.localMusicFavourites])
+  const unavailableFavourites = mediaLibrary.localMusicFavourites.size - favouriteTracks.length
+  const favouritesMode = mode === 'favourites'
   const artist = grouped.artists.find((artist) => artist.key === artistKey)
   const artistAlbums = grouped.albums.filter((album) => !artist || album.artistKey === artist.key)
   const album = artistAlbums.find((album) => album.key === albumKey)
@@ -109,7 +135,7 @@ function LocalMusicBrowser({ tracks, allFolders, libraries }: {
   const showTracks = !viewArtists && !viewAlbums
   const visibleArtists = viewArtists ? grouped.artists.filter((item) => matches(item.name)) : []
   const visibleAlbums = viewAlbums ? artistAlbums.filter((item) => matches(item.name, item.artist, sourceLabels.get(item.key) ?? null)) : []
-  const trackList = album ? orderAlbumTracks(album.tracks) : artist ? artist.tracks : tracks
+  const trackList = favouritesMode ? favouriteTracks : album ? orderAlbumTracks(album.tracks) : artist ? artist.tracks : tracks
   const visibleTracks = showTracks ? trackList.filter((track) => matches(track.title, track.artist, track.album)) : []
   const total = visibleArtists.length + visibleAlbums.length + visibleTracks.length
   const label = viewArtists ? 'artists' : viewAlbums ? 'albums' : 'tracks'
@@ -142,13 +168,15 @@ function LocalMusicBrowser({ tracks, allFolders, libraries }: {
 
   return <>
     <div className="local-music-browse" role="group" aria-label="Browse local music">
-      {(Object.keys(modeLabels) as BrowseMode[]).filter((view) => allFolders || view !== 'playlists').map((view) => (
-        <button type="button" key={view} className="btn btn-secondary btn-small" aria-pressed={mode === view}
-          onClick={() => { setMode(view); setAllArtistTracks(false); setArtistKey(null); setAlbumKey(null); resetList() }}>
+      {(Object.keys(modeLabels) as BrowseMode[]).filter((view) => allFolders || (view !== 'playlists' && view !== 'favourites')).map((view) => (
+        <button type="button" key={view} ref={view === 'favourites' ? favouritesOpener : undefined}
+          className="btn btn-secondary btn-small" aria-pressed={mode === view}
+          onClick={() => { setMode(view); setAllArtistTracks(false); setArtistKey(null); setAlbumKey(null); setFavouriteError(''); resetList() }}>
           {modeLabels[view]}
         </button>
       ))}
     </div>
+    {favouriteError && <p role="alert">{favouriteError}</p>}
     {mode === 'playlists' ? <LocalMusicPlaylists tracks={tracks} profileId={activeProfile.id}
       onPlay={(sequence) => mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
       : <>
@@ -168,8 +196,13 @@ function LocalMusicBrowser({ tracks, allFolders, libraries }: {
           {allArtistTracks ? 'Show artist albums' : 'Show all artist tracks'}
         </button>}
       </div>}
-      {tracks.length === 0 ? <p>No local music tracks indexed yet. Connect a music folder to get started.</p> : <>
-        <label htmlFor={filterId}>Filter local {label}</label>
+      {favouritesMode && !catalogueLoading && unavailableFavourites > 0 && <p role="status" className="local-music-favourites-status">
+        {countLabel(unavailableFavourites, 'saved track')} unavailable. Reconnect or rescan the original music folder to play {unavailableFavourites === 1 ? 'it' : 'them'}.
+      </p>}
+      {favouritesMode && catalogueLoading ? <p role="status">Checking connected music folders…</p>
+        : favouritesMode && !favouriteTracks.length ? (!unavailableFavourites && <p>No favourite tracks yet. Mark a track as a favourite to find it here.</p>)
+        : tracks.length === 0 ? <p>No local music tracks indexed yet. Connect a music folder to get started.</p> : <>
+        <label htmlFor={filterId}>{favouritesMode ? 'Filter favourite tracks' : `Filter local ${label}`}</label>
         <input ref={filterInput} id={filterId} className="input" type="search" value={localFilter}
           onChange={(event) => { setLocalFilter(event.target.value); setLocalLimit(50) }}
           placeholder={showTracks ? 'Search track, artist or album' : `Search ${label}`} />
@@ -210,21 +243,39 @@ function LocalMusicBrowser({ tracks, allFolders, libraries }: {
               const current = mediaLibrary.currentAudio?.id === track.id
               const active = current && mediaLibrary.isAudioPlaying
               const info = [track.artist, track.album].filter(Boolean).join(' · ')
+              const source = duplicateTitles.has(track.title) ? musicLibraryNames.get(track.libraryId) : undefined
+              const favourite = mediaLibrary.localMusicFavourites.has(track.id)
+              const canSaveFavourite = musicLibraryNames.has(track.libraryId) && localMusicFavouriteRef(track.id)
               return (
                 <li key={track.id}>
                   <div className="local-music-track-copy">
                     <strong>{track.trackNumber ? `${track.trackNumber}. ` : ''}{track.title}</strong>
                     <span className="faint">{info || 'No artist or album'}</span>
+                    {source && <span className="faint">From {source}</span>}
                   </div>
-                  <button type="button" className="btn btn-secondary btn-small" aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
-                    onClick={() => current ? mediaLibrary.toggleAudioPlay() : mediaLibrary.playAudio(localMusicTrack(track))}>
-                    <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
-                  </button>
+                  <div className="local-music-track-actions">
+                    {canSaveFavourite && <button type="button" className="btn btn-secondary btn-small local-music-favourite"
+                      aria-label={`Favourite ${track.title}${source ? ` from ${source}` : ''}`} aria-pressed={favourite}
+                      onClick={() => {
+                        if (!mediaLibrary.setLocalMusicFavourite(track.id, !favourite)) {
+                          setFavouriteError('Could not update favourites. Check storage and try again.')
+                          return
+                        }
+                        setFavouriteError('')
+                        if (favouritesMode && favourite) favouritesOpener.current?.focus()
+                      }}>
+                      <Icon name="heart" size={16} /> <span>{favourite ? 'Favourited' : 'Favourite'}</span>
+                    </button>}
+                    <button type="button" className="btn btn-secondary btn-small" aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
+                      onClick={() => current ? mediaLibrary.toggleAudioPlay() : mediaLibrary.playAudio(localMusicTrack(track))}>
+                      <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
+                    </button>
+                  </div>
                 </li>
               )
             })}
           </ul>
-        ) : <p role="status">{needle ? `No local ${label} match your search.` : `No local ${label} indexed.`}</p>}
+        ) : <p role="status">{favouritesMode ? 'No favourite tracks match your search.' : needle ? `No local ${label} match your search.` : `No local ${label} indexed.`}</p>}
         {total > localLimit && <button type="button" className="btn btn-secondary" onClick={() => setLocalLimit((limit) => limit + 50)}>
           Show more {label} ({total - localLimit} remaining)
         </button>}
