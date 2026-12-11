@@ -219,39 +219,38 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                 <Icon name="link" size={12} />
                 <span>Podcast Feed</span>
               </span>
-              <span>·</span>
               <span>{episodes.length} episodes available</span>
-              <span>·</span>
-              <button
-                type="button"
-                className="text-btn"
-                onClick={copyFeedUrl}
-                title="Copy podcast feed URL"
-              >
-                Copy Feed Address
-              </button>
             </div>
+          </div>
 
-            <div className="podcast-feed-header-actions" style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${subscribed ? 'btn-secondary' : 'btn-primary'}`}
-                onClick={handleToggleSubscribe}
-                disabled={subscriptionBusy || isRefreshing || (!subscribed && !feed)}
-              >
-                <Icon name={subscribed ? 'check' : 'plus'} size={14} />
-                <span>{subscribed ? 'Subscribed' : 'Subscribe'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleManualRefresh}
-                disabled={isRefreshing}
-              >
-                <Icon name="refresh" size={14} />
-                <span>{isRefreshing ? 'Refreshing...' : 'Refresh Feed'}</span>
-              </button>
-            </div>
+          <div className="podcast-feed-header-actions" role="group" aria-label="Podcast feed actions">
+            <button
+              type="button"
+              className={`btn btn-sm ${subscribed ? 'btn-secondary' : 'btn-primary'}`}
+              onClick={handleToggleSubscribe}
+              disabled={subscriptionBusy || isRefreshing || (!subscribed && !feed)}
+            >
+              <Icon name={subscribed ? 'check' : 'plus'} size={14} />
+              <span>{subscribed ? 'Subscribed' : 'Subscribe'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleManualRefresh}
+              disabled={isRefreshing}
+            >
+              <Icon name="refresh" size={14} />
+              <span>{isRefreshing ? 'Refreshing...' : 'Refresh Feed'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={copyFeedUrl}
+              title="Copy podcast feed URL"
+            >
+              <Icon name="link" size={14} />
+              <span>Copy Feed Address</span>
+            </button>
           </div>
         </div>
 
