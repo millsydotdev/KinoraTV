@@ -352,7 +352,11 @@ describe('DownloadsModal', () => {
     expect(host.textContent).toContain('Pausing')
 
     await act(async () => other.click())
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+    const confirmDelete = host.querySelector<HTMLButtonElement>('.download-confirmation .btn-danger')!
+    await act(async () => confirmDelete.click())
     expect(nativeModule.deleteDownload).toHaveBeenCalledWith('dl-2')
+    pause.focus()
     vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([paused, ...mockItems.slice(1)])
     await act(async () => resolvePause(paused))
     expect(host.textContent).not.toContain('Pausing')
@@ -448,19 +452,48 @@ describe('DownloadsModal', () => {
     expect(interstellar?.querySelector('.download-status-badge')?.textContent).toBe('Paused')
   })
 
-  it('triggers delete operation', async () => {
-    await act(async () => {
-      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
-    })
+  it('keeps the original file on Escape or Keep, and deletes it only after explicit confirmation', async () => {
+    const onClose = vi.fn()
+    await act(async () => root.render(<DownloadsModal open onClose={onClose} />))
+    const opener = host.querySelector<HTMLButtonElement>('[aria-label="Delete download Dune: Part Two"]')!
+    const readConfirm = () => host.querySelector<HTMLElement>('.download-confirmation')
+    await act(async () => opener.click())
+    const safe = readConfirm()?.querySelector<HTMLButtonElement>('.btn-secondary')
+    expect(safe?.textContent).toContain('Keep download')
+    expect(document.activeElement).toBe(safe)
+    expect(readConfirm()?.textContent).toContain('Delete saved file')
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { safe?.dispatchEvent(escape) })
+    expect(escape.defaultPrevented).toBe(true)
+    expect(readConfirm()).toBeNull()
+    expect(document.activeElement).toBe(opener)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
 
-    const deleteBtns = host.querySelectorAll('.download-delete-btn') as NodeListOf<HTMLButtonElement>
-    expect(deleteBtns.length).toBeGreaterThan(0)
+    await act(async () => opener.click())
+    await act(async () => { readConfirm()?.querySelector<HTMLButtonElement>('.btn-secondary')?.click() })
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(opener)
 
-    await act(async () => {
-      deleteBtns[0]?.click()
-    })
+    await act(async () => opener.click())
+    await act(async () => { readConfirm()?.querySelector<HTMLButtonElement>('.btn-danger')?.click() })
+    expect(nativeModule.deleteDownload).toHaveBeenCalledExactlyOnceWith('dl-2')
+    expect(document.activeElement).toBe(host.querySelector('[role="tab"][aria-selected="true"]'))
+  })
 
-    expect(nativeModule.deleteDownload).toHaveBeenCalledWith('dl-1')
+  it('offers a distinct confirmation before cancelling and discarding partial data', async () => {
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    const opener = host.querySelector<HTMLButtonElement>('[aria-label="Cancel Interstellar"]')!
+    await act(async () => opener.click())
+    const confirm = host.querySelector<HTMLElement>('.download-confirmation')!
+    expect(confirm.textContent).toContain('discard any saved progress')
+    expect(confirm.textContent).toContain('Select Pause instead')
+    expect(nativeModule.cancelDownload).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(confirm.querySelector('.btn-secondary'))
+    await act(async () => { confirm.querySelector<HTMLButtonElement>('.btn-danger')?.click() })
+    expect(nativeModule.cancelDownload).toHaveBeenCalledExactlyOnceWith('dl-1')
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
   })
 
   it('keeps Downloads open and offers Retry when the native probe confirms a missing movie', async () => {

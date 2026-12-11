@@ -331,6 +331,36 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   cursor: wait;
 }
 
+.download-row-actions[hidden] {
+  display: none;
+}
+
+.download-confirmation {
+  flex: 0 1 290px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  font-size: 0.82rem;
+  color: var(--text-2);
+}
+
+.download-confirmation p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.download-confirmation strong {
+  color: var(--text);
+}
+
+.download-confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .download-delete-btn:not([aria-disabled="true"]):hover {
   color: var(--bad);
   background: var(--bad-bg);
@@ -368,6 +398,10 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   .download-title {
     flex: 1 1 9ch;
     min-width: 0;
+  }
+
+  .download-confirmation {
+    grid-column: 1 / -1;
   }
 
   .download-row-actions {

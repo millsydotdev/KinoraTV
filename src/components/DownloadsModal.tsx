@@ -35,8 +35,15 @@ export interface DownloadsModalProps {
 }
 
 type FilterTab = 'all' | 'queue' | 'completed'
+type DestructiveDownloadAction = 'cancel' | 'delete'
+type DownloadConfirmation = { id: string; action: DestructiveDownloadAction }
+const completedCancelMessage = 'This download already finished. Use Delete to remove the saved file.'
 type CapacityView = DownloadStorageCapacity | { status: 'checking' }
 const LOW_DOWNLOAD_SPACE_BYTES = 512 * 1024 * 1024
+
+function canCancelDownload(item: DownloadItem): boolean {
+  return item.status === 'downloading' || item.status === 'paused' || item.status === 'queued'
+}
 
 function isInDownloadQueue(item: DownloadItem): boolean {
   return item.status !== 'completed' && item.status !== 'cancelled'
@@ -48,6 +55,11 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
   const [loading, setLoading] = useState(open)
   const [loadError, setLoadError] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [confirmation, setConfirmation] = useState<DownloadConfirmation | null>(null)
+  const safeConfirmationButton = useRef<HTMLButtonElement>(null)
+  const confirmationOpener = useRef<HTMLButtonElement | null>(null)
+  const restoreConfirmationFocus = useRef(false)
+  const filterTabsRef = useRef<HTMLDivElement>(null)
   const [capacity, setCapacity] = useState<CapacityView>({ status: 'checking' })
   const capacityInFlight = useRef(false)
   const descriptionId = useId()
@@ -99,12 +111,35 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
       viewGeneration.current++
       actionsInFlight.current.clear()
       capacityInFlight.current = false
+      confirmationOpener.current = null
+      restoreConfirmationFocus.current = false
     }
   }, [open])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    if (confirmation) {
+      safeConfirmationButton.current?.focus()
+    } else if (restoreConfirmationFocus.current) {
+      restoreConfirmationFocus.current = false
+      const opener = confirmationOpener.current
+      confirmationOpener.current = null
+      if (opener?.isConnected) opener.focus()
+      else filterTabsRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+    }
+  }, [confirmation, open])
+
+  useLayoutEffect(() => {
+    if (!confirmation || items.some((item) => item.id === confirmation.id)) return
+    confirmationOpener.current = null
+    restoreConfirmationFocus.current = true
+    setConfirmation(null)
+  }, [confirmation, items])
 
   useEffect(() => {
     if (open) {
       setPendingActions(new Map())
+      setConfirmation(null)
       void refreshDownloads(true)
       void refreshCapacity()
       return () => { refreshSequence.current++ }
@@ -136,10 +171,17 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     if (!open) return
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return
+      if (event.key !== 'Tab' && (event.key !== 'Escape' || !confirmation)) return
 
       const dialog = document.getElementById(descriptionId)?.closest('dialog')
       if (!dialog || !dialog.open || getTopOverlay() !== dialog) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        restoreConfirmationFocus.current = true
+        setConfirmation(null)
+        return
+      }
 
       const focusable = Array.from(
         dialog.querySelectorAll<HTMLElement>(
@@ -169,7 +211,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
 
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [descriptionId, open])
+  }, [confirmation, descriptionId, open])
 
   if (!open) return null
 
@@ -211,8 +253,45 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
 
   const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), { requiresItem: true })
   const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), { requiresItem: true })
-  const handleCancel = (id: string) => runAction(id, 'Cancelling', () => cancelDownload(id))
-  const handleDelete = (id: string) => runAction(id, 'Deleting', () => deleteDownload(id))
+  const requestConfirmation = (item: DownloadItem, action: DestructiveDownloadAction, opener: HTMLButtonElement) => {
+    if (actionsInFlight.current.has(item.id)) return
+    confirmationOpener.current = opener
+    setConfirmation({ id: item.id, action })
+  }
+
+  const dismissConfirmation = () => {
+    restoreConfirmationFocus.current = true
+    setConfirmation(null)
+  }
+
+  const selectFilter = (next: FilterTab) => {
+    confirmationOpener.current = null
+    setConfirmation(null)
+    setFilter(next)
+  }
+
+  const confirmDownloadAction = (intent: DownloadConfirmation) => {
+    // The confirmed row may disappear. Keep keyboard focus on a stable tab
+    // without choosing another download's destructive control.
+    confirmationOpener.current = null
+    restoreConfirmationFocus.current = true
+    setConfirmation(null)
+    const current = items.find((entry) => entry.id === intent.id)
+    if (!current || actionsInFlight.current.has(intent.id)) return
+    if (intent.action === 'cancel') {
+      if (!canCancelDownload(current)) {
+        if (current.status === 'completed') setActionError(completedCancelMessage)
+        return
+      }
+      void runAction(intent.id, 'Cancelling', () => cancelDownload(intent.id), {
+        failureMessage: (updated) => updated?.some((entry) => entry.id === intent.id && entry.status === 'completed')
+          ? completedCancelMessage
+          : 'Could not cancel this download. Check its status and try again.',
+      })
+    } else {
+      void runAction(intent.id, 'Deleting', () => deleteDownload(intent.id))
+    }
+  }
 
   const openOfflineItem = (item: DownloadItem, onReady: (url: string) => void) => {
     const generation = viewGeneration.current
@@ -289,13 +368,13 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
           )}
         </section>
 
-        <div className="downloads-filter-tabs" role="tablist">
+        <div ref={filterTabsRef} className="downloads-filter-tabs" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={filter === 'all'}
             className={`downloads-tab ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => setFilter('all')}
+            onClick={() => selectFilter('all')}
           >
             All ({items.length})
           </button>
@@ -304,7 +383,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
             role="tab"
             aria-selected={filter === 'queue'}
             className={`downloads-tab ${filter === 'queue' ? 'active' : ''}`}
-            onClick={() => setFilter('queue')}
+            onClick={() => selectFilter('queue')}
           >
             Queue ({queueCount})
           </button>
@@ -313,7 +392,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
             role="tab"
             aria-selected={filter === 'completed'}
             className={`downloads-tab ${filter === 'completed' ? 'active' : ''}`}
-            onClick={() => setFilter('completed')}
+            onClick={() => selectFilter('completed')}
           >
             Completed ({completedCount})
           </button>
@@ -366,6 +445,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                 const isPaused = item.status === 'paused'
                 const isFailed = item.status === 'failed'
                 const isCompleted = item.status === 'completed'
+                const intent = confirmation?.id === item.id ? confirmation : null
                 const showsTransferProgress = isDownloading || isPaused || item.status === 'queued'
 
                 return (
@@ -447,7 +527,35 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                       )}
                     </div>
 
-                    <div className="download-row-actions">
+                    {intent && (
+                      <div
+                        className="download-confirmation"
+                        role="group"
+                        aria-label={intent.action === 'delete' ? 'Confirm deleting download' : 'Confirm cancelling download'}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Escape') return
+                          event.preventDefault()
+                          event.stopPropagation()
+                          dismissConfirmation()
+                        }}
+                      >
+                        <p>
+                          {intent.action === 'delete'
+                            ? <>Delete <strong>{item.title}</strong> and its saved data? This can’t be undone.</>
+                            : <>Cancel <strong>{item.title}</strong> and discard any saved progress? Select Pause instead to finish later.</>}
+                        </p>
+                        <div className="download-confirmation-actions">
+                          <button ref={safeConfirmationButton} type="button" className="btn btn-secondary btn-small" onClick={dismissConfirmation}>
+                            Keep download
+                          </button>
+                          <button type="button" className="btn btn-danger btn-small" onClick={() => confirmDownloadAction(intent)}>
+                            {intent.action === 'cancel' ? 'Cancel and discard' : isCompleted ? 'Delete saved file' : 'Delete download'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="download-row-actions" hidden={Boolean(intent)}>
                       {isCompleted && item.kind === 'book' && onOpenBookItem && (
                         <button
                           type="button"
@@ -487,14 +595,14 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         </button>
                       )}
 
-                      {(isDownloading || isPaused || item.status === 'queued') && (
+                      {canCancelDownload(item) && (
                         <button
                           type="button"
                           className="btn btn-ghost btn-icon"
-                          onClick={() => handleCancel(item.id)}
+                          onClick={(event) => requestConfirmation(item, 'cancel', event.currentTarget)}
                           aria-disabled={Boolean(pendingAction)}
                           aria-label={`Cancel ${item.title}`}
-                          title="Cancel download"
+                          title="Cancel and discard partial download"
                         >
                           <Icon name="close" size={14} />
                         </button>
@@ -503,7 +611,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                       <button
                         type="button"
                         className="btn btn-ghost btn-icon download-delete-btn"
-                        onClick={() => handleDelete(item.id)}
+                        onClick={(event) => requestConfirmation(item, 'delete', event.currentTarget)}
                         aria-disabled={Boolean(pendingAction)}
                         aria-label={`Delete download ${item.title}`}
                         title="Delete download and file"

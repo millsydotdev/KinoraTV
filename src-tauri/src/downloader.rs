@@ -564,16 +564,26 @@ impl DownloadEngine {
 
     pub async fn cancel_download(&self, id: &str) -> Result<(), IngestError> {
         let _transition = self.lifecycle.lock().await;
-        self.cancel_in_transition(id).await
+        self.cancel_in_transition(id, false).await
     }
 
-    async fn cancel_in_transition(&self, id: &str) -> Result<(), IngestError> {
+    async fn cancel_in_transition(
+        &self,
+        id: &str,
+        allow_completed: bool,
+    ) -> Result<(), IngestError> {
         {
             let mut items = self.items.lock().unwrap();
             let item = items
                 .iter_mut()
                 .find(|i| i.id == id)
                 .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
+            if item.status == DownloadStatus::Completed && !allow_completed {
+                return Err(IngestError::new(
+                    ErrorCode::Storage,
+                    "This download already finished. Use Delete to remove the saved file.",
+                ));
+            }
             item.status = DownloadStatus::Cancelled;
             item.speed_bps = 0;
             item.eta_seconds = None;
@@ -619,7 +629,7 @@ impl DownloadEngine {
 
     pub async fn delete_download(&self, id: &str) -> Result<(), IngestError> {
         let _transition = self.lifecycle.lock().await;
-        self.cancel_in_transition(id).await?;
+        self.cancel_in_transition(id, true).await?;
 
         let mut guard = self.items.lock().unwrap();
         let idx = guard
@@ -2149,6 +2159,42 @@ mod tests {
         })
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn cancel_preserves_a_completed_file_but_explicit_delete_removes_it() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("cancel-completed");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = engine
+            .start_download(&url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut response).await;
+        response
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc")
+            .await
+            .unwrap();
+        let completed = wait_for_item(&engine, &item.id, |item| {
+            item.status == DownloadStatus::Completed
+        })
+        .await;
+        let path = completed.file_path.as_ref().unwrap();
+
+        let error = engine.cancel_download(&item.id).await.unwrap_err();
+        assert!(error.message.contains("Use Delete"));
+        assert_eq!(engine.get(&item.id), Some(completed.clone()));
+        assert_eq!(fs::read(path).unwrap(), b"abc");
+
+        engine.delete_download(&item.id).await.unwrap();
+        assert!(engine.get(&item.id).is_none());
+        assert!(!Path::new(path).exists());
     }
 
     #[tokio::test]
