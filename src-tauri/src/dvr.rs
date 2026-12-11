@@ -1600,6 +1600,21 @@ impl DvrEngine {
                 let effective_end = rec.end_time + (rec.padding_end_mins as i64 * 60);
 
                 if rec.status == RecordingStatus::Scheduled && current_time >= effective_start {
+                    due_ids.push(rec.id.clone());
+                    // This is actual captured duration from now on, not the
+                    // scheduled duration estimated from the guide.
+                    rec.duration_secs = 0;
+                    // Padding is extra capture time, not permission to start
+                    // after the programme has already ended during sleep/restart.
+                    if current_time >= rec.end_time {
+                        rec.status = RecordingStatus::Failed;
+                        rec.error_message = Some(
+                            "Recording missed: the programme ended before capture could start."
+                                .into(),
+                        );
+                        changed = true;
+                        continue;
+                    }
                     let folder = self.get_recording_folder(&rec.channel_name, &rec.id, &rec.title);
                     let maybe_url = self
                         .scheduled_urls
@@ -1614,7 +1629,6 @@ impl DvrEngine {
                                 .get(&rec.id)
                                 .cloned()
                         });
-                    due_ids.push(rec.id.clone());
                     if let Some(validated_url) = maybe_url
                         .and_then(|raw| fetch::check_url(&raw, &fetch::Policy::default()).ok())
                     {
@@ -1622,7 +1636,6 @@ impl DvrEngine {
                             Ok((file_path, size)) => {
                                 folders_to_remove.push(folder);
                                 rec.status = RecordingStatus::Recording;
-                                rec.duration_secs = 0;
                                 rec.file_path = Some(file_path);
                                 rec.file_size_bytes = size;
                                 to_spawn.push((rec.id.clone(), validated_url, effective_end));
@@ -2668,6 +2681,72 @@ mod tests {
             RecordingStatus::Recording
         );
         assert_eq!(fs::read_to_string(playlist).unwrap(), original_playlist);
+    }
+
+    #[test]
+    fn delayed_tick_does_not_record_another_programme_during_post_padding() {
+        let temp = TempDir::new("missed-programme");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.min_free_disk_space_bytes = 0;
+        config.auto_delete_unprotected = false;
+        engine.save_config(config).unwrap();
+        let now = now_secs();
+        let create = |channel: &str, from: i64, to: i64| {
+            let rec = engine
+                .schedule_recording(
+                    channel.into(),
+                    "Channel".into(),
+                    None,
+                    None,
+                    channel.into(),
+                    None,
+                    from,
+                    to,
+                    Some(0),
+                    Some(5),
+                    None,
+                )
+                .unwrap();
+            engine
+                .register_scheduled_stream_url(&rec.id, "https://example.com/channel.m3u8".into());
+            rec
+        };
+        let padded = create("already-recording", now - 600, now - 180);
+        engine.tick(now - 240).unwrap();
+        assert!(engine.store_capture_segment(&padded.id, b"recorded programme", 6.0));
+        let missed = create("missed", now - 600, now - 180);
+        let still_on = create("still-on", now - 60, now + 600);
+        engine.tick(now).unwrap();
+        let recs = engine.get_recordings();
+        let failed = recs.iter().find(|rec| rec.id == missed.id).unwrap();
+        assert_eq!(failed.status, RecordingStatus::Failed);
+        assert_eq!(failed.duration_secs, 0);
+        assert!(failed.file_path.is_none());
+        assert!(failed
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("programme ended"));
+        assert!(!engine
+            .get_recording_folder(&failed.channel_name, &failed.id, &failed.title)
+            .exists());
+        let active = recs.iter().find(|rec| rec.id == still_on.id).unwrap();
+        assert_eq!(active.status, RecordingStatus::Recording);
+        assert!(active.file_path.is_some());
+        assert_eq!(active.duration_secs, 0);
+        assert_eq!(
+            recs.iter().find(|rec| rec.id == padded.id).unwrap().status,
+            RecordingStatus::Recording,
+        );
+        engine.tick(now + 121).unwrap();
+        let completed = engine
+            .get_recordings()
+            .into_iter()
+            .find(|rec| rec.id == padded.id)
+            .unwrap();
+        assert_eq!(completed.status, RecordingStatus::Completed);
+        assert_eq!(completed.duration_secs, 6);
     }
 
     #[test]
