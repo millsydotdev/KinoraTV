@@ -3,21 +3,22 @@
 Source: [bilalgursen/liquid-glass at 81a9f3aa223391c22fc56289734bfc2e73143d9c](https://github.com/bilalgursen/liquid-glass/tree/81a9f3aa223391c22fc56289734bfc2e73143d9c/src/components/liquid-glass).
 Copyright (c) 2026 Bilal Abdullah Gürşen. See the adjacent MIT LICENSE.
 
-The official [search registry item](https://liquidglass.onemorethink.dev/r/search.json) matched all four source files byte-for-byte at that revision. Kinora uses its optical layer, not the item's separate search controller. React is the only runtime dependency here, already supplied by Kinora. The controller and its @ui-sdk/core and @ui-sdk/react dependencies were not added.
+The official [search registry item](https://liquidglass.onemorethink.dev/r/search.json) matched all four source files byte-for-byte at that revision. Kinora uses its optical layer, not the item's separate search controller. The search optical layer needs only React, already supplied by Kinora. The Search widget and its separate controller are not used.
 
 | Upstream filename | Git blob |
 | --- | --- |
 | dom-snapshot.ts | 41067e82dd83ea55aaa61f021c62382840ad27ae |
 | engine.ts | 8353db268bf810d2866ed0ca669f2b914a29c991 |
 | glass-layer.tsx | 680ea18f4cbf37756cab07d23ff86b7b2083727c |
+| glass-button.tsx | fbb769ff2b45a0cc9979b184bfcb273ece5b84c6 |
 | glass-card.tsx | bba543f616c83c5b87cd221e4b141b61980e7dd8 |
 | glass-search.tsx (reference only) | 990ed1f63d1888bde38cdbe60389344997cd56f7 |
 
 ## Reproducing the vendored files
 
-Copy the four optical source files and the LICENSE directly from the pinned commit. Emit their JavaScript without modifying application type-checking policy (Kinora's compiler is TypeScript 7.0.2, source files gathered into one directory):
+Copy the five optical source files and the LICENSE directly from the pinned commit. Emit their JavaScript without modifying application type-checking policy (Kinora's compiler is TypeScript 7.0.2, source files gathered into one directory):
 
-    node node_modules/typescript/bin/tsc --ignoreConfig --target es2022 --module esnext --moduleResolution bundler --jsx react-jsx --skipLibCheck --removeComments --outDir ./out dom-snapshot.ts engine.ts glass-layer.tsx glass-card.tsx
+    node node_modules/typescript/bin/tsc --ignoreConfig --target es2022 --module esnext --moduleResolution bundler --jsx react-jsx --skipLibCheck --removeComments --outDir ./out dom-snapshot.ts engine.ts glass-layer.tsx glass-card.tsx glass-button.tsx
 
 Remove the emitted _jsx(GlassStyles, {}), child from GlassLayer. The kit injects an inline style element by default; Kinora's packaged policy only accepts external styles. For glass-layer.css, copy the GLASS_CSS template, substitute the literal TEMPO_CSS from engine.js, trim leading/trailing whitespace, and append a newline. The stylesheet is bundled normally; no CSP or build hooks are changed. glass-layer.d.ts is the local declaration for the props this app uses.
 
@@ -41,3 +42,7 @@ resolution, audio or other factual media badge uses this widget.
 ## Sources playlist refresh action
 
 `GlassActionButton` adapts the idle/merged optical droplet from the [original MIT action button at the same pinned revision](https://github.com/bilalgursen/liquid-glass/blob/81a9f3aa223391c22fc56289734bfc2e73143d9c/src/components/liquid-glass/glass-action-button.tsx). The adjacent licence applies to the upstream layer. Kinora keeps its native button, recorded playlist import state and cancellation, without the upstream page sweep, animated name rewriting, or injected letter stylesheet. The reusable WebGL layer receives only a passive, button-sized decorative CSS backdrop, never the Sources dialog contents or the wider app. Static external CSS preserves the operating-system and in-app visual fallbacks; no dependency is added.
+
+## GlassButton for the Help Centre setup link
+
+The Help Centre link uses the complete GlassButton in tinted, no-pull, asChild mode. Its declared SDK dependencies are the registry's exact @ui-sdk/core and @ui-sdk/react 0.1.0-beta.13, both Apache-2.0 (license notices included in the published packages). The SDK is loaded only with the lazy GlassButton chunk; the actual Open setup link uses the asChild path and retains routing, role, URL and keyboard behavior. No app-wide SDK CSS is imported.

@@ -27,7 +27,7 @@ const SEARCH_OPTICS = {
 } satisfies GlassLayerOptions['optics']
 
 /** Keep one lightweight capability policy across surfaces using the upstream engine. */
-export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded') {
+export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded' | 'command') {
   const [glass, setGlass] = useState<{ tint: number; blur: number } | null>(null)
   useEffect(() => {
     if (typeof window.matchMedia !== 'function' || typeof MutationObserver === 'undefined') return

@@ -21,3 +21,27 @@
   .help-centre-search { flex-wrap: wrap; }
   .help-centre-search .input { flex-basis: calc(100% - 36px); }
 }
+
+/* One priority action, still a router link in every renderer. */
+.help-article .help-setup-link {
+  min-height: 44px;
+  padding: 0 14px;
+  gap: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background-color: var(--surface-2);
+  color: var(--text);
+}
+
+.help-article .help-setup-link:hover {
+  border-color: var(--accent);
+}
+
+.help-article .help-setup-link:focus-visible {
+  border-radius: 999px;
+}
+
+@media (forced-colors: active) {
+  .help-article .help-setup-link { background-color: Canvas; color: LinkText; border-color: LinkText; }
+  .help-article .help-setup-link:focus-visible { outline-color: Highlight; }
+}

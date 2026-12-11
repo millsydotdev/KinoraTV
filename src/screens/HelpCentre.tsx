@@ -1,10 +1,28 @@
-import { useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState, type ComponentType } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
+import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
+import type { LinkedGlassButtonOptions } from '../vendor/liquid-glass/glass-button'
 import { searchHelpArticles } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
 import './HelpCentre.css'
+
+const GlassButton = lazy<ComponentType<LinkedGlassButtonOptions>>(() => import('../vendor/liquid-glass/glass-button').then(
+  (module) => ({ default: module.GlassButton }),
+  () => ({ default: ({ children }) => children }),
+))
+
+function SetupHelpLink({ to }: { to: string }) {
+  const optical = useOpticalLayerSettings('command')
+  const link = <Link className="text-link help-setup-link" to={to}>Open setup<Icon name="right" size={15} aria-hidden="true" /></Link>
+  if (!optical) return link
+  return (
+    <Suspense fallback={link}>
+      <GlassButton asChild material="tinted" pull={false}>{link}</GlassButton>
+    </Suspense>
+  )
+}
 
 export function HelpCentre() {
   const store = useStore()
@@ -37,7 +55,9 @@ export function HelpCentre() {
                 <article className="help-article material-surface" key={article.id}>
                   <h3>{article.title}</h3>
                   <p>{article.summary}</p>
-                  {article.route && <Link className="text-link" to={article.route}>{article.id === 'getting-started' ? 'Open setup' : `Open ${article.title}`}<Icon name="right" size={15} /></Link>}
+                  {article.route && (article.id === 'getting-started'
+                    ? <SetupHelpLink to={article.route} />
+                    : <Link className="text-link" to={article.route}>Open {article.title}<Icon name="right" size={15} /></Link>)}
                   {article.action === 'whats-new' && <button type="button" className="text-link" onClick={() => window.dispatchEvent(new CustomEvent('kinora:open-whats-new'))}>Open version history<Icon name="right" size={15} /></button>}
                   {article.action === 'tour' && (store.setupDone
                     ? <button type="button" className="text-link" onClick={() => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: article.tourId, profileId: store.activeProfile.id } }))}>Start or resume the tour<Icon name="right" size={15} /></button>
