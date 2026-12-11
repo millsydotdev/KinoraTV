@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { Icon } from './Icon'
 import { ProgressBar } from './design-system/Feedback'
 import './BackgroundTaskCenter.css'
@@ -109,7 +110,9 @@ export function useBackgroundTasks() {
 export function BackgroundTaskTrigger() {
   const { tasks, activeTasks, clearCompleted } = useBackgroundTasks()
   const [open, setOpen] = useState(false)
+  const [keepTrigger, setKeepTrigger] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
@@ -117,7 +120,11 @@ export function BackgroundTaskTrigger() {
       if (!box.current?.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.defaultPrevented || e.key !== 'Escape' || getTopOverlay() !== box.current) return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+      trigger.current?.focus()
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -127,11 +134,12 @@ export function BackgroundTaskTrigger() {
     }
   }, [open])
 
-  if (tasks.length === 0) return null
+  if (tasks.length === 0 && !keepTrigger) return null
 
   return (
-    <div className="ds-task-center" ref={box}>
+    <div className={`ds-task-center${open ? ' is-open' : ''}`} ref={box}>
       <button
+        ref={trigger}
         type="button"
         className={`icon-btn ds-task-btn ${activeTasks.length > 0 ? 'is-active' : ''}`}
         aria-label={`Background tasks, ${activeTasks.length} running`}
@@ -147,13 +155,22 @@ export function BackgroundTaskTrigger() {
           <div className="ds-task-pop-header">
             <strong>Background Tasks</strong>
             {tasks.some((t) => t.status !== 'running') && (
-              <button type="button" className="ds-task-clear-btn" onClick={clearCompleted}>
+              <button type="button" className="ds-task-clear-btn" onClick={() => {
+                if (activeTasks.length === 0) {
+                  // Preserve the return point without showing a task button before any actual work.
+                  setKeepTrigger(true)
+                  setOpen(false)
+                }
+                trigger.current?.focus()
+                clearCompleted()
+              }}>
                 Clear finished
               </button>
             )}
           </div>
 
-          <ul className="ds-task-list">
+          {tasks.length === 0 && <p className="ds-task-list">No background tasks.</p>}
+          {tasks.length > 0 && <ul className="ds-task-list">
             {tasks.map((t) => (
               <li key={t.id} className={`ds-task-item ds-task-item-${t.status}`}>
                 <div className="ds-task-item-header">
@@ -168,7 +185,7 @@ export function BackgroundTaskTrigger() {
                 )}
               </li>
             ))}
-          </ul>
+          </ul>}
         </div>
       )}
     </div>
