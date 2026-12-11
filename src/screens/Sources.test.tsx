@@ -50,7 +50,7 @@ describe('imported playlist sources in the UI', () => {
     const failed: PlaylistSource = { ...source, status: 'failed', error: 'playlists.example did not send the playlist in time.' }
     const t = text(render(<PlaylistDetail source={failed} onRemove={() => {}} />))
     expect(t).toContain('Refresh failed · 1 channel kept')
-    expect(render(<PlaylistDetail source={failed} onRemove={() => {}} />)).toContain('data-kinora-action-state="error"')
+    expect(t).toContain('Refresh now')
     expect(t).toContain('playlists.example did not send the playlist in time. The channels from the last successful import are still shown.')
     expect(t).not.toContain('Parsed')
   })
@@ -66,19 +66,16 @@ describe('imported playlist sources in the UI', () => {
   it('disables actions while an import is running', () => {
     const html = render(<PlaylistDetail source={{ ...source, status: 'importing' }} onRemove={() => {}} />)
     expect(text(html)).toContain('Refreshing…')
-    expect(html).toContain('data-kinora-action-state="pending"')
+    expect(html).toContain('aria-disabled="true"')
     expect(html).toContain('aria-busy="true"')
-    expect(html.match(/disabled=""/g)).toHaveLength(3)
+    expect(html.match(/disabled=""/g)).toHaveLength(2)
   })
 
-  it('uses the observed playlist status for the optical action, without requiring WebGL', () => {
-    const first = render(<PlaylistDetail source={source} onRemove={() => {}} />)
+  it('keeps the actions in one named group and reports a successful refresh as parsed', () => {
     const refreshed = render(<PlaylistDetail source={{ ...source, op: 2 }} onRemove={() => {}} />)
-    const cancelled = render(<PlaylistDetail source={{ ...source, op: 3, error: 'Refresh cancelled' }} onRemove={() => {}} />)
-    expect(first).toContain('data-kinora-action-state="idle"')
-    expect(refreshed).toContain('data-kinora-action-state="success"')
-    expect(cancelled).toContain('data-kinora-action-state="idle"')
-    expect(text(refreshed)).toContain('Refresh now')
+    expect(refreshed).toContain('role="group" aria-label="Playlist actions"')
+    expect(text(refreshed)).toContain('Parsed')
+    expect(text(refreshed)).toContain('Refresh now Test Connection Remove')
     expect(refreshed).not.toContain('<canvas')
   })
 

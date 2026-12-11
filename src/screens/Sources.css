@@ -93,6 +93,33 @@
 .source-url-full { word-break: break-all; }
 
 .source-detail { display: grid; gap: 22px; padding-bottom: 32px; }
+.playlist-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.playlist-detail-actions > .btn {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+.playlist-detail-actions > .btn > svg { flex: none; }
+.playlist-detail-actions > .playlist-action-main:not(:disabled):not([aria-disabled="true"]) {
+  background: color-mix(in oklab, var(--glass-interactive, var(--surface)) 82%, var(--accent));
+  border-color: color-mix(in oklab, var(--line-strong) 58%, var(--accent));
+  color: var(--text);
+}
+.playlist-detail-actions > .playlist-action-main:not(:disabled):not([aria-disabled="true"]):hover {
+  background: color-mix(in oklab, var(--surface-2) 84%, var(--accent));
+}
+.playlist-detail-actions > .playlist-action-remove:not(:disabled) { color: var(--bad); }
+.playlist-detail-actions > .btn[aria-disabled="true"] { color: var(--text-2); cursor: progress; }
+@media (forced-colors: active) {
+  .playlist-detail-actions > .btn:not(:disabled) { color: ButtonText; border-color: ButtonText; }
+  .playlist-detail-actions > .playlist-action-main:not(:disabled):not([aria-disabled="true"]) { border-color: Highlight; }
+  .playlist-detail-actions > .btn[aria-disabled="true"] { color: GrayText; }
+}
 .source-detail section .label { margin-bottom: 10px; }
 .health-chart { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .health-col { flex: 1; height: 100%; display: flex; flex-direction: column-reverse; gap: 1px; }

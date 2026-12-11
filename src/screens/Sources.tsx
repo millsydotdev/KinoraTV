@@ -1,4 +1,3 @@
-import { GlassActionButton } from '../components/GlassActionButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
@@ -429,11 +428,13 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const store = useStore()
   const toast = useToast()
   const fileInput = useRef<HTMLInputElement>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
   const connTokenRef = useRef(0)
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<ConnectionTestResult | null>(null)
   const { startTask, completeTask, failTask } = useBackgroundTasks()
   const busy = s.status === 'importing'
+  const refreshed = s.status === 'parsed' && s.op > 0 && !s.error
   const groups = channelGroups(s.channels).length
 
   const handleRefreshPlaylist = async () => {
@@ -498,21 +499,27 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
         <div><dt>Saved</dt><dd>On this device, without stream addresses</dd></div>
       </dl>
       {unavailableReason(s) && s.status !== 'importing' && <p className="faint">{unavailableReason(s)}</p>}
-      <div className="title-actions">
+      <div className="playlist-detail-actions" role="group" aria-label="Playlist actions">
         {s.origin === 'url' ? (
           <>
-            <GlassActionButton
-              icon="refresh"
-              label={busy ? 'Refreshing…' : 'Refresh now'}
-              state={busy ? 'pending' : s.status === 'failed' ? 'error' : s.status === 'parsed' && s.op > 0 && !s.error ? 'success' : 'idle'}
-              onClick={() => void handleRefreshPlaylist()}
-            />
+            <button
+              ref={refreshButton}
+              type="button"
+              className="btn btn-secondary btn-small playlist-action-main"
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              onClick={() => { if (!busy) void handleRefreshPlaylist() }}
+            >
+              <Icon name={refreshed ? 'check' : 'refresh'} size={16} className={busy ? 'spin' : undefined} />
+              <span>{busy ? 'Refreshing…' : 'Refresh now'}</span>
+            </button>
             {busy && (
               <button
                 type="button"
-                className="btn btn-ghost btn-small"
+                className="btn btn-secondary btn-small"
                 onClick={() => {
                   store.cancelRefreshPlaylist(s.id)
+                  refreshButton.current?.focus()
                   toast(`Cancelled refresh for ${s.name}`)
                 }}
               >
@@ -521,7 +528,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
             )}
             <button
               type="button"
-              className="btn btn-ghost btn-small"
+              className="btn btn-secondary btn-small"
               onClick={() => void handleTestConnection()}
               disabled={testingConn || busy}
             >
@@ -530,7 +537,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
           </>
         ) : (
           <>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => fileInput.current?.click()} disabled={busy}>
+            <button type="button" className="btn btn-secondary btn-small playlist-action-main" onClick={() => fileInput.current?.click()} disabled={busy}>
               <Icon name="refresh" size={16} />{busy ? 'Importing…' : 'Choose the file again'}
             </button>
             <input ref={fileInput} type="file" accept={PLAYLIST_ACCEPT} hidden onChange={(e) => {
@@ -540,7 +547,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
             }} />
           </>
         )}
-        <button type="button" className="btn btn-ghost btn-small" onClick={onRemove} disabled={busy}><Icon name="trash" size={16} />Remove</button>
+        <button type="button" className="btn btn-secondary btn-small playlist-action-remove" onClick={onRemove} disabled={busy}><Icon name="trash" size={16} />Remove</button>
       </div>
       {s.origin === 'file' && <p className="faint">A file cannot be refreshed on its own: choose it again to read its current contents.</p>}
       {s.warnings.length > 0 && (
