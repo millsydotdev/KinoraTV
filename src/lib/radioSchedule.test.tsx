@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { MediaResource } from '../data/personalLibrary'
 import { usePersonalMediaLibrary, type PersonalMediaLibrary } from '../state/mediaLibrary'
 import {
-  formatRadioScheduleTime, loadRadioSchedule, parseRadioSchedule, radioScheduleEndpoint, radioShowScheduledAt, resolveRadioSchedule,
+  formatRadioScheduleTime, importedRadioScheduleEndpoint, loadRadioSchedule, parseRadioSchedule, radioScheduleEndpoint, radioShowScheduledAt, resolveRadioSchedule,
 } from './radioSchedule'
 
 const native = vi.hoisted(() => ({ fetchFeedXml: vi.fn() }))
@@ -54,6 +54,19 @@ describe('opt-in radio schedule', () => {
     expect(() => parseRadioSchedule('{"error":"unavailable"}')).toThrow()
     expect(() => parseRadioSchedule('[{"title":"not enough"}]')).toThrow()
     expect(() => parseRadioSchedule(' '.repeat(66 * 1024))).toThrow()
+  })
+
+  it('accepts matching new or unchanged imported links and rejects stale or invalid links', () => {
+    const original = { ...station, id: 'station-one' }
+    const moved = { ...original, url: 'https://stream.example/two.mp3', playbackUrl: 'https://stream.example/two.mp3' }
+    const item = { resourceId: original.id, addedAt: 1, isFavourite: true, customResource: original, radioScheduleUrl: endpoint }
+    expect(importedRadioScheduleEndpoint(item, original, undefined)).toBe(endpoint)
+    expect(importedRadioScheduleEndpoint(item, original, original)).toBe(endpoint)
+    expect(importedRadioScheduleEndpoint(item, moved, original)).toBeUndefined()
+    expect(importedRadioScheduleEndpoint({ ...item, customResource: moved }, moved, original)).toBeUndefined()
+    expect(importedRadioScheduleEndpoint({ ...item, customResource: moved }, moved, undefined)).toBe(endpoint)
+    expect(importedRadioScheduleEndpoint({ ...item, customResource: undefined }, original, original)).toBeUndefined()
+    expect(importedRadioScheduleEndpoint({ ...item, radioScheduleUrl: endpoint + '#invalid' }, original, original)).toBeUndefined()
   })
 
   it('uses the existing guarded JSON document read, not a stream or an auth operation', async () => {

@@ -11,7 +11,7 @@ import {
 
 import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
 import { isSportsPublisherFeed, publisherFeedUrl } from '../lib/publisherFeeds'
-import { canBindRadioSchedule, radioScheduleEndpoint } from '../lib/radioSchedule'
+import { canBindRadioSchedule, importedRadioScheduleEndpoint, radioScheduleEndpoint } from '../lib/radioSchedule'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
 
@@ -879,12 +879,24 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     const count = Object.keys(importedItems).length
 
     const current = libraryState
-    const next = {
-      ...current,
-      items: { ...current.items, ...importedItems },
-      customResources: { ...current.customResources, ...importedCustom },
-      lastUpdated: Date.now(),
+    const items = { ...current.items, ...importedItems }
+    const customResources = { ...current.customResources, ...importedCustom }
+    for (const id of new Set([...Object.keys(importedItems), ...Object.keys(importedCustom)])) {
+      const item = items[id]
+      if (!item || item.radioScheduleUrl === undefined) continue
+      const previous = current.customResources[id] ?? current.items[id]?.customResource
+      const canonical = customResources[id]
+      const endpoint = importedRadioScheduleEndpoint(item, canonical, previous)
+      if (endpoint !== item.radioScheduleUrl) {
+        // Reconcile the saved station's mirror only after validating the original binding.
+        // That lets an explicit future link round-trip for the newly imported stream.
+        items[id] = {
+          ...item, radioScheduleUrl: endpoint,
+          ...(item.customResource?.id === id && canBindRadioSchedule(canonical) ? { customResource: canonical } : {}),
+        }
+      }
     }
+    const next = { ...current, items, customResources, lastUpdated: Date.now() }
     try {
       localStorage.setItem(getPersonalLibraryStorageKey(profileId), JSON.stringify(next))
     } catch {

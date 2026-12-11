@@ -27,6 +27,19 @@ export function canBindRadioSchedule(resource: MediaResource | undefined): boole
     resource.playbackType === 'audio' && resource.playbackUrl)
 }
 
+/** An imported link belongs only to the matching, unchanged station stream. */
+export function importedRadioScheduleEndpoint(
+  item: PersonalResourceItem,
+  canonical: MediaResource | undefined,
+  previous: MediaResource | undefined,
+): string | undefined {
+  const recorded = item.customResource
+  const sameStream = (source: MediaResource | undefined) => source?.id === item.resourceId &&
+    canBindRadioSchedule(source) && source.playbackUrl === canonical?.playbackUrl && source.url === canonical?.url
+  if (!sameStream(canonical) || !sameStream(recorded) || (previous && !sameStream(previous))) return undefined
+  return radioScheduleEndpoint(item.radioScheduleUrl) ?? undefined
+}
+
 export type RadioScheduleBinding =
   | { kind: 'unconfigured' | 'disabled' | 'unavailable' }
   | { kind: 'configured'; endpoint: string; streamAddress: string }
