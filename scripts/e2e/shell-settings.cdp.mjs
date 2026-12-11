@@ -252,8 +252,10 @@ try {
 
   // 3. The compact icon dock opens a grouped flyout, Escape closes it and focus returns.
   await setViewport(1024, 768, 1)
+  // This fixture just visited Settings; don't restore it on the new Home load.
+  await evaluate("localStorage.removeItem('kinora.last_session.v1')")
   await navigate(`${origin}/`)
-  await waitFor(() => evaluate('!!document.querySelector(".sidebar")'), 'the sidebar at 1024')
+  await waitFor(() => evaluate(`location.pathname === '/' && !!document.querySelector('.sidebar') && !!document.querySelector('.home-hero-cinematic') && !document.querySelector('.route-skeleton')`), 'the settled Home screen and sidebar at 1024')
   const compactState = await shell()
   if (!compactState.sidebarCollapsed || compactState.sidebarCollapsed === 'expanded') {
     await evaluate(`document.querySelector('.sidebar-collapse-btn')?.click()`)
@@ -291,17 +293,16 @@ try {
   assert.ok(flyout.links.length >= 2, 'compact: the flyout lists the group destinations')
   assert.equal(flyout.unique, flyout.links.length, 'compact: the flyout has no duplicate destinations')
   await screenshot('shell-compact-flyout-1024x768.png')
-  await evaluate(`document.querySelector('#sidebar-flyout-live a')?.focus()`)
+  const compactLink = 'document.querySelector("#sidebar-flyout-live a[href]")'
+  await waitFor(() => evaluate(`!!${compactLink}`), 'the first Live TV flyout link')
+  await evaluate(`${compactLink}.focus()`)
+  await waitFor(() => evaluate(`document.activeElement === ${compactLink}`), 'keyboard focus inside the Live TV flyout')
   await pressEscape()
-  await delay(700)
-  const closed = await evaluate(`(() => ({
-    present: !!document.querySelector('#sidebar-flyout-live'),
-    focus: document.activeElement?.getAttribute('title') || document.activeElement?.textContent?.trim().slice(0, 20) || null,
-    trigger: !!document.querySelector('.sidebar-section-wrap button[title="Live TV"]'),
-    activeClass: document.activeElement?.className ?? null,
-  }))()`)
-  assert.equal(closed.present, false, 'compact: Escape closes the flyout')
-  assert.equal(closed.focus, 'Live TV', 'compact: focus returns to the group trigger')
+  await waitFor(() => evaluate(`!document.querySelector('#sidebar-flyout-live')`), 'Escape closes the Live TV flyout')
+  const closed = await waitFor(() => evaluate(`(() => {
+    const trigger = document.querySelector('.sidebar-section-wrap button[title="Live TV"]')
+    return trigger && document.activeElement === trigger ? { focus: trigger.title } : false
+  })()`), 'Escape returns focus to the Live TV trigger')
   console.log(`MEASURE compact flyout: ${flyout.links.length} destinations, unique ${flyout.unique}, Escape focus ${JSON.stringify(closed.focus)}`)
 
   // 4. The phone drawer opens, closes on Escape and returns focus to the menu.
