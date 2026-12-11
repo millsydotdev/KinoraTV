@@ -67,11 +67,19 @@ import {
 } from '../lib/globalSearchMatrix'
 import './Search.css'
 
+type SearchScope = 'all' | 'library' | 'guide'
+type SearchSort = 'relevance' | 'newest' | 'title'
+const SEARCH_MIN_YEARS: readonly number[] = [0, 2020, 2010, 2000, 1990]
+
 interface SavedSearch {
   id: string
   query: string
   type?: string
   hdOnly?: boolean
+  scope?: SearchScope
+  unwatchedOnly?: boolean
+  minYear?: number
+  sort?: SearchSort
   savedAt: number
 }
 
@@ -95,6 +103,29 @@ function loadSavedSearches(key: string): { key: string; searches: SavedSearch[];
 
 type Group = 'channels' | 'tv' | 'films' | 'series' | 'episodes' | 'audio' | 'audiobooks' | 'books' | 'resources'
 const groupLabels: Record<Group, string> = { channels: 'Live TV', tv: 'On TV Today', films: 'Movies', series: 'TV Shows', episodes: 'Episodes', audio: 'Music', audiobooks: 'Audiobooks', books: 'Books', resources: 'Media Resources' }
+function normalizeSavedRefinements(saved: SavedSearch) {
+  // These fields were absent in earlier records. Default missing or unsupported
+  // refinements on use, without modifying the stored entry.
+  return {
+    scope: saved.scope === 'library' || saved.scope === 'guide' ? saved.scope : 'all',
+    unwatchedOnly: saved.unwatchedOnly === true,
+    minYear: typeof saved.minYear === 'number' && SEARCH_MIN_YEARS.includes(saved.minYear) ? saved.minYear : 0,
+    sort: saved.sort === 'newest' || saved.sort === 'title' ? saved.sort : 'relevance',
+  } as const
+}
+
+function savedSearchDetails(saved: SavedSearch) {
+  const refinements = normalizeSavedRefinements(saved)
+  return [
+    saved.type && groupLabels[saved.type as Group],
+    saved.hdOnly && 'HD only',
+    refinements.scope === 'library' ? 'My Library Only' : refinements.scope === 'guide' ? 'Live Guide Only' : null,
+    refinements.unwatchedOnly && 'Unwatched',
+    refinements.minYear > 0 && `${refinements.minYear}+`,
+    refinements.sort === 'newest' ? 'Newest' : refinements.sort === 'title' ? 'Title A to Z' : null,
+  ].filter(Boolean).join(' · ')
+}
+
 const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', films: 'film', series: 'series', episodes: 'play', audio: 'music', audiobooks: 'book', books: 'book', resources: 'sources' }
 const PER_GROUP = 8
 
@@ -133,8 +164,8 @@ export function Search() {
   const [hdOnly, setHdOnly] = useState(false)
   const [unwatchedOnly, setUnwatchedOnly] = useState(false)
   const [minYearFilter, setMinYearFilter] = useState<number>(0)
-  const [scope, setScope] = useState<'all' | 'library' | 'guide'>('all')
-  const [sortBy, setSortBy] = useState<'relevance' | 'newest' | 'title'>('relevance')
+  const [scope, setScope] = useState<SearchScope>('all')
+  const [sortBy, setSortBy] = useState<SearchSort>('relevance')
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [smartModalOpen, setSmartModalOpen] = useState(false)
   const [activeSmartCollection, setActiveSmartCollection] = useState<SmartCollection | null>(null)
@@ -211,15 +242,20 @@ export function Search() {
     }
   }
 
-  const matchesCurrentSearch = (saved: SavedSearch) => saved.query.toLowerCase() === q.trim().toLowerCase() &&
-    (saved.type ?? 'all') === filter && Boolean(saved.hdOnly) === hdOnly
-  const isCurrentSaved = savedSearches.some(matchesCurrentSearch)
+  const currentSavedSearch = savedSearches.find((saved) => {
+    const refinements = normalizeSavedRefinements(saved)
+    return saved.query.trim().toLowerCase() === q.trim().toLowerCase() &&
+      (saved.type ?? 'all') === filter && Boolean(saved.hdOnly) === hdOnly &&
+      refinements.scope === scope && refinements.unwatchedOnly === unwatchedOnly &&
+      refinements.minYear === minYearFilter && refinements.sort === sortBy
+  })
+  const isCurrentSaved = Boolean(currentSavedSearch)
 
   const toggleSaveCurrentSearch = () => {
     const trimmed = q.trim()
     if (!trimmed) return
-    if (isCurrentSaved) {
-      if (persistSavedSearches(savedSearches.filter((saved) => !matchesCurrentSearch(saved)))) {
+    if (currentSavedSearch) {
+      if (persistSavedSearches(savedSearches.filter((saved) => saved.id !== currentSavedSearch.id))) {
         toast(`Removed “${trimmed}” from saved searches`)
       }
     } else {
@@ -228,6 +264,10 @@ export function Search() {
         query: trimmed,
         type: filter === 'all' ? undefined : filter,
         hdOnly: hdOnly || undefined,
+        scope: scope === 'all' ? undefined : scope,
+        unwatchedOnly: unwatchedOnly || undefined,
+        minYear: minYearFilter || undefined,
+        sort: sortBy === 'relevance' ? undefined : sortBy,
         savedAt: Date.now(),
       }
       if (persistSavedSearches([newItem, ...savedSearches])) toast(`Saved search “${trimmed}”`)
@@ -244,6 +284,11 @@ export function Search() {
     if (s.type) next.set('type', s.type)
     else next.delete('type')
     setHdOnly(!!s.hdOnly)
+    const refinements = normalizeSavedRefinements(s)
+    setScope(refinements.scope)
+    setUnwatchedOnly(refinements.unwatchedOnly)
+    setMinYearFilter(refinements.minYear)
+    setSortBy(refinements.sort)
     setShowSuggestions(false)
     setParams(next, { replace: true })
   }
@@ -1204,13 +1249,7 @@ export function Search() {
             value={String(minYearFilter)}
             onChange={(val) => setMinYearFilter(Number(val) || 0)}
             ariaLabel="Filter by release year"
-            options={[
-              { value: '0', label: 'Any Year' },
-              { value: '2020', label: '2020+' },
-              { value: '2010', label: '2010+' },
-              { value: '2000', label: '2000+' },
-              { value: '1990', label: '1990+' },
-            ]}
+            options={SEARCH_MIN_YEARS.map((year) => ({ value: String(year), label: year === 0 ? 'Any Year' : `${year}+` }))}
           />
         </div>
         <div className="search-sort-options">
@@ -1231,7 +1270,7 @@ export function Search() {
             variant="compact"
             align="right"
             value={sortBy}
-            onChange={(val) => setSortBy(val as 'relevance' | 'newest' | 'title')}
+            onChange={(val) => setSortBy(val as SearchSort)}
             ariaLabel="Sort results"
             options={[
               { value: 'relevance', label: 'Best Match' },
@@ -1304,8 +1343,9 @@ export function Search() {
                   <h2 id="saved-h" className="section-title"><Icon name="bookmark" size={18} />Saved Searches</h2>
                 </div>
                 <div className="saved-search-list">
-                  {savedSearches.map((s) => (
-                    <span key={s.id} className="saved-search-item">
+                  {savedSearches.map((s) => {
+                    const details = savedSearchDetails(s)
+                    return <span key={s.id} className="saved-search-item">
                       <button
                         type="button"
                         className="saved-search-open"
@@ -1313,13 +1353,13 @@ export function Search() {
                       >
                         <Icon name="bookmark" size={14} />
                         <span><strong>{s.query}</strong>
-                          {(s.type || s.hdOnly) && <small>{[s.type && groupLabels[s.type as Group], s.hdOnly && 'HD only'].filter(Boolean).join(' · ')}</small>}
+                          {details && <small>{details}</small>}
                         </span>
                       </button>
                       <button
                         type="button"
                         className="icon-btn"
-                        aria-label={`Remove saved search ${[s.query, s.type && groupLabels[s.type as Group], s.hdOnly && 'HD only'].filter(Boolean).join(', ')}`}
+                        aria-label={`Remove saved search ${s.query}${details ? `, ${details}` : ''}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           removeSavedSearch(s.id)
@@ -1328,7 +1368,7 @@ export function Search() {
                         <Icon name="close" size={12} />
                       </button>
                     </span>
-                  ))}
+                  })}
                 </div>
               </section>
             )}

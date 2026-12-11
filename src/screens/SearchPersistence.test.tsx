@@ -87,6 +87,72 @@ describe('saved search persistence feedback', () => {
     }
   })
 
+  it('restores refinements, keeps same-query scopes distinct and removes only the current preset', async () => {
+    const key = 'kinora.saved_searches.v1'
+    const original = [
+      { id: 'legacy', query: 'legacy', type: 'films', savedAt: 1 },
+      { id: 'refined', query: 'orbit', type: 'films', hdOnly: true, scope: 'library', unwatchedOnly: true, minYear: 2020, sort: 'newest', savedAt: 2 },
+      { id: 'unknown', query: 'other', minYear: 2099, sort: 'unknown', scope: 'future', unwatchedOnly: 'true', savedAt: 3 },
+    ]
+    localStorage.setItem(key, JSON.stringify(original))
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((el) => el.textContent?.trim() === label)!
+    const openSaved = (query: string) => [...host.querySelectorAll<HTMLButtonElement>('.saved-search-open')].find((el) => el.querySelector('strong')?.textContent === query)!
+    const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Search the catalogue and guide"]')!
+    const saveToggle = () => host.querySelector<HTMLButtonElement>('.search-save-btn')!
+    const stored = () => JSON.parse(localStorage.getItem(key)!)
+    const clearQuery = async () => {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!.click())
+    }
+    try {
+      await act(async () => {
+        root.render(<MemoryRouter initialEntries={['/search']}>
+          <StoreProvider initialDemo={true}><ToastProvider><Search /></ToastProvider></StoreProvider>
+        </MemoryRouter>)
+      })
+      expect(openSaved('orbit').textContent).toContain('My Library Only · Unwatched · 2020+ · Newest')
+      expect(openSaved('other').textContent).not.toMatch(/2099|future|unknown/)
+      await act(async () => openSaved('orbit').click())
+      expect(input().value).toBe('orbit')
+      expect(button('My Library Only').getAttribute('aria-pressed')).toBe('true')
+      expect(button('Unwatched').getAttribute('aria-pressed')).toBe('true')
+      expect(button('HD Only').getAttribute('aria-pressed')).toBe('true')
+      expect(host.querySelector('[aria-label="Filter by release year"]')?.textContent).toContain('2020+')
+      expect(host.querySelector('[aria-label="Sort results"]')?.textContent).toContain('Newest')
+      expect(saveToggle().getAttribute('aria-pressed')).toBe('true')
+      expect(stored()).toEqual(original)
+
+      await act(async () => button('All Content').click())
+      expect(saveToggle().getAttribute('aria-pressed')).toBe('false')
+      await act(async () => saveToggle().click())
+      expect(stored().filter((entry: { query: string }) => entry.query === 'orbit')).toHaveLength(2)
+      await act(async () => saveToggle().click())
+      expect(stored()).toEqual(original)
+
+      await clearQuery()
+      await act(async () => openSaved('legacy').click())
+      expect(input().value).toBe('legacy')
+      expect(button('All Content').getAttribute('aria-pressed')).toBe('true')
+      expect(button('Unwatched').getAttribute('aria-pressed')).toBe('false')
+      expect(button('HD Only').getAttribute('aria-pressed')).toBe('false')
+      expect(host.querySelector('[aria-label="Filter by release year"]')?.textContent).toContain('Any Year')
+      expect(host.querySelector('[aria-label="Sort results"]')?.textContent).toContain('Best Match')
+
+      await clearQuery()
+      await act(async () => openSaved('other').click())
+      expect(input().value).toBe('other')
+      expect(button('All Content').getAttribute('aria-pressed')).toBe('true')
+      expect(button('Unwatched').getAttribute('aria-pressed')).toBe('false')
+      expect(host.querySelector('[aria-label="Filter by release year"]')?.textContent).toContain('Any Year')
+      expect(host.querySelector('[aria-label="Sort results"]')?.textContent).toContain('Best Match')
+      expect(stored()).toEqual(original)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
   it('shows scoped recovery when only a different result type matches the query', async () => {
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
