@@ -234,11 +234,11 @@ try {
   const saved = await waitFor(() => evaluate(`(() => {
     const heading = [...document.querySelectorAll('.search-idle h2')].find((element) => element.textContent.includes('Saved Searches'))
     if (!heading) return null
-    return [...document.querySelectorAll('.search-idle .chip')].map((chip) => chip.textContent.replace(/\\s+/g, ' ').trim())
+    return [...document.querySelectorAll('.saved-search-item')].map((chip) => chip.textContent.replace(/\\s+/g, ' ').trim())
   })()`), 'the saved searches list')
   assert.ok(saved.some((entry) => entry.includes('orbit')), 'search: the saved search is listed')
-  await evaluate(`document.querySelector('button[aria-label="Remove saved search orbit"]')?.click()`)
-  const savedGone = await waitFor(() => evaluate(`![...document.querySelectorAll('.search-idle .chip')].some((chip) => chip.textContent.includes('orbit'))`), 'the saved search to be removed')
+  await evaluate(`document.querySelector('button[aria-label="Remove saved search orbit, Movies"]')?.click()`)
+  const savedGone = await waitFor(() => evaluate(`![...document.querySelectorAll('.saved-search-item')].some((chip) => chip.textContent.includes('orbit'))`), 'the saved search to be removed')
   assert.ok(savedGone, 'search: the saved search is removed')
   console.log(`MEASURE saved search: label "${savedLabel}", listed ${JSON.stringify(saved)}, removed`)
 

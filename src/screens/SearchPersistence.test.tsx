@@ -53,6 +53,63 @@ describe('saved search persistence feedback', () => {
     }
   })
 
+  it('keeps searches for the same words in different result types separate', async () => {
+    const nativeSetItem = Storage.prototype.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation(nativeSetItem)
+    nativeSetItem('kinora.saved_searches.v1', JSON.stringify([
+      { id: 'saved-books', query: 'orbit', type: 'books', savedAt: 1 },
+    ]))
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/search?q=orbit&type=films']}>
+            <StoreProvider initialDemo={true}><ToastProvider><Search /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+        )
+      })
+      const save = host.querySelector<HTMLButtonElement>('.search-save-btn')!
+      expect(save.getAttribute('aria-pressed')).toBe('false')
+      await act(async () => save.click())
+      expect(save.getAttribute('aria-pressed')).toBe('true')
+      expect(JSON.parse(localStorage.getItem('kinora.saved_searches.v1')!)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ query: 'orbit', type: 'books' }),
+        expect.objectContaining({ query: 'orbit', type: 'films' }),
+      ]))
+      await act(async () => save.click())
+      expect(JSON.parse(localStorage.getItem('kinora.saved_searches.v1')!)).toEqual([
+        expect.objectContaining({ query: 'orbit', type: 'books' }),
+      ])
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('shows scoped recovery when only a different result type matches the query', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/search?q=Low+Orbit&type=books']}>
+            <StoreProvider initialDemo={true}><ToastProvider><Search /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+        )
+      })
+      expect(host.querySelector('.search-filters .chip[aria-pressed="true"]')?.textContent).toMatch(/Books\s*0/)
+      expect(host.querySelector('.state h3')?.textContent).toContain('No matches in Books')
+      expect(host.querySelector('.result-group')).toBeNull()
+      const showAll = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Show results in all categories')!
+      await act(async () => showAll.click())
+      expect(host.querySelector('.result-group')?.textContent).toContain('Low Orbit')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('does not show the previous profile searches when the next profile storage read fails', async () => {
     const nativeSetItem = Storage.prototype.setItem.bind(localStorage)
     localStorage.clear()

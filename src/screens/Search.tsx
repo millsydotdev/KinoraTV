@@ -122,17 +122,9 @@ export function Search() {
   const { channels } = store
   const { prefs, library } = store
   const [params, setParams] = useSearchParams()
-  // The input owns its text; the URL follows it, so fast typing never waits on navigation.
-  const [q, setQ] = useState(() => params.get('q') ?? '')
-
-  useEffect(() => {
-    const urlQ = params.get('q')
-    if (urlQ !== null && urlQ !== q) {
-      setQ(urlQ)
-      setShowSuggestions(false)
-    }
-  }, [params])
-  const filter = (params.get('type') ?? 'all') as Group | 'all'
+  const q = params.get('q') ?? ''
+  const requestedType = params.get('type')
+  const filter = requestedType && VALID_SAVED_SEARCH_TYPES.includes(requestedType) ? requestedType as Group : 'all'
   const [hdOnly, setHdOnly] = useState(false)
   const [unwatchedOnly, setUnwatchedOnly] = useState(false)
   const [minYearFilter, setMinYearFilter] = useState<number>(0)
@@ -214,18 +206,20 @@ export function Search() {
     }
   }
 
-  const isCurrentSaved = savedSearches.some((s) => s.query.toLowerCase() === q.trim().toLowerCase())
+  const matchesCurrentSearch = (saved: SavedSearch) => saved.query.toLowerCase() === q.trim().toLowerCase() &&
+    (saved.type ?? 'all') === filter && Boolean(saved.hdOnly) === hdOnly
+  const isCurrentSaved = savedSearches.some(matchesCurrentSearch)
 
   const toggleSaveCurrentSearch = () => {
     const trimmed = q.trim()
     if (!trimmed) return
     if (isCurrentSaved) {
-      if (persistSavedSearches(savedSearches.filter((s) => s.query.toLowerCase() !== trimmed.toLowerCase()))) {
+      if (persistSavedSearches(savedSearches.filter((saved) => !matchesCurrentSearch(saved)))) {
         toast(`Removed “${trimmed}” from saved searches`)
       }
     } else {
       const newItem: SavedSearch = {
-        id: `search-${Date.now()}`,
+        id: `search-${crypto.randomUUID()}`,
         query: trimmed,
         type: filter === 'all' ? undefined : filter,
         hdOnly: hdOnly || undefined,
@@ -240,19 +234,22 @@ export function Search() {
   }
 
   const applySavedSearch = (s: SavedSearch) => {
-    setQ(s.query)
+    const next = new URLSearchParams(params)
+    next.set('q', s.query)
+    if (s.type) next.set('type', s.type)
+    else next.delete('type')
     setHdOnly(!!s.hdOnly)
-    update('type', s.type ?? '')
+    setShowSuggestions(false)
+    setParams(next, { replace: true })
   }
 
   useEffect(() => input.current?.focus(), [])
-  useEffect(() => {
-    if ((params.get('q') ?? '') === q) return
+  const setQ = (value: string) => {
     const next = new URLSearchParams(params)
-    if (q) next.set('q', q)
+    if (value) next.set('q', value)
     else next.delete('q')
     setParams(next, { replace: true })
-  }, [q, params, setParams])
+  }
 
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params)
@@ -949,6 +946,16 @@ export function Search() {
 
   const total = order.reduce((n, g) => n + groups[g].length, 0)
   const shown = order.filter((g) => (filter === 'all' || filter === g) && groups[g].length > 0)
+  const shownTotal = shown.reduce((count, group) => count + groups[group].length, 0)
+  const hasRestrictions = scope !== 'all' || filter !== 'all' || hdOnly || unwatchedOnly || minYearFilter > 0
+  const resetRestrictions = () => {
+    setScope('all')
+    setHdOnly(false)
+    setUnwatchedOnly(false)
+    setMinYearFilter(0)
+    update('type', '')
+    requestAnimationFrame(() => input.current?.focus())
+  }
 
   const items = () => Array.from(results.current?.querySelectorAll<HTMLElement>('[data-result]') ?? [])
   const onInputKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -1064,7 +1071,7 @@ export function Search() {
             ref={input}
             type="search"
             className="search-input"
-            placeholder="Channels, programmes, films, series, media resources"
+            placeholder="Search titles, channels and the guide"
             aria-label="Search the catalogue and guide"
             aria-describedby="search-help"
             aria-controls={suggestionsOpen ? 'search-quick-suggestions' : undefined}
@@ -1116,7 +1123,7 @@ export function Search() {
           {isVoiceSearchEnabled && (
             <VoiceSearchButton
               onSearchQuery={(query) => {
-                setQ(query)
+                setShowSuggestions(false)
                 setParams({ q: query })
               }}
               onNextEpisode={() => {
@@ -1153,54 +1160,57 @@ export function Search() {
         </p>
       )}
 
-      <div className="search-scope-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '8px 0 16px', alignItems: 'center' }}>
-        <span className="faint" style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Scope:</span>
-        <button
-          type="button"
-          className={`chip ${scope === 'all' ? 'is-active' : ''}`}
-          aria-pressed={scope === 'all'}
-          onClick={() => setScope('all')}
-        >
-          All Content
-        </button>
-        <button
-          type="button"
-          className={`chip ${scope === 'library' ? 'is-active' : ''}`}
-          aria-pressed={scope === 'library'}
-          onClick={() => setScope('library')}
-        >
-          My Library Only
-        </button>
-        <button
-          type="button"
-          className={`chip ${scope === 'guide' ? 'is-active' : ''}`}
-          aria-pressed={scope === 'guide'}
-          onClick={() => setScope('guide')}
-        >
-          Live Guide Only
-        </button>
-        <button
-          type="button"
-          className={`chip ${unwatchedOnly ? 'is-active' : ''}`}
-          aria-pressed={unwatchedOnly}
-          onClick={() => setUnwatchedOnly((u) => !u)}
-        >
-          Unwatched
-        </button>
-        <DropdownSelect
-          variant="compact"
-          value={String(minYearFilter)}
-          onChange={(val) => setMinYearFilter(Number(val) || 0)}
-          ariaLabel="Filter by release year"
-          options={[
-            { value: '0', label: 'Any Year' },
-            { value: '2020', label: '2020+' },
-            { value: '2010', label: '2010+' },
-            { value: '2000', label: '2000+' },
-            { value: '1990', label: '1990+' },
-          ]}
-        />
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div className="search-scope-bar">
+        <div className="search-scope-options" role="group" aria-label="Where to search">
+          <button
+            type="button"
+            className={`chip ${scope === 'all' ? 'is-active' : ''}`}
+            aria-pressed={scope === 'all'}
+            onClick={() => setScope('all')}
+          >
+            All Content
+          </button>
+          <button
+            type="button"
+            className={`chip ${scope === 'library' ? 'is-active' : ''}`}
+            aria-pressed={scope === 'library'}
+            onClick={() => setScope('library')}
+          >
+            My Library Only
+          </button>
+          <button
+            type="button"
+            className={`chip ${scope === 'guide' ? 'is-active' : ''}`}
+            aria-pressed={scope === 'guide'}
+            onClick={() => setScope('guide')}
+          >
+            Live Guide Only
+          </button>
+        </div>
+        <div className="search-refine-options" role="group" aria-label="Refine results">
+          <button
+            type="button"
+            className={`chip ${unwatchedOnly ? 'is-active' : ''}`}
+            aria-pressed={unwatchedOnly}
+            onClick={() => setUnwatchedOnly((u) => !u)}
+          >
+            Unwatched
+          </button>
+          <DropdownSelect
+            variant="compact"
+            value={String(minYearFilter)}
+            onChange={(val) => setMinYearFilter(Number(val) || 0)}
+            ariaLabel="Filter by release year"
+            options={[
+              { value: '0', label: 'Any Year' },
+              { value: '2020', label: '2020+' },
+              { value: '2010', label: '2010+' },
+              { value: '2000', label: '2000+' },
+              { value: '1990', label: '1990+' },
+            ]}
+          />
+        </div>
+        <div className="search-sort-options">
           {isSmartCollectionsEnabled && (
             <button
               type="button"
@@ -1230,41 +1240,16 @@ export function Search() {
       </div>
 
       {scope !== 'all' && (
-        <div
-          className="search-scope-notice"
-          role="status"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 14px',
-            background: 'var(--surface-2)',
-            borderRadius: 'var(--r-s)',
-            border: '1px solid var(--line)',
-            margin: '0 0 16px',
-            fontSize: '0.8125rem',
-            color: 'var(--text)',
-          }}
-        >
+        <p className="search-scope-notice" role="status">
           <Icon name="info" size={15} />
-          <span>
-            Showing results filtered to <strong>{scope === 'library' ? 'My Library' : 'Live Guide'}</strong> only.
-          </span>
-          <button
-            type="button"
-            className="text-link"
-            style={{ marginLeft: 'auto', fontSize: '0.8125rem' }}
-            onClick={() => setScope('all')}
-          >
-            Search all catalogue content
-          </button>
-        </div>
+          <span>Showing results filtered to <strong>{scope === 'library' ? 'My Library' : 'Live Guide'}</strong> only.</span>
+        </p>
       )}
 
       {needle && (
         <div className="chips search-filters" role="group" aria-label="Result type">
           <button type="button" className="chip" aria-pressed={filter === 'all'} onClick={() => update('type', '')}>All <span className="count tnum">{total}</span></button>
-          {order.filter((g) => groups[g].length > 0).map((g) => (
+          {order.filter((g) => g === filter || groups[g].length > 0).map((g) => (
             <button key={g} type="button" className="chip" aria-pressed={filter === g} onClick={() => update('type', g)}>
               {groupLabels[g]} <span className="count tnum">{groups[g].length}</span>
             </button>
@@ -1280,7 +1265,7 @@ export function Search() {
           <button
             type="button"
             className="btn btn-ghost btn-small search-save-btn"
-            style={{ marginLeft: 'auto' }}
+            aria-pressed={isCurrentSaved}
             onClick={toggleSaveCurrentSearch}
           >
             <Icon name={isCurrentSaved ? 'bookmark' : 'plus'} size={14} />
@@ -1315,23 +1300,23 @@ export function Search() {
                 <div className="recent-head">
                   <h2 id="saved-h" className="section-title"><Icon name="bookmark" size={18} />Saved Searches</h2>
                 </div>
-                <div className="chips" style={{ marginBottom: 24, gap: 8, display: 'flex', flexWrap: 'wrap' }}>
+                <div className="saved-search-list">
                   {savedSearches.map((s) => (
-                    <span key={s.id} className="chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span key={s.id} className="saved-search-item">
                       <button
                         type="button"
-                        style={{ background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, font: 'inherit' }}
+                        className="saved-search-open"
                         onClick={() => applySavedSearch(s)}
                       >
                         <Icon name="bookmark" size={14} />
-                        <strong>{s.query}</strong>
-                        {s.type && <span className="faint">({s.type})</span>}
+                        <span><strong>{s.query}</strong>
+                          {(s.type || s.hdOnly) && <small>{[s.type && groupLabels[s.type as Group], s.hdOnly && 'HD only'].filter(Boolean).join(' · ')}</small>}
+                        </span>
                       </button>
                       <button
                         type="button"
                         className="icon-btn"
-                        style={{ width: 18, height: 18, minWidth: 18, padding: 0 }}
-                        aria-label={`Remove saved search ${s.query}`}
+                        aria-label={`Remove saved search ${[s.query, s.type && groupLabels[s.type as Group], s.hdOnly && 'HD only'].filter(Boolean).join(', ')}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           removeSavedSearch(s.id)
@@ -1402,17 +1387,26 @@ export function Search() {
           </StateBlock>
         )}
 
-        {needle && !isSafeSearchBlocked && total === 0 && (
-          <StateBlock icon="search" title={`Nothing found for “${q.trim()}”`}>
-            {store.demoTitles
-              ? 'Check the spelling, or try a channel name, a genre such as “Thriller”, or part of a title. Search covers the demonstration catalogue and today\'s guide.'
-              : 'Check the spelling, or try a channel name, a genre such as “Thriller”, or part of a title from your sources and local library.'}
+        {needle && !isSafeSearchBlocked && shownTotal === 0 && (
+          <StateBlock icon="search"
+            title={filter === 'all' || total === 0 ? `Nothing found for “${q.trim()}”` : `No matches in ${groupLabels[filter]}`}
+            action={hasRestrictions && <div className="search-empty-actions">
+              {total > 0 && <button type="button" className="btn btn-primary btn-small" onClick={() => update('type', '')}>Show results in all categories</button>}
+              <button type="button" className={`btn btn-small ${total > 0 ? 'btn-secondary' : 'btn-primary'}`} onClick={resetRestrictions}>Clear filters</button>
+            </div>}
+          >
+            {total > 0
+              ? `${total} ${total === 1 ? 'result matches' : 'results match'} “${q.trim()}” in other categories.`
+              : hasRestrictions
+                ? 'No results match your current filters. Clear them to search across the catalogue.'
+                : 'Check the spelling or try part of a title, a channel name or a genre.'}
           </StateBlock>
         )}
 
-        {needle && !isSafeSearchBlocked && total > 0 && (
-          <div className="search-results-banner" style={{ marginBottom: 16 }}>
-            <h2 className="section-title" style={{ fontSize: '1.25rem', fontWeight: 700 }}>Results for &ldquo;{q.trim()}&rdquo;</h2>
+        {needle && !isSafeSearchBlocked && shownTotal > 0 && (
+          <div className="search-results-banner">
+            <h2 className="section-title">Results for &ldquo;{q.trim()}&rdquo;</h2>
+            <p>{shownTotal} {shownTotal === 1 ? 'result' : 'results'}{filter === 'all' ? '' : ` in ${groupLabels[filter]}`}</p>
           </div>
         )}
 
